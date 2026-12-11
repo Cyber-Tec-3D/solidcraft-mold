@@ -74,6 +74,8 @@ pub struct Options {
     pub cavities: usize,
     pub gap: f64,
     pub gate: Gate,
+    /// The side a single cavity is gated on, across the pull.
+    pub gate_side: Way,
     pub sprue: f64,
     pub runner: f64,
     pub runner_length: f64,
@@ -116,6 +118,27 @@ impl Options {
         if cavities > 1 && gate == Gate::Direct {
             return Err(invalid("gate", "several cavities are fed by runners: choose the edge gate"));
         }
+        let frame = casting::frame(p)?;
+        let gate_side = match p.get("gate_side").and_then(Value::as_str).unwrap_or("auto") {
+            "auto" => Way { axis: 0, sign: -1.0 },
+            side => {
+                let (sign, axis) = match side.as_bytes() {
+                    [b'-', c] => (-1.0, *c),
+                    [b'+', c] => (1.0, *c),
+                    _ => return Err(invalid("gate_side", format!("`{side}` is not a side"))),
+                };
+                let world = match axis {
+                    b'X' => 0,
+                    b'Y' => 1,
+                    b'Z' => 2,
+                    _ => return Err(invalid("gate_side", format!("`{side}` is not a side"))),
+                };
+                if world == frame.w {
+                    return Err(invalid("gate_side", format!("the gate goes in from a side across the opening direction ({}): not {side}", frame.axis_name())));
+                }
+                Way { axis: if world == (frame.w + 1) % 3 { 0 } else { 1 }, sign }
+            }
+        };
         let press = if flag(p, "press_frame", false) {
             let nonneg = |k: &str, d: f64| {
                 let x = num(p, k, d);
@@ -132,7 +155,7 @@ impl Options {
         };
         Ok(Options {
             body: host::picked_bodies(p, "body")?,
-            frame: casting::frame(p)?,
+            frame,
             flat,
             walls: match p.get("walls").and_then(Value::as_str).unwrap_or("middle") {
                 "middle" => Walls::Middle,
@@ -145,6 +168,7 @@ impl Options {
             cavities,
             gap: positive(p, "cavity_gap", 12.0)?,
             gate,
+            gate_side,
             sprue: positive(p, "sprue_diameter", 3.5)?,
             runner: positive(p, "runner_diameter", 4.0)?,
             runner_length: positive(p, "runner_length", 8.0)?,
@@ -194,15 +218,18 @@ impl Surface {
 }
 
 /// Where the part's side is on a line along u (axis 0) or v (axis 1) at the other coordinate
-/// `across` and height `w`: its lowest crossing (the -u or -v side).
-fn side_edge(local: &Mesh, axis: usize, across: f64, w: f64) -> Option<f64> {
+/// `across` and height `w`: its lowest crossing (the -u or -v side) or, `high`, its highest.
+fn side_edge(local: &Mesh, axis: usize, across: f64, w: f64, high: bool) -> Option<f64> {
     let along = Mesh {
         points: local.points.iter().map(|p| if axis == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
         triangles: local.triangles.clone(),
     };
     let columns = Columns::new(&along);
     // At the height asked, or just inside it (a parting on the part's top or bottom face).
-    [w, w - 0.3, w + 0.3].iter().find_map(|&h| columns.runs(across, h).first().map(|r| r.0))
+    [w, w - 0.3, w + 0.3].iter().find_map(|&h| {
+        let runs = columns.runs(across, h);
+        if high { runs.last().map(|r| r.1) } else { runs.first().map(|r| r.0) }
+    })
 }
 
 /// What the feed built: the sprue, the volume of plastic in it, and the area it covers.
@@ -258,7 +285,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.1, "Finding the parting surface")?;
     let survey = Survey::new(&local, pb, GRID);
     // The gate's direction: one cavity on its -u side, several on their -v sides.
-    let gate_angle = if n == 1 { PI } else { 1.5 * PI };
+    let gate_angle = if n > 1 {
+        1.5 * PI
+    } else {
+        match (o.gate_side.axis, o.gate_side.sign > 0.0) {
+            (0, true) => 0.0,
+            (0, false) => PI,
+            (_, true) => 0.5 * PI,
+            _ => 1.5 * PI,
+        }
+    };
     let eps = 0.005 * pb.size(0).max(pb.size(1));
     let (outline, base_height) = match &o.flat {
         Some((parting, face)) => (None, casting::flat_height(*parting, face, f, &survey)?),
@@ -406,9 +442,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let key_at: Vec<(f64, f64)> = match o.keys {
         Some((d, c)) => {
             let e = inset(d + 2.0 * c);
-            // On three sides, leaving the -u side (the runner's, with one cavity) free.
-            [(blk.max[0] - e, inner.mid(1)), (inner.mid(0), blk.min[1] + e), (inner.mid(0), blk.max[1] - e)]
-                .into_iter()
+            // On three sides, leaving the gate's side free (several cavities: -u).
+            let free = if n == 1 { o.gate_side } else { Way { axis: 0, sign: -1.0 } };
+            [
+                (Way { axis: 0, sign: 1.0 }, (blk.max[0] - e, inner.mid(1))),
+                (Way { axis: 0, sign: -1.0 }, (blk.min[0] + e, inner.mid(1))),
+                (Way { axis: 1, sign: -1.0 }, (inner.mid(0), blk.min[1] + e)),
+                (Way { axis: 1, sign: 1.0 }, (inner.mid(0), blk.max[1] - e)),
+            ]
+            .into_iter()
+            .filter(|(w, _)| *w != free)
+            .map(|(_, k)| k)
                 .filter(|&k| clear_of_layout(k, d + 2.0 * c))
                 .collect()
         }
@@ -565,26 +609,36 @@ fn plan_feed(o: &Options, local: &Mesh, survey: &Survey, lay: &Layout, pb: &Boun
     let r_bottom = (r_top + rise * taper).max(o.runner / 2.0 + 0.5);
     let gw = o.gate_width / 2.0;
     if lay.count() == 1 {
-        // Along -u at the part's middle, from where the parting height meets its side.
-        let edge = side_edge(local, 0, vc, h).ok_or_else(|| {
-            PluginError::Unsupported("the parting surface does not meet the part's middle on its -u side, so an edge gate there would feed nothing: use a direct gate, or another parting".into())
+        // Out from the gate side at the part's middle, from where the parting height meets it.
+        let way = o.gate_side;
+        let (a, sg) = (way.axis, way.sign);
+        let across = if a == 0 { vc } else { uc };
+        let at = |along: f64, across: f64| if a == 0 { (along, across) } else { (across, along) };
+        let edge = side_edge(local, a, across, h, sg > 0.0).ok_or_else(|| {
+            PluginError::Unsupported("the parting surface does not meet the part's middle on its gate side, so an edge gate there would feed nothing: use a direct gate, another gate side, or another parting".into())
         })?;
-        let outer = edge - LAND;
-        let sprue = (outer - o.runner_length, vc);
-        let reach = Bounds { min: [sprue.0 - r_bottom, vc - r_bottom.max(gw), h], max: [edge, vc + r_bottom.max(gw), h] };
+        let outer = edge + sg * LAND;
+        let sprue_along = outer + sg * o.runner_length;
+        let sprue = at(sprue_along, across);
+        let (g0, g1) = (outer.min(edge - sg * 0.5), outer.max(edge - sg * 0.5));
+        let (gate_lo, gate_hi) = (at(g0, across - gw), at(g1, across + gw));
+        let w = r_bottom.max(gw);
+        let (r0, r1) = (sprue_along.min(edge) - if sg < 0.0 { r_bottom } else { 0.0 }, sprue_along.max(edge) + if sg > 0.0 { r_bottom } else { 0.0 });
+        let (lo, hi) = (at(r0, across - w), at(r1, across + w));
+        let reach = Bounds { min: [lo.0, lo.1, h], max: [hi.0, hi.1, h] };
         return Ok(FeedPlan {
             sprue,
             height: h,
             radii: (r_top, r_bottom),
-            runners: vec![Run { from: sprue, to: (outer + 0.5, vc) }],
-            gates: vec![(outer, vc - gw, edge + 0.5, vc + gw)],
+            runners: vec![Run { from: sprue, to: at(outer - sg * 0.5, across) }],
+            gates: vec![(gate_lo.0, gate_lo.1, gate_hi.0, gate_hi.1)],
             flow: vec![o.runner_length],
             direct: None,
             reach,
         });
     }
     // Several: each gated on its -v side, at its middle in u.
-    let edge = side_edge(local, 1, uc, h).ok_or_else(|| PluginError::Unsupported("the parting surface does not meet the part's -v side at its middle, so it can't be gated there: try another parting".into()))?;
+    let edge = side_edge(local, 1, uc, h, false).ok_or_else(|| PluginError::Unsupported("the parting surface does not meet the part's -v side at its middle, so it can't be gated there: try another parting".into()))?;
     if let Surface::Follow { .. } = surface
         && edge - LAND < pb.min[1] - POCKET + 0.5
     {

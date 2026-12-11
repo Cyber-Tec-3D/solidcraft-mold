@@ -49,8 +49,9 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   outline, and the rest of the parting is level with the gates, so the runners lie on it. The
   reply gives each cavity's flow length from the sprue and says if they are balanced (2 and 4
   are; with 6 and 8 the outer rows fill last).
-- **The feed**: one cavity is **edge gated** on its -u side (a sprue tapered 1.5° a side, a
-  cold-slug well, a round runner and a thin gate), or fed by a **direct sprue** into its top.
+- **The feed**: one cavity is **edge gated** on the side you choose (-X by default; a sprue
+  tapered 1.5° a side, a cold-slug well, a round runner and a thin gate), or fed by a **direct
+  sprue** into its top. The keys go on the other three sides.
 - **Side actions**: where an insert would lock on the part (a hole or a hook in its side), the
   locked piece of the insert is cut out as its own body, a slider that pulls sideways (along the
   first of -u, +u, -v, +v that's clear), named *Side action 1*… One cavity.
@@ -92,8 +93,7 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 
 ## Limits
 
-- Several cavities are copies of one part. One cavity is gated on its -u side, several on their
-  -v sides. Side actions are made for one cavity.
+- Several cavities are copies of one part, gated on their -v sides (-Y opening along Z). Side actions are made for one cavity.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed
   roughly. Check the undercut report.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow

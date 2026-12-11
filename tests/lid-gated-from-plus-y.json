@@ -1,0 +1,27 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "gate_side": "+Y"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "feed": {
+          "gate": "edge",
+          "sprue_at": [
+            0,
+            24.575,
+            27.03
+          ]
+        },
+        "keys": 3,
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
