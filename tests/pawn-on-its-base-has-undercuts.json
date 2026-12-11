@@ -1,0 +1,31 @@
+{
+  "entry": "casting-mold",
+  "design": "pawn.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "parting_plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        },
+        "undercuts": [
+          {
+            "half": "top"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

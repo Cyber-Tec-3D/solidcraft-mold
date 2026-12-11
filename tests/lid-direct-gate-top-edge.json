@@ -1,0 +1,22 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "top",
+    "gate": "direct",
+    "lay_out": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "undercuts": [],
+        "feed": {
+          "gate": "direct"
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

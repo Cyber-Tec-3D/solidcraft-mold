@@ -1,0 +1,7 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"diameter":28,"height":4,"body_name":"Pawn"}},
+ {"command":"solid.cylinder","params":{"diameter":24,"height":3,"base":[0,0,4],"operation":"join","targets":["Pawn"]}},
+ {"command":"solid.cone","params":{"diameter":20,"top_diameter":9,"height":20,"base":[0,0,7],"operation":"join","targets":["Pawn"]}},
+ {"command":"solid.cylinder","params":{"diameter":17,"height":2.5,"base":[0,0,25],"operation":"join","targets":["Pawn"]}},
+ {"command":"solid.sphere","params":{"diameter":15,"center":[0,0,33.5],"operation":"join","targets":["Pawn"]}}
+]}

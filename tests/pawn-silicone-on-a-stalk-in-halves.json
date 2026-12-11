@@ -1,0 +1,23 @@
+{
+  "entry": "silicone-box",
+  "design": "pawn.sc",
+  "params": {
+    "stand": "stalk",
+    "halves": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inside_mm": [
+          48,
+          48,
+          61
+        ],
+        "silicone_ml": 130.8
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

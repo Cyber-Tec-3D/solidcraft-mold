@@ -1,0 +1,29 @@
+{
+  "entry": "injection-mold",
+  "design": "tube.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": {
+          "cavity": "Cavity insert",
+          "core": "Core insert"
+        },
+        "undercuts": [],
+        "ejector_pins": 4,
+        "cooling_channels": 4,
+        "keys": 3,
+        "bolt_holes": 4,
+        "feed": {
+          "gate": "edge"
+        },
+        "parting": {
+          "kind": "follows the outline"
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

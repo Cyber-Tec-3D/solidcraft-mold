@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-mold",
   "name": "Mold Maker",
-  "version": "0.1.0",
-  "description": "Makes a two-part casting mold around a part: a block split on the parting plane, with registration keys, a pour spout, air vents, clamp bolt holes and shrink allowance.",
+  "version": "0.2.0",
+  "description": "Makes molds around a part: a two-part casting mold, a silicone pour box, or an injection mold's core and cavity inserts with a parting surface that follows the part's outline, sprue, runner, gate, ejector pins and cooling.",
   "min_host_version": "0.61.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -13,20 +13,27 @@
   "runtime": {
     "module": "plugin.wasm",
     "commands": [
-      "inspect.measure",
-      "inspect.classify_points",
-      "solid.move",
-      "solid.scale",
-      "solid.box",
-      "solid.combine",
-      "solid.split_body",
-      "solid.sphere",
-      "solid.cylinder",
-      "solid.cone",
+      "appearance.assign",
+      "body.remove_history",
       "body.rename",
       "browser.visibility",
-      "appearance.assign",
-      "plugin.preview"
+      "inspect.classify_points",
+      "inspect.draft",
+      "inspect.measure",
+      "model.mesh",
+      "plugin.preview",
+      "sketch.create",
+      "sketch.finish",
+      "sketch.line",
+      "solid.box",
+      "solid.combine",
+      "solid.cone",
+      "solid.cylinder",
+      "solid.loft",
+      "solid.move",
+      "solid.scale",
+      "solid.sphere",
+      "solid.split_body"
     ],
     "entries": [
       {
@@ -40,10 +47,15 @@
           "properties": {
             "body": {
               "type": "array",
-              "title": "Part",
-              "description": "The part to cast. Left empty, the design's only body.",
-              "maxItems": 1,
-              "x-solidcraft-selection": {"version": 1, "accept": ["body"]},
+              "title": "Parts",
+              "description": "The parts to cast; several go in one mold. Left empty, the design's only body.",
+              "maxItems": 8,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
               "x-solidcraft-section": "Part"
             },
             "pull": {
@@ -52,20 +64,42 @@
               "description": "The direction the two halves pull apart. The parting plane is square to it.",
               "default": "Z",
               "oneOf": [
-                {"const": "Z", "title": "Z (top and bottom)"},
-                {"const": "Y", "title": "Y (front and back)"},
-                {"const": "X", "title": "X (left and right)"}
+                {
+                  "const": "Z",
+                  "title": "Z (top and bottom)"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y (front and back)"
+                },
+                {
+                  "const": "X",
+                  "title": "X (left and right)"
+                }
               ]
             },
             "parting": {
               "type": "string",
               "title": "Parting plane",
-              "description": "Where the mold splits. Widest finds the height where the part is widest across, so both halves pull off; for a part with a flat base that is the base itself.",
+              "description": "Where the mold splits. Widest finds the height where the parts are widest across, so both halves pull off; for a part with a flat base that is the base itself.",
               "default": "widest",
               "oneOf": [
-                {"const": "widest", "title": "At the widest section"},
-                {"const": "middle", "title": "Halfway up the part"},
-                {"const": "height", "title": "At a height I give"}
+                {
+                  "const": "widest",
+                  "title": "At the widest section"
+                },
+                {
+                  "const": "middle",
+                  "title": "Halfway up the part"
+                },
+                {
+                  "const": "height",
+                  "title": "At a height I give"
+                },
+                {
+                  "const": "face",
+                  "title": "At a face I pick"
+                }
               ]
             },
             "parting_height": {
@@ -74,7 +108,26 @@
               "default": 10,
               "minimum": 0,
               "unit": "mm",
-              "x-solidcraft-visible-when": {"field": "parting", "eq": "height"}
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "height"
+              }
+            },
+            "parting_face": {
+              "type": "array",
+              "title": "Parting face",
+              "description": "A flat face square to Opens along: the mold splits level with it.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "face"
+                ]
+              },
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "face"
+              }
             },
             "wall": {
               "type": "number",
@@ -106,7 +159,10 @@
               "default": 6,
               "minimum": 1,
               "unit": "mm",
-              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
             },
             "key_clearance": {
               "type": "number",
@@ -116,14 +172,33 @@
               "minimum": 0,
               "maximum": 2,
               "unit": "mm",
-              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "pour": {
+              "type": "string",
+              "title": "Pour",
+              "description": "Pouring is from the top (Z), whichever way the mold opens. Runners: one sprue in the middle and a channel along the parting plane to each part (the mold must open along Z).",
+              "default": "top",
+              "oneOf": [
+                {
+                  "const": "top",
+                  "title": "A spout into each part"
+                },
+                {
+                  "const": "runners",
+                  "title": "One sprue and runners"
+                }
+              ],
+              "x-solidcraft-section": "Pouring"
             },
             "spout": {
               "type": "boolean",
               "title": "Pour spout",
-              "description": "A hole with a funnel at the top, through the top half down to the part's highest point.",
-              "default": true,
-              "x-solidcraft-section": "Pouring"
+              "description": "A hole with a funnel at the top, down to each part's highest point, or the sprue that feeds the runners.",
+              "default": true
             },
             "spout_diameter": {
               "type": "number",
@@ -131,7 +206,10 @@
               "default": 8,
               "minimum": 1,
               "unit": "mm",
-              "x-solidcraft-enabled-when": {"field": "spout", "eq": true}
+              "x-solidcraft-enabled-when": {
+                "field": "spout",
+                "eq": true
+              }
             },
             "vents": {
               "type": "integer",
@@ -147,7 +225,30 @@
               "default": 2,
               "minimum": 0.5,
               "unit": "mm",
-              "x-solidcraft-enabled-when": {"field": "vents", "in": [1, 2, 3, 4, 5, 6, 7, 8]}
+              "x-solidcraft-enabled-when": {
+                "field": "vents",
+                "in": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  8
+                ]
+              }
+            },
+            "runner_diameter": {
+              "type": "number",
+              "title": "Runner diameter",
+              "default": 5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "pour",
+                "eq": "runners"
+              }
             },
             "bolts": {
               "type": "boolean",
@@ -163,7 +264,26 @@
               "default": 3.4,
               "minimum": 1,
               "unit": "mm",
-              "x-solidcraft-enabled-when": {"field": "bolts", "eq": true}
+              "x-solidcraft-enabled-when": {
+                "field": "bolts",
+                "eq": true
+              }
+            },
+            "draft_angle": {
+              "type": "number",
+              "title": "Least draft",
+              "description": "Faces sloping less than this to the opening direction are counted in the draft check.",
+              "default": 1,
+              "minimum": 0,
+              "maximum": 30,
+              "unit": "deg",
+              "x-solidcraft-section": "Checks"
+            },
+            "show_draft": {
+              "type": "boolean",
+              "title": "Show draft",
+              "description": "Colours the part by draft along the opening direction (Inspect \u203a Draft).",
+              "default": false
             },
             "hide_part": {
               "type": "boolean",
@@ -180,13 +300,462 @@
             }
           }
         },
-        "slots": [{"kind": "ribbon", "name": "Mold"}]
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold"
+          }
+        ]
+      },
+      {
+        "name": "injection-mold",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Inserts",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to mold. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "pull": {
+              "type": "string",
+              "title": "Opens along",
+              "description": "The direction the two halves pull apart. The parting plane is square to it.",
+              "default": "Z",
+              "oneOf": [
+                {
+                  "const": "Z",
+                  "title": "Z (top and bottom)"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y (front and back)"
+                },
+                {
+                  "const": "X",
+                  "title": "X (left and right)"
+                }
+              ]
+            },
+            "parting": {
+              "type": "string",
+              "title": "Parting",
+              "description": "Follow the outline: the split runs round the part where it is widest seen along the opening direction, at each place's own height, like a parting line and parting surface; a part whose rim is not flat needs it. Or a flat plane.",
+              "default": "follow",
+              "oneOf": [
+                {
+                  "const": "follow",
+                  "title": "Follow the part's outline"
+                },
+                {
+                  "const": "widest",
+                  "title": "Flat, at the widest section"
+                },
+                {
+                  "const": "middle",
+                  "title": "Flat, halfway up"
+                },
+                {
+                  "const": "height",
+                  "title": "Flat, at a height I give"
+                },
+                {
+                  "const": "face",
+                  "title": "Flat, at a face I pick"
+                }
+              ]
+            },
+            "walls": {
+              "type": "string",
+              "title": "Split vertical walls",
+              "description": "Where the parting line runs along a straight-up wall: its middle, or its bottom or top edge (for a lid open underneath, Bottom puts the line round the rim instead of across its side).",
+              "default": "middle",
+              "oneOf": [
+                {
+                  "const": "middle",
+                  "title": "Along the middle"
+                },
+                {
+                  "const": "bottom",
+                  "title": "At the bottom edge"
+                },
+                {
+                  "const": "top",
+                  "title": "At the top edge"
+                }
+              ],
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "follow"
+              }
+            },
+            "parting_height": {
+              "type": "number",
+              "title": "Height from the part's base",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "height"
+              }
+            },
+            "parting_face": {
+              "type": "array",
+              "title": "Parting face",
+              "description": "A flat face square to Opens along: the mold splits level with it.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "face"
+                ]
+              },
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "face"
+              }
+            },
+            "wall": {
+              "type": "number",
+              "title": "Wall",
+              "description": "How much insert surrounds the part on every side. The runner, keys, bolts and cooling sit in it.",
+              "default": 15,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "shrink": {
+              "type": "number",
+              "title": "Shrink allowance (%)",
+              "description": "Makes the cavity this much bigger for the plastic's shrinkage: about 0.5% for ABS, PC and PLA, 1.5-2% for PP and PE, 1.5% for nylon.",
+              "default": 0.5,
+              "minimum": 0,
+              "maximum": 10
+            },
+            "gate": {
+              "type": "string",
+              "title": "Gate",
+              "description": "Edge: a sprue down beside the part, a runner along the parting surface and a thin gate into the part's side (-u). Direct: the sprue straight down into the part's top.",
+              "default": "edge",
+              "oneOf": [
+                {
+                  "const": "edge",
+                  "title": "Edge gate, with a runner"
+                },
+                {
+                  "const": "direct",
+                  "title": "Direct sprue into the top"
+                }
+              ],
+              "x-solidcraft-section": "Feed"
+            },
+            "sprue_diameter": {
+              "type": "number",
+              "title": "Sprue diameter at the nozzle",
+              "description": "It widens 1.5\u00b0 a side toward the parting surface, so it pulls out.",
+              "default": 3.5,
+              "minimum": 1,
+              "unit": "mm"
+            },
+            "runner_diameter": {
+              "type": "number",
+              "title": "Runner diameter",
+              "default": 4,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "gate",
+                "eq": "edge"
+              }
+            },
+            "runner_length": {
+              "type": "number",
+              "title": "Runner length",
+              "default": 8,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "gate",
+                "eq": "edge"
+              }
+            },
+            "gate_width": {
+              "type": "number",
+              "title": "Gate width",
+              "default": 3,
+              "minimum": 0.3,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "gate",
+                "eq": "edge"
+              }
+            },
+            "gate_thickness": {
+              "type": "number",
+              "title": "Gate thickness",
+              "description": "Usually half to two thirds of the part's wall.",
+              "default": 1,
+              "minimum": 0.2,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "gate",
+                "eq": "edge"
+              }
+            },
+            "ejectors": {
+              "type": "integer",
+              "title": "Ejector pins",
+              "description": "Holes up through the core insert to the part's underside, spread out, for pins that push the part off.",
+              "default": 4,
+              "minimum": 0,
+              "maximum": 12,
+              "x-solidcraft-section": "Ejection and cooling"
+            },
+            "ejector_diameter": {
+              "type": "number",
+              "title": "Ejector pin diameter",
+              "default": 3,
+              "minimum": 1,
+              "unit": "mm"
+            },
+            "cooling": {
+              "type": "boolean",
+              "title": "Cooling channels",
+              "description": "Straight holes across each insert, clear of the part, for water.",
+              "default": true
+            },
+            "cooling_diameter": {
+              "type": "number",
+              "title": "Cooling channel diameter",
+              "default": 6,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "cooling",
+                "eq": true
+              }
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Alignment keys",
+              "description": "Round bumps on the core insert and sockets in the cavity insert, on three sides, so the inserts line up one way only.",
+              "x-solidcraft-section": "Alignment",
+              "default": true
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key diameter",
+              "default": 8,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "description": "Gap between a bump and its socket, so 3D-printed halves still close.",
+              "default": 0.1,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "bolts": {
+              "type": "boolean",
+              "title": "Bolt holes",
+              "description": "A hole through both inserts at each corner.",
+              "default": true,
+              "x-solidcraft-section": "Bolts"
+            },
+            "bolt_diameter": {
+              "type": "number",
+              "title": "Bolt hole diameter",
+              "description": "3.4 mm takes M3 bolts, 4.5 mm M4, 5.5 mm M5.",
+              "default": 5.5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "bolts",
+                "eq": true
+              }
+            },
+            "draft_angle": {
+              "type": "number",
+              "title": "Least draft",
+              "description": "Faces sloping less than this to the opening direction are counted in the draft check.",
+              "default": 1,
+              "minimum": 0,
+              "maximum": 30,
+              "unit": "deg",
+              "x-solidcraft-section": "Checks"
+            },
+            "show_draft": {
+              "type": "boolean",
+              "title": "Show draft",
+              "description": "Colours the part by draft along the opening direction (Inspect \u203a Draft).",
+              "default": false
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "The part stays in the design, hidden, so you can see into the mold.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            },
+            "lay_out": {
+              "type": "boolean",
+              "title": "Lay out for printing",
+              "description": "Turns the cavity insert over and sets it beside the core insert, both with the parting face up.",
+              "default": false
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold"
+          }
+        ]
+      },
+      {
+        "name": "silicone-box",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Box",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to make a silicone mold of. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "stand": {
+              "type": "string",
+              "title": "Part stands",
+              "description": "On the floor: an open-faced mold, the part's base is where you pour later. On a stalk: the silicone goes all round; cut the cured mold open, and the stalk's hole is the pour hole.",
+              "default": "floor",
+              "oneOf": [
+                {
+                  "const": "floor",
+                  "title": "On the floor"
+                },
+                {
+                  "const": "stalk",
+                  "title": "Up on a stalk"
+                }
+              ]
+            },
+            "stalk_height": {
+              "type": "number",
+              "title": "Stalk height",
+              "default": 10,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "stand",
+                "eq": "stalk"
+              }
+            },
+            "stalk_diameter": {
+              "type": "number",
+              "title": "Stalk diameter",
+              "default": 6,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "stand",
+                "eq": "stalk"
+              }
+            },
+            "gap": {
+              "type": "number",
+              "title": "Silicone thickness",
+              "description": "Silicone round the part and over its top.",
+              "default": 10,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-section": "Box"
+            },
+            "box_wall": {
+              "type": "number",
+              "title": "Box wall",
+              "default": 2.5,
+              "minimum": 0.8,
+              "unit": "mm"
+            },
+            "floor": {
+              "type": "number",
+              "title": "Box floor",
+              "default": 3,
+              "minimum": 0.8,
+              "unit": "mm"
+            },
+            "halves": {
+              "type": "boolean",
+              "title": "Split the box in two",
+              "description": "Two L-shaped halves, so the box comes off the cured silicone.",
+              "default": false
+            },
+            "density": {
+              "type": "number",
+              "title": "Silicone density (g/ml)",
+              "description": "For the weight to mix; about 1.1 for most mold silicones.",
+              "default": 1.1,
+              "minimum": 0.5,
+              "maximum": 3,
+              "x-solidcraft-section": "Result"
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "The part stays in the design; hide it to see the box.",
+              "default": false,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold"
+          }
+        ]
       }
     ],
     "limits": {
       "fuel": 20000000000,
       "memory_mib": 64,
-      "deadline_ms": 30000
+      "deadline_ms": 30000,
+      "host_calls": 256
     }
   }
 }

@@ -1,0 +1,299 @@
+//! A parting surface that follows the part's outline instead of a flat plane: the core and cavity
+//! split of an injection mold (the SolidWorks Mold Tools kind).
+//!
+//! The surface is a height over the (u, v) plane, read along rays out from the middle of the part:
+//! - out along each ray, the part's farthest point is on its outline (its silhouette seen along
+//!   the pull direction), and the parting line passes there, halfway up any vertical wall;
+//! - beyond the outline the surface runs straight out at that height to the edge of the mold;
+//! - inside the outline it runs through the part, halfway between where each column enters the
+//!   part and where it leaves. Through a hole it bridges across: a shut-off.
+//!
+//! Every column is then cut once, so each half pulls straight off along the pull direction
+//! wherever the part allows it ([`undercut`] says where it doesn't).
+//!
+//! SolidCraft builds it as the solid above the surface: a loft through flat sections, one in each
+//! ray's vertical plane ([`Outline::section`]), then the mold block is split by intersecting with
+//! that solid and cutting it away.
+
+use crate::mesh::{Columns, Mesh, reach};
+use std::f64::consts::TAU;
+
+/// Where a vertical wall (or a column through the part) is split: the parting line runs along
+/// its middle, or round its bottom or top edge (a lid's rim: no line across its side).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Walls {
+    Middle,
+    Bottom,
+    Top,
+}
+
+impl Walls {
+    /// The height to split a wall from `lo` to `hi`: at an edge, 0.25 mm in from it, so the
+    /// parting surface never lies on the part's own face (SolidCraft's booleans refuse faces
+    /// that lie on each other).
+    pub fn pick(self, lo: f64, hi: f64) -> f64 {
+        let inset = (0.25f64).min((hi - lo) / 4.0);
+        match self {
+            Walls::Middle => (lo + hi) / 2.0,
+            Walls::Bottom => lo + inset,
+            Walls::Top => hi - inset,
+        }
+    }
+}
+
+/// How far out along a ray the surface reaches the parting height: just inside the outline.
+const STEP_IN: f64 = 0.985;
+
+/// One ray: its angle, how far out the part reaches, the parting height there, and the parting
+/// surface's (radius, height) points inside the part.
+#[derive(Clone, Debug)]
+pub struct Section {
+    pub angle: f64,
+    pub reach: f64,
+    pub height: f64,
+    pub inside: Vec<(f64, f64)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Outline {
+    pub centre: (f64, f64),
+    /// The innermost radius sampled; inside it a pin (a thin cylinder) carries the surface.
+    pub r0: f64,
+    pub sections: Vec<Section>,
+}
+
+impl Outline {
+    /// The outline of a mesh in a frame's coordinates, on `rays` rays, with `samples` points
+    /// inside the part on each.
+    pub fn follow(local: &Mesh, rays: usize, samples: usize, walls: Walls) -> Result<Outline, String> {
+        let (a, b) = local.bounds();
+        let centre = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+        let size = (b[0] - a[0]).max(b[1] - a[1]);
+        let eps = 0.005 * size;
+        let columns = Columns::new(local);
+        let mut sections = Vec::with_capacity(rays);
+        let mut nearest = f64::INFINITY;
+        for k in 0..rays {
+            let angle = TAU * k as f64 / rays as f64;
+            let (reach, lo, hi) = reach(local, centre, angle, eps).ok_or("the part is too thin to see from this direction")?;
+            nearest = nearest.min(reach);
+            sections.push(Section { angle, reach, height: walls.pick(lo, hi), inside: Vec::new() });
+        }
+        let r0 = (0.02 * size).min(0.25 * nearest).max(1e-3);
+        for s in &mut sections {
+            s.inside = inside_heights(&columns, centre, s, r0, samples);
+        }
+        Ok(Outline { centre, r0, sections })
+    }
+
+    /// The parting height at (u, v): between the two rays either side, along each ray through
+    /// its points, and level beyond the outline.
+    pub fn height_at(&self, u: f64, v: f64) -> f64 {
+        let (du, dv) = (u - self.centre.0, v - self.centre.1);
+        let r = (du * du + dv * dv).sqrt();
+        let n = self.sections.len();
+        let t = (dv.atan2(du).rem_euclid(TAU)) / TAU * n as f64;
+        let k = (t.floor() as usize) % n;
+        let f = t - t.floor();
+        let a = self.along(&self.sections[k], r);
+        let b = self.along(&self.sections[(k + 1) % n], r);
+        a + (b - a) * f
+    }
+
+    fn along(&self, s: &Section, r: f64) -> f64 {
+        let mut pts: Vec<(f64, f64)> = s.inside.clone();
+        pts.push((s.reach, s.height));
+        if r <= pts[0].0 {
+            return pts[0].1;
+        }
+        for w in pts.windows(2) {
+            if r <= w[1].0 {
+                let f = (r - w[0].0) / (w[1].0 - w[0].0).max(1e-12);
+                return w[0].1 + (w[1].1 - w[0].1) * f;
+            }
+        }
+        s.height
+    }
+
+    /// Ray `k`'s section of the solid above the surface, as (radius, height) points in its
+    /// vertical plane, closed: along the surface out to `far`, up to `top`, back in.
+    pub fn section(&self, k: usize, far: f64, top: f64) -> Vec<[f64; 2]> {
+        let s = &self.sections[k];
+        let mut pts: Vec<[f64; 2]> = s.inside.iter().map(|&(r, h)| [r, h]).collect();
+        pts.push([far, s.height]);
+        pts.push([far, top]);
+        pts.push([self.r0, top]);
+        pts
+    }
+
+    /// The height the centre pin starts at: the mean of the innermost points.
+    pub fn centre_height(&self) -> f64 {
+        self.sections.iter().map(|s| s.inside[0].1).sum::<f64>() / self.sections.len() as f64
+    }
+
+    /// The lowest and highest the parting surface goes.
+    pub fn span(&self) -> (f64, f64) {
+        let hs = self.sections.iter().flat_map(|s| s.inside.iter().map(|p| p.1).chain([s.height]));
+        hs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), h| (a.min(h), b.max(h)))
+    }
+}
+
+/// The parting surface's heights along a ray, inside the part: `samples` points from `r0` out to
+/// just inside the outline, where it is at the parting height. It must stay in the part's
+/// material (the cavity, empty in the mold) wherever there is any, or it would leave pieces of
+/// one half under the other. So, from the outline inward, it keeps its height while the column
+/// holds material there, and where it doesn't, moves to the nearest height that does, making
+/// the step one point farther out if that column allows the new height too (a step inside a
+/// wall). Over a hole it carries straight across (a shut-off).
+///
+/// The last point is a little inside the outline, so the surface crosses the part's outer wall
+/// square instead of sliding down along it (which the booleans can't resolve).
+fn inside_heights(columns: &Columns, centre: (f64, f64), s: &Section, r0: f64, samples: usize) -> Vec<(f64, f64)> {
+    let (dx, dy) = (s.angle.cos(), s.angle.sin());
+    let n = samples.max(2);
+    let outer = (s.reach * STEP_IN).max(r0 * 1.01);
+    let rs: Vec<f64> = (0..n).map(|i| r0 + (outer - r0) * i as f64 / (n - 1) as f64).collect();
+    let runs: Vec<Vec<(f64, f64)>> = rs.iter().map(|&r| columns.runs(centre.0 + r * dx, centre.1 + r * dy)).collect();
+    let holds = |runs: &[(f64, f64)], h: f64| runs.iter().any(|&(a, b)| a < h && h < b);
+    let mut hs = vec![s.height; n];
+    let mut h = s.height;
+    for i in (0..n - 1).rev() {
+        if runs[i].is_empty() || holds(&runs[i], h) {
+            hs[i] = h;
+            continue;
+        }
+        // The nearest height in this column's material, kept off its faces.
+        let next = runs[i]
+            .iter()
+            .map(|&(a, b)| {
+                let inset = (0.25f64).min((b - a) / 4.0);
+                h.clamp(a + inset, b - inset)
+            })
+            .min_by(|x, y| (x - h).abs().total_cmp(&(y - h).abs()))
+            .unwrap_or(h);
+        if i + 1 < n - 1 && holds(&runs[i + 1], next) {
+            hs[i + 1] = next;
+        }
+        h = next;
+        hs[i] = h;
+    }
+    rs.into_iter().zip(hs).collect()
+}
+
+/// Whether a column's material (its runs, lowest first) lets each half pull straight off a
+/// parting surface at height `h`: how much each half (top, bottom) would hold on to, 0 when it
+/// pulls off. A half pulls off only if the material on its side is one run that reaches the
+/// surface; otherwise what it holds is the mold between the surface and the material it traps.
+pub fn undercut(runs: &[(f64, f64)], h: f64, tol: f64) -> (f64, f64) {
+    let above: Vec<(f64, f64)> = runs.iter().filter(|r| r.1 > h + tol).map(|&(a, b)| (a.max(h), b)).collect();
+    let below: Vec<(f64, f64)> = runs.iter().filter(|r| r.0 < h - tol).map(|&(a, b)| (a, b.min(h))).collect();
+    // The mold trapped: each gap between the surface and the material, and between runs.
+    let mut top = 0.0f64;
+    let mut edge = h;
+    for &(a, b) in &above {
+        if a > edge + tol {
+            top = top.max(a - edge);
+        }
+        edge = b;
+    }
+    let mut bottom = 0.0f64;
+    let mut edge = h;
+    for &(a, b) in below.iter().rev() {
+        if b < edge - tol {
+            bottom = bottom.max(edge - b);
+        }
+        edge = a;
+    }
+    (top, bottom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::tests::cuboid;
+
+    #[test]
+    fn a_box_parts_halfway_up_its_walls_all_round() {
+        let m = cuboid([-10.0, -5.0, 0.0], [10.0, 5.0, 8.0]);
+        let o = Outline::follow(&m, 8, 4, Walls::Middle).unwrap();
+        for s in &o.sections {
+            assert!((s.height - 4.0).abs() < 1e-9, "{s:?}");
+            assert!(s.inside.iter().all(|p| (p.1 - 4.0).abs() < 1e-9));
+        }
+        assert!((o.sections[0].reach - 10.0).abs() < 1e-6);
+        assert!((o.sections[2].reach - 5.0).abs() < 1e-6);
+        assert!((o.height_at(30.0, 1.0) - 4.0).abs() < 1e-9);
+        let sec = o.section(0, 50.0, 20.0);
+        assert_eq!(sec.last().unwrap(), &[o.r0, 20.0]);
+        assert_eq!(sec[sec.len() - 3], [50.0, 4.0]);
+    }
+
+    #[test]
+    fn walls_split_at_the_edge_asked_for() {
+        let m = cuboid([-10.0, -5.0, 2.0], [10.0, 5.0, 8.0]);
+        let low = Outline::follow(&m, 8, 4, Walls::Bottom).unwrap();
+        assert!(low.sections.iter().all(|s| (s.height - 2.25).abs() < 1e-9));
+        let high = Outline::follow(&m, 8, 4, Walls::Top).unwrap();
+        assert!(high.sections.iter().all(|s| (s.height - 7.75).abs() < 1e-9));
+    }
+
+    /// A lid open underneath: a 2 mm plate on top of 2 mm walls, 40 by 30 by 12.
+    fn lid() -> Mesh {
+        Mesh::merged(&[
+            cuboid([-20.0, -15.0, 10.0], [20.0, 15.0, 12.0]),
+            cuboid([-20.0, -15.0, 0.0], [-18.0, 15.0, 10.0]),
+            cuboid([18.0, -15.0, 0.0], [20.0, 15.0, 10.0]),
+            cuboid([-18.0, -15.0, 0.0], [18.0, -13.0, 10.0]),
+            cuboid([-18.0, 13.0, 0.0], [18.0, 15.0, 10.0]),
+        ])
+    }
+
+    #[test]
+    fn inside_a_lid_the_surface_stays_in_the_material_whatever_the_rim_does() {
+        let m = lid();
+        let columns = Columns::new(&m);
+        for walls in [Walls::Bottom, Walls::Middle, Walls::Top] {
+            let o = Outline::follow(&m, 12, 28, walls).unwrap();
+            for s in &o.sections {
+                for &(r, h) in &s.inside {
+                    let runs = columns.runs(o.centre.0 + r * s.angle.cos(), o.centre.1 + r * s.angle.sin());
+                    assert!(runs.is_empty() || runs.iter().any(|&(a, b)| a <= h && h <= b), "{walls:?} angle {} r {r} h {h} runs {runs:?}", s.angle);
+                }
+            }
+            let rim = o.sections[0].height;
+            match walls {
+                Walls::Bottom => assert!((rim - 0.25).abs() < 1e-9),
+                Walls::Middle => assert!((rim - 6.0).abs() < 1e-9),
+                Walls::Top => assert!((rim - 11.75).abs() < 1e-9),
+            }
+            // Under the plate, in the lid's open middle, it runs through the plate.
+            let h = o.height_at(0.0, 0.0);
+            assert!((10.0..=12.0).contains(&h), "{walls:?}: {h}");
+        }
+    }
+
+    #[test]
+    fn a_stepped_part_parts_at_each_steps_own_height() {
+        // A low wide slab with a tall narrow block on one end: along +u the outline is the tall
+        // block (0..20), along -u the slab (0..4).
+        let m = Mesh::merged(&[cuboid([-20.0, -5.0, 0.0], [0.0, 5.0, 4.0]), cuboid([0.0, -5.0, 0.0], [10.0, 5.0, 20.0])]);
+        let o = Outline::follow(&m, 4, 5, Walls::Middle).unwrap();
+        // The middle is at u = -5: +u reaches 15 out to the tall block, -u 15 to the slab.
+        assert!((o.sections[0].height - 10.0).abs() < 1e-9);
+        assert!((o.sections[2].height - 2.0).abs() < 1e-9);
+        assert!(o.height_at(40.0, 0.0) > o.height_at(-40.0, 0.0));
+    }
+
+    #[test]
+    fn undercuts_are_material_cut_off_from_the_surface() {
+        assert_eq!(undercut(&[(0.0, 10.0)], 5.0, 1e-6), (0.0, 0.0));
+        // Parting on the base: all above, one run from the surface.
+        assert_eq!(undercut(&[(0.0, 10.0)], 0.0, 1e-6), (0.0, 0.0));
+        // A ledge above with 2 mm of mold between it and the run below: the top half locks.
+        assert_eq!(undercut(&[(0.0, 4.0), (6.0, 9.0)], 3.0, 1e-6), (2.0, 0.0));
+        // Below the surface, 3 mm short of it: the bottom half locks.
+        assert_eq!(undercut(&[(0.0, 2.0)], 5.0, 1e-6), (0.0, 3.0));
+        // No material: nothing to lock.
+        assert_eq!(undercut(&[], 5.0, 1e-6), (0.0, 0.0));
+    }
+}

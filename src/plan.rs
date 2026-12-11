@@ -55,11 +55,6 @@ pub struct Bounds {
 
 impl Bounds {
     /// The box in the frame, from a world box.
-    pub fn from_world(frame: Frame, min: [f64; 3], max: [f64; 3]) -> Self {
-        let a = frame.local(min);
-        let b = frame.local(max);
-        Bounds { min: [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])], max: [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])] }
-    }
     pub fn size(&self, i: usize) -> f64 {
         self.max[i] - self.min[i]
     }
@@ -160,45 +155,14 @@ pub fn parting_height(parting: Parting, bounds: &Bounds, heights: &[f64], counts
     }
 }
 
-/// For each column, the index of the highest sample height with material, if any.
-pub fn top_samples(inside: &[Vec<bool>], columns: usize) -> Vec<Option<usize>> {
-    (0..columns).map(|c| (0..inside.len()).rev().find(|&k| inside[k][c])).collect()
-}
-
 /// Where a half can't pull straight off the casting: an undercut.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Undercut {
     pub column: usize,
-    /// The sample height at the trapped material.
+    /// The parting height over that column.
     pub height: f64,
     /// In the top half (else the bottom).
     pub top: bool,
-}
-
-/// The undercuts the samples show. A half pulls straight off only if, in every column, the
-/// casting's material on its side of the parting plane is one run that reaches the plane: mold
-/// between the plane and a piece of the casting holds that piece in.
-pub fn undercuts(inside: &[Vec<bool>], heights: &[f64], parting: f64, columns: usize) -> Vec<Undercut> {
-    let below: Vec<usize> = (0..heights.len()).filter(|&k| heights[k] < parting).collect();
-    let above: Vec<usize> = (0..heights.len()).filter(|&k| heights[k] > parting).collect();
-    let mut found = Vec::new();
-    for c in 0..columns {
-        // Walk away from the plane: once the casting ends, any more of it is trapped.
-        for (side, top) in [(below.iter().rev().copied().collect::<Vec<_>>(), false), (above.clone(), true)] {
-            let mut ended = false;
-            for k in side {
-                match (inside[k][c], ended) {
-                    (true, true) => {
-                        found.push(Undercut { column: c, height: heights[k], top });
-                        break;
-                    }
-                    (false, false) => ended = true,
-                    _ => {}
-                }
-            }
-        }
-    }
-    found
 }
 
 /// The column to pour into: one of the highest (within a quarter of the part's height of the
@@ -239,12 +203,25 @@ pub fn block(cavity: &Bounds, wall: f64) -> Bounds {
     cavity.grown(wall)
 }
 
-/// (u, v) of the registration keys, on the parting plane, in the middle of the wall on three
-/// sides (-u, -v and +v): with the fourth side left out, the top half fits on one way only.
-pub fn key_positions(cavity: &Bounds, wall: f64) -> Vec<(f64, f64)> {
+/// The side of the mold left without a key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    /// -u: an injection mold's, whose runner and sprue are on that side.
+    Low,
+    /// +u: the casting mold's.
+    High,
+}
+
+/// (u, v) of the registration keys, on the parting surface, in the middle of the wall on three
+/// sides: with the fourth side left out, the top half fits on one way only.
+pub fn key_positions(cavity: &Bounds, wall: f64, free: Side) -> Vec<(f64, f64)> {
     let (uc, vc) = (cavity.mid(0), cavity.mid(1));
     let h = wall / 2.0;
-    vec![(cavity.min[0] - h, vc), (uc, cavity.min[1] - h), (uc, cavity.max[1] + h)]
+    let end = match free {
+        Side::Low => (cavity.max[0] + h, vc),
+        Side::High => (cavity.min[0] - h, vc),
+    };
+    vec![end, (uc, cavity.min[1] - h), (uc, cavity.max[1] + h)]
 }
 
 /// (u, v) of the clamp bolt holes: one at each corner, in the middle of the wall.
@@ -364,29 +341,10 @@ mod tests {
     }
 
     #[test]
-    fn undercuts_are_casting_cut_off_from_the_plane_by_mold() {
-        let heights = [1.0, 3.0, 5.0, 7.0, 9.0];
-        // Column 0: one run across the plane (at 6): fine. Column 1: a bump low down, mold
-        // above it in the bottom half: an undercut. Column 2: an overhang in the top half.
-        // Column 3: material only above, starting at the plane: fine.
-        let inside = vec![
-            vec![false, true, false, false],
-            vec![true, true, false, false],
-            vec![true, false, false, false],
-            vec![true, false, false, true],
-            vec![false, false, true, true],
-        ];
-        let u = undercuts(&inside, &heights, 6.0, 4);
-        assert_eq!(u, vec![Undercut { column: 1, height: 3.0, top: false }, Undercut { column: 2, height: 9.0, top: true }]);
-        // Parted lower, column 1's bump reaches the plane and column 0 is still one run.
-        assert!(undercuts(&inside, &heights, 4.0, 4).iter().all(|x| x.column != 1));
-    }
-
-    #[test]
     fn keys_and_bolts_sit_in_the_wall() {
         let c = cube();
         let w = 10.0;
-        for (u, v) in key_positions(&c, w).into_iter().chain(bolt_positions(&c, w)) {
+        for (u, v) in key_positions(&c, w, Side::High).into_iter().chain(bolt_positions(&c, w)) {
             let outside_u = u < c.min[0] || u > c.max[0];
             let outside_v = v < c.min[1] || v > c.max[1];
             assert!(outside_u || outside_v, "({u}, {v}) is over the cavity");
@@ -394,7 +352,10 @@ mod tests {
             assert!(u > blk.min[0] && u < blk.max[0] && v > blk.min[1] && v < blk.max[1]);
         }
         // Three keys, so the halves go together one way only.
-        assert_eq!(key_positions(&c, w).len(), 3);
+        assert_eq!(key_positions(&c, w, Side::Low).len(), 3);
+        // The free side has no key.
+        assert!(key_positions(&c, w, Side::Low).iter().all(|k| k.0 > c.min[0]));
+        assert!(key_positions(&c, w, Side::High).iter().all(|k| k.0 < c.max[0]));
     }
 
     #[test]

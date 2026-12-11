@@ -1,0 +1,27 @@
+{
+  "entry": "injection-mold",
+  "design": "tube.sc",
+  "params": {
+    "parting": "widest"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parting": {
+          "kind": "flat"
+        },
+        "undercuts": [
+          {
+            "half": "bottom"
+          },
+          {
+            "half": "top"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

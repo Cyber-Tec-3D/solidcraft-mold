@@ -1,0 +1,4 @@
+{"commands":[
+ {"command":"solid.sphere","params":{"diameter":16,"center":[-15,0,8],"body_name":"Bead 1"}},
+ {"command":"solid.sphere","params":{"diameter":12,"center":[15,5,8],"body_name":"Bead 2"}}
+]}

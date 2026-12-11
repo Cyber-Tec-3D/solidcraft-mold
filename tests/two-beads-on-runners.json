@@ -1,0 +1,33 @@
+{
+  "entry": "casting-mold",
+  "design": "two-beads.sc",
+  "params": {
+    "pour": "runners",
+    "body": [
+      {
+        "type": "body",
+        "name": "Bead 1"
+      },
+      {
+        "type": "body",
+        "name": "Bead 2"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parts": [
+          "Bead 1",
+          "Bead 2"
+        ],
+        "keys": 2,
+        "bolt_holes": 4,
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

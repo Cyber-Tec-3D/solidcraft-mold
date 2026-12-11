@@ -1,0 +1,4 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"diameter":16,"height":40,"base":[0,0,0],"axis":[1,0,0],"body_name":"Tube"}},
+ {"command":"solid.move","params":{"bodies":["Tube"],"axis":[0,1,0],"angle":"-20 deg","origin":[20,0,0],"translate":[-20,0,0]}}
+]}

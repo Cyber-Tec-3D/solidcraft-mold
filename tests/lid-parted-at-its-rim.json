@@ -1,0 +1,23 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "undercuts": [],
+        "draft": {
+          "share_percent": 56.429
+        },
+        "feed": {
+          "gate": "edge"
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

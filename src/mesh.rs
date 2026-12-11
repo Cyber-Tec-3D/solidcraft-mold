@@ -1,0 +1,260 @@
+//! The part as triangles (from `model.mesh`), and what the molds need to know from them, worked
+//! out here instead of by asking SolidCraft point by point: where each column through the part
+//! goes in and out, how far out the part reaches in each direction and at what height, and how
+//! much of its surface has too little draft. No host calls: tested natively.
+
+use crate::plan::Frame;
+use serde_json::Value;
+
+#[derive(Clone, Debug)]
+pub struct Mesh {
+    pub points: Vec<[f64; 3]>,
+    pub triangles: Vec<[usize; 3]>,
+}
+
+impl Mesh {
+    pub fn from_reply(m: &Value) -> Option<Mesh> {
+        let points: Vec<[f64; 3]> = m["positions"]
+            .as_array()?
+            .iter()
+            .map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?]))
+            .collect::<Option<_>>()?;
+        let triangles: Vec<[usize; 3]> = m["triangles"]
+            .as_array()?
+            .iter()
+            .map(|t| {
+                let a = [t.get(0)?.as_u64()? as usize, t.get(1)?.as_u64()? as usize, t.get(2)?.as_u64()? as usize];
+                a.iter().all(|&i| i < points.len()).then_some(a)
+            })
+            .collect::<Option<_>>()?;
+        (!triangles.is_empty()).then_some(Mesh { points, triangles })
+    }
+
+    pub fn bounds(&self) -> ([f64; 3], [f64; 3]) {
+        let mut a = [f64::INFINITY; 3];
+        let mut b = [f64::NEG_INFINITY; 3];
+        for p in &self.points {
+            for i in 0..3 {
+                a[i] = a[i].min(p[i]);
+                b[i] = b[i].max(p[i]);
+            }
+        }
+        (a, b)
+    }
+
+    pub fn translate(&mut self, by: [f64; 3]) {
+        for p in &mut self.points {
+            for i in 0..3 {
+                p[i] += by[i];
+            }
+        }
+    }
+
+    /// The mesh grown by `factor` about `centre` (the shrink allowance).
+    pub fn scaled(&self, centre: [f64; 3], factor: f64) -> Mesh {
+        Mesh {
+            points: self.points.iter().map(|p| [0, 1, 2].map(|i| centre[i] + (p[i] - centre[i]) * factor)).collect(),
+            triangles: self.triangles.clone(),
+        }
+    }
+
+    /// Several meshes as one (several parts in one mold).
+    pub fn merged(meshes: &[Mesh]) -> Mesh {
+        let mut out = Mesh { points: Vec::new(), triangles: Vec::new() };
+        for m in meshes {
+            let base = out.points.len();
+            out.points.extend_from_slice(&m.points);
+            out.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
+        }
+        out
+    }
+
+    /// The mesh seen in a frame: (u, v, w) points.
+    pub fn local(&self, frame: Frame) -> Mesh {
+        Mesh { points: self.points.iter().map(|&p| frame.local(p)).collect(), triangles: self.triangles.clone() }
+    }
+
+    /// Area of the faces whose slope to the pull direction is less than `angle` degrees (walls
+    /// with too little draft), and the whole area.
+    pub fn draft(&self, frame: Frame, angle: f64) -> (f64, f64) {
+        let pull = frame.normal();
+        let limit = angle.to_radians().sin();
+        let (mut low, mut all) = (0.0, 0.0);
+        for t in &self.triangles {
+            let [a, b, c] = t.map(|i| self.points[i]);
+            let n = cross(sub(b, a), sub(c, a));
+            let len = dot(n, n).sqrt();
+            if len == 0.0 {
+                continue;
+            }
+            let area = len / 2.0;
+            all += area;
+            if (dot(n, pull) / len).abs() < limit {
+                low += area;
+            }
+        }
+        (low, all)
+    }
+}
+
+/// Finds where vertical lines (along w) cross a mesh already in a frame's (u, v, w) coordinates,
+/// with the triangles sorted into a grid of cells across (u, v) so each line only tests the few
+/// triangles over it.
+pub struct Columns<'a> {
+    mesh: &'a Mesh,
+    min: [f64; 2],
+    cell: [f64; 2],
+    n: usize,
+    cells: Vec<Vec<u32>>,
+}
+
+impl<'a> Columns<'a> {
+    pub fn new(mesh: &'a Mesh) -> Self {
+        let (a, b) = mesh.bounds();
+        let n = ((mesh.triangles.len() as f64).sqrt().ceil() as usize).clamp(4, 256);
+        let size = [(b[0] - a[0]).max(1e-9), (b[1] - a[1]).max(1e-9)];
+        let cell = [size[0] / n as f64, size[1] / n as f64];
+        let mut cells = vec![Vec::new(); n * n];
+        for (k, t) in mesh.triangles.iter().enumerate() {
+            let ps = t.map(|i| mesh.points[i]);
+            let lo = [0, 1].map(|j| ps.iter().map(|p| p[j]).fold(f64::INFINITY, f64::min));
+            let hi = [0, 1].map(|j| ps.iter().map(|p| p[j]).fold(f64::NEG_INFINITY, f64::max));
+            let i0 = (((lo[0] - a[0]) / cell[0]).floor().max(0.0) as usize).min(n - 1);
+            let i1 = (((hi[0] - a[0]) / cell[0]).floor().max(0.0) as usize).min(n - 1);
+            let j0 = (((lo[1] - a[1]) / cell[1]).floor().max(0.0) as usize).min(n - 1);
+            let j1 = (((hi[1] - a[1]) / cell[1]).floor().max(0.0) as usize).min(n - 1);
+            for i in i0..=i1 {
+                for j in j0..=j1 {
+                    cells[i * n + j].push(k as u32);
+                }
+            }
+        }
+        Columns { mesh, min: [a[0], a[1]], cell, n, cells }
+    }
+
+    /// Where the line at (u, v) crosses the surface, lowest first, as in/out pairs: the part's
+    /// material along the line. A line through an edge or corner, met twice, counts once; an odd
+    /// count (a graze) closes as one run from the first to the last.
+    pub fn runs(&self, u: f64, v: f64) -> Vec<(f64, f64)> {
+        let i = ((u - self.min[0]) / self.cell[0]).floor();
+        let j = ((v - self.min[1]) / self.cell[1]).floor();
+        if i < 0.0 || j < 0.0 || i >= self.n as f64 || j >= self.n as f64 {
+            return Vec::new();
+        }
+        let mut hits = Vec::new();
+        for &k in &self.cells[i as usize * self.n + j as usize] {
+            let [a, b, c] = self.mesh.triangles[k as usize].map(|i| self.mesh.points[i]);
+            if let Some(w) = vertical_hit(a, b, c, u, v) {
+                hits.push(w);
+            }
+        }
+        hits.sort_by(f64::total_cmp);
+        hits.dedup_by(|x, y| (*x - *y).abs() < 1e-7);
+        if hits.len() % 2 == 1 {
+            return vec![(hits[0], hits[hits.len() - 1])];
+        }
+        hits.chunks(2).map(|p| (p[0], p[1])).collect()
+    }
+}
+
+/// Where the vertical line at (u, v) meets triangle abc, if it does (edges included).
+fn vertical_hit(a: [f64; 3], b: [f64; 3], c: [f64; 3], u: f64, v: f64) -> Option<f64> {
+    let d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    if d.abs() < 1e-14 {
+        return None;
+    }
+    let l1 = ((u - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (v - a[1])) / d;
+    let l2 = ((b[0] - a[0]) * (v - a[1]) - (u - a[0]) * (b[1] - a[1])) / d;
+    let e = -1e-12;
+    (l1 >= e && l2 >= e && l1 + l2 <= 1.0 - e).then(|| a[2] + l1 * (b[2] - a[2]) + l2 * (c[2] - a[2]))
+}
+
+/// How far out the part reaches from `centre` (in u, v) in the direction `angle` (radians from +u
+/// toward +v), and the w heights where it does: the lowest and highest, within `eps` of that
+/// reach (a vertical wall there gives its whole height). None if nothing lies that way.
+pub fn reach(local: &Mesh, centre: (f64, f64), angle: f64, eps: f64) -> Option<(f64, f64, f64)> {
+    let (dx, dy) = (angle.cos(), angle.sin());
+    let (nx, ny) = (-dy, dx);
+    let mut hits: Vec<(f64, f64)> = Vec::new();
+    for t in &local.triangles {
+        let ps = t.map(|i| local.points[i]);
+        let s = ps.map(|p| (p[0] - centre.0) * nx + (p[1] - centre.1) * ny);
+        for a in 0..3 {
+            let b = (a + 1) % 3;
+            let (sa, sb) = (s[a], s[b]);
+            let point = if sa == 0.0 {
+                Some(ps[a])
+            } else if (sa < 0.0) != (sb < 0.0) && sb != 0.0 {
+                let f = sa / (sa - sb);
+                Some([0, 1, 2].map(|i| ps[a][i] + f * (ps[b][i] - ps[a][i])))
+            } else {
+                None
+            };
+            if let Some(q) = point {
+                let r = (q[0] - centre.0) * dx + (q[1] - centre.1) * dy;
+                if r > 0.0 {
+                    hits.push((r, q[2]));
+                }
+            }
+        }
+    }
+    let far = hits.iter().map(|h| h.0).fold(f64::NEG_INFINITY, f64::max);
+    if !far.is_finite() {
+        return None;
+    }
+    let near: Vec<f64> = hits.iter().filter(|h| h.0 >= far - eps).map(|h| h.1).collect();
+    Some((far, near.iter().copied().fold(f64::INFINITY, f64::min), near.iter().copied().fold(f64::NEG_INFINITY, f64::max)))
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// A closed box from `a` to `b`, as 12 triangles.
+    pub fn cuboid(a: [f64; 3], b: [f64; 3]) -> Mesh {
+        let p = |i: usize| [if i & 1 == 0 { a[0] } else { b[0] }, if i & 2 == 0 { a[1] } else { b[1] }, if i & 4 == 0 { a[2] } else { b[2] }];
+        let points = (0..8).map(p).collect();
+        let quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+        let triangles = quads.iter().flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect();
+        Mesh { points, triangles }
+    }
+
+    #[test]
+    fn columns_find_the_runs_through_a_box_and_miss_beside_it() {
+        let m = cuboid([0.0, 0.0, 2.0], [10.0, 4.0, 7.0]);
+        let c = Columns::new(&m);
+        assert_eq!(c.runs(3.3, 1.7), vec![(2.0, 7.0)]);
+        // Through an edge of the triangulation (the diagonal of a face): still one run.
+        assert_eq!(c.runs(5.0, 2.0), vec![(2.0, 7.0)]);
+        assert!(c.runs(11.0, 1.0).is_empty());
+        // Two boxes stacked with a gap: two runs.
+        let two = Mesh::merged(&[m.clone(), cuboid([0.0, 0.0, 9.0], [10.0, 4.0, 10.0])]);
+        assert_eq!(Columns::new(&two).runs(1.0, 1.0), vec![(2.0, 7.0), (9.0, 10.0)]);
+    }
+
+    #[test]
+    fn reach_gives_the_outline_and_a_walls_height() {
+        let m = cuboid([-5.0, -3.0, 0.0], [5.0, 3.0, 8.0]);
+        let (r, lo, hi) = reach(&m, (0.0, 0.0), 0.0, 1e-6).unwrap();
+        assert!((r - 5.0).abs() < 1e-9 && lo == 0.0 && hi == 8.0);
+        let (r, ..) = reach(&m, (0.0, 0.0), std::f64::consts::FRAC_PI_2, 1e-6).unwrap();
+        assert!((r - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_boxs_sides_have_no_draft_and_its_top_and_bottom_do() {
+        let m = cuboid([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let (low, all) = m.draft(Frame::new(2), 1.0);
+        assert!((all - 600.0).abs() < 1e-9 && (low - 400.0).abs() < 1e-9);
+    }
+}

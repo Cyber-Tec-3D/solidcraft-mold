@@ -16,8 +16,15 @@
 
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
-mod mold;
+mod casting;
+mod features;
+mod host;
+mod injection;
+mod mesh;
+mod parting;
 mod plan;
+mod silicone;
+mod survey;
 
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;
@@ -29,11 +36,9 @@ impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         let params: Value = serde_json::from_str(&params).map_err(|e| invalid("params", e))?;
         match entry.as_str() {
-            "casting-mold" => {
-                let options = mold::Options::read(&params)?;
-                let reply = mold::make(&options)?;
-                Ok(reply.to_string())
-            }
+            "casting-mold" => Ok(casting::make(&casting::Options::read(&params)?)?.to_string()),
+            "injection-mold" => Ok(injection::make(&injection::Options::read(&params)?)?.to_string()),
+            "silicone-box" => Ok(silicone::make(&silicone::Options::read(&params)?)?.to_string()),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }
     }

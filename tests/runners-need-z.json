@@ -1,0 +1,12 @@
+{
+  "entry": "casting-mold",
+  "design": "two-beads.sc",
+  "params": {
+    "pour": "runners",
+    "pull": "X"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "open along Z"
+  }
+}

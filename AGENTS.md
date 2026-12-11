@@ -1,14 +1,24 @@
 # Working on Mold Maker (for people and coding agents)
 
-This is a SolidCraft command plugin, written in Rust and built to WebAssembly. It builds a
-two-part casting mold around a part in the open design using SolidCraft's own commands.
-README.md says what it does; the module comments say how. Open issues are the work to pick up.
+This is a SolidCraft command plugin, written in Rust and built to WebAssembly. It builds molds
+around a part in the open design using SolidCraft's own commands: a casting mold, an injection
+mold's core and cavity inserts, and a silicone pour box. README.md says what they do; the module
+comments say how. Open issues are the work to pick up.
 
-- `src/plan.rs`: the layout from numbers alone (parting height, spout and vent columns, keys,
-  bolt holes, undercuts, wall check). No host calls, so it is unit tested natively.
-- `src/mold.rs`: runs the plan through SolidCraft's commands (`solid.box`, `solid.combine`,
-  `solid.split_body`, `solid.sphere`, `solid.cylinder`, `inspect.classify_points`…). Every
-  command it calls must be listed in `plugin.json`'s `runtime.commands`.
+No host calls, unit tested natively:
+- `src/plan.rs`: layout from numbers (parting height, spout and vent columns, keys, bolt holes,
+  wall check).
+- `src/mesh.rs`: the part's triangles (`model.mesh`): vertical columns through it, how far it
+  reaches each way, draft.
+- `src/survey.rs`: a grid of columns through the part: widest section, tops, bottoms, undercuts.
+- `src/parting.rs`: the parting surface that follows the outline (rays, sections, heights).
+
+Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
+- `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/casting.rs`,
+  `src/injection.rs`, `src/silicone.rs`: one entry each.
+
+A run may make at most 256 host calls: the curved split takes about 110 of them (36 sections, 3
+calls each). A failed command ends the run: don't call one to see if it works.
 
 ## Set up
 
@@ -33,8 +43,11 @@ design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws 
 ## Rules
 
 - **Add a test for what you fix**: a part made by a command script in `tools/parts/` (rebuild the
-  `.sc` files with `tools/make_test_parts.sh`) and a `tests/<name>.json` case, or a unit test in
-  `plan.rs`. Where a volume can be worked out by hand (a box mold with no extras), check it.
+  `.sc` files with `tools/make_test_parts.sh`) and a `tests/<name>.json` case, or a unit test.
+  Rebuild (`scripts/build.sh`) before `plugin test`: it tests the package, cases included. Where a volume can be worked out by hand (a box mold with no extras), check it.
+- **SolidCraft quirks**: a body renamed to the name of one a join took away comes out "Body1"
+  (so working copies get names never used as final ones); sketches a plugin makes can't be
+  hidden; faces lying on each other fail booleans (keep surfaces off the part's faces).
 - **The part is never changed.** The cavity is a copy; the part is only hidden.
 - **One run is one undo step and a failure changes nothing**: return an error rather than leave
   half a mold. Refuse what can't work with the reason and the fix, in the user's words (a wall too

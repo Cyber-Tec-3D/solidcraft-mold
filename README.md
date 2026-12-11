@@ -1,56 +1,88 @@
 # Mold Maker
 
-A SolidCraft plugin that makes a two-part casting mold around a part: pick the part, choose the
-way the mold opens, and it builds a block around the part, cuts the part's shape out of it and
-splits it into a top and a bottom half you can 3D print, then pour resin, plaster, wax or
-silicone into.
+A SolidCraft plugin that makes molds around a part. Pick the part and one of three tools on the
+**Mold** ribbon tab:
 
-![The two halves laid out for printing](docs/halves.png)
+- **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
+- **Injection mold**: an injection mold's core and cavity inserts, with a parting surface that
+  follows the part's outline (the SolidWorks Mold Tools kind), sprue, runner, gate, ejector pins
+  and cooling.
+- **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
 
-## What it makes
+![The two halves of a casting mold laid out for printing](docs/halves.png)
+
+Every tool previews as you change its settings, makes ordinary SolidCraft bodies in one undo
+step, and never changes the part itself (it's copied, and hidden if you like).
+
+## Casting mold
 
 - **The cavity**: the part's shape, cut out of a block that has the **wall** thickness you
-  choose on every side. With a **shrink allowance**, the cavity is that many percent bigger,
-  so the casting comes out at size once it shrinks.
-- **The parting plane**, where the mold splits, square to the direction it **opens along**
-  (X, Y or Z):
-  - *At the widest section* (the default) samples the part's cross-section along the opening
-    direction and splits where it is widest across, so both halves pull off. A ball splits at its
-    equator; a part with a flat base (a cone standing up) splits at the base itself, which gives
-    an open-faced cavity in one half and a flat lid for the other.
-  - *Halfway up the part*, or *at a height I give* above the part's base.
-- **Registration keys**: round bumps on the bottom half and matching sockets in the top, with a
-  clearance so printed halves still close. There are three, on three sides, so the halves go
-  together one way only.
-- **A pour spout** with a funnel, through the top half down to the part's highest point, and
-  **air vents** up from the part's other high points, where air would otherwise be trapped.
-- **Clamp bolt holes** through both halves at the corners (3.4 mm for M3 bolts by default).
-- **Undercut warning**: if a piece of the part would lock into a half (a bump below the parting
-  plane that sticks out sideways, say), the result says which half and roughly where. Cast that
-  part in something flexible, try another opening direction or parting plane, or split the part.
+  choose on every side. With a **shrink allowance**, the cavity is that many percent bigger.
+- **Several parts** in one mold: pick them all.
+- **The parting plane**, square to the direction the mold **opens along** (X, Y or Z): where
+  the part is *widest* (a ball splits at its equator, a part with a flat base at the base, for
+  an open-faced mold), *halfway up*, *at a height*, or *at a face you pick*.
+- **Pouring is by gravity**, from the top (Z), whichever way the mold opens: a **spout** with a
+  funnel down to each part's highest point, or **one sprue and runners** along the parting plane
+  to every part. **Air vents** go up from the other high points.
+- **Registration keys** (bumps on the bottom half, sockets in the top, on three sides so the
+  halves fit one way only) and **clamp bolt holes** at the corners.
+- **Checks**: where the halves would lock on the casting (**undercuts**, with which half and
+  where), and how much of the part has too little **draft**. *Show draft* colours the part.
+- **Lay out for printing** turns the top half over beside the bottom one.
 
-The halves are named `Mold top` and `Mold bottom` and coloured blue and orange. The part stays in
-the design, hidden. **Lay out for printing** turns the top half over and sets it beside the
-bottom one, both with the parting face up. Everything is ordinary SolidCraft bodies, made in one
-undo step.
+## Injection mold
+
+- **Core and cavity inserts**: the cavity (A) insert, that the plastic comes in through, and
+  the core (B) insert, that the part is pushed off.
+- **The parting surface follows the part's outline**: the split runs round the part where it is
+  widest seen along the opening direction, at each place's own height, then straight out to the
+  insert's edge; inside the part it goes through the part's own material, and across a hole as a
+  shut-off. **Split vertical walls** along their middle, or at their bottom edge (a lid open
+  underneath: the line goes round the rim, not across its side) or top edge. Or choose a flat
+  parting, as the casting mold's.
+- **The feed**: an **edge gate** (a tapered sprue down beside the part, a cold-slug well, a round
+  runner on the parting surface and a thin gate into the part's -u side), or a **direct sprue**
+  into the part's top.
+- **Ejector pin holes** up through the core to the part's underside, spread out, where there is
+  part all round the pin.
+- **Cooling channels**: straight holes across each insert, above and below the part.
+- **Shrink allowance** (0.5% by default: ABS, PC, PLA; about 1.5-2% for PP and PE),
+  **alignment keys** and **bolt holes**.
+- **Checks**, read off the inserts as made: undercuts (where a side action or lifter would be
+  needed) and draft.
+
+The curved split is built from 36 sections round the part, so its inserts are kept as plain
+solids (their history removed); the part's own history stays.
+
+## Silicone box
+
+- The part stands **on the floor** (an open-faced mold: its base is where you pour later), or
+  **up on a stalk**, so the silicone goes all round (cut it open; the stalk's hole is the pour
+  hole).
+- **Silicone thickness** round and over the part, the box's wall and floor, and **split in
+  two** so the box comes off the cured silicone.
+- The result says how much silicone to mix, in ml and grams.
 
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
-`Cyber-Tec-3D/solidcraft-mold`, or install `solidcraft-mold.zip` with **Install plugin…**. Then
-select the part and choose **Mold › Casting mold** on the ribbon (or **Plugins › Mold Maker**).
-The dialog previews the mold as you change it.
+`Cyber-Tec-3D/solidcraft-mold` (SolidCraft then offers updates), or install
+`solidcraft-mold.zip` with **Install plugin…**. Select the part and choose a tool on the **Mold**
+tab (or **Plugins › Mold Maker**).
 
-From an agent or a script, the entry is `solidcraft-mold.casting-mold`; its fields are in
+From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
+`solidcraft-mold.injection-mold` and `solidcraft-mold.silicone-box`; their fields are in
 `plugin.json`.
 
-## Limits of this version
+## Limits
 
-- The parting surface is a flat plane. Parts that need a stepped or curved parting line (the
-  SolidWorks Mold Tools style: parting line, shut-off surfaces, core and cavity) are planned next.
-- The parting plane, spout and vents are found by sampling the part on a 16 by 16 by 24 grid, so
-  very thin features can be missed. Check the spout reaches where you want to pour.
-- No sprue runners, gates or overflow wells yet.
+- The injection mold takes one part (one cavity). The edge gate goes in on the part's -u side.
+- The curved parting is found on 36 rays round the part: very spiky outlines are followed
+  roughly. Check the undercut report.
+- The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
+  thin features can be missed.
+- Side actions, lifters and mold bases aren't made, only reported where needed.
 
 ## Build and test
 
