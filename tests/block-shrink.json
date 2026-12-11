@@ -1,0 +1,9 @@
+{
+  "entry": "casting-mold",
+  "design": "block.sc",
+  "params": {"shrink": 2, "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {
+    "reply": {"result": {"block_mm": [54.6, 44.4, 34.2]}},
+    "model": {"body_count": 3, "total": {"volume_mm3": 82541.76}}
+  }
+}

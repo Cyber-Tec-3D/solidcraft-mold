@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "block.sc",
+  "params": {"wall": 5},
+  "expect": {"error": "invalid_input", "message": "at least 9.4 mm"}
+}

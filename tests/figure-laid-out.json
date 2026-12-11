@@ -1,0 +1,9 @@
+{
+  "entry": "casting-mold",
+  "design": "figure.sc",
+  "params": {"lay_out": true},
+  "expect": {
+    "reply": {"result": {"keys": 3, "vents": 2, "bolt_holes": 4}},
+    "model": {"body_count": 3}
+  }
+}

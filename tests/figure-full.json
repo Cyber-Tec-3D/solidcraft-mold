@@ -1,0 +1,28 @@
+{
+  "entry": "casting-mold",
+  "design": "figure.sc",
+  "params": {
+    "shrink": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "keys": 3,
+        "vents": 2,
+        "bolt_holes": 4,
+        "halves": {
+          "top": "Mold top",
+          "bottom": "Mold bottom"
+        },
+        "undercuts": [
+          {
+            "half": "bottom"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

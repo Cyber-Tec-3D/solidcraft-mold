@@ -1,0 +1,31 @@
+{
+  "entry": "casting-mold",
+  "design": "cone.sc",
+  "params": {
+    "vents": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parting_plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        },
+        "keys": 3,
+        "bolt_holes": 4,
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

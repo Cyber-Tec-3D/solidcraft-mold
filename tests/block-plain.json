@@ -1,0 +1,44 @@
+{
+  "entry": "casting-mold",
+  "design": "block.sc",
+  "params": {
+    "keys": false,
+    "spout": false,
+    "vents": 0,
+    "bolts": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "halves": {
+          "top": "Mold top",
+          "bottom": "Mold bottom"
+        },
+        "block_mm": [
+          54,
+          44,
+          34
+        ],
+        "parting_plane": {
+          "origin": [
+            15,
+            10,
+            5
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        },
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 80784
+      }
+    }
+  }
+}

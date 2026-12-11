@@ -1,0 +1,192 @@
+{
+  "id": "solidcraft-mold",
+  "name": "Mold Maker",
+  "version": "0.1.0",
+  "description": "Makes a two-part casting mold around a part: a block split on the parting plane, with registration keys, a pour spout, air vents, clamp bolt holes and shrink allowance.",
+  "min_host_version": "0.61.0",
+  "updates": {
+    "github": "Cyber-Tec-3D/solidcraft-mold"
+  },
+  "capabilities": [
+    "commands@0.2"
+  ],
+  "runtime": {
+    "module": "plugin.wasm",
+    "commands": [
+      "inspect.measure",
+      "inspect.classify_points",
+      "solid.move",
+      "solid.scale",
+      "solid.box",
+      "solid.combine",
+      "solid.split_body",
+      "solid.sphere",
+      "solid.cylinder",
+      "solid.cone",
+      "body.rename",
+      "browser.visibility",
+      "appearance.assign",
+      "plugin.preview"
+    ],
+    "entries": [
+      {
+        "name": "casting-mold",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Mold",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to cast. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {"version": 1, "accept": ["body"]},
+              "x-solidcraft-section": "Part"
+            },
+            "pull": {
+              "type": "string",
+              "title": "Opens along",
+              "description": "The direction the two halves pull apart. The parting plane is square to it.",
+              "default": "Z",
+              "oneOf": [
+                {"const": "Z", "title": "Z (top and bottom)"},
+                {"const": "Y", "title": "Y (front and back)"},
+                {"const": "X", "title": "X (left and right)"}
+              ]
+            },
+            "parting": {
+              "type": "string",
+              "title": "Parting plane",
+              "description": "Where the mold splits. Widest finds the height where the part is widest across, so both halves pull off; for a part with a flat base that is the base itself.",
+              "default": "widest",
+              "oneOf": [
+                {"const": "widest", "title": "At the widest section"},
+                {"const": "middle", "title": "Halfway up the part"},
+                {"const": "height", "title": "At a height I give"}
+              ]
+            },
+            "parting_height": {
+              "type": "number",
+              "title": "Height from the part's base",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {"field": "parting", "eq": "height"}
+            },
+            "wall": {
+              "type": "number",
+              "title": "Wall",
+              "description": "How much mold surrounds the part on every side. The keys and bolt holes sit in this wall.",
+              "default": 12,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "shrink": {
+              "type": "number",
+              "title": "Shrink allowance (%)",
+              "description": "Makes the cavity this much bigger, so the casting comes out at size after it shrinks. Resins shrink about 0.5-2%, plaster about 0%.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Registration keys",
+              "description": "Round bumps on the bottom half and matching sockets in the top, on three sides, so the halves go together only one way.",
+              "default": true,
+              "x-solidcraft-section": "Keys"
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key diameter",
+              "default": 6,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "description": "Gap between a bump and its socket, so 3D-printed halves still close.",
+              "default": 0.2,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+            },
+            "spout": {
+              "type": "boolean",
+              "title": "Pour spout",
+              "description": "A hole with a funnel at the top, through the top half down to the part's highest point.",
+              "default": true,
+              "x-solidcraft-section": "Pouring"
+            },
+            "spout_diameter": {
+              "type": "number",
+              "title": "Spout diameter",
+              "default": 8,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "spout", "eq": true}
+            },
+            "vents": {
+              "type": "integer",
+              "title": "Air vents",
+              "description": "Thin holes up from the part's other high points, where air would be trapped.",
+              "default": 2,
+              "minimum": 0,
+              "maximum": 8
+            },
+            "vent_diameter": {
+              "type": "number",
+              "title": "Vent diameter",
+              "default": 2,
+              "minimum": 0.5,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "vents", "in": [1, 2, 3, 4, 5, 6, 7, 8]}
+            },
+            "bolts": {
+              "type": "boolean",
+              "title": "Clamp bolt holes",
+              "description": "A hole through both halves at each corner, to bolt the mold shut.",
+              "default": true,
+              "x-solidcraft-section": "Bolts"
+            },
+            "bolt_diameter": {
+              "type": "number",
+              "title": "Bolt hole diameter",
+              "description": "3.4 mm takes M3 bolts, 4.5 mm M4, 5.5 mm M5.",
+              "default": 3.4,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "bolts", "eq": true}
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "The part stays in the design, hidden, so you can see into the mold.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            },
+            "lay_out": {
+              "type": "boolean",
+              "title": "Lay out for printing",
+              "description": "Turns the top half over and sets it beside the bottom half, both with the parting face up.",
+              "default": false
+            }
+          }
+        },
+        "slots": [{"kind": "ribbon", "name": "Mold"}]
+      }
+    ],
+    "limits": {
+      "fuel": 20000000000,
+      "memory_mib": 64,
+      "deadline_ms": 30000
+    }
+  }
+}

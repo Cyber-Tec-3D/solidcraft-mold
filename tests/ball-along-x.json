@@ -1,0 +1,31 @@
+{
+  "entry": "casting-mold",
+  "design": "ball.sc",
+  "params": {
+    "pull": "X",
+    "lay_out": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "opens_along": "X",
+        "parting_plane": {
+          "origin": [
+            5,
+            5,
+            20
+          ],
+          "normal": [
+            1,
+            0,
+            0
+          ]
+        },
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
