@@ -53,8 +53,12 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   tapered 1.5° a side, a cold-slug well, a round runner and a thin gate), or fed by a **direct
   sprue** into its top. The keys go on the other three sides.
 - **Side actions**: where an insert would lock on the part (a hole or a hook in its side), the
-  locked piece of the insert is cut out as its own body, a slider that pulls sideways (along the
-  first of -u, +u, -v, +v that's clear), named *Side action 1*… One cavity.
+  locked piece of the insert is cut out as its own body, a slider that pulls sideways (the
+  shortest clear way of -u, +u, -v, +v, never through the gate's side, and clear of the keys if
+  it can be), named *Side action 1*… With several cavities each cavity gets its own, but only out
+  through the layout's outer sides (never through another cavity or the runners), so a hole that
+  faces another cavity stays an undercut and is reported; 6 and 8 cavities have no steps left for
+  side actions unless the parting is flat (6) or there are fewer cavities.
 - **Press frame**: inserts of the size you give, centred on the sprue so it lines up with the
   press's nozzle, with a recess for the **locating ring** and a counterbore for a **sprue
   bushing**. A frame too small for the part and its feed is refused with the size it needs.
@@ -93,7 +97,7 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 
 ## Limits
 
-- Several cavities are copies of one part, gated on their -v sides (-Y opening along Z). Side actions are made for one cavity.
+- Several cavities are copies of one part, gated on their -v sides (-Y opening along Z). Side actions leave by the layout's outer sides only.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed
   roughly. Check the undercut report.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow

@@ -265,10 +265,24 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let h = plan::parting_height(Parting::Widest, &pb, &heights, &probe.counts(&heights)).unwrap_or(pb.mid(2));
         !probe.undercuts(|_, _| h).is_empty()
     };
-    let others = 95 + n * (7 + per_cavity_pins) + if o.side_actions && n == 1 && likely_locked { 4 * 9 + 2 } else { 0 };
+    let base_calls = 95 + n * (7 + per_cavity_pins);
+    // Side actions: up to 4 for one cavity; with several, one or two for each, if they fit. One
+    // cavity tries them whatever the probe says, but only sets steps aside when it finds undercuts.
+    let mut slider_budget = if o.side_actions && (likely_locked || n == 1) { if n == 1 { 4 } else { n * (4 / n).max(1) } } else { 0 };
+    let rays_for = |sliders: usize| -> usize {
+        let sliders = if likely_locked { sliders } else { 0 };
+        let others = base_calls + if sliders > 0 { sliders * 9 + 2 } else { 0 };
+        ((HOST_CALLS.saturating_sub(others + 15)) / 3).min(RAYS) / 4 * 4
+    };
+    if n > 1 && slider_budget > 0 {
+        let short = if o.flat.is_none() { rays_for(slider_budget) < 20 } else { base_calls + slider_budget * 9 + 2 + 15 > HOST_CALLS };
+        if short {
+            slider_budget = 0;
+            notes.push(format!("no side actions: {n} cavities leave too few steps for them; choose fewer cavities{}", if o.flat.is_none() { " or a flat parting" } else { "" }));
+        }
+    }
     let rays = if o.flat.is_none() {
-        let fit = (HOST_CALLS.saturating_sub(others + 15)) / 3;
-        let rays = (fit.min(RAYS) / 4) * 4;
+        let rays = rays_for(slider_budget);
         if rays < 20 {
             return Err(PluginError::Unsupported(format!(
                 "{n} cavities leave too few steps for a parting that follows the outline: choose a flat parting, or fewer cavities or ejector pins"
@@ -479,14 +493,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     let mut locked = read(&cavity, &core)?;
     let mut sliders: Vec<Value> = Vec::new();
-    if o.side_actions && n == 1 && !locked.is_empty() {
+    if slider_budget > 0 && !locked.is_empty() {
         step(0.9, "Making the side actions")?;
-        sliders = side_actions(o, &local, &survey, &locked, &blk, &cavity, &core, &mut notes)?;
+        let keys = (key_at.as_slice(), o.keys.map(|(d, c)| d / 2.0 + c + 1.0).unwrap_or(0.0));
+        sliders = side_actions(o, &local, &survey, &locked, &blk, &lay, slider_budget, keys, &cavity, &core, &mut notes)?;
         if !sliders.is_empty() {
             locked = read(&cavity, &core)?;
         }
-    } else if o.side_actions && n > 1 && !locked.is_empty() {
-        notes.push("side actions are made for one cavity only".into());
     }
     let undercuts: Vec<plan::Undercut> = locked.iter().map(|x| x.0).collect();
 
@@ -525,7 +538,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
     notes.extend(undercut_note.map(|n| {
         n.replace("a rigid casting would lock in the mold there", "the part would lock in the mold there")
-            .replace("Cast in a flexible material, try", "Turn on side actions (one cavity), try")
+            .replace("Cast in a flexible material, try", "Turn on side actions, use fewer cavities (side actions only leave by the layout's outer sides), try")
     }));
     let (draft_reply, draft_note) = features::draft_report(&base.mesh, f, o.draft);
     notes.extend(draft_note);
@@ -808,90 +821,125 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, survey: &Survey, bl
     Ok(picks.len() * lay.count())
 }
 
-/// Where an insert would lock on the part, a block of it that can pull sideways instead: for
-/// each trapped region (at most 4), the first of -u, +u, -v, +v along which nothing of the part
-/// lies beyond the mold it holds, the block from the region out through the insert's side, cut
-/// out of the insert as its own body. The reply's entries.
+/// Where an insert would lock on the part, blocks of it that pull sideways instead: each
+/// trapped region, in every cavity, gets a block from the region out through the insert's side,
+/// the shortest way along which nothing of the part lies beyond the mold it holds and that misses
+/// the other cavities and the feed, cut out of the insert as its own body; a way clear of the
+/// alignment keys (`keys`: where, and how near is too near) if there is one. At most `budget` in
+/// all. The reply's entries.
 #[allow(clippy::too_many_arguments)]
-fn side_actions(o: &Options, local: &Mesh, survey: &Survey, locked: &[(plan::Undercut, f64, f64)], blk: &Bounds, cavity: &str, core: &str, notes: &mut Vec<String>) -> Result<Vec<Value>, PluginError> {
+fn side_actions(
+    o: &Options,
+    local: &Mesh,
+    survey: &Survey,
+    locked: &[(plan::Undercut, f64, f64)],
+    blk: &Bounds,
+    lay: &Layout,
+    budget: usize,
+    keys: (&[(f64, f64)], f64),
+    cavity: &str,
+    core: &str,
+    notes: &mut Vec<String>,
+) -> Result<Vec<Value>, PluginError> {
     let f = o.frame;
-    let regions = layout::trapped(&survey.grid, locked, 4);
+    let n = lay.count();
+    let per_cavity = (budget / n).max(1);
+    let regions = layout::trapped(&survey.grid, locked, per_cavity);
     let tol = 1e-3 * survey.grid.bounds.size(2).max(1.0);
     let mut out = Vec::new();
     let cell = (survey.grid.bounds.size(0) / survey.grid.n as f64, survey.grid.bounds.size(1) / survey.grid.n as f64);
     let reach_w = (0.02 * survey.grid.bounds.size(2)).max(0.5);
-    for (k, t) in regions.iter().enumerate() {
+    let mut made = 0;
+    for t in &regions {
         let b = &t.bounds;
-        let mut chosen = None;
-        let mut best = f64::INFINITY;
-        for way in Way::ALL {
-            let a = way.axis;
-            let c = 1 - a;
-            let along = Mesh {
-                points: local.points.iter().map(|p| if a == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
-                triangles: local.triangles.clone(),
-            };
-            let cols = Columns::new(&along);
-            let start = if way.sign > 0.0 { b.min[a] } else { b.max[a] };
-            let ok = (0..4).all(|i| {
-                (0..4).all(|j| {
-                    let x = b.min[c] + (b.max[c] - b.min[c]) * (i as f64 + 0.5) / 4.0;
-                    let w = b.min[2] + (b.max[2] - b.min[2]) * (j as f64 + 0.5) / 4.0;
-                    layout::clear(&cols.runs(x, w), start, way, tol)
+        // The ways the part itself lets this region out, the same in every cavity.
+        let free: Vec<Way> = Way::ALL
+            .into_iter()
+            .filter(|way| {
+                let a = way.axis;
+                let c = 1 - a;
+                let along = Mesh { points: local.points.iter().map(|p| if a == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(), triangles: local.triangles.clone() };
+                let cols = Columns::new(&along);
+                let start = if way.sign > 0.0 { b.min[a] } else { b.max[a] };
+                (0..4).all(|i| {
+                    (0..4).all(|j| {
+                        let x = b.min[c] + (b.max[c] - b.min[c]) * (i as f64 + 0.5) / 4.0;
+                        let w = b.min[2] + (b.max[2] - b.min[2]) * (j as f64 + 0.5) / 4.0;
+                        layout::clear(&cols.runs(x, w), start, *way, tol)
+                    })
                 })
-            });
-            let travel = if way.sign > 0.0 { blk.max[a] - b.max[a] } else { b.min[a] - blk.min[a] };
-            if ok && travel < best {
-                best = travel;
-                chosen = Some(way);
+            })
+            .collect();
+        for (k, &(du, dv)) in lay.offsets.iter().enumerate() {
+            let near = f.world(b.mid(0) + du, b.mid(1) + dv, b.mid(2)).map(plan::round);
+            if made >= budget {
+                notes.push(format!("no side action for the undercut near {near:?}: a run has no steps left for more"));
+                continue;
             }
+            // The block: the region (moved to this cavity), grown across and up and down past the
+            // samples (it only ever takes insert material) but not back from where it starts,
+            // then out along the way through the insert's side.
+            let shape = |way: Way| {
+                let a = way.axis;
+                let c = 1 - a;
+                let grow_c = if c == 0 { cell.0 } else { cell.1 } / 2.0;
+                let mut min = [b.min[0] + du, b.min[1] + dv, b.min[2] - reach_w];
+                let mut max = [b.max[0] + du, b.max[1] + dv, b.max[2] + reach_w];
+                min[c] -= grow_c;
+                max[c] += grow_c;
+                if way.sign > 0.0 {
+                    max[a] = blk.max[a] + 1.0;
+                } else {
+                    min[a] = blk.min[a] - 1.0;
+                }
+                (min, max)
+            };
+            let travel = |w: &Way| {
+                if w.sign > 0.0 { blk.max[w.axis] - (b.max[w.axis] + [du, dv][w.axis]) } else { b.min[w.axis] + [du, dv][w.axis] - blk.min[w.axis] }
+            };
+            let through_key = |w: &Way| {
+                let (min, max) = shape(*w);
+                layout::hits(min, max, keys.0, keys.1)
+            };
+            // Clear of the keys first, then the shortest.
+            let chosen = layout::outward(lay, k, o.gate_side).into_iter().filter(|w| free.contains(w)).min_by(|x, y| through_key(x).cmp(&through_key(y)).then(travel(x).total_cmp(&travel(y))));
+            let Some(way) = chosen else {
+                let why = if free.is_empty() { "nothing pulls straight out of it sideways" } else { "the ways it could pull out are taken by another cavity or the feed" };
+                notes.push(format!("no side action frees the undercut near {near:?}: {why}"));
+                continue;
+            };
+            if through_key(&way) {
+                notes.push(format!("the side action for the undercut near {near:?} runs through an alignment key: turn keys off, or file that key away"));
+            }
+            let a = way.axis;
+            let (min, max) = shape(way);
+            let (p, q) = (f.world(min[0], min[1], min[2]), f.world(max[0], max[1], max[2]));
+            let (wmin, wmax) = ([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])));
+            let insert = if t.top { cavity } else { core };
+            made += 1;
+            // Working names never used as final ones (see split_follow); the intersection can
+            // come out in more than one piece (scraps where the block grazes the part), named
+            // after it.
+            let work = format!("Slider block {made}");
+            let slider = host::block(wmin, wmax, &work)?;
+            let cutter = host::copy(&slider, "Slider cutter")?;
+            run("solid.combine", json!({"target": slider, "tools": [insert], "operation": "intersect", "keep_tools": true}))?;
+            host::cut(insert, &[&cutter])?;
+            let pieces: Vec<String> = names_now()?.into_iter().filter(|n| *n == slider || n.starts_with(&format!("{slider} ("))).collect();
+            if pieces.len() > 1 {
+                run("solid.combine", json!({"target": slider, "tools": &pieces[1..], "operation": "join", "touching": "one_body"}))?;
+            }
+            let name = host::rename(&slider, &format!("Side action {made}"))?;
+            host::colour(&name, SLIDER_COLOUR)?;
+            let mut dir = [0.0; 3];
+            dir[a] = way.sign;
+            let r = plan::round;
+            out.push(json!({
+                "body": name, "from": if t.top { "cavity insert" } else { "core insert" }, "cavity": k + 1,
+                "pulls": f.world(dir[0], dir[1], dir[2]), "travel_mm": r(b.max[a] - b.min[a] + 1.0),
+                "near": near
+            }));
         }
-        let Some(way) = chosen else {
-            notes.push(format!("no side action frees the undercut near {:?}: nothing pulls straight out of it sideways", f.world(b.mid(0), b.mid(1), b.mid(2)).map(plan::round)));
-            continue;
-        };
-        // The block: the region, grown across and up and down past the samples (it only ever takes
-        // insert material) but not back from where it starts, then out along the way through the
-        // insert's side.
-        let a = way.axis;
-        let c = 1 - a;
-        let grow_c = if c == 0 { cell.0 } else { cell.1 } / 2.0;
-        let mut min = b.min;
-        let mut max = b.max;
-        min[c] -= grow_c;
-        max[c] += grow_c;
-        min[2] -= reach_w;
-        max[2] += reach_w;
-        if way.sign > 0.0 {
-            max[a] = blk.max[a] + 1.0;
-        } else {
-            min[a] = blk.min[a] - 1.0;
-        }
-        let (p, q) = (f.world(min[0], min[1], min[2]), f.world(max[0], max[1], max[2]));
-        let (wmin, wmax) = ([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])));
-        let insert = if t.top { cavity } else { core };
-        // Working names never used as final ones (see split_follow); the intersection can come
-        // out in more than one piece (scraps where the block grazes the part), named after it.
-        let work = format!("Slider block {}", k + 1);
-        let slider = host::block(wmin, wmax, &work)?;
-        let cutter = host::copy(&slider, "Slider cutter")?;
-        run("solid.combine", json!({"target": slider, "tools": [insert], "operation": "intersect", "keep_tools": true}))?;
-        host::cut(insert, &[&cutter])?;
-        let pieces: Vec<String> = names_now()?.into_iter().filter(|n| *n == slider || n.starts_with(&format!("{slider} ("))).collect();
-        if pieces.len() > 1 {
-            run("solid.combine", json!({"target": slider, "tools": &pieces[1..], "operation": "join", "touching": "one_body"}))?;
-        }
-        let name = host::rename(&slider, &format!("Side action {}", k + 1))?;
-        host::colour(&name, SLIDER_COLOUR)?;
-        let mut dir = [0.0; 3];
-        dir[a] = way.sign;
-        let world_dir = f.world(dir[0], dir[1], dir[2]);
-        let r = plan::round;
-        out.push(json!({
-            "body": name, "from": if t.top { "cavity insert" } else { "core insert" },
-            "pulls": world_dir, "travel_mm": r(b.max[a] - b.min[a] + 1.0),
-            "near": f.world(b.mid(0), b.mid(1), b.mid(2)).map(r)
-        }));
     }
     Ok(out)
 }

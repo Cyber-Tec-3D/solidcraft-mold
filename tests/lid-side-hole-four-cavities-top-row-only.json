@@ -1,0 +1,42 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-side-hole.sc",
+  "params": {
+    "walls": "bottom",
+    "cavities": 4
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "side_actions": [
+          {
+            "body": "Side action 1",
+            "cavity": 3,
+            "pulls": [
+              0,
+              1,
+              0
+            ]
+          },
+          {
+            "body": "Side action 2",
+            "cavity": 4,
+            "pulls": [
+              0,
+              1,
+              0
+            ]
+          }
+        ],
+        "undercuts": [
+          {
+            "half": "bottom"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

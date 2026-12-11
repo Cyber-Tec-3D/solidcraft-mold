@@ -200,6 +200,31 @@ impl Way {
     pub const ALL: [Way; 4] = [Way { axis: 0, sign: -1.0 }, Way { axis: 0, sign: 1.0 }, Way { axis: 1, sign: -1.0 }, Way { axis: 1, sign: 1.0 }];
 }
 
+/// The ways a side action of cavity `k` may pull without running into another cavity or the
+/// feed. One cavity: any way but the gate's side. Several: only out of the layout's outer sides,
+/// and never to -v, where the runners are.
+pub fn outward(layout: &Layout, k: usize, gate: Way) -> Vec<Way> {
+    if layout.count() == 1 {
+        return Way::ALL.into_iter().filter(|w| *w != gate).collect();
+    }
+    let (i, j) = (k % layout.cols, k / layout.cols);
+    Way::ALL
+        .into_iter()
+        .filter(|w| match (w.axis, w.sign > 0.0) {
+            (0, false) => i == 0,
+            (0, true) => i + 1 == layout.cols,
+            (_, true) => j + 1 == layout.rows,
+            _ => false,
+        })
+        .collect()
+}
+
+/// Whether a side action's box (u, v from `min` to `max`) comes within `r` of any of `points`
+/// (the alignment keys), which it would cut in two.
+pub fn hits(min: [f64; 3], max: [f64; 3], points: &[(f64, f64)], r: f64) -> bool {
+    points.iter().any(|&(u, v)| u > min[0] - r && u < max[0] + r && v > min[1] - r && v < max[1] + r)
+}
+
 /// Whether a side action can pull along `way`: on a line along it, the part's runs (along the
 /// line, increasing) from where the block starts (`start`, the block's back face) out: the
 /// action is blocked if mold lies before any of the part's material, or between two pieces of
@@ -290,5 +315,21 @@ mod tests {
         assert!(clear(&[(5.0, 8.0)], 6.0, plus, 1e-6));
         // Two walls ahead: blocked.
         assert!(!clear(&[(-4.0, -3.0), (-2.0, -1.0)], 0.0, minus, 1e-6));
+    }
+    #[test]
+    fn side_actions_leave_by_the_outer_sides() {
+        let gate = Way { axis: 0, sign: -1.0 };
+        let one = Layout::new(1, (10.0, 10.0), 5.0).unwrap();
+        assert_eq!(outward(&one, 0, gate).len(), 3);
+        assert!(!outward(&one, 0, gate).contains(&gate));
+        let four = Layout::new(4, (10.0, 10.0), 5.0).unwrap();
+        // Bottom row: only out to the sides; top row: the sides and up.
+        assert_eq!(outward(&four, 0, gate), vec![Way { axis: 0, sign: -1.0 }]);
+        assert_eq!(outward(&four, 1, gate), vec![Way { axis: 0, sign: 1.0 }]);
+        assert_eq!(outward(&four, 3, gate), vec![Way { axis: 0, sign: 1.0 }, Way { axis: 1, sign: 1.0 }]);
+        let six = Layout::new(6, (10.0, 10.0), 5.0).unwrap();
+        assert_eq!(outward(&six, 2, gate), vec![Way { axis: 0, sign: -1.0 }]);
+        assert!(hits([0.0, 0.0, 0.0], [10.0, 4.0, 1.0], &[(12.0, 2.0)], 3.0));
+        assert!(!hits([0.0, 0.0, 0.0], [10.0, 4.0, 1.0], &[(12.0, 9.0)], 3.0));
     }
 }
