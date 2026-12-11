@@ -2,7 +2,8 @@
   "entry": "injection-mold",
   "design": "tube.sc",
   "params": {
-    "parting": "widest"
+    "parting": "widest",
+    "side_actions": false
   },
   "expect": {
     "reply": {

@@ -1,0 +1,13 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 60,
+    "frame_width": 60
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "need a frame at least"
+  }
+}

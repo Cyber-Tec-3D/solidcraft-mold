@@ -20,6 +20,7 @@ mod casting;
 mod features;
 mod host;
 mod injection;
+mod layout;
 mod mesh;
 mod parting;
 mod plan;

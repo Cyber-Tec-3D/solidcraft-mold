@@ -12,13 +12,16 @@ No host calls, unit tested natively:
   reaches each way, draft.
 - `src/survey.rs`: a grid of columns through the part: widest section, tops, bottoms, undercuts.
 - `src/parting.rs`: the parting surface that follows the outline (rays, sections, heights).
+- `src/layout.rs`: several cavities, runners, shot and clamp numbers, side actions' blocks.
 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/casting.rs`,
   `src/injection.rs`, `src/silicone.rs`: one entry each.
 
-A run may make at most 256 host calls: the curved split takes about 110 of them (36 sections, 3
-calls each). A failed command ends the run: don't call one to see if it works.
+A run may make at most 256 host calls: the curved split takes 3 per ray (up to 36), and
+`injection::make` budgets the rays from what else the run needs. A failed command ends the
+run: don't call one to see if it works, and choose anything that can be refused (a mesh's
+fineness) up front.
 
 ## Set up
 
@@ -47,7 +50,10 @@ design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws 
   Rebuild (`scripts/build.sh`) before `plugin test`: it tests the package, cases included. Where a volume can be worked out by hand (a box mold with no extras), check it.
 - **SolidCraft quirks**: a body renamed to the name of one a join took away comes out "Body1"
   (so working copies get names never used as final ones); sketches a plugin makes can't be
-  hidden; faces lying on each other fail booleans (keep surfaces off the part's faces).
+  hidden; faces lying on each other fail booleans (keep surfaces off the part's faces); a loft
+  through many sections kinks where neighbouring sections change abruptly (keep their points
+  few and their heights smooth); `body.remove_history` refuses bodies sharing steps both ways
+  (remove the splitter's history, not the inserts').
 - **The part is never changed.** The cavity is a copy; the part is only hidden.
 - **One run is one undo step and a failure changes nothing**: return an error rather than leave
   half a mold. Refuse what can't work with the reason and the fix, in the user's words (a wall too

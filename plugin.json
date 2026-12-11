@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-mold",
   "name": "Mold Maker",
-  "version": "0.2.0",
-  "description": "Makes molds around a part: a two-part casting mold, a silicone pour box, or an injection mold's core and cavity inserts with a parting surface that follows the part's outline, sprue, runner, gate, ejector pins and cooling.",
+  "version": "0.3.0",
+  "description": "Molds round a part: injection mold core and cavity inserts (curved parting, several cavities, side actions, feed, ejectors, cooling, press frame, shot and clamp), a casting mold, or a silicone pour box.",
   "min_host_version": "0.61.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -31,6 +31,7 @@
       "solid.cylinder",
       "solid.loft",
       "solid.move",
+      "solid.remove",
       "solid.scale",
       "solid.sphere",
       "solid.split_body"
@@ -445,6 +446,52 @@
               "minimum": 0,
               "maximum": 10
             },
+            "cavities": {
+              "type": "integer",
+              "title": "Cavities",
+              "description": "Copies of the part in one mold, in two columns, fed by runners from one sprue in the middle. With the parting following the outline, each sits in a pocket that follows its outline, and the rest of the parting is level with the gates.",
+              "default": 1,
+              "oneOf": [
+                {
+                  "const": 1,
+                  "title": "1"
+                },
+                {
+                  "const": 2,
+                  "title": "2"
+                },
+                {
+                  "const": 4,
+                  "title": "4"
+                },
+                {
+                  "const": 6,
+                  "title": "6"
+                },
+                {
+                  "const": 8,
+                  "title": "8"
+                }
+              ],
+              "x-solidcraft-section": "Cavities"
+            },
+            "cavity_gap": {
+              "type": "number",
+              "title": "Gap between cavities",
+              "description": "At least room for the pockets and a runner between them.",
+              "default": 12,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "cavities",
+                "in": [
+                  2,
+                  4,
+                  6,
+                  8
+                ]
+              }
+            },
             "gate": {
               "type": "string",
               "title": "Gate",
@@ -548,6 +595,13 @@
                 "eq": true
               }
             },
+            "side_actions": {
+              "type": "boolean",
+              "title": "Side actions",
+              "description": "Where an insert would lock on the part (a hole or a hook in its side), cut that piece of the insert out as a block that pulls sideways: a slider. One cavity only.",
+              "default": true,
+              "x-solidcraft-section": "Side actions"
+            },
             "keys": {
               "type": "boolean",
               "title": "Alignment keys",
@@ -597,6 +651,112 @@
                 "field": "bolts",
                 "eq": true
               }
+            },
+            "press_frame": {
+              "type": "boolean",
+              "title": "Fit a press frame",
+              "description": "Makes the inserts a fixed size, centred on the sprue so it lines up with the press's nozzle, with seats for its locating ring and sprue bushing.",
+              "default": false,
+              "x-solidcraft-section": "Press"
+            },
+            "frame_length": {
+              "type": "number",
+              "title": "Insert length",
+              "default": 100,
+              "minimum": 10,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press_frame",
+                "eq": true
+              }
+            },
+            "frame_width": {
+              "type": "number",
+              "title": "Insert width",
+              "default": 100,
+              "minimum": 10,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press_frame",
+                "eq": true
+              }
+            },
+            "ring_diameter": {
+              "type": "number",
+              "title": "Locating ring diameter",
+              "description": "A recess for the press's locating ring round the sprue; 0 for none.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press_frame",
+                "eq": true
+              }
+            },
+            "ring_depth": {
+              "type": "number",
+              "title": "Locating ring depth",
+              "default": 5,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press_frame",
+                "eq": true
+              }
+            },
+            "bushing_diameter": {
+              "type": "number",
+              "title": "Sprue bushing diameter",
+              "description": "A counterbore for a sprue bushing; 0 for none.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press_frame",
+                "eq": true
+              }
+            },
+            "bushing_depth": {
+              "type": "number",
+              "title": "Sprue bushing depth",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press_frame",
+                "eq": true
+              }
+            },
+            "density": {
+              "type": "number",
+              "title": "Plastic density (g/cm\u00b3)",
+              "description": "For the shot's weight.",
+              "default": 1.05,
+              "minimum": 0.5,
+              "maximum": 3,
+              "x-solidcraft-section": "Shot"
+            },
+            "cavity_pressure": {
+              "type": "number",
+              "title": "Pressure in the cavity",
+              "description": "For the force to hold the mold shut: about 20-40 MPa for most parts, more for thin walls.",
+              "default": 30,
+              "minimum": 1,
+              "unit": "MPa"
+            },
+            "press_shot": {
+              "type": "number",
+              "title": "Press's shot size (cm\u00b3)",
+              "description": "To check the shot fits; 0 if you don't know.",
+              "default": 0,
+              "minimum": 0
+            },
+            "press_clamp": {
+              "type": "number",
+              "title": "Press's clamp force (kN)",
+              "description": "To check the mold stays shut; 0 if you don't know.",
+              "default": 0,
+              "minimum": 0
             },
             "draft_angle": {
               "type": "number",

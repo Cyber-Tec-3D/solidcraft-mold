@@ -62,11 +62,12 @@ impl Survey {
         out
     }
 
-    /// The columns where the finished inserts lock on the part: part material above the lowest
-    /// point of the top insert (it can't lift off), or below the highest point of the bottom
-    /// insert. Slivers as [`Survey::undercuts`] leaves out.
-    pub fn locked_by(&self, top: &Mesh, bottom: &Mesh) -> Vec<Undercut> {
-        let least = (0.01 * self.grid.bounds.size(2)).max(0.3);
+    /// The columns where the finished inserts lock on the part, for the cavity this survey's
+    /// part is moved `by` (u, v) to: part material above the lowest point of the top insert (it
+    /// can't lift off), or below the highest point of the bottom insert. With each, the heights
+    /// of the mold it traps. Slivers as [`Survey::undercuts`] leaves out.
+    pub fn locked_by(&self, top: &Mesh, bottom: &Mesh, by: (f64, f64), at_least: f64) -> Vec<(Undercut, f64, f64)> {
+        let least = (0.01 * self.grid.bounds.size(2)).max(0.3).max(at_least);
         let (top_c, bottom_c) = (Columns::new(top), Columns::new(bottom));
         let mut out = Vec::new();
         for (c, runs) in self.runs.iter().enumerate() {
@@ -74,18 +75,33 @@ impl Survey {
                 continue;
             }
             let (u, v) = self.grid.column(c);
+            let (u, v) = (u + by.0, v + by.1);
             if let Some(lo) = top_c.runs(u, v).first().map(|r| r.0)
                 && let Some(r) = runs.iter().find(|r| r.0 > lo + least)
             {
-                out.push(Undercut { column: c, height: r.0, top: true });
+                out.push((Undercut { column: c, height: r.0, top: true }, lo, r.0));
             }
             if let Some(hi) = bottom_c.runs(u, v).last().map(|r| r.1)
                 && let Some(r) = runs.iter().rev().find(|r| r.1 < hi - least)
             {
-                out.push(Undercut { column: c, height: r.1, top: false });
+                out.push((Undercut { column: c, height: r.1, top: false }, r.1, hi));
             }
         }
         out
+    }
+
+    /// How many columns of an `n` by `n` grid over the part hold material: its area seen along
+    /// the pull, with [`crate::layout::projected_area`].
+    pub fn covered(local: &Mesh, bounds: Bounds, n: usize) -> (usize, Grid) {
+        let grid = Grid { n, bounds };
+        let columns = Columns::new(local);
+        let count = (0..grid.columns())
+            .filter(|&c| {
+                let (u, v) = grid.column(c);
+                !columns.runs(u, v).is_empty()
+            })
+            .count();
+        (count, grid)
     }
 
     /// Whether every column within `radius` of column `c` holds material: room for an ejector

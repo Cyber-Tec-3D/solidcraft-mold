@@ -139,45 +139,45 @@ impl Outline {
 }
 
 /// The parting surface's heights along a ray, inside the part: `samples` points from `r0` out to
-/// just inside the outline, where it is at the parting height. It must stay in the part's
-/// material (the cavity, empty in the mold) wherever there is any, or it would leave pieces of
-/// one half under the other. So, from the outline inward, it keeps its height while the column
-/// holds material there, and where it doesn't, moves to the nearest height that does, making
-/// the step one point farther out if that column allows the new height too (a step inside a
-/// wall). Over a hole it carries straight across (a shut-off).
+/// just inside the outline, the last at the parting height.
 ///
-/// The last point is a little inside the outline, so the surface crosses the part's outer wall
-/// square instead of sliding down along it (which the booleans can't resolve).
+/// Inside the part the surface must lie in the part's material (the cavity, empty in the mold)
+/// wherever there is any, or it leaves pieces of one insert under the part. So, from the middle
+/// outward, it keeps its height while each column holds material there, and moves to the
+/// nearest height that does where one doesn't (over a hole it carries straight across: a
+/// shut-off). Then it steps to the parting height between the last two points, the same two on
+/// every ray, a fraction of a millimetre inside the outline (in the part's outer wall): the loft
+/// through the rays' sections then stays smooth, and the surface crosses the outer wall square
+/// instead of sliding down along it. Anything this misses, the injection mold repairs.
 fn inside_heights(columns: &Columns, centre: (f64, f64), s: &Section, r0: f64, samples: usize) -> Vec<(f64, f64)> {
     let (dx, dy) = (s.angle.cos(), s.angle.sin());
-    let n = samples.max(2);
-    let outer = (s.reach * STEP_IN).max(r0 * 1.01);
-    let rs: Vec<f64> = (0..n).map(|i| r0 + (outer - r0) * i as f64 / (n - 1) as f64).collect();
-    let runs: Vec<Vec<(f64, f64)>> = rs.iter().map(|&r| columns.runs(centre.0 + r * dx, centre.1 + r * dy)).collect();
+    let n = samples.max(3);
+    let outer = (s.reach * STEP_IN).max(r0 * 1.02);
+    let step = (0.02 * s.reach).min(0.6).min(0.5 * (outer - r0));
+    let rs: Vec<f64> = (0..n - 1).map(|i| r0 + (outer - step - r0) * i as f64 / (n - 2) as f64).chain(std::iter::once(outer)).collect();
     let holds = |runs: &[(f64, f64)], h: f64| runs.iter().any(|&(a, b)| a < h && h < b);
-    let mut hs = vec![s.height; n];
-    let mut h = s.height;
-    for i in (0..n - 1).rev() {
-        if runs[i].is_empty() || holds(&runs[i], h) {
-            hs[i] = h;
-            continue;
+    let runs: Vec<Vec<(f64, f64)>> = rs.iter().map(|&r| columns.runs(centre.0 + r * dx, centre.1 + r * dy)).collect();
+    // Start in the middle of the first column with material, or at the parting height.
+    let mut h = runs.iter().find(|r| !r.is_empty()).map_or(s.height, |r| (r[0].0 + r[r.len() - 1].1) / 2.0);
+    let mut out = Vec::with_capacity(n);
+    for (i, &r) in rs.iter().enumerate() {
+        if i == n - 1 {
+            out.push((r, s.height));
+            break;
         }
-        // The nearest height in this column's material, kept off its faces.
-        let next = runs[i]
-            .iter()
-            .map(|&(a, b)| {
-                let inset = (0.25f64).min((b - a) / 4.0);
-                h.clamp(a + inset, b - inset)
-            })
-            .min_by(|x, y| (x - h).abs().total_cmp(&(y - h).abs()))
-            .unwrap_or(h);
-        if i + 1 < n - 1 && holds(&runs[i + 1], next) {
-            hs[i + 1] = next;
+        if !runs[i].is_empty() && !holds(&runs[i], h) {
+            h = runs[i]
+                .iter()
+                .map(|&(a, b)| {
+                    let inset = (0.25f64).min((b - a) / 4.0);
+                    h.clamp(a + inset, b - inset)
+                })
+                .min_by(|x, y| (x - h).abs().total_cmp(&(y - h).abs()))
+                .unwrap_or(h);
         }
-        h = next;
-        hs[i] = h;
+        out.push((r, h));
     }
-    rs.into_iter().zip(hs).collect()
+    out
 }
 
 /// Whether a column's material (its runs, lowest first) lets each half pull straight off a
@@ -255,7 +255,7 @@ mod tests {
         for walls in [Walls::Bottom, Walls::Middle, Walls::Top] {
             let o = Outline::follow(&m, 12, 28, walls).unwrap();
             for s in &o.sections {
-                for &(r, h) in &s.inside {
+                for &(r, h) in &s.inside[..s.inside.len() - 1] {
                     let runs = columns.runs(o.centre.0 + r * s.angle.cos(), o.centre.1 + r * s.angle.sin());
                     assert!(runs.is_empty() || runs.iter().any(|&(a, b)| a <= h && h <= b), "{walls:?} angle {} r {r} h {h} runs {runs:?}", s.angle);
                 }
@@ -269,6 +269,8 @@ mod tests {
             // Under the plate, in the lid's open middle, it runs through the plate.
             let h = o.height_at(0.0, 0.0);
             assert!((10.0..=12.0).contains(&h), "{walls:?}: {h}");
+            // Inside the outline, the last point is at the parting height.
+            assert!(o.sections.iter().all(|s| s.inside.last().unwrap().1 == s.height));
         }
     }
 

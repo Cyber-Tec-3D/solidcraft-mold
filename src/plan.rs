@@ -206,7 +206,8 @@ pub fn block(cavity: &Bounds, wall: f64) -> Bounds {
 /// The side of the mold left without a key.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Side {
-    /// -u: an injection mold's, whose runner and sprue are on that side.
+    /// -u.
+    #[allow(dead_code)]
     Low,
     /// +u: the casting mold's.
     High,

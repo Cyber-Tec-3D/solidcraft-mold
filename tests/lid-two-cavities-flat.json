@@ -1,0 +1,22 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "parting": "widest",
+    "cavities": 2
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "cavities": 2,
+        "parting": {
+          "kind": "flat"
+        },
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

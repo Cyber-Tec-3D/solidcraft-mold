@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "cavities": 2,
+    "gate": "direct"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "edge gate"
+  }
+}

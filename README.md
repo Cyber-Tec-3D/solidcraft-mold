@@ -5,8 +5,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of thr
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
 - **Injection mold**: an injection mold's core and cavity inserts, with a parting surface that
-  follows the part's outline (the SolidWorks Mold Tools kind), sprue, runner, gate, ejector pins
-  and cooling.
+  follows the part's outline (the SolidWorks Mold Tools kind), several cavities, side actions,
+  sprue, runners, gates, ejector pins, cooling, a press frame, and the shot and clamp force.
 - **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
@@ -33,6 +33,8 @@ step, and never changes the part itself (it's copied, and hidden if you like).
 
 ## Injection mold
 
+![Four cavities of a lid, parted at their rims, fed from one sprue: the core insert seen from above](docs/four-cavities.png)
+
 - **Core and cavity inserts**: the cavity (A) insert, that the plastic comes in through, and
   the core (B) insert, that the part is pushed off.
 - **The parting surface follows the part's outline**: the split runs round the part where it is
@@ -40,20 +42,33 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   insert's edge; inside the part it goes through the part's own material, and across a hole as a
   shut-off. **Split vertical walls** along their middle, or at their bottom edge (a lid open
   underneath: the line goes round the rim, not across its side) or top edge. Or choose a flat
-  parting, as the casting mold's.
-- **The feed**: an **edge gate** (a tapered sprue down beside the part, a cold-slug well, a round
-  runner on the parting surface and a thin gate into the part's -u side), or a **direct sprue**
-  into the part's top.
-- **Ejector pin holes** up through the core to the part's underside, spread out, where there is
-  part all round the pin.
-- **Cooling channels**: straight holes across each insert, above and below the part.
-- **Shrink allowance** (0.5% by default: ABS, PC, PLA; about 1.5-2% for PP and PE),
-  **alignment keys** and **bolt holes**.
-- **Checks**, read off the inserts as made: undercuts (where a side action or lifter would be
-  needed) and draft.
+  parting.
+- **Several cavities**: 2, 4, 6 or 8 copies of the part in two columns, fed from one sprue in the
+  middle by runners along each row and a cross runner between the columns, each gated on its -v
+  side. With a parting that follows the outline, each cavity sits in a pocket that follows its
+  outline, and the rest of the parting is level with the gates, so the runners lie on it. The
+  reply gives each cavity's flow length from the sprue and says if they are balanced (2 and 4
+  are; with 6 and 8 the outer rows fill last).
+- **The feed**: one cavity is **edge gated** on its -u side (a sprue tapered 1.5° a side, a
+  cold-slug well, a round runner and a thin gate), or fed by a **direct sprue** into its top.
+- **Side actions**: where an insert would lock on the part (a hole or a hook in its side), the
+  locked piece of the insert is cut out as its own body, a slider that pulls sideways (along the
+  first of -u, +u, -v, +v that's clear), named *Side action 1*… One cavity.
+- **Press frame**: inserts of the size you give, centred on the sprue so it lines up with the
+  press's nozzle, with a recess for the **locating ring** and a counterbore for a **sprue
+  bushing**. A frame too small for the part and its feed is refused with the size it needs.
+- **Shot and press numbers**: the plastic a shot takes (parts and feed, in cm³ and grams from
+  the plastic's density), the area it presses on seen along the opening direction, and the force
+  to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
+  press's shot size and clamp force and it says when the mold needs more.
+- **Ejector pin holes** up through the core to each part's underside, **cooling channels** in
+  both inserts, **shrink allowance** (0.5% by default), **alignment keys** and **bolt holes**.
+- **Checks**, read off the inserts as made: undercuts left (where a side action is needed but
+  none could be made) and draft.
 
-The curved split is built from 36 sections round the part, so its inserts are kept as plain
-solids (their history removed); the part's own history stays.
+The curved split is built from sections round the part (up to 36; fewer with many cavities, to
+stay inside what one run may do) and lofts, made into a plain solid so they don't clutter the
+design; the inserts keep their own steps.
 
 ## Silicone box
 
@@ -77,12 +92,15 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 
 ## Limits
 
-- The injection mold takes one part (one cavity). The edge gate goes in on the part's -u side.
-- The curved parting is found on 36 rays round the part: very spiky outlines are followed
+- Several cavities are copies of one part. One cavity is gated on its -u side, several on their
+  -v sides. Side actions are made for one cavity.
+- The curved parting is found on up to 36 rays round the part: very spiky outlines are followed
   roughly. Check the undercut report.
+- The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
+  simulation.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
   thin features can be missed.
-- Side actions, lifters and mold bases aren't made, only reported where needed.
+- Lifters and full mold bases (plates, ejector box) aren't made.
 
 ## Build and test
 

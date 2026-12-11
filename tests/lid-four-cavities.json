@@ -1,0 +1,28 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "cavities": 4
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "cavities": 4,
+        "layout": {
+          "columns": 2,
+          "rows": 2
+        },
+        "undercuts": [],
+        "ejector_pins": 16,
+        "feed": {
+          "gate": "edge",
+          "balanced": true
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

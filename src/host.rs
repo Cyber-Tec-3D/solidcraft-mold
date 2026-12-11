@@ -115,41 +115,37 @@ pub fn solid_box(part: &str) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
 /// The part's triangles in world coordinates. The mesh comes in the body's component's own
 /// coordinates: a part in a moved component is shifted to where its box says it is, and one in
 /// a turned component is refused.
+///
+/// A refused command ends a plugin's run, so the mesh's fineness is chosen up front, by how many
+/// faces the part has, to stay under the transfer limit (16384 triangles).
 pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, PluginError> {
-    let mut last = String::new();
-    for tolerance in [0.05, 0.2, 0.5, 1.5] {
-        match run("model.mesh", json!({"body": part, "tolerance": tolerance})) {
-            Ok(m) => {
-                let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;
-                let (a, b) = mesh.bounds();
-                let size_ok = (0..3).all(|i| ((b[i] - a[i]) - (max[i] - min[i])).abs() <= 0.02 * (max[i] - min[i]).max(1.0));
-                if !size_ok {
-                    return Err(PluginError::Unsupported(format!(
-                        "`{part}` is in a turned component: move it to the top of the design (or make a copy there) to mold it"
-                    )));
-                }
-                let shift = [0, 1, 2].map(|i| min[i] - a[i]);
-                if shift.iter().any(|s| s.abs() > 1e-6) {
-                    mesh.translate(shift);
-                }
-                return Ok(mesh);
-            }
-            Err(e) => last = format!("{e:?}"),
-        }
+    let measured = run("inspect.measure", json!({"bodies": [part], "summary": true}))?;
+    let faces = measured["bodies"][0]["faces"].as_u64().unwrap_or(0);
+    let size = (0..3).map(|i| max[i] - min[i]).fold(0.0f64, f64::max);
+    let tolerance = (match faces {
+        0..=60 => 0.05,
+        61..=250 => 0.12,
+        251..=800 => 0.3,
+        _ => 0.6,
+    }) * (size / 50.0).clamp(1.0, 4.0);
+    let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;
+    let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;
+    let (a, b) = mesh.bounds();
+    let size_ok = (0..3).all(|i| ((b[i] - a[i]) - (max[i] - min[i])).abs() <= 0.02 * (max[i] - min[i]).max(1.0));
+    if !size_ok {
+        return Err(PluginError::Unsupported(format!("`{part}` is in a turned component: move it to the top of the design (or make a copy there) to mold it")));
     }
-    Err(PluginError::Unsupported(format!("`{part}` is too detailed to analyse ({last})")))
+    let shift = [0, 1, 2].map(|i| min[i] - a[i]);
+    if shift.iter().any(|s| s.abs() > 1e-6) {
+        mesh.translate(shift);
+    }
+    Ok(mesh)
 }
 
-/// Any body's triangles (world), as coarse as will do for checking: the mold's own inserts.
-pub fn part_mesh_any(body: &str) -> Result<Mesh, PluginError> {
-    let mut last = String::new();
-    for tolerance in [0.1, 0.4, 1.5] {
-        match run("model.mesh", json!({"body": body, "tolerance": tolerance})) {
-            Ok(m) => return Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{body}`"))),
-            Err(e) => last = format!("{e:?}"),
-        }
-    }
-    Err(PluginError::Trap(format!("`{body}` could not be read back ({last})")))
+/// A mold insert's triangles (world), as coarse as `tolerance`: for checking it pulls off.
+pub fn part_mesh_any(body: &str, tolerance: f64) -> Result<Mesh, PluginError> {
+    let m = run("model.mesh", json!({"body": body, "tolerance": tolerance}))?;
+    Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{body}`")))
 }
 
 /// Fails, naming the bodies there are, unless each of `bodies` exists: a guard before building

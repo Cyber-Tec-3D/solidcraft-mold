@@ -152,6 +152,8 @@ pub struct Prepared {
     /// The cavity's exact world box (the mesh's corners can fall short of a curved face's).
     pub min: [f64; 3],
     pub max: [f64; 3],
+    /// The cavity's volume (the part's, grown by the shrink allowance), mm³.
+    pub volume: f64,
 }
 
 /// The exact box round all the cavities, in a frame.
@@ -175,7 +177,7 @@ pub fn prepare(parts: &[String], shrink: f64) -> Result<Vec<Prepared>, PluginErr
     parts
         .iter()
         .map(|part| {
-            let (min, max, _) = host::solid_box(part)?;
+            let (min, max, volume) = host::solid_box(part)?;
             let mesh = host::part_mesh(part, min, max)?;
             let cavity = host::copy(part, "Mold cavity")?;
             let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
@@ -183,7 +185,7 @@ pub fn prepare(parts: &[String], shrink: f64) -> Result<Vec<Prepared>, PluginErr
                 run("solid.scale", json!({"bodies": [cavity], "factor": factor, "origin": centre}))?;
             }
             let grow = |p: [f64; 3]| [0, 1, 2].map(|i| centre[i] + (p[i] - centre[i]) * factor);
-            Ok(Prepared { part: part.clone(), cavity, mesh: mesh.scaled(centre, factor), min: grow(min), max: grow(max) })
+            Ok(Prepared { part: part.clone(), cavity, mesh: mesh.scaled(centre, factor), min: grow(min), max: grow(max), volume: volume * factor.powi(3) })
         })
         .collect()
 }
