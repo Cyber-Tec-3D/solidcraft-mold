@@ -1,0 +1,31 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-and-knob.sc",
+  "params": {
+    "body": [
+      "Lid",
+      "Knob"
+    ],
+    "parting": "widest"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parts": [
+          "Lid",
+          "Knob"
+        ],
+        "undercuts": [],
+        "parting": {
+          "kind": "flat"
+        },
+        "shot": {
+          "parts_cm3": 7.776
+        }
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

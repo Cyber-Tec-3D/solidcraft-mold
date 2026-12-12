@@ -1,0 +1,15 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-and-knob.sc",
+  "params": {
+    "body": [
+      "Lid",
+      "Knob"
+    ],
+    "gate": "direct"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "choose the edge gate"
+  }
+}

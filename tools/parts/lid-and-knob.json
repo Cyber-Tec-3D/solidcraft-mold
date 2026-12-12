@@ -1,0 +1,7 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":40,"width":30,"height":12,"corner":[-20,-15,0],"body_name":"Lid"}},
+ {"command":"solid.shell","params":{"faces":[[0,0,0]],"thickness":2,"body":"Lid"}},
+ {"command":"solid.cylinder","params":{"diameter":6,"height":10,"base":[8,0,0],"operation":"join","targets":["Lid"]}},
+ {"command":"solid.cylinder","params":{"diameter":18,"height":8,"base":[60,10,5],"body_name":"Knob"}},
+ {"command":"solid.cylinder","params":{"diameter":8,"height":6,"base":[60,10,13],"operation":"join","targets":["Knob"]}}
+]}

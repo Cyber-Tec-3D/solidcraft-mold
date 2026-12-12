@@ -27,6 +27,7 @@ use crate::layout::{self, Layout, Run, Shot, Way};
 use crate::mesh::{Columns, Mesh, reach};
 use crate::parting::{Outline, Walls};
 use crate::plan::{self, Bounds, Frame, Parting};
+use crate::slots::Slot;
 use crate::survey::{self, Survey};
 use serde_json::{Value, json};
 use std::f64::consts::PI;
@@ -85,6 +86,8 @@ pub struct Options {
     pub ejector_diameter: f64,
     pub cooling: Option<f64>,
     pub side_actions: bool,
+    /// Turn cavities so their side actions can leave by the layout's outer sides.
+    pub turn: bool,
     pub keys: Option<(f64, f64)>,
     pub bolts: Option<f64>,
     pub press: Option<PressFrame>,
@@ -178,6 +181,7 @@ impl Options {
             ejector_diameter: positive(p, "ejector_diameter", 3.0)?,
             cooling: if flag(p, "cooling", true) { Some(positive(p, "cooling_diameter", 6.0)?) } else { None },
             side_actions: flag(p, "side_actions", true),
+            turn: flag(p, "turn_cavities", true),
             keys: casting::keys(p, true)?,
             bolts: if flag(p, "bolts", true) { Some(positive(p, "bolt_diameter", 5.5)?) } else { None },
             press,
@@ -197,21 +201,22 @@ impl Options {
 /// cavity's outline inside its pocket and level elsewhere.
 enum Surface {
     Flat(f64),
-    Follow { outline: Outline, pockets: Vec<(Bounds, (f64, f64))>, level: f64 },
+    /// Each part's outline (on the part where it is), each cavity's place and pocket.
+    Follow { outlines: Vec<Outline>, slots: Vec<Slot>, pockets: Vec<Bounds>, level: f64 },
 }
 
 impl Surface {
     fn at(&self, u: f64, v: f64) -> f64 {
         match self {
             Surface::Flat(h) => *h,
-            Surface::Follow { outline, pockets, level } => {
+            Surface::Follow { outlines, slots, pockets, level } => {
                 if pockets.is_empty() {
-                    return outline.height_at(u, v);
+                    return outlines[0].height_at(u, v);
                 }
-                pockets
-                    .iter()
-                    .find(|(b, _)| (b.min[0]..=b.max[0]).contains(&u) && (b.min[1]..=b.max[1]).contains(&v))
-                    .map_or(*level, |(_, by)| outline.height_at(u - by.0, v - by.1))
+                pockets.iter().zip(slots).find(|(b, _)| (b.min[0]..=b.max[0]).contains(&u) && (b.min[1]..=b.max[1]).contains(&v)).map_or(*level, |(_, s)| {
+                    let (pu, pv) = s.to_part(u, v);
+                    outlines[s.part].height_at(pu, pv) + s.dw
+                })
             }
         }
     }
@@ -240,42 +245,194 @@ struct Fed {
     reply: Value,
 }
 
+/// One part of the mold (a family mold has several): its mesh and survey, in the mold's frame
+/// but where the part itself is.
+struct Part {
+    local: Mesh,
+    pb: Bounds,
+    survey: Survey,
+}
+
+/// The angle (from +u, counterclockwise) a way points at.
+fn angle_of(w: Way) -> f64 {
+    match (w.axis, w.sign > 0.0) {
+        (0, true) => 0.0,
+        (0, false) => PI,
+        (_, true) => 0.5 * PI,
+        _ => 1.5 * PI,
+    }
+}
+
+/// The ways a block from `b` (a box on the part) can pull out sideways with nothing of the part
+/// beyond it, on the part as it is (not turned).
+fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
+    Way::ALL
+        .into_iter()
+        .filter(|way| {
+            let a = way.axis;
+            let c = 1 - a;
+            let along = Mesh {
+                points: local.points.iter().map(|p| if a == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
+                triangles: local.triangles.clone(),
+            };
+            let cols = Columns::new(&along);
+            let start = if way.sign > 0.0 { b.min[a] } else { b.max[a] };
+            (0..4).all(|i| {
+                (0..4).all(|j| {
+                    let x = b.min[c] + (b.max[c] - b.min[c]) * (i as f64 + 0.5) / 4.0;
+                    let w = b.min[2] + (b.max[2] - b.min[2]) * (j as f64 + 0.5) / 4.0;
+                    layout::clear(&cols.runs(x, w), start, *way, tol)
+                })
+            })
+        })
+        .collect()
+}
+
+/// The solid.move arguments that put a cavity (or anything built on the part where it is) in
+/// its slot: turned about the part's middle, then moved.
+fn place_args(f: Frame, s: &Slot) -> Value {
+    let mut a = json!({"translate": f.world(s.by.0, s.by.1, s.dw)});
+    if s.turn % 4 != 0 {
+        a["axis"] = json!(f.normal());
+        a["angle"] = json!(format!("{} deg", 90 * (s.turn % 4) as u32));
+        a["origin"] = json!(f.world(s.mid.0, s.mid.1, 0.0));
+    }
+    a
+}
+
+fn moved(bodies: &[&str], f: Frame, s: &Slot, copy: Option<&str>) -> Result<Option<String>, PluginError> {
+    let mut a = place_args(f, s);
+    a["bodies"] = json!(bodies);
+    if let Some(name) = copy {
+        a["copy"] = json!(true);
+        a["body_name"] = json!(name);
+        return Ok(Some(host::created(&run("solid.move", a)?, "solid.move")?));
+    }
+    if !s.is_home() {
+        run("solid.move", a)?;
+    }
+    Ok(None)
+}
+
 pub fn make(o: &Options) -> Result<Value, PluginError> {
     let f = o.frame;
     plan::check_wall(o.wall, o.keys, o.bolts).map_err(|e| invalid("wall", e))?;
-    let parts = host::parts(&o.body, false)?;
-    step(0.0, "Reading the part")?;
-    let prepared = casting::prepare(&parts, o.shrink)?;
-    let base = &prepared[0];
-    let local = base.mesh.local(f);
-    let pb = casting::local_bounds(&prepared, f);
-    let (uc, vc) = (pb.mid(0), pb.mid(1));
-    let n = o.cavities;
+    let names = host::parts(&o.body, true)?;
+    let family = names.len() > 1;
+    if names.len() > 4 {
+        return Err(invalid("body", "a family mold holds at most 4 parts"));
+    }
+    if family {
+        if o.cavities > 1 {
+            return Err(invalid("cavities", "a family mold has one cavity of each part: leave Cavities at 1"));
+        }
+        if o.gate == Gate::Direct {
+            return Err(invalid("gate", "a family mold is fed by runners from one sprue: choose the edge gate"));
+        }
+        if matches!(o.flat, Some((_, Some(_)))) {
+            return Err(invalid("parting", "a picked face parts only its own part: choose another parting for a family mold"));
+        }
+    }
+    step(0.0, if family { "Reading the parts" } else { "Reading the part" })?;
+    let prepared = casting::prepare(&names, o.shrink)?;
+    let parts: Vec<Part> = prepared
+        .iter()
+        .map(|p| {
+            let local = p.mesh.local(f);
+            let pb = casting::local_bounds(std::slice::from_ref(p), f);
+            let survey = Survey::new(&local, pb, GRID);
+            Part { local, pb, survey }
+        })
+        .collect();
+    let np = parts.len();
+    let n = if family { np } else { o.cavities };
+    let part_of = |k: usize| if family { k } else { 0 };
+    let mid = |p: usize| (parts[p].pb.mid(0), parts[p].pb.mid(1));
     let gap = if n > 1 { o.gap.max(2.0 * POCKET + o.runner + 4.0) } else { o.gap };
-    let lay = Layout::new(n, (pb.size(0), pb.size(1)), gap).map_err(|e| invalid("cavities", e))?;
     let mut notes: Vec<String> = Vec::new();
+    // The gate's way in the mold: one cavity its gate side, several their -v sides.
+    let gate_way = if n > 1 { Way { axis: 1, sign: -1.0 } } else { o.gate_side };
+
+    // Undercuts against a flat parting at each part's widest: a fair sign of side actions to
+    // come (they take host calls), and which way each part's undercuts can pull out.
+    let probes: Vec<(Survey, f64, Vec<(plan::Undercut, f64, f64)>)> = parts
+        .iter()
+        .map(|p| {
+            let probe = Survey::new(&p.local, p.pb, 16);
+            let heights = plan::sample_heights(&p.pb, 24);
+            let h = plan::parting_height(Parting::Widest, &p.pb, &heights, &probe.counts(&heights)).unwrap_or(p.pb.mid(2));
+            let locked = probe
+                .undercuts(|_, _| h)
+                .into_iter()
+                .map(|x| {
+                    let runs = &probe.runs[x.column];
+                    let (lo, hi) = (runs.first().map_or(h, |r| r.0), runs.last().map_or(h, |r| r.1));
+                    if x.top { (x, h, hi) } else { (x, lo, h) }
+                })
+                .collect();
+            (probe, h, locked)
+        })
+        .collect();
+    let likely_locked = probes.iter().any(|p| !p.2.is_empty());
+
+    // Turned cavities: with several, each is turned (a quarter turn at a time) so its undercuts'
+    // side actions can leave by the layout's outer sides, if a turn lets more of them out and
+    // still leaves a side to gate.
+    let order = Layout::sized(&vec![(1.0, 1.0); n], 1.0);
+    let turns: Vec<u8> = (0..n)
+        .map(|k| {
+            let p = part_of(k);
+            if n == 1 || !o.side_actions || !o.turn || probes[p].2.is_empty() {
+                return 0;
+            }
+            let (probe, h, locked) = &probes[p];
+            let tol = 1e-3 * probe.grid.bounds.size(2).max(1.0);
+            let regions = layout::trapped(&probe.grid, locked, 4);
+            let free: Vec<Vec<Way>> = regions.iter().map(|t| free_ways(&parts[p].local, &t.bounds, tol)).collect();
+            let outward = layout::outward(&order, k, o.gate_side);
+            let (uc, vc) = mid(p);
+            let mut best = (0u8, 0usize);
+            for q in [0u8, 2, 1, 3] {
+                let s = Slot { part: p, turn: q, mid: (uc, vc), by: (0.0, 0.0), dw: 0.0 };
+                let d = s.way_to_part(gate_way);
+                let gateable = side_edge(&parts[p].local, d.axis, if d.axis == 0 { vc } else { uc }, *h, d.sign > 0.0).is_some();
+                if !gateable && q != 0 {
+                    continue;
+                }
+                let score = free.iter().filter(|ways| ways.iter().any(|w| outward.contains(&s.way_to_mold(*w)))).count();
+                if score > best.1 {
+                    best = (q, score);
+                }
+            }
+            best.0
+        })
+        .collect();
+
+    // The cavities' places: each part's middle on its place in the layout.
+    let home = |k: usize| Slot { part: part_of(k), turn: turns[k], mid: mid(part_of(k)), by: (0.0, 0.0), dw: 0.0 };
+    let sizes: Vec<(f64, f64)> = (0..n).map(|k| home(k).size(&parts[part_of(k)].pb)).collect();
+    let lay = Layout::sized(&sizes, gap);
+    let anchor = mid(0);
+    let mut slots: Vec<Slot> = (0..n)
+        .map(|k| {
+            let m = mid(part_of(k));
+            Slot { by: (anchor.0 + lay.offsets[k].0 - m.0, anchor.1 + lay.offsets[k].1 - m.1), ..home(k) }
+        })
+        .collect();
 
     // The host-call budget: everything else first, the parting's rays with what is left.
     let per_cavity_pins = if n > 1 { o.ejectors.min((24 / n).max(1)) } else { o.ejectors };
-    // Side actions only take calls if the part is likely to need them: undercuts against a flat
-    // parting at its widest are a fair sign.
-    let likely_locked = {
-        let probe = Survey::new(&local, pb, 16);
-        let heights = plan::sample_heights(&pb, 24);
-        let h = plan::parting_height(Parting::Widest, &pb, &heights, &probe.counts(&heights)).unwrap_or(pb.mid(2));
-        !probe.undercuts(|_, _| h).is_empty()
-    };
-    let base_calls = 95 + n * (7 + per_cavity_pins);
+    let base_calls = 95 + n * (7 + per_cavity_pins) + (np - 1) * 12;
     // Side actions: up to 4 for one cavity; with several, one or two for each, if they fit. One
     // cavity tries them whatever the probe says, but only sets steps aside when it finds undercuts.
     let mut slider_budget = if o.side_actions && (likely_locked || n == 1) { if n == 1 { 4 } else { n * (4 / n).max(1) } } else { 0 };
     let rays_for = |sliders: usize| -> usize {
         let sliders = if likely_locked { sliders } else { 0 };
         let others = base_calls + if sliders > 0 { sliders * 9 + 2 } else { 0 };
-        ((HOST_CALLS.saturating_sub(others + 15)) / 3).min(RAYS) / 4 * 4
+        ((HOST_CALLS.saturating_sub(others + 15)) / 3 / np).min(RAYS) / 4 * 4
     };
     if n > 1 && slider_budget > 0 {
-        let short = if o.flat.is_none() { rays_for(slider_budget) < 20 } else { base_calls + slider_budget * 9 + 2 + 15 > HOST_CALLS };
+        let short = if o.flat.is_none() { rays_for(slider_budget) < if family { 16 } else { 20 } } else { base_calls + slider_budget * 9 + 2 + 15 > HOST_CALLS };
         if short {
             slider_budget = 0;
             notes.push(format!("no side actions: {n} cavities leave too few steps for them; choose fewer cavities{}", if o.flat.is_none() { " or a flat parting" } else { "" }));
@@ -283,10 +440,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     let rays = if o.flat.is_none() {
         let rays = rays_for(slider_budget);
-        if rays < 20 {
-            return Err(PluginError::Unsupported(format!(
-                "{n} cavities leave too few steps for a parting that follows the outline: choose a flat parting, or fewer cavities or ejector pins"
-            )));
+        // A family's parts share the rays: each gets fewer, but at least 16.
+        if rays < if family { 16 } else { 20 } {
+            return Err(PluginError::Unsupported(if family {
+                format!("a family of {np} parts leaves too few steps for parting surfaces that follow their outlines: choose a flat parting, or fewer parts")
+            } else {
+                format!("{n} cavities leave too few steps for a parting that follows the outline: choose a flat parting, or fewer cavities or ejector pins")
+            }));
         }
         rays
     } else {
@@ -297,60 +457,60 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.1, "Finding the parting surface")?;
-    let survey = Survey::new(&local, pb, GRID);
-    // The gate's direction: one cavity on its -u side, several on their -v sides.
-    let gate_angle = if n > 1 {
-        1.5 * PI
-    } else {
-        match (o.gate_side.axis, o.gate_side.sign > 0.0) {
-            (0, true) => 0.0,
-            (0, false) => PI,
-            (_, true) => 0.5 * PI,
-            _ => 1.5 * PI,
-        }
+    let outlines: Vec<Outline> = match &o.flat {
+        Some(_) => Vec::new(),
+        None => parts.iter().map(|p| Outline::follow(&p.local, rays, SAMPLES, o.walls).map_err(|e| PluginError::Unsupported(e.to_string()))).collect::<Result<_, _>>()?,
     };
-    let eps = 0.005 * pb.size(0).max(pb.size(1));
-    let (outline, base_height) = match &o.flat {
-        Some((parting, face)) => (None, casting::flat_height(*parting, face, f, &survey)?),
-        None => {
-            let outline = Outline::follow(&local, rays, SAMPLES, o.walls).map_err(|e| PluginError::Unsupported(e.to_string()))?;
-            let (r, ..) = reach(&local, (uc, vc), gate_angle, eps).ok_or_else(|| PluginError::Unsupported("the part has no side to gate".into()))?;
-            let h = outline.height_at(uc + (r + 1.0) * gate_angle.cos(), vc + (r + 1.0) * gate_angle.sin());
-            (Some(outline), h)
-        }
-    };
+    // Each cavity's parting height where it is gated (flat: each part's own), and each raised
+    // or lowered so those meet at one level, which the runners lie on.
+    let mut heights = Vec::with_capacity(n);
+    for s in &slots {
+        let p = &parts[s.part];
+        heights.push(match &o.flat {
+            Some((parting, face)) => casting::flat_height(*parting, face, f, &p.survey)?,
+            None => {
+                let (uc, vc) = s.mid;
+                let angle = angle_of(s.way_to_part(gate_way));
+                let eps = 0.005 * p.pb.size(0).max(p.pb.size(1));
+                let (r, ..) = reach(&p.local, (uc, vc), angle, eps).ok_or_else(|| PluginError::Unsupported("the part has no side to gate".into()))?;
+                outlines[s.part].height_at(uc + (r + 1.0) * angle.cos(), vc + (r + 1.0) * angle.sin())
+            }
+        });
+    }
+    let base_height = heights[0];
+    for (s, h) in slots.iter_mut().zip(&heights) {
+        s.dw = base_height - h;
+    }
 
     // The cavities, moved to their places in the layout.
     step(0.15, "Placing the cavities")?;
-    let mut cavities: Vec<String> = Vec::with_capacity(n);
-    for (k, &(du, dv)) in lay.offsets.iter().enumerate().skip(1) {
-        let reply = run("solid.move", json!({"bodies": [base.cavity], "copy": true, "translate": f.world(du, dv, 0.0), "body_name": format!("Mold cavity {}", k + 1)}))?;
-        cavities.push(host::created(&reply, "solid.move")?);
+    let mut cavities: Vec<String> = vec![String::new(); n];
+    for (k, s) in slots.iter().enumerate() {
+        let first = slots.iter().position(|t| t.part == s.part) == Some(k);
+        if !first {
+            cavities[k] = moved(&[&prepared[s.part].cavity], f, s, Some(&format!("Mold cavity {}", k + 1)))?.unwrap_or_default();
+        }
     }
-    let (du0, dv0) = lay.offsets[0];
-    if du0 != 0.0 || dv0 != 0.0 {
-        run("solid.move", json!({"bodies": [base.cavity], "translate": f.world(du0, dv0, 0.0)}))?;
+    for (k, s) in slots.iter().enumerate() {
+        if slots.iter().position(|t| t.part == s.part) == Some(k) {
+            moved(&[&prepared[s.part].cavity], f, s, None)?;
+            cavities[k] = prepared[s.part].cavity.clone();
+        }
     }
-    cavities.insert(0, base.cavity.clone());
-    let shifted = |b: &Bounds, (du, dv): (f64, f64)| Bounds { min: [b.min[0] + du, b.min[1] + dv, b.min[2]], max: [b.max[0] + du, b.max[1] + dv, b.max[2]] };
-    let cavity_bounds: Vec<Bounds> = lay.offsets.iter().map(|&o| shifted(&pb, o)).collect();
+    let cavity_bounds: Vec<Bounds> = slots.iter().map(|s| s.bounds(&parts[s.part].pb)).collect();
     let mut all = cavity_bounds[0];
     for b in &cavity_bounds {
         all = union(&all, b);
     }
 
-    let surface = match outline {
-        None => Surface::Flat(base_height),
-        Some(outline) if n == 1 => Surface::Follow { outline, pockets: Vec::new(), level: base_height },
-        Some(outline) => Surface::Follow {
-            outline,
-            pockets: cavity_bounds.iter().zip(&lay.offsets).map(|(b, &o)| (grown_across(b, POCKET), o)).collect(),
-            level: base_height,
-        },
+    let surface = match &o.flat {
+        Some(_) => Surface::Flat(base_height),
+        None if n == 1 => Surface::Follow { outlines, slots: slots.clone(), pockets: Vec::new(), level: base_height },
+        None => Surface::Follow { outlines, slots: slots.clone(), pockets: cavity_bounds.iter().map(|b| grown_across(b, POCKET)).collect(), level: base_height },
     };
 
     // The feed's plan (its geometry is cut once the block is there).
-    let plan = plan_feed(o, &local, &survey, &lay, &pb, base_height, &surface)?;
+    let plan = plan_feed(o, &parts, &slots, &lay, &cavity_bounds, base_height, &surface)?;
     let layout_bounds = union(&all, &plan.reach);
 
     // The block: the layout and the wall round it, or the press frame centred on the sprue.
@@ -407,7 +567,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.4, "Cutting the cooling channels and bolt holes")?;
     let mut cooling_lines: Vec<f64> = Vec::new();
     if let Some(d) = o.cooling {
-        cooling_lines = cooling(&mold, o, d, &all, &blk, &lay, (vc, pb.size(1)), fed.sprue, &mut notes)?;
+        cooling_lines = cooling(&mold, o, d, &all, &blk, &cavity_bounds, fed.sprue, &mut notes)?;
     }
     // Bolts at the corners and keys mid-side, in from the block's edges by half the wall left
     // round the layout, but never so near an edge that they break through it; any that would
@@ -432,7 +592,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.5, "Cutting the ejector pin holes")?;
-    let pins = ejector_holes(&mold, o, per_cavity_pins, &survey, &blk, &cooling_lines, &lay, fed.sprue)?;
+    let pins = ejector_holes(&mold, o, per_cavity_pins, &parts, &slots, &blk, &cooling_lines, fed.sprue)?;
     if pins < per_cavity_pins * n {
         notes.push(format!("{pins} of {} ejector pins: the part's underside has no more room for them", per_cavity_pins * n));
     }
@@ -440,13 +600,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.6, "Splitting core from cavity")?;
     let split = match &surface {
         Surface::Flat(h) => {
-            let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, *h), "normal": f.normal()}}))?;
+            let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(anchor.0, anchor.1, *h), "normal": f.normal()}}))?;
             let other = host::created(&reply, "solid.split_body")?;
             let bx = host::boxes(&[&mold, &other])?;
             let (cavity, core) = if f.local(bx[0].0)[2] > f.local(bx[1].0)[2] { (mold, other) } else { (other, mold) };
             Split { cavity, core }
         }
-        Surface::Follow { outline, pockets, level } => split_follow(&mold, f, outline, pockets, *level, &blk)?,
+        Surface::Follow { outlines, slots, pockets, level } => split_follow(&mold, f, outlines, slots, pockets, *level, &blk)?,
     };
     let (cavity, core) = (split.cavity.clone(), split.core.clone());
     let cavity = host::rename(&cavity, "Cavity insert")?;
@@ -480,7 +640,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // What locks, read off the inserts as made (before any laying out): in each column, no part
     // above the cavity insert's lowest point, none below the core insert's highest.
     step(0.85, "Checking the inserts pull off")?;
-    let read = |cavity: &str, core: &str| -> Result<Vec<(plan::Undercut, f64, f64)>, PluginError> {
+    let read = |cavity: &str, core: &str| -> Result<Vec<(usize, plan::Undercut, f64, f64)>, PluginError> {
         // Coarser with more cavities, to stay under the transfer limit; the check then leaves out
         // slivers thinner than the coarseness can tell.
         let tolerance = match n {
@@ -489,32 +649,35 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             _ => 0.35,
         };
         let inserts = [host::part_mesh_any(cavity, tolerance)?.local(f), host::part_mesh_any(core, tolerance)?.local(f)];
-        Ok(lay.offsets.iter().flat_map(|&by| survey.locked_by(&inserts[0], &inserts[1], by, tolerance + 0.1)).collect())
+        Ok(slots
+            .iter()
+            .enumerate()
+            .flat_map(|(k, s)| parts[s.part].survey.locked_by(&inserts[0], &inserts[1], |u, v| s.to_mold(u, v), s.dw, tolerance + 0.1).into_iter().map(move |(x, a, b)| (k, x, a, b)))
+            .collect())
     };
     let mut locked = read(&cavity, &core)?;
     let mut sliders: Vec<Value> = Vec::new();
     if slider_budget > 0 && !locked.is_empty() {
         step(0.9, "Making the side actions")?;
         let keys = (key_at.as_slice(), o.keys.map(|(d, c)| d / 2.0 + c + 1.0).unwrap_or(0.0));
-        sliders = side_actions(o, &local, &survey, &locked, &blk, &lay, slider_budget, keys, &cavity, &core, &mut notes)?;
+        sliders = side_actions(o, &parts, &slots, &locked, &blk, &lay, slider_budget, keys, &cavity, &core, &mut notes)?;
         if !sliders.is_empty() {
             locked = read(&cavity, &core)?;
         }
     }
-    let undercuts: Vec<plan::Undercut> = locked.iter().map(|x| x.0).collect();
 
     host::colour(&cavity, CAVITY_COLOUR)?;
     host::colour(&core, CORE_COLOUR)?;
     if o.hide_part {
-        host::hide(&[&base.part])?;
+        host::hide(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
     }
     if o.show_draft {
         features::show_draft(f, o.draft)?;
     }
     let pivot = match &surface {
         Surface::Flat(h) => *h,
-        Surface::Follow { outline, .. } => {
-            let (lo, hi) = outline.span();
+        Surface::Follow { outlines, .. } => {
+            let (lo, hi) = outlines[0].span();
             (lo + hi) / 2.0
         }
     };
@@ -524,8 +687,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(1.0, "Done")?;
 
     // The shot: the parts and the feed, and the area they press the mold open over.
-    let (covered, fine) = Survey::covered(&local, pb, 80);
-    let shot = Shot::new(base.volume * n as f64, fed.volume, layout::projected_area(covered, &fine) * n as f64 + fed.area, o.pressure);
+    let areas: Vec<f64> = parts
+        .iter()
+        .map(|p| {
+            let (covered, fine) = Survey::covered(&p.local, p.pb, 80);
+            layout::projected_area(covered, &fine)
+        })
+        .collect();
+    let shot = Shot::new(slots.iter().map(|s| prepared[s.part].volume).sum(), fed.volume, slots.iter().map(|s| areas[s.part]).sum::<f64>() + fed.area, o.pressure);
     let kn = shot.clamp / 1000.0;
     let cm3 = shot.total_mm3() / 1000.0;
     if o.press_shot > 0.0 && cm3 > o.press_shot {
@@ -535,23 +704,43 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         notes.push(format!("the mold needs {} kN to stay shut, more than the press's {} kN: fewer cavities, or a lower injection pressure", plan::round(kn), o.press_clamp));
     }
 
-    let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
-    notes.extend(undercut_note.map(|n| {
-        n.replace("a rigid casting would lock in the mold there", "the part would lock in the mold there")
-            .replace("Cast in a flexible material, try", "Turn on side actions, use fewer cavities (side actions only leave by the layout's outer sides), try")
-    }));
-    let (draft_reply, draft_note) = features::draft_report(&base.mesh, f, o.draft);
+    // Undercuts left, part by part (each read on its own part, where it is).
+    let mut undercut_reply: Vec<Value> = Vec::new();
+    for (p, name) in names.iter().enumerate() {
+        let here: Vec<plan::Undercut> = locked.iter().filter(|x| slots[x.0].part == p).map(|x| x.1).collect();
+        let (reply, note) = features::undercut_report(&parts[p].survey.grid, f, &here);
+        undercut_reply.extend(reply.into_iter().map(|mut x| {
+            if family {
+                x["part"] = json!(name);
+            }
+            x
+        }));
+        notes.extend(note.map(|n| {
+            let n = n
+                .replace("a rigid casting would lock in the mold there", "the part would lock in the mold there")
+                .replace("Cast in a flexible material, try", "Turn on side actions, use fewer cavities (side actions only leave by the layout's outer sides), try");
+            if family { n.replacen("the part has", &format!("`{name}` has"), 1) } else { n }
+        }));
+    }
+    let draft_mesh = if family { Mesh::merged(&prepared.iter().map(|p| p.mesh.clone()).collect::<Vec<_>>()) } else { prepared[0].mesh.clone() };
+    let (draft_reply, draft_note) = features::draft_report(&draft_mesh, f, o.draft);
     notes.extend(draft_note);
     let r = plan::round;
+    let (uc, vc) = anchor;
     let parting_reply = match &surface {
         Surface::Flat(h) => json!({"kind": "flat", "origin": f.world(r(uc), r(vc), r(*h)).map(r), "normal": f.normal()}),
-        Surface::Follow { outline, .. } => {
-            let (lo, hi) = outline.span();
-            json!({"kind": "follows the outline", "from": r(lo), "to": r(hi), "along": f.axis_name(), "rays": outline.sections.len()})
+        Surface::Follow { outlines, slots, .. } => {
+            let (lo, hi) = slots.iter().map(|s| {
+                let (a, b) = outlines[s.part].span();
+                (a + s.dw, b + s.dw)
+            }).fold((f64::INFINITY, f64::NEG_INFINITY), |acc, x| (acc.0.min(x.0), acc.1.max(x.1)));
+            json!({"kind": "follows the outline", "from": r(lo), "to": r(hi), "along": f.axis_name(), "rays": outlines[0].sections.len()})
         }
     };
     Ok(json!({
-        "part": base.part,
+        "part": if family { Value::Null } else { json!(names[0]) },
+        "parts": if family { json!(names) } else { Value::Null },
+        "turns_deg": if slots.iter().any(|s| s.turn != 0) { json!(slots.iter().map(|s| 90 * s.turn as u32).collect::<Vec<_>>()) } else { Value::Null },
         "inserts": {"cavity": cavity, "core": core},
         "opens_along": f.axis_name(),
         "parting": parting_reply,
@@ -602,12 +791,14 @@ struct FeedPlan {
     reach: Bounds,
 }
 
-fn plan_feed(o: &Options, local: &Mesh, survey: &Survey, lay: &Layout, pb: &Bounds, h: f64, surface: &Surface) -> Result<FeedPlan, PluginError> {
+fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_bounds: &[Bounds], h: f64, surface: &Surface) -> Result<FeedPlan, PluginError> {
+    // One cavity is its part where it is.
+    let (local, survey, pb) = (&parts[0].local, &parts[0].survey, &parts[0].pb);
     let (uc, vc) = (pb.mid(0), pb.mid(1));
     let r_top = o.sprue / 2.0;
-    // The block isn't sized yet: the sprue's taper is reckoned over the part's height and the
+    // The block isn't sized yet: the sprue's taper is reckoned over the parts' height and the
     // wall above it.
-    let rise = pb.max[2] + o.wall - h;
+    let rise = cavity_bounds.iter().map(|b| b.max[2]).fold(f64::NEG_INFINITY, f64::max) + o.wall - h;
     let taper = 1.5f64.to_radians().tan();
     let none = |at: (f64, f64)| Bounds { min: [at.0, at.1, h], max: [at.0, at.1, h] };
     if o.gate == Gate::Direct {
@@ -650,15 +841,26 @@ fn plan_feed(o: &Options, local: &Mesh, survey: &Survey, lay: &Layout, pb: &Boun
             reach,
         });
     }
-    // Several: each gated on its -v side, at its middle in u.
-    let edge = side_edge(local, 1, uc, h, false).ok_or_else(|| PluginError::Unsupported("the parting surface does not meet the part's -v side at its middle, so it can't be gated there: try another parting".into()))?;
-    if let Surface::Follow { .. } = surface
-        && edge - LAND < pb.min[1] - POCKET + 0.5
-    {
-        return Err(PluginError::Unsupported("the part's -v side is too far in for its gate to reach from the pocket round it".into()));
+    // Several: each gated on its -v side in the mold, at its middle across, where its own
+    // parting height (the level, less how far it was raised) meets its side.
+    let mut gates_outer: Vec<(f64, f64)> = Vec::with_capacity(slots.len());
+    let mut low: Vec<f64> = Vec::with_capacity(slots.len());
+    for (s, cb) in slots.iter().zip(cavity_bounds) {
+        let p = &parts[s.part];
+        let (pu, pv) = s.mid;
+        let d = s.way_to_part(Way { axis: 1, sign: -1.0 });
+        let across = if d.axis == 0 { pv } else { pu };
+        let edge = side_edge(&p.local, d.axis, across, h - s.dw, d.sign > 0.0)
+            .ok_or_else(|| PluginError::Unsupported("the parting surface does not meet a part's gate side at its middle, so it can't be gated there: try another parting".into()))?;
+        let (gu, gv) = s.to_mold(if d.axis == 0 { edge } else { across }, if d.axis == 0 { across } else { edge });
+        if let Surface::Follow { .. } = surface
+            && gv - LAND < cb.min[1] - POCKET + 0.5
+        {
+            return Err(PluginError::Unsupported("a part's gate side is too far in for its gate to reach from the pocket round it".into()));
+        }
+        gates_outer.push((gu, gv - LAND));
+        low.push(cb.min[1]);
     }
-    let gates_outer: Vec<(f64, f64)> = lay.offsets.iter().map(|&(du, dv)| (uc + du, edge - LAND + dv)).collect();
-    let low: Vec<f64> = lay.offsets.iter().map(|&(_, dv)| pb.min[1] + dv).collect();
     let fd = layout::feed(lay, &gates_outer, &low, POCKET, o.runner);
     let mut runners = fd.runners.clone();
     runners.extend(fd.branches.iter().map(|b| Run { from: b.from, to: (b.to.0, b.to.1 + 0.5) }));
@@ -749,7 +951,7 @@ fn cut_feed(mold: &str, o: &Options, plan: &FeedPlan, blk: &Bounds) -> Result<Fe
 /// clear of the parts' tops and bottoms; along each row of cavities (one cavity: either side of
 /// its middle), clear of the sprue and the corner bolts. The v of each line.
 #[allow(clippy::too_many_arguments)]
-fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, lay: &Layout, part_v: (f64, f64), sprue: (f64, f64), notes: &mut Vec<String>) -> Result<Vec<f64>, PluginError> {
+fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, cavities: &[Bounds], sprue: (f64, f64), notes: &mut Vec<String>) -> Result<Vec<f64>, PluginError> {
     let f = o.frame;
     let gap = d.max(8.0);
     let above = all.max[2] + gap;
@@ -761,11 +963,11 @@ fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, lay: &La
         return Ok(Vec::new());
     }
     let sprue_r = o.sprue.max(o.runner) / 2.0 + 1.0;
-    let mut lines: Vec<f64> = if lay.count() == 1 {
-        let off = (part_v.1 / 4.0).max(sprue_r + d / 2.0 + 1.6);
+    let mut lines: Vec<f64> = if cavities.len() == 1 {
+        let off = (cavities[0].size(1) / 4.0).max(sprue_r + d / 2.0 + 1.6);
         vec![sprue.1 - off, sprue.1 + off]
     } else {
-        let mut rows: Vec<f64> = lay.offsets.iter().map(|o| part_v.0 + o.1).collect();
+        let mut rows: Vec<f64> = cavities.iter().map(|b| b.mid(1)).collect();
         rows.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
         rows
     };
@@ -786,39 +988,49 @@ fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, lay: &La
 }
 
 /// Ejector pin holes from the bottom of the core insert up to each part's underside: where there
-/// is part all round the pin, clear of the cooling channels, spread out; the same places in every
-/// cavity. How many were cut.
+/// is part all round the pin, clear of the cooling channels and the sprue, spread out; the same
+/// places on every cavity of one part. How many were cut.
 #[allow(clippy::too_many_arguments)]
-fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, survey: &Survey, blk: &Bounds, cooling: &[f64], lay: &Layout, sprue: (f64, f64)) -> Result<usize, PluginError> {
+fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slots: &[Slot], blk: &Bounds, cooling: &[f64], sprue: (f64, f64)) -> Result<usize, PluginError> {
     if per_cavity == 0 {
         return Ok(0);
     }
     let f = o.frame;
     let d = o.ejector_diameter;
-    let bottoms = survey.bottoms();
     let clear_cooling = o.cooling.unwrap_or(0.0) / 2.0 + d / 2.0 + 1.5;
-    let allowed: Vec<usize> = (0..survey.grid.columns())
-        .filter(|&c| bottoms[c].is_some() && survey.solid_around(c, d / 2.0 + 1.0))
-        .filter(|&c| {
-            let (u, v) = survey.grid.column(c);
-            lay.offsets.iter().all(|&(du, dv)| {
-                cooling.iter().all(|&line| (v + dv - line).abs() > clear_cooling) && ((u + du - sprue.0).powi(2) + (v + dv - sprue.1).powi(2)).sqrt() > d + o.sprue
+    let mut picks: Vec<Vec<usize>> = Vec::with_capacity(parts.len());
+    for (p, part) in parts.iter().enumerate() {
+        let survey = &part.survey;
+        let bottoms = survey.bottoms();
+        let allowed: Vec<usize> = (0..survey.grid.columns())
+            .filter(|&c| bottoms[c].is_some() && survey.solid_around(c, d / 2.0 + 1.0))
+            .filter(|&c| {
+                let (u, v) = survey.grid.column(c);
+                slots.iter().filter(|s| s.part == p).all(|s| {
+                    let (mu, mv) = s.to_mold(u, v);
+                    cooling.iter().all(|&line| (mv - line).abs() > clear_cooling) && ((mu - sprue.0).powi(2) + (mv - sprue.1).powi(2)).sqrt() > d + o.sprue
+                })
             })
-        })
-        .collect();
-    let middle = (survey.grid.bounds.mid(0), survey.grid.bounds.mid(1));
-    let picks = survey::spread(&survey.grid, &allowed, per_cavity, middle);
-    for &(du, dv) in &lay.offsets {
-        for &c in &picks {
+            .collect();
+        let middle = (survey.grid.bounds.mid(0), survey.grid.bounds.mid(1));
+        picks.push(survey::spread(&survey.grid, &allowed, per_cavity, middle));
+    }
+    let mut cut = 0;
+    for s in slots {
+        let survey = &parts[s.part].survey;
+        let bottoms = survey.bottoms();
+        for &c in &picks[s.part] {
             let (u, v) = survey.grid.column(c);
-            let end = bottoms[c].unwrap_or(0.0) + OVERLAP;
+            let (mu, mv) = s.to_mold(u, v);
+            let end = bottoms[c].unwrap_or(0.0) + s.dw + OVERLAP;
             run("solid.cylinder", json!({
-                "diameter": d, "height": end - (blk.min[2] - 1.0), "base": f.world(u + du, v + dv, blk.min[2] - 1.0), "axis": f.axis_name(),
+                "diameter": d, "height": end - (blk.min[2] - 1.0), "base": f.world(mu, mv, blk.min[2] - 1.0), "axis": f.axis_name(),
                 "operation": "cut", "targets": [mold]
             }))?;
+            cut += 1;
         }
     }
-    Ok(picks.len() * lay.count())
+    Ok(cut)
 }
 
 /// Where an insert would lock on the part, blocks of it that pull sideways instead: each
@@ -830,9 +1042,9 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, survey: &Survey, bl
 #[allow(clippy::too_many_arguments)]
 fn side_actions(
     o: &Options,
-    local: &Mesh,
-    survey: &Survey,
-    locked: &[(plan::Undercut, f64, f64)],
+    parts: &[Part],
+    slots: &[Slot],
+    locked: &[(usize, plan::Undercut, f64, f64)],
     blk: &Bounds,
     lay: &Layout,
     budget: usize,
@@ -842,131 +1054,114 @@ fn side_actions(
     notes: &mut Vec<String>,
 ) -> Result<Vec<Value>, PluginError> {
     let f = o.frame;
-    let n = lay.count();
+    let n = slots.len();
     let per_cavity = (budget / n).max(1);
-    let regions = layout::trapped(&survey.grid, locked, per_cavity);
-    let tol = 1e-3 * survey.grid.bounds.size(2).max(1.0);
     let mut out = Vec::new();
-    let cell = (survey.grid.bounds.size(0) / survey.grid.n as f64, survey.grid.bounds.size(1) / survey.grid.n as f64);
-    let reach_w = (0.02 * survey.grid.bounds.size(2)).max(0.5);
     let mut made = 0;
-    for t in &regions {
-        let b = &t.bounds;
-        // The ways the part itself lets this region out, the same in every cavity.
-        let free: Vec<Way> = Way::ALL
-            .into_iter()
-            .filter(|way| {
-                let a = way.axis;
-                let c = 1 - a;
-                let along = Mesh { points: local.points.iter().map(|p| if a == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(), triangles: local.triangles.clone() };
-                let cols = Columns::new(&along);
-                let start = if way.sign > 0.0 { b.min[a] } else { b.max[a] };
-                (0..4).all(|i| {
-                    (0..4).all(|j| {
-                        let x = b.min[c] + (b.max[c] - b.min[c]) * (i as f64 + 0.5) / 4.0;
-                        let w = b.min[2] + (b.max[2] - b.min[2]) * (j as f64 + 0.5) / 4.0;
-                        layout::clear(&cols.runs(x, w), start, *way, tol)
-                    })
-                })
-            })
-            .collect();
-        for (k, &(du, dv)) in lay.offsets.iter().enumerate() {
-            let near = f.world(b.mid(0) + du, b.mid(1) + dv, b.mid(2)).map(plan::round);
-            if made >= budget {
-                notes.push(format!("no side action for the undercut near {near:?}: a run has no steps left for more"));
-                continue;
-            }
-            // The block: the region (moved to this cavity), grown across and up and down past the
-            // samples (it only ever takes insert material) but not back from where it starts,
-            // then out along the way through the insert's side.
-            let shape = |way: Way| {
-                let a = way.axis;
-                let c = 1 - a;
-                let grow_c = if c == 0 { cell.0 } else { cell.1 } / 2.0;
-                let mut min = [b.min[0] + du, b.min[1] + dv, b.min[2] - reach_w];
-                let mut max = [b.max[0] + du, b.max[1] + dv, b.max[2] + reach_w];
-                min[c] -= grow_c;
-                max[c] += grow_c;
-                if way.sign > 0.0 {
-                    max[a] = blk.max[a] + 1.0;
-                } else {
-                    min[a] = blk.min[a] - 1.0;
+    for (p, part) in parts.iter().enumerate() {
+        let survey = &part.survey;
+        let here: Vec<(plan::Undercut, f64, f64)> = locked.iter().filter(|x| slots[x.0].part == p).map(|x| (x.1, x.2, x.3)).collect();
+        if here.is_empty() {
+            continue;
+        }
+        let regions = layout::trapped(&survey.grid, &here, per_cavity);
+        let tol = 1e-3 * survey.grid.bounds.size(2).max(1.0);
+        let cell = (survey.grid.bounds.size(0) / survey.grid.n as f64, survey.grid.bounds.size(1) / survey.grid.n as f64);
+        let reach_w = (0.02 * survey.grid.bounds.size(2)).max(0.5);
+        for t in &regions {
+            // The ways the part itself lets this region out (on the part, not turned).
+            let free = free_ways(&part.local, &t.bounds, tol);
+            for (k, s) in slots.iter().enumerate().filter(|(_, s)| s.part == p) {
+                // The region where this cavity has it in the mold.
+                let b = s.bounds(&t.bounds);
+                let cell = if s.turn % 2 == 0 { cell } else { (cell.1, cell.0) };
+                let near = f.world(b.mid(0), b.mid(1), b.mid(2)).map(plan::round);
+                if made >= budget {
+                    notes.push(format!("no side action for the undercut near {near:?}: a run has no steps left for more"));
+                    continue;
                 }
-                (min, max)
-            };
-            let travel = |w: &Way| {
-                if w.sign > 0.0 { blk.max[w.axis] - (b.max[w.axis] + [du, dv][w.axis]) } else { b.min[w.axis] + [du, dv][w.axis] - blk.min[w.axis] }
-            };
-            let through_key = |w: &Way| {
-                let (min, max) = shape(*w);
-                layout::hits(min, max, keys.0, keys.1)
-            };
-            // Clear of the keys first, then the shortest.
-            let chosen = layout::outward(lay, k, o.gate_side).into_iter().filter(|w| free.contains(w)).min_by(|x, y| through_key(x).cmp(&through_key(y)).then(travel(x).total_cmp(&travel(y))));
-            let Some(way) = chosen else {
-                let why = if free.is_empty() { "nothing pulls straight out of it sideways" } else { "the ways it could pull out are taken by another cavity or the feed" };
-                notes.push(format!("no side action frees the undercut near {near:?}: {why}"));
-                continue;
-            };
-            if through_key(&way) {
-                notes.push(format!("the side action for the undercut near {near:?} runs through an alignment key: turn keys off, or file that key away"));
+                // The block: the region, grown across and up and down past the samples (it only
+                // ever takes insert material) but not back from where it starts, then out along
+                // the way through the insert's side.
+                let shape = |way: Way| {
+                    let a = way.axis;
+                    let c = 1 - a;
+                    let grow_c = if c == 0 { cell.0 } else { cell.1 } / 2.0;
+                    let mut min = [b.min[0], b.min[1], b.min[2] - reach_w];
+                    let mut max = [b.max[0], b.max[1], b.max[2] + reach_w];
+                    min[c] -= grow_c;
+                    max[c] += grow_c;
+                    if way.sign > 0.0 {
+                        max[a] = blk.max[a] + 1.0;
+                    } else {
+                        min[a] = blk.min[a] - 1.0;
+                    }
+                    (min, max)
+                };
+                let travel = |w: &Way| if w.sign > 0.0 { blk.max[w.axis] - b.max[w.axis] } else { b.min[w.axis] - blk.min[w.axis] };
+                let through_key = |w: &Way| {
+                    let (min, max) = shape(*w);
+                    layout::hits(min, max, keys.0, keys.1)
+                };
+                // Out of the layout, as the part lets it out; clear of the keys first, then the
+                // shortest.
+                let chosen = layout::outward(lay, k, o.gate_side)
+                    .into_iter()
+                    .filter(|w| free.contains(&s.way_to_part(*w)))
+                    .min_by(|x, y| through_key(x).cmp(&through_key(y)).then(travel(x).total_cmp(&travel(y))));
+                let Some(way) = chosen else {
+                    let why = if free.is_empty() { "nothing pulls straight out of it sideways" } else { "the ways it could pull out are taken by another cavity or the feed" };
+                    notes.push(format!("no side action frees the undercut near {near:?}: {why}"));
+                    continue;
+                };
+                if through_key(&way) {
+                    notes.push(format!("the side action for the undercut near {near:?} runs through an alignment key: turn keys off, or file that key away"));
+                }
+                let a = way.axis;
+                let (min, max) = shape(way);
+                let (pa, pb) = (f.world(min[0], min[1], min[2]), f.world(max[0], max[1], max[2]));
+                let (wmin, wmax) = ([0, 1, 2].map(|i| pa[i].min(pb[i])), [0, 1, 2].map(|i| pa[i].max(pb[i])));
+                let insert = if t.top { cavity } else { core };
+                made += 1;
+                // Working names never used as final ones (see split_follow); the intersection can
+                // come out in more than one piece (scraps where the block grazes the part), named
+                // after it.
+                let work = format!("Slider block {made}");
+                let slider = host::block(wmin, wmax, &work)?;
+                let cutter = host::copy(&slider, "Slider cutter")?;
+                run("solid.combine", json!({"target": slider, "tools": [insert], "operation": "intersect", "keep_tools": true}))?;
+                host::cut(insert, &[&cutter])?;
+                let pieces: Vec<String> = names_now()?.into_iter().filter(|n| *n == slider || n.starts_with(&format!("{slider} ("))).collect();
+                if pieces.len() > 1 {
+                    run("solid.combine", json!({"target": slider, "tools": &pieces[1..], "operation": "join", "touching": "one_body"}))?;
+                }
+                let name = host::rename(&slider, &format!("Side action {made}"))?;
+                host::colour(&name, SLIDER_COLOUR)?;
+                let mut dir = [0.0; 3];
+                dir[a] = way.sign;
+                let r = plan::round;
+                out.push(json!({
+                    "body": name, "from": if t.top { "cavity insert" } else { "core insert" }, "cavity": k + 1,
+                    "pulls": f.world(dir[0], dir[1], dir[2]), "travel_mm": r(b.max[a] - b.min[a] + 1.0),
+                    "near": near
+                }));
             }
-            let a = way.axis;
-            let (min, max) = shape(way);
-            let (p, q) = (f.world(min[0], min[1], min[2]), f.world(max[0], max[1], max[2]));
-            let (wmin, wmax) = ([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])));
-            let insert = if t.top { cavity } else { core };
-            made += 1;
-            // Working names never used as final ones (see split_follow); the intersection can
-            // come out in more than one piece (scraps where the block grazes the part), named
-            // after it.
-            let work = format!("Slider block {made}");
-            let slider = host::block(wmin, wmax, &work)?;
-            let cutter = host::copy(&slider, "Slider cutter")?;
-            run("solid.combine", json!({"target": slider, "tools": [insert], "operation": "intersect", "keep_tools": true}))?;
-            host::cut(insert, &[&cutter])?;
-            let pieces: Vec<String> = names_now()?.into_iter().filter(|n| *n == slider || n.starts_with(&format!("{slider} ("))).collect();
-            if pieces.len() > 1 {
-                run("solid.combine", json!({"target": slider, "tools": &pieces[1..], "operation": "join", "touching": "one_body"}))?;
-            }
-            let name = host::rename(&slider, &format!("Side action {made}"))?;
-            host::colour(&name, SLIDER_COLOUR)?;
-            let mut dir = [0.0; 3];
-            dir[a] = way.sign;
-            let r = plan::round;
-            out.push(json!({
-                "body": name, "from": if t.top { "cavity insert" } else { "core insert" }, "cavity": k + 1,
-                "pulls": f.world(dir[0], dir[1], dir[2]), "travel_mm": r(b.max[a] - b.min[a] + 1.0),
-                "near": near
-            }));
         }
     }
     Ok(out)
 }
 
-/// Splits the block along a parting surface that follows the outline: builds the solid above it
-/// (a loft through each ray's section, and a pin at the middle); with several cavities, a copy of
-/// it in each cavity's pocket, and the rest of the block level at `level`. Keeps the block's
-/// material inside it as the cavity insert, the rest as the core. (cavity, core) names.
-fn split_follow(mold: &str, f: Frame, outline: &Outline, pockets: &[(Bounds, (f64, f64))], level: f64, blk: &Bounds) -> Result<Split, PluginError> {
-    let top = blk.max[2] + 1.0;
+/// Builds the solid above a parting surface that follows `outline`, on the part where it is: a
+/// loft through each ray's section (out to `far` from its middle, up to `top`), and a pin at the
+/// middle. Its name.
+fn splitter_of(f: Frame, outline: &Outline, far: f64, top: f64, progress: (f32, f32), label: &str) -> Result<String, PluginError> {
     let (cu, cv) = outline.centre;
-    // Out past the block's farthest corner from the part's middle (the block need not be centred
-    // on it: a press frame is centred on the sprue), and, with several cavities, from wherever
-    // each copy goes.
-    let shift = pockets.iter().map(|(_, (du, dv))| du.hypot(*dv)).fold(0.0f64, f64::max);
-    let far = [(blk.min[0], blk.min[1]), (blk.min[0], blk.max[1]), (blk.max[0], blk.min[1]), (blk.max[0], blk.max[1])]
-        .iter()
-        .map(|&(u, v)| (u - cu).hypot(v - cv))
-        .fold(0.0f64, f64::max)
-        + shift
-        + 5.0;
     let mut sketches: Vec<Value> = Vec::with_capacity(outline.sections.len());
     for (k, s) in outline.sections.iter().enumerate() {
-        step(0.6 + 0.2 * k as f32 / outline.sections.len() as f32, "Building the parting surface")?;
+        step(progress.0 + progress.1 * k as f32 / outline.sections.len() as f32, "Building the parting surface")?;
         let reply = run("sketch.create", json!({
             "plane": {"origin": f.world(cu, cv, 0.0), "x_dir": f.world(s.angle.cos(), s.angle.sin(), 0.0), "y_dir": f.normal()},
-            "name": format!("Parting section {}", k + 1)
+            "name": format!("Parting section {label}{}", k + 1)
         }))?;
         let id = reply["sketch"].clone();
         run("sketch.line", json!({"points": outline.section(k, far, top), "closed": true}))?;
@@ -988,28 +1183,49 @@ fn split_follow(mold: &str, f: Frame, outline: &Outline, pockets: &[(Bounds, (f6
         "diameter": 2.4 * outline.r0, "height": top - pin_bottom, "base": f.world(cu, cv, pin_bottom), "axis": f.axis_name(),
         "operation": "join", "targets": [a]
     }))?;
+    Ok(a)
+}
+
+/// Splits the block along a parting surface that follows the outline. One cavity: the solid
+/// above its surface. Several: each part's, placed in each of its cavities' pockets (`pockets`,
+/// one per slot), and the rest of the block level at `level`. Keeps the block's material inside
+/// it as the cavity insert, the rest as the core. (cavity, core) names.
+fn split_follow(mold: &str, f: Frame, outlines: &[Outline], slots: &[Slot], pockets: &[Bounds], level: f64, blk: &Bounds) -> Result<Split, PluginError> {
+    // High enough that a piece raised or lowered to its place still reaches over the block.
+    let top = blk.max[2] + 1.0 + slots.iter().map(|s| s.dw.abs()).fold(0.0f64, f64::max);
+    let corners = [(blk.min[0], blk.min[1]), (blk.min[0], blk.max[1]), (blk.max[0], blk.min[1]), (blk.max[0], blk.max[1])];
+    // Out past the block's farthest corner from the part's middle (the block need not be centred
+    // on it: a press frame is centred on the sprue), and, with several cavities, from wherever
+    // each copy goes.
+    let shift = if pockets.is_empty() { 0.0 } else { slots.iter().map(|s| s.by.0.hypot(s.by.1)).fold(0.0f64, f64::max) };
+    let far = |o: &Outline| corners.iter().map(|&(u, v)| (u - o.centre.0).hypot(v - o.centre.1)).fold(0.0f64, f64::max) + shift + 5.0;
     let splitter = if pockets.is_empty() {
-        a
+        splitter_of(f, &outlines[0], far(&outlines[0]), top, (0.6, 0.2), "")?
     } else {
-        // Each cavity's copy, cut to its pocket; the rest of the block level.
+        // Each cavity's piece, cut to its pocket; the rest of the block level.
         let box_of = |b: &Bounds, name: &str| {
             let (p, q) = (f.world(b.min[0], b.min[1], blk.min[2] - 2.0), f.world(b.max[0], b.max[1], top + 1.0));
             host::block([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])), name)
         };
         let mut boxes = Vec::new();
         let mut pieces = Vec::new();
-        for (k, (b, (du, dv))) in pockets.iter().enumerate() {
-            let piece = if k + 1 == pockets.len() {
-                run("solid.move", json!({"bodies": [a], "translate": f.world(*du, *dv, 0.0)}))?;
-                a.clone()
-            } else {
-                let reply = run("solid.move", json!({"bodies": [a], "copy": true, "translate": f.world(*du, *dv, 0.0), "body_name": "Parting piece"}))?;
-                host::created(&reply, "solid.move")?
-            };
-            let pocket = box_of(b, "Pocket")?;
-            run("solid.combine", json!({"target": piece, "tools": [pocket], "operation": "intersect", "keep_tools": true}))?;
-            boxes.push(pocket);
-            pieces.push(piece);
+        let used: Vec<usize> = (0..outlines.len()).filter(|p| slots.iter().any(|s| s.part == *p)).collect();
+        for (i, &p) in used.iter().enumerate() {
+            let share = 0.2 / used.len() as f32;
+            let a = splitter_of(f, &outlines[p], far(&outlines[p]), top, (0.6 + share * i as f32, share), &if used.len() > 1 { format!("{}.", p + 1) } else { String::new() })?;
+            let mine: Vec<usize> = (0..slots.len()).filter(|&k| slots[k].part == p).collect();
+            for (j, &k) in mine.iter().enumerate() {
+                let piece = if j + 1 == mine.len() {
+                    moved(&[&a], f, &slots[k], None)?;
+                    a.clone()
+                } else {
+                    moved(&[&a], f, &slots[k], Some("Parting piece"))?.unwrap_or_default()
+                };
+                let pocket = box_of(&pockets[k], "Pocket")?;
+                run("solid.combine", json!({"target": piece, "tools": [pocket], "operation": "intersect", "keep_tools": true}))?;
+                boxes.push(pocket);
+                pieces.push(piece);
+            }
         }
         let flat = {
             let (p, q) = (f.world(blk.min[0] - 1.0, blk.min[1] - 1.0, level), f.world(blk.max[0] + 1.0, blk.max[1] + 1.0, top + 1.0));

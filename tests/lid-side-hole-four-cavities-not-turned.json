@@ -3,11 +3,13 @@
   "design": "lid-side-hole.sc",
   "params": {
     "walls": "bottom",
-    "cavities": 4
+    "cavities": 4,
+    "turn_cavities": false
   },
   "expect": {
     "reply": {
       "result": {
+        "turns_deg": null,
         "side_actions": [
           {
             "body": "Side action 1",

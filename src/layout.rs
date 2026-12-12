@@ -18,23 +18,42 @@ pub struct Layout {
 
 impl Layout {
     /// `count` cavities of a part `size` (u, v) across, `gap` apart.
+    #[cfg(test)]
     pub fn new(count: usize, size: (f64, f64), gap: f64) -> Result<Layout, String> {
-        let (cols, rows) = match count {
-            1 => (1, 1),
-            2 => (2, 1),
-            4 => (2, 2),
-            6 => (2, 3),
-            8 => (2, 4),
-            _ => return Err(format!("{count} cavities: choose 1, 2, 4, 6 or 8")),
-        };
-        let (pu, pv) = (size.0 + gap, size.1 + gap);
-        let mut offsets = Vec::with_capacity(count);
-        for j in 0..rows {
-            for i in 0..cols {
-                offsets.push(((i as f64 - (cols as f64 - 1.0) / 2.0) * pu, (j as f64 - (rows as f64 - 1.0) / 2.0) * pv));
-            }
+        if ![1, 2, 4, 6, 8].contains(&count) {
+            return Err(format!("{count} cavities: choose 1, 2, 4, 6 or 8"));
         }
-        Ok(Layout { cols, rows, offsets })
+        Ok(Layout::sized(&vec![size; count], gap))
+    }
+
+    /// Cavities of their own sizes (u, v) across, `gap` apart: one, or two columns filled row by
+    /// row from -v, each column as wide as its widest cavity and each row as deep as its deepest.
+    /// The offsets are each cavity's middle, from the layout's middle.
+    pub fn sized(sizes: &[(f64, f64)], gap: f64) -> Layout {
+        let n = sizes.len().max(1);
+        let cols = if n == 1 { 1 } else { 2 };
+        let rows = n.div_ceil(cols);
+        let mut widths = vec![0.0f64; cols];
+        let mut depths = vec![0.0f64; rows];
+        for (k, s) in sizes.iter().enumerate() {
+            widths[k % cols] = widths[k % cols].max(s.0);
+            depths[k / cols] = depths[k / cols].max(s.1);
+        }
+        let middles = |sizes: &[f64]| -> Vec<f64> {
+            let total: f64 = sizes.iter().sum::<f64>() + gap * (sizes.len() as f64 - 1.0);
+            let mut at = -total / 2.0;
+            sizes
+                .iter()
+                .map(|s| {
+                    let m = at + s / 2.0;
+                    at += s + gap;
+                    m
+                })
+                .collect()
+        };
+        let (us, vs) = (middles(&widths), middles(&depths));
+        let offsets = (0..sizes.len()).map(|k| (us[k % cols], vs[k / cols])).collect();
+        Layout { cols, rows, offsets }
     }
 
     pub fn count(&self) -> usize {
@@ -72,14 +91,12 @@ pub struct Feed {
 /// pocket reaching `pocket` below the cavity's -v side (`low[i]` is that side's v).
 pub fn feed(layout: &Layout, gates: &[(f64, f64)], low: &[f64], pocket: f64, runner: f64) -> Feed {
     let centre_u = gates.iter().map(|g| g.0).sum::<f64>() / gates.len() as f64;
+    let row = |j: usize| (0..gates.len()).filter(move |k| k / layout.cols == j);
     // Each row's main runner, clear below its pockets.
-    let mains: Vec<f64> = (0..layout.rows)
-        .map(|j| (0..layout.cols).map(|i| low[j * layout.cols + i]).fold(f64::INFINITY, f64::min) - pocket - runner / 2.0 - 1.5)
-        .collect();
+    let mains: Vec<f64> = (0..layout.rows).map(|j| row(j).map(|k| low[k]).fold(f64::INFINITY, f64::min) - pocket - runner / 2.0 - 1.5).collect();
     let mut runners = Vec::new();
-    for &v in &mains {
-        let us: Vec<f64> = (0..layout.cols).map(|i| gates[i].0).collect();
-        let (a, b) = (us.iter().copied().fold(f64::INFINITY, f64::min).min(centre_u), us.iter().copied().fold(f64::NEG_INFINITY, f64::max).max(centre_u));
+    for (j, &v) in mains.iter().enumerate() {
+        let (a, b) = row(j).fold((centre_u, centre_u), |(a, b), k| (a.min(gates[k].0), b.max(gates[k].0)));
         if b > a {
             runners.push(Run { from: (a, v), to: (b, v) });
         }

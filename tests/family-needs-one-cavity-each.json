@@ -1,0 +1,15 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-and-knob.sc",
+  "params": {
+    "body": [
+      "Lid",
+      "Knob"
+    ],
+    "cavities": 2
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "one cavity of each part"
+  }
+}

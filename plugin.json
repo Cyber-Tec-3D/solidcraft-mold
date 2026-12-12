@@ -319,9 +319,9 @@
           "properties": {
             "body": {
               "type": "array",
-              "title": "Part",
-              "description": "The part to mold. Left empty, the design's only body.",
-              "maxItems": 1,
+              "title": "Parts",
+              "description": "The part to mold, or up to 4 different parts for a family mold: one cavity of each, all filled in one shot from one sprue. Left empty, the design's only body.",
+              "maxItems": 4,
               "x-solidcraft-selection": {
                 "version": 1,
                 "accept": [
@@ -449,7 +449,7 @@
             "cavities": {
               "type": "integer",
               "title": "Cavities",
-              "description": "Copies of the part in one mold, in two columns, fed by runners from one sprue in the middle. With the parting following the outline, each sits in a pocket that follows its outline, and the rest of the parting is level with the gates.",
+              "description": "Copies of the part in one mold, in two columns, fed by runners from one sprue in the middle. With the parting following the outline, each sits in a pocket that follows its outline, and the rest of the parting is level with the gates. A family mold (several parts picked) has one of each.",
               "default": 1,
               "oneOf": [
                 {
@@ -641,6 +641,13 @@
               "description": "Where an insert would lock on the part (a hole or a hook in its side), cut that piece of the insert out as a block that pulls sideways: a slider. With several cavities, only out through the layout's outer sides.",
               "default": true,
               "x-solidcraft-section": "Side actions"
+            },
+            "turn_cavities": {
+              "type": "boolean",
+              "title": "Turn cavities to free side actions",
+              "description": "With several cavities, turns each a quarter turn at a time so its side actions can pull out through the mold's outer sides.",
+              "default": true,
+              "x-solidcraft-enabled-when": {"field": "side_actions", "eq": true}
             },
             "keys": {
               "type": "boolean",

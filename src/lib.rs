@@ -25,6 +25,7 @@ mod mesh;
 mod parting;
 mod plan;
 mod silicone;
+mod slots;
 mod survey;
 
 use craft::plugin::types::{FieldFailure, PluginError};
