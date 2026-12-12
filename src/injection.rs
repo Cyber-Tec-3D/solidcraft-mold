@@ -47,6 +47,7 @@ const HOST_CALLS: usize = 256;
 const CAVITY_COLOUR: &str = "#d9534f";
 const CORE_COLOUR: &str = "#5bc0de";
 const SLIDER_COLOUR: &str = "#f0ad4e";
+const LIFTER_COLOUR: &str = "#9b59b6";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gate {
@@ -88,6 +89,9 @@ pub struct Options {
     pub side_actions: bool,
     /// Turn cavities so their side actions can leave by the layout's outer sides.
     pub turn: bool,
+    /// Lifters (and their angle, degrees from the pull) for undercuts inside the part that no side
+    /// action can reach.
+    pub lifters: Option<f64>,
     pub keys: Option<(f64, f64)>,
     pub bolts: Option<f64>,
     pub press: Option<PressFrame>,
@@ -182,6 +186,15 @@ impl Options {
             cooling: if flag(p, "cooling", true) { Some(positive(p, "cooling_diameter", 6.0)?) } else { None },
             side_actions: flag(p, "side_actions", true),
             turn: flag(p, "turn_cavities", true),
+            lifters: if flag(p, "lifters", true) {
+                let a = num(p, "lifter_angle", 8.0);
+                if !(3.0..=20.0).contains(&a) {
+                    return Err(invalid("lifter_angle", "between 3° and 20°"));
+                }
+                Some(a)
+            } else {
+                None
+            },
             keys: casting::keys(p, true)?,
             bolts: if flag(p, "bolts", true) { Some(positive(p, "bolt_diameter", 5.5)?) } else { None },
             press,
@@ -656,11 +669,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             .collect())
     };
     let mut locked = read(&cavity, &core)?;
+    let mut channels: Vec<(f64, f64)> = cooling_lines.iter().map(|&v| (v, 0.0)).collect();
     let mut sliders: Vec<Value> = Vec::new();
     if slider_budget > 0 && !locked.is_empty() {
         step(0.9, "Making the side actions")?;
         let keys = (key_at.as_slice(), o.keys.map(|(d, c)| d / 2.0 + c + 1.0).unwrap_or(0.0));
-        sliders = side_actions(o, &parts, &slots, &locked, &blk, &lay, slider_budget, keys, &cavity, &core, &mut notes)?;
+        // Where the core's cooling channels run (v, w), which a lifter's rod must miss.
+        channels = cooling_lines.iter().map(|&v| (v, all.min[2] - o.cooling.unwrap_or(0.0).max(8.0))).collect();
+        sliders = side_actions(o, &parts, &slots, &locked, &blk, &lay, slider_budget, keys, &mut channels, &cavity, &core, &mut notes)?;
         if !sliders.is_empty() {
             locked = read(&cavity, &core)?;
         }
@@ -751,7 +767,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "shrink_percent": o.shrink,
         "feed": fed.reply,
         "ejector_pins": pins,
-        "cooling_channels": cooling_lines.len() * 2,
+        "cooling_channels": cooling_lines.len() + channels.len(),
         "side_actions": sliders,
         "keys": key_at.len(),
         "bolt_holes": bolt_holes,
@@ -1049,6 +1065,7 @@ fn side_actions(
     lay: &Layout,
     budget: usize,
     keys: (&[(f64, f64)], f64),
+    channels: &mut Vec<(f64, f64)>,
     cavity: &str,
     core: &str,
     notes: &mut Vec<String>,
@@ -1110,6 +1127,16 @@ fn side_actions(
                     .filter(|w| free.contains(&s.way_to_part(*w)))
                     .min_by(|x, y| through_key(x).cmp(&through_key(y)).then(travel(x).total_cmp(&travel(y))));
                 let Some(way) = chosen else {
+                    // Inside the part, under the core: a lifter, which rises with the part as it is
+                    // pushed off and slides away from the undercut as it goes.
+                    if !t.top
+                        && let Some(angle) = o.lifters
+                        && let Some((lw, travel)) = lifter_way(&part.local, &t.bounds, tol)
+                    {
+                        made += 1;
+                        out.push(lifter(o, k, &b, s.way_to_mold(lw), travel, angle, cell, reach_w, blk, channels, core, made, notes)?);
+                        continue;
+                    }
                     let why = if free.is_empty() { "nothing pulls straight out of it sideways" } else { "the ways it could pull out are taken by another cavity or the feed" };
                     notes.push(format!("no side action frees the undercut near {near:?}: {why}"));
                     continue;
@@ -1149,6 +1176,133 @@ fn side_actions(
         }
     }
     Ok(out)
+}
+
+/// How far a lifter's head reaches past its undercut, toward where it slides, for its rod.
+fn lifter_reach(rod: f64) -> f64 {
+    rod + 1.0
+}
+
+/// A way a lifter can slide the core out from under an undercut inside the part (`b`, on the part
+/// as it is): along it, from the region's back to past its front by the region's width (and its
+/// head's reach), nothing of the part at the region's heights. The way, and how far it slides.
+fn lifter_way(local: &Mesh, b: &Bounds, tol: f64) -> Option<(Way, f64)> {
+    Way::ALL
+        .into_iter()
+        .filter_map(|way| {
+            let a = way.axis;
+            let c = 1 - a;
+            let travel = b.size(a) + 0.5;
+            let rod = lifter_rod(b.size(c));
+            let need = travel.max(lifter_reach(rod)) + 0.3;
+            let along = Mesh {
+                points: local.points.iter().map(|p| if a == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
+                triangles: local.triangles.clone(),
+            };
+            let cols = Columns::new(&along);
+            // From the region's middle (its box, on the grid's columns, can graze the wall behind
+            // it) on past its front.
+            let (lo, hi) = if way.sign > 0.0 { (b.mid(a) + tol, b.max[a] + need) } else { (b.min[a] - need, b.mid(a) - tol) };
+            let clear = (0..4).all(|i| {
+                (0..4).all(|j| {
+                    let x = b.min[c] + (b.max[c] - b.min[c]) * (i as f64 + 0.5) / 4.0;
+                    let w = b.min[2] + (b.max[2] - b.min[2]) * (j as f64 + 0.5) / 4.0;
+                    cols.runs(x, w).iter().all(|r| r.1 <= lo || r.0 >= hi)
+                })
+            });
+            clear.then_some((way, travel))
+        })
+        .min_by(|x, y| x.1.total_cmp(&y.1))
+}
+
+/// A lifter's rod diameter for a head `across` wide.
+fn lifter_rod(across: f64) -> f64 {
+    across.clamp(2.0, 5.0)
+}
+
+/// Cuts a lifter out of the core: a head round the locked region `b` (in the mold), reaching on
+/// along `way` (the way it slides, in the mold), and a round rod from it down through the core's
+/// bottom, leaning back from `way` by `angle` degrees, so pushing it up slides the head along
+/// `way`. Its reply entry.
+#[allow(clippy::too_many_arguments)]
+fn lifter(o: &Options, k: usize, b: &Bounds, way: Way, travel: f64, angle: f64, cell: (f64, f64), reach_w: f64, blk: &Bounds, channels: &mut Vec<(f64, f64)>, core: &str, made: usize, notes: &mut Vec<String>) -> Result<Value, PluginError> {
+    let f = o.frame;
+    let (a, c) = (way.axis, 1 - way.axis);
+    let grow_c = if c == 0 { cell.0 } else { cell.1 } / 2.0;
+    let rod = lifter_rod(b.size(c) + 2.0 * grow_c);
+    let ext = lifter_reach(rod);
+    let mut min = [b.min[0], b.min[1], b.min[2]];
+    let mut max = [b.max[0], b.max[1], b.max[2] + reach_w];
+    min[c] -= grow_c;
+    max[c] += grow_c;
+    if way.sign > 0.0 {
+        max[a] += ext;
+    } else {
+        min[a] -= ext;
+    }
+    // The rod: from the middle of the head's reach, down and back to the block's bottom.
+    let tan = angle.to_radians().tan();
+    let mut top = [0.0; 3];
+    top[a] = if way.sign > 0.0 { max[a] - ext / 2.0 } else { min[a] + ext / 2.0 };
+    top[c] = (min[c] + max[c]) / 2.0;
+    top[2] = max[2];
+    let drop = top[2] - (blk.min[2] - 1.0);
+    let mut base = top;
+    base[a] -= way.sign * drop * tan;
+    base[2] = blk.min[2] - 1.0;
+    if base[a] - rod < blk.min[a] || base[a] + rod > blk.max[a] {
+        notes.push(format!("lifter {made}'s rod would leave the block's side: make the wall thicker"));
+    }
+    // A cooling channel (along u) it crosses would leak into the rod's hole: filled back in,
+    // all but a millimetre at each end, before the rod is cut.
+    let d = o.cooling.unwrap_or(0.0);
+    let crossed: Vec<(f64, f64)> = channels
+        .iter()
+        .copied()
+        .filter(|&(v, w)| {
+            let rod_v = if a == 1 { top[1] - way.sign * (top[2] - w) * tan } else { top[1] };
+            (rod_v - v).abs() < rod / 2.0 + d / 2.0 + 1.0
+        })
+        .collect();
+    for &(v, w) in &crossed {
+        run("solid.cylinder", json!({
+            "diameter": d + 0.2, "height": blk.size(0) - 2.0, "base": f.world(blk.min[0] + 1.0, v, w), "axis": f.u_axis(),
+            "operation": "join", "targets": [core]
+        }))?;
+        channels.retain(|c| *c != (v, w));
+        notes.push(format!("the core's cooling channel crossing lifter {made}'s rod is filled in, so it can't leak into the rod's hole"));
+    }
+    let mut dir = [0.0; 3];
+    dir[a] = way.sign * tan;
+    dir[2] = 1.0;
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + 1.0).sqrt();
+    let axis = f.world(dir[0] / len, dir[1] / len, 1.0 / len);
+    let (pa, pb) = (f.world(min[0], min[1], min[2]), f.world(max[0], max[1], max[2]));
+    let (wmin, wmax) = ([0, 1, 2].map(|i| pa[i].min(pb[i])), [0, 1, 2].map(|i| pa[i].max(pb[i])));
+    let work = format!("Lifter block {made}");
+    let lifter = host::block(wmin, wmax, &work)?;
+    run("solid.cylinder", json!({
+        "diameter": rod, "height": drop * len, "base": f.world(base[0], base[1], base[2]), "axis": axis,
+        "operation": "join", "targets": [lifter]
+    }))?;
+    let cutter = host::copy(&lifter, "Lifter cutter")?;
+    run("solid.combine", json!({"target": lifter, "tools": [core], "operation": "intersect", "keep_tools": true}))?;
+    host::cut(core, &[&cutter])?;
+    let pieces: Vec<String> = names_now()?.into_iter().filter(|n| *n == lifter || n.starts_with(&format!("{lifter} ("))).collect();
+    if pieces.len() > 1 {
+        run("solid.combine", json!({"target": lifter, "tools": &pieces[1..], "operation": "join", "touching": "one_body"}))?;
+    }
+    let name = host::rename(&lifter, &format!("Lifter {made}"))?;
+    host::colour(&name, LIFTER_COLOUR)?;
+    let mut d = [0.0; 3];
+    d[a] = way.sign;
+    let r = plan::round;
+    Ok(json!({
+        "body": name, "kind": "lifter", "from": "core insert", "cavity": k + 1,
+        "slides": f.world(d[0], d[1], d[2]), "angle_deg": angle, "travel_mm": r(travel),
+        "ejector_stroke_mm": r(travel / tan), "rod_diameter": r(rod),
+        "near": f.world(b.mid(0), b.mid(1), b.mid(2)).map(r)
+    }))
 }
 
 /// Builds the solid above a parting surface that follows `outline`, on the part where it is: a

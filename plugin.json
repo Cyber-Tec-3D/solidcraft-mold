@@ -642,6 +642,22 @@
               "default": true,
               "x-solidcraft-section": "Side actions"
             },
+            "lifters": {
+              "type": "boolean",
+              "title": "Lifters",
+              "description": "Where the core locks under a bead or hook inside the part, which nothing can pull out sideways, a lifter: a piece of the core on a leaning rod that rises with the part as the ejector plate pushes it off, sliding away from the undercut as it goes.",
+              "default": true
+            },
+            "lifter_angle": {
+              "type": "number",
+              "title": "Lifter angle",
+              "description": "How far the rods lean from the opening direction: steeper slides further for the same push.",
+              "default": 8,
+              "minimum": 3,
+              "maximum": 20,
+              "unit": "deg",
+              "x-solidcraft-enabled-when": {"field": "lifters", "eq": true}
+            },
             "turn_cavities": {
               "type": "boolean",
               "title": "Turn cavities to free side actions",

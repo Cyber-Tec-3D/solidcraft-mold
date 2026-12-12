@@ -1,0 +1,23 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-snap-bead.sc",
+  "params": {
+    "walls": "bottom",
+    "lifters": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "side_actions": [],
+        "undercuts": [
+          {
+            "half": "bottom"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

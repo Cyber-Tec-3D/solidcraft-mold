@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-snap-bead.sc",
+  "params": {
+    "walls": "bottom",
+    "lifter_angle": 30
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "at most 20"
+  }
+}
