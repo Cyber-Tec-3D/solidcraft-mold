@@ -43,12 +43,12 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   shut-off. **Split vertical walls** along their middle, or at their bottom edge (a lid open
   underneath: the line goes round the rim, not across its side) or top edge. Or choose a flat
   parting.
-- **Several cavities**: 2, 4, 6 or 8 copies of the part in two columns, fed from one sprue in the
+- **Several cavities**: 2 to 8 copies of the part in two columns (an odd count leaves the last row half full), fed from one sprue in the
   middle by runners along each row and a cross runner between the columns, each gated on its -v
   side. With a parting that follows the outline, each cavity sits in a pocket that follows its
   outline, and the rest of the parting is level with the gates, so the runners lie on it. The
   reply gives each cavity's flow length from the sprue and says if they are balanced (2 and 4
-  are; with 6 and 8 the outer rows fill last).
+  are; with more rows the outer ones fill last).
 - **Family molds**: pick up to 4 different parts (a box and its lid, say) and each gets one
   cavity, all filled in one shot from one sprue. Each part is raised or lowered so its own
   parting meets the others' at one level, where the runners run; with a parting that follows

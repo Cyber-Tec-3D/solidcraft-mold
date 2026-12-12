@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "Mold Maker",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, or a silicone pour box.",
   "min_host_version": "0.61.0",
   "updates": {
@@ -449,30 +449,10 @@
             "cavities": {
               "type": "integer",
               "title": "Cavities",
-              "description": "Copies of the part in one mold, in two columns, fed by runners from one sprue in the middle. With the parting following the outline, each sits in a pocket that follows its outline, and the rest of the parting is level with the gates. A family mold (several parts picked) has one of each.",
+              "description": "Copies of the part in one mold, in two columns, fed by runners from one sprue in the middle. With the parting following the outline, each sits in a pocket that follows its outline, and the rest of the parting is level with the gates. 1 to 8; an odd count leaves the last row half full. A family mold (several parts picked) has one of each.",
               "default": 1,
-              "oneOf": [
-                {
-                  "const": 1,
-                  "title": "1"
-                },
-                {
-                  "const": 2,
-                  "title": "2"
-                },
-                {
-                  "const": 4,
-                  "title": "4"
-                },
-                {
-                  "const": 6,
-                  "title": "6"
-                },
-                {
-                  "const": 8,
-                  "title": "8"
-                }
-              ],
+              "minimum": 1,
+              "maximum": 8,
               "x-solidcraft-section": "Cavities"
             },
             "cavity_gap": {
@@ -486,8 +466,11 @@
                 "field": "cavities",
                 "in": [
                   2,
+                  3,
                   4,
+                  5,
                   6,
+                  7,
                   8
                 ]
               }

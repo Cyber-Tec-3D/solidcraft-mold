@@ -56,6 +56,10 @@ jobs:
       - name: Check
         run: ./solidcraft-cli plugin check "dist/$PLUGIN_ID"
 
+      # Every entry's dialog must be one SolidCraft can draw (the CLI tests never open it).
+      - name: Check the dialogs
+        run: python3 tools/dialog_check.py plugin.json
+
       # Runs every case in tests/. An entry without a case runs with its defaults; one whose
       # defaults are not enough fails the run.
       - name: Test

@@ -130,8 +130,8 @@ impl Options {
             return Err(invalid("ejectors", "at most 12"));
         }
         let cavities = p.get("cavities").and_then(Value::as_u64).unwrap_or(1) as usize;
-        if ![1, 2, 4, 6, 8].contains(&cavities) {
-            return Err(invalid("cavities", "1, 2, 4, 6 or 8"));
+        if !(1..=8).contains(&cavities) {
+            return Err(invalid("cavities", "1 to 8"));
         }
         if cavities > 1 && gate == Gate::Direct {
             return Err(invalid("gate", "several cavities are fed by runners: choose the edge gate"));
