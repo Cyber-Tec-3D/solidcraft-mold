@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-side-hole.sc",
+  "params": {
+    "walls": "bottom",
+    "angle_pin_angle": 40
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "at most 25"
+  }
+}

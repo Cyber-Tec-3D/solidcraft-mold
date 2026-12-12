@@ -32,7 +32,12 @@
         ],
         "undercuts": [
           {
-            "half": "bottom"
+            "half": "bottom",
+            "columns": 16
+          },
+          {
+            "half": "top",
+            "columns": 2
           }
         ]
       }

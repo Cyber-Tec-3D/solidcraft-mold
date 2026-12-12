@@ -8,16 +8,20 @@
   "expect": {
     "reply": {
       "result": {
-        "side_actions": [],
-        "undercuts": [
+        "side_actions": [
           {
-            "half": "bottom"
+            "body": "Side action 1",
+            "kind": "slide"
+          },
+          {
+            "body": "Side action 2",
+            "kind": "slide"
           }
         ]
       }
     },
     "model": {
-      "body_count": 3
+      "body_count": 5
     }
   }
 }

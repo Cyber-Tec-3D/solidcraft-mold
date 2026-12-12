@@ -57,25 +57,31 @@ step, and never changes the part itself (it's copied, and hidden if you like).
 - **The feed**: one cavity is **edge gated** on the side you choose (-X by default; a sprue
   tapered 1.5° a side, a cold-slug well, a round runner and a thin gate), or fed by a **direct
   sprue** into its top. The keys go on the other three sides.
-- **Side actions**: where an insert would lock on the part (a hole or a hook in its side), the
-  locked piece of the insert is cut out as its own body, a slider that pulls sideways (the
-  shortest clear way of -u, +u, -v, +v, never through the gate's side, and clear of the keys if
-  it can be), named *Side action 1*… With several cavities each cavity gets its own, but only out
-  through the layout's outer sides (never through another cavity or the runners). **Turn cavities**
-  (on by default) turns each cavity a quarter turn at a time so its side holes face outwards and
-  every side action can get out. 6 and 8 cavities have no steps left for side actions unless the
-  parting is flat (6) or there are fewer cavities.
+- **Side actions** (slides): where an insert would lock on the part (a hole or a hook in its side),
+  a slide is cut out of the inserts: the locked piece and its way out to the mold's side, with a
+  body at least 12 mm square outside the part, sitting on the core at the parting. An **angle
+  pin** hole (15° by default, 5-25°) leans back through it into the cavity insert, so as the
+  mold opens the pin drives the slide out; the reply gives the pin's size and how far the mold
+  must open. Slides go the shortest clear way (never through the gate's side), and the
+  alignment keys move along their sides to keep out of the slides' way. With several cavities
+  each gets its own, only out through the layout's outer sides (never through another cavity or
+  the runners), and **turn cavities** (on by default) turns each a quarter turn at a time so its
+  side holes face outwards. When a run hasn't the steps for every slide, it makes what it can and
+  says so. Undercuts trapping less than 2 mm³ of mold are slivers of the parting surface, not
+  undercuts, and are left alone.
 - **Lifters**: where the core locks under a bead or hook inside the part, which nothing can pull
   out sideways, a lifter is cut out of the core: a head round the locked piece on a rod leaning
   8° (your choice, 3-20°) back through the core's bottom, so as the ejector plate pushes it up
   with the part it slides away from the undercut. The reply gives the ejector stroke it needs. A
-  core cooling channel a rod would cross is filled in, so it can't leak.
+  core cooling channel a rod would cross is filled in, so it can't leak. With a mold base, the
+  rod carries on through the support plate to a slot in the retainer plate that it slides along.
 - **Mold base**: plates round the inserts, as in a two-plate mold: top and bottom **clamp
   plates** (standing out past the rest for the press's clamps), **A and B plates** holding the
   inserts, a **support plate**, **spacer rails**, and the **ejector and retainer plates** between
   them, with 4 **guide pins** (one off the pattern so the halves only go together one way), 4
   **return pins**, a **knock-out hole**, and the ejector pins, cooling channels, bolt holes and
-  lifter rods carried on through the plates. The ejector stroke is worked out from the parts'
+  lifter rods carried on through the plates, and pockets in the A and B plates for the slides to
+  travel into. The ejector stroke is worked out from the parts'
   height and any lifters, or give it; the reply gives the shut height.
 - **Press frame**: inserts of the size you give, centred on the sprue so it lines up with the
   press's nozzle, with a recess for the **locating ring** and a counterbore for a **sprue
@@ -123,8 +129,11 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
   simulation.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
   thin features can be missed.
-- A side action is a block cut out of its insert: the angle pin or cam that drives it, and a
-  lifter's sliding seat in the ejector plate, are left to you. Mold base plates are plain plates
+- Slides have their angle pin hole but no wear plates, heel or locking wedge; lifters sit in a
+  plain slot. Pins, guides and bushings are bought parts.
+- The parting surface that follows the outline can fail on some shapes laid on their side (a
+  pawn opening along X with walls split in the middle) and on a cone with several cavities:
+  choose walls split at the bottom edge, or a flat parting. Mold base plates are plain plates
   with the holes the mold needs: screws, pins and bushings are bought parts.
 - A run may make at most 256 steps in SolidCraft, so big combinations (many cavities, a mold base
   and side actions with a parting that follows the outline) can be refused: the message says

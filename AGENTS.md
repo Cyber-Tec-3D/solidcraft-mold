@@ -12,7 +12,8 @@ No host calls, unit tested natively:
   reaches each way, draft.
 - `src/survey.rs`: a grid of columns through the part: widest section, tops, bottoms, undercuts.
 - `src/parting.rs`: the parting surface that follows the outline (rays, sections, heights).
-- `src/layout.rs`: several cavities, runners, shot and clamp numbers, side actions' blocks.
+- `src/layout.rs`: several cavities, runners, shot and clamp numbers, side actions' blocks,
+  slivers (`SLIVER_MM3`).
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
 - `src/base.rs`: the mold base's plates and pins.
@@ -57,7 +58,8 @@ design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws 
   hidden; faces lying on each other fail booleans (keep surfaces off the part's faces); a loft
   through many sections kinks where neighbouring sections change abruptly (keep their points
   few and their heights smooth); `body.remove_history` refuses bodies sharing steps both ways
-  (remove the splitter's history, not the inserts').
+  (remove the splitter's history, not the inserts'); an intersection that leaves nothing ends the
+  run (a cut that takes nothing only warns), so find out first (`inspect.classify_points`).
 - **The part is never changed.** The cavity is a copy; the part is only hidden.
 - **One run is one undo step and a failure changes nothing**: return an error rather than leave
   half a mold. Refuse what can't work with the reason and the fix, in the user's words (a wall too

@@ -1,0 +1,27 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-side-hole.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "undercuts": [],
+        "side_actions": [
+          {
+            "body": "Side action 1",
+            "kind": "slide"
+          }
+        ],
+        "mold_base": {
+          "guide_pins": 4
+        }
+      }
+    },
+    "model": {
+      "body_count": 13
+    }
+  }
+}

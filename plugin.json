@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "Mold Maker",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, or a silicone pour box.",
   "min_host_version": "0.61.0",
   "updates": {
@@ -638,9 +638,19 @@
             "side_actions": {
               "type": "boolean",
               "title": "Side actions",
-              "description": "Where an insert would lock on the part (a hole or a hook in its side), cut that piece of the insert out as a block that pulls sideways: a slider. With several cavities, only out through the layout's outer sides.",
+              "description": "Where an insert would lock on the part (a hole or a hook in its side), a slide: a block out to the mold's side, cut from the inserts, that an angle pin pushes out as the mold opens. With several cavities, only out through the layout's outer sides.",
               "default": true,
               "x-solidcraft-section": "Side actions"
+            },
+            "angle_pin_angle": {
+              "type": "number",
+              "title": "Angle pin angle",
+              "description": "Each side action is a slide driven by an angle pin from the cavity side: as the mold opens the pin pushes the slide out. Steeper drives it further for the same opening.",
+              "default": 15,
+              "minimum": 5,
+              "maximum": 25,
+              "unit": "deg",
+              "x-solidcraft-enabled-when": {"field": "side_actions", "eq": true}
             },
             "lifters": {
               "type": "boolean",

@@ -160,10 +160,20 @@ pub struct Trapped {
     pub top: bool,
     pub bounds: Bounds,
     pub columns: usize,
+    /// The mold it traps, mm³ (each column's cell times the heights it traps).
+    pub volume: f64,
+    /// Which of `locked` it holds.
+    pub members: Vec<usize>,
 }
 
+/// Less mold than this trapped (mm³) is a sliver, not an undercut: where the parting surface,
+/// straight between its rays, dips a fraction of a millimetre past a rim. Real undercuts trap
+/// tens to thousands (a 4 mm side hole 23, a snap bead 143).
+pub const SLIVER_MM3: f64 = 2.0;
+
 /// Groups locked columns (with the mold heights each traps, `w0..w1`) into blocks: columns next
-/// to each other (diagonals too) in the same insert go together. At most `most`, largest first.
+/// to each other (diagonals too) in the same insert go together; slivers left out. At most
+/// `most`, largest first.
 pub fn trapped(grid: &Grid, locked: &[(Undercut, f64, f64)], most: usize) -> Vec<Trapped> {
     let mut seen = vec![false; locked.len()];
     let mut out = Vec::new();
@@ -198,7 +208,10 @@ pub fn trapped(grid: &Grid, locked: &[(Undercut, f64, f64)], most: usize) -> Vec
             min = [min[0].min(u - cell.0 / 2.0), min[1].min(v - cell.1 / 2.0), min[2].min(w0)];
             max = [max[0].max(u + cell.0 / 2.0), max[1].max(v + cell.1 / 2.0), max[2].max(w1)];
         }
-        out.push(Trapped { top: locked[s].0.top, bounds: Bounds { min, max }, columns: group.len() });
+        let volume = group.iter().map(|&g| (locked[g].2 - locked[g].1).max(0.0)).sum::<f64>() * cell.0 * cell.1;
+        if volume >= SLIVER_MM3 {
+            out.push(Trapped { top: locked[s].0.top, bounds: Bounds { min, max }, columns: group.len(), volume, members: group });
+        }
     }
     out.sort_by(|a, b| b.columns.cmp(&a.columns));
     out.truncate(most);
@@ -312,9 +325,12 @@ mod tests {
     fn neighbouring_locked_columns_make_one_block_per_insert() {
         let g = Grid { n: 10, bounds: Bounds { min: [0.0; 3], max: [10.0, 10.0, 10.0] } };
         let u = |c: usize, top: bool| Undercut { column: c, height: 0.0, top };
-        let locked = vec![(u(11, true), 2.0, 4.0), (u(12, true), 3.0, 5.0), (u(88, true), 1.0, 2.0), (u(13, false), 6.0, 7.0)];
+        // 1 mm cells: the blocks trap 4, 2.5 and 2 mm³; column 55 only 0.5, a sliver.
+        let locked = vec![(u(11, true), 2.0, 4.0), (u(12, true), 3.0, 5.0), (u(88, true), 1.0, 3.5), (u(13, false), 6.0, 8.0), (u(55, true), 1.0, 1.5)];
         let t = trapped(&g, &locked, 4);
         assert_eq!(t.len(), 3);
+        assert_eq!(t[0].volume, 4.0);
+        assert!(t.iter().all(|x| !x.members.contains(&4)));
         assert_eq!(t[0].columns, 2);
         assert_eq!(t[0].bounds.min, [1.0, 1.0, 2.0]);
         assert_eq!(t[0].bounds.max, [2.0, 3.0, 5.0]);

@@ -1,0 +1,36 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-side-hole.sc",
+  "params": {
+    "walls": "bottom"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "keys": 3,
+        "undercuts": [],
+        "side_actions": [
+          {
+            "body": "Side action 1",
+            "kind": "slide",
+            "from": "both inserts",
+            "pulls": [
+              0,
+              1,
+              0
+            ],
+            "travel_mm": 2.884,
+            "angle_pin": {
+              "diameter": 4,
+              "angle_deg": 15,
+              "opening_mm": 10.765
+            }
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

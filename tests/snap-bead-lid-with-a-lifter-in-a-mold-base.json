@@ -10,7 +10,14 @@
       "result": {
         "side_actions": [
           {
-            "body": "Lifter 1"
+            "body": "Lifter 1",
+            "rod": {
+              "from": [
+                0,
+                12.98,
+                -16.03
+              ]
+            }
           }
         ],
         "undercuts": [],

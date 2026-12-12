@@ -62,6 +62,30 @@ impl Survey {
         out
     }
 
+    /// The mold a column's undercut traps against a parting at `h` (`top`: the top insert's, under
+    /// part material above it; else the bottom's, over part material below it): the first gap
+    /// between the parting (or the part straddling it) and the part material locking it.
+    pub fn gap(runs: &[(f64, f64)], h: f64, top: bool) -> (f64, f64) {
+        if top {
+            let mut floor = h;
+            for r in runs.iter().filter(|r| r.1 > h) {
+                if r.0 > floor + 1e-9 {
+                    return (floor, r.0);
+                }
+                floor = floor.max(r.1);
+            }
+        } else {
+            let mut ceiling = h;
+            for r in runs.iter().rev().filter(|r| r.0 < h) {
+                if r.1 < ceiling - 1e-9 {
+                    return (r.1, ceiling);
+                }
+                ceiling = ceiling.min(r.0);
+            }
+        }
+        (h, h)
+    }
+
     /// The columns where the finished inserts lock on the part, for the cavity this survey's
     /// part is placed in by `place` ((u, v) in the part to (u, v) in the mold) and raised `dw`:
     /// part material above the lowest point of the top insert (it can't lift off), or below the
@@ -178,5 +202,15 @@ mod tests {
         let mut corners = picks.clone();
         corners.sort();
         assert_eq!(corners, vec![0, 4, 20, 24]);
+    }
+
+    #[test]
+    fn the_trapped_gap_is_under_the_overhang_only() {
+        // A wall with a hole: material 0-4 and 8-12, parted at 0.2: the top insert fills 4-8.
+        assert_eq!(Survey::gap(&[(0.0, 4.0), (8.0, 12.0)], 0.2, true), (4.0, 8.0));
+        // Material floating just above the parting: the sliver under it.
+        assert_eq!(Survey::gap(&[(0.5, 6.0)], 0.2, true), (0.2, 0.5));
+        // Below: a hook under the parting.
+        assert_eq!(Survey::gap(&[(-6.0, -4.0), (-1.0, 3.0)], 1.0, false), (-4.0, -1.0));
     }
 }

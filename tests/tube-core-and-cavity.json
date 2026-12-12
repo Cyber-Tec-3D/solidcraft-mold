@@ -19,11 +19,12 @@
         },
         "parting": {
           "kind": "follows the outline"
-        }
+        },
+        "side_actions": []
       }
     },
     "model": {
-      "body_count": 4
+      "body_count": 3
     }
   }
 }
