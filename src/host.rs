@@ -142,12 +142,6 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
     Ok(mesh)
 }
 
-/// A mold insert's triangles (world), as coarse as `tolerance`: for checking it pulls off.
-pub fn part_mesh_any(body: &str, tolerance: f64) -> Result<Mesh, PluginError> {
-    let m = run("model.mesh", json!({"body": body, "tolerance": tolerance}))?;
-    Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{body}`")))
-}
-
 /// Fails, naming the bodies there are, unless each of `bodies` exists: a guard before building
 /// on names an earlier step gave.
 pub fn ensure(bodies: &[&str]) -> Result<(), PluginError> {

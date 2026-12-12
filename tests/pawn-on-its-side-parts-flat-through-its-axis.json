@@ -1,0 +1,26 @@
+{
+  "entry": "injection-mold",
+  "design": "pawn.sc",
+  "params": {
+    "pull": "X"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parting": {
+          "kind": "flat",
+          "normal": [
+            1,
+            0,
+            0
+          ]
+        },
+        "undercuts": [],
+        "side_actions": []
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

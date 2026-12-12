@@ -131,9 +131,12 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
   thin features can be missed.
 - Slides have their angle pin hole but no wear plates, heel or locking wedge; lifters sit in a
   plain slot. Pins, guides and bushings are bought parts.
-- The parting surface that follows the outline can fail on some shapes laid on their side (a
-  pawn opening along X with walls split in the middle) and on a cone with several cavities:
-  choose walls split at the bottom edge, or a flat parting. Mold base plates are plain plates
+- The parting surface that follows the outline is a loft through up to 36 sections, which
+  SolidCraft can still refuse on an awkward shape: if a run stops at "Parting solid", try the
+  walls split at the bottom or top edge, fewer cavities, or a flat parting. When it comes out
+  flat anyway (a part lying on its side, symmetric about the parting), the mold is split flat.
+- Undercuts are worked out from the parting surface each insert was cut by, and each one is
+  confirmed on the inserts themselves before it gets a side action. Mold base plates are plain plates
   with the holes the mold needs: screws, pins and bushings are bought parts.
 - A run may make at most 256 steps in SolidCraft, so big combinations (many cavities, a mold base
   and side actions with a parting that follows the outline) can be refused: the message says

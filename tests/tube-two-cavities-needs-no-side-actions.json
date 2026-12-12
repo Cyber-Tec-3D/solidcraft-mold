@@ -1,0 +1,21 @@
+{
+  "entry": "injection-mold",
+  "design": "tube.sc",
+  "params": {
+    "cavities": 2
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parting": {
+          "rays": 36
+        },
+        "side_actions": [],
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

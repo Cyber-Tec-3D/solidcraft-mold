@@ -577,8 +577,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         all = union(&all, b);
     }
 
+    // A surface following the outline that comes out flat (a part lying on its side, symmetric
+    // about the parting) is split flat: exact, and no loft to go wrong.
+    let flat_outline = o.flat.is_none() && outlines.iter().all(|line| {
+        let (lo, hi) = line.span();
+        hi - lo < 0.1
+    });
+    if flat_outline {
+        notes.push("the parting surface following the outline is flat here, so the mold is split flat".into());
+    }
     let surface = match &o.flat {
         Some(_) => Surface::Flat(base_height),
+        None if flat_outline => Surface::Flat(base_height),
         None if n == 1 => Surface::Follow { outlines, slots: slots.clone(), pockets: Vec::new(), level: base_height },
         None => Surface::Follow { outlines, slots: slots.clone(), pockets: cavity_bounds.iter().map(|b| grown_across(b, POCKET)).collect(), level: base_height },
     };
@@ -781,25 +791,88 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         features::keys(&cavity, &core, f, &key_at, |u, v| surface.at(u, v), d, clearance)?;
     }
 
-    // What locks, read off the inserts as made (before any laying out): in each column, no part
-    // above the cavity insert's lowest point, none below the core insert's highest.
+    // What locks: worked out from the parting surface the inserts were cut by (each cavity's
+    // part, where it sits) rather than read off the inserts' meshes, which SolidCraft can make
+    // too fine to send for some shapes and tolerances. In each column, part material above the
+    // cavity insert (above the surface, with a gap under it) or below the core insert.
     step(0.85, "Checking the inserts pull off")?;
-    let read = |cavity: &str, core: &str| -> Result<Vec<(usize, plan::Undercut, f64, f64)>, PluginError> {
-        // Coarser with more cavities, to stay under the transfer limit; the check then leaves out
-        // slivers thinner than the coarseness can tell.
-        let tolerance = match n {
-            1 | 2 => 0.1,
-            4 => 0.2,
-            _ => 0.35,
-        };
-        let inserts = [host::part_mesh_any(cavity, tolerance)?.local(f), host::part_mesh_any(core, tolerance)?.local(f)];
-        Ok(slots
+    let read = || -> Vec<(usize, plan::Undercut, f64, f64)> {
+        slots
             .iter()
             .enumerate()
-            .flat_map(|(k, s)| parts[s.part].survey.locked_by(&inserts[0], &inserts[1], |u, v| s.to_mold(u, v), s.dw, tolerance + 0.1).into_iter().map(move |(x, a, b)| (k, x, a, b)))
-            .collect())
+            .flat_map(|(k, s)| {
+                let survey = &parts[s.part].survey;
+                let h = |u: f64, v: f64| {
+                    let (mu, mv) = s.to_mold(u, v);
+                    surface.at(mu, mv) - s.dw
+                };
+                survey
+                    .undercuts(h)
+                    .into_iter()
+                    .map(|x| {
+                        let (u, v) = survey.grid.column(x.column);
+                        let (w0, w1) = Survey::gap(&survey.runs[x.column], h(u, v), x.top);
+                        (k, x, w0, w1)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     };
-    let mut locked = read(&cavity, &core)?;
+    // Each lock, confirmed on the inserts as cut: a point just under the part material that
+    // locks (top) or just over it (bottom) must be in that insert. Where the loft, curving
+    // between its rays, passed the other side of it, there is no lock.
+    let confirm = |locked: Vec<(usize, plan::Undercut, f64, f64)>| -> Result<Vec<(usize, plan::Undercut, f64, f64)>, PluginError> {
+        // A few columns of each locked region (one call per insert takes 256 points at most); a
+        // region stays if any is really locked.
+        let mut keep = vec![false; locked.len()];
+        for (top, insert) in [(true, &cavity), (false, &core)] {
+            let mut regions: Vec<Vec<usize>> = Vec::new();
+            for (k, s) in slots.iter().enumerate() {
+                let mine: Vec<usize> = (0..locked.len()).filter(|&i| locked[i].0 == k && locked[i].1.top == top).collect();
+                let entries: Vec<(plan::Undercut, f64, f64)> = mine.iter().map(|&i| (locked[i].1, locked[i].2, locked[i].3)).collect();
+                for t in layout::trapped(&parts[s.part].survey.grid, &entries, usize::MAX) {
+                    regions.push(t.members.iter().map(|&j| mine[j]).collect());
+                }
+            }
+            if regions.is_empty() {
+                continue;
+            }
+            let per = (256 / regions.len()).clamp(1, 8);
+            let regions: Vec<Vec<usize>> = regions.into_iter().take(256).collect();
+            let mut asked: Vec<(usize, [f64; 3])> = Vec::new();
+            for (g, members) in regions.iter().enumerate() {
+                let step = (members.len() / per).max(1);
+                for &i in members.iter().step_by(step).take(per) {
+                    let (k, x, w0, w1) = &locked[i];
+                    let s = &slots[*k];
+                    let (u, v) = parts[s.part].survey.grid.column(x.column);
+                    let (mu, mv) = s.to_mold(u, v);
+                    let e = ((w1 - w0) / 4.0).min(0.3);
+                    let w = if top { w1 - e } else { w0 + e };
+                    asked.push((g, f.world(mu, mv, w + s.dw)));
+                }
+            }
+            let points: Vec<[f64; 3]> = asked.iter().map(|a| a.1).collect();
+            let reply = run("inspect.classify_points", json!({"body": insert, "points": points}))?;
+            let mut real = vec![false; regions.len()];
+            if let Some(r) = reply["results"].as_array() {
+                for (j, (g, _)) in asked.iter().enumerate() {
+                    if r.get(j).is_some_and(|x| x["class"] == "inside") {
+                        real[*g] = true;
+                    }
+                }
+            }
+            for (g, members) in regions.iter().enumerate() {
+                if real[g] {
+                    for &i in members {
+                        keep[i] = true;
+                    }
+                }
+            }
+        }
+        Ok(locked.into_iter().zip(keep).filter(|(_, k)| *k).map(|(x, _)| x).collect())
+    };
+    let mut locked = confirm(read())?;
     let mut channels: Vec<(f64, f64)> = cooling_lines.iter().map(|&v| (v, 0.0)).collect();
     let mut sliders: Vec<Value> = Vec::new();
     if slider_budget > 0 && !locked.is_empty() {
@@ -818,14 +891,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             cavity: &cavity,
             core: &core,
         };
-        sliders = side_actions(o, &parts, &slots, &locked, &ctx, &mut channels, &mut notes)?;
+        let freed;
+        (sliders, freed) = side_actions(o, &parts, &slots, &locked, &ctx, &mut channels, &mut notes)?;
         let slides: Vec<&str> = sliders.iter().filter(|x| x["kind"] == "slide").filter_map(|x| x["body"].as_str()).collect();
         if !slides.is_empty() {
             run("appearance.assign", json!({"bodies": slides, "color": SLIDER_COLOUR}))?;
         }
-        if !sliders.is_empty() {
-            locked = read(&cavity, &core)?;
-        }
+        // What the slides and lifters free, off the list.
+        locked = locked.into_iter().enumerate().filter(|(i, _)| !freed.contains(i)).map(|(_, x)| x).collect();
     }
 
     host::colour(&cavity, CAVITY_COLOUR)?;
@@ -1342,16 +1415,19 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slo
 /// alignment keys (`keys`: where, and how near is too near) if there is one. At most `budget` in
 /// all. The reply's entries.
 #[allow(clippy::too_many_arguments)]
-fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, plan::Undercut, f64, f64)], m: &Moving, channels: &mut Vec<(f64, f64)>, notes: &mut Vec<String>) -> Result<Vec<Value>, PluginError> {
+fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, plan::Undercut, f64, f64)], m: &Moving, channels: &mut Vec<(f64, f64)>, notes: &mut Vec<String>) -> Result<(Vec<Value>, Vec<usize>), PluginError> {
     let (blk, lay, budget, keys, core) = (m.blk, m.lay, m.budget, m.keys, m.core);
     let f = o.frame;
     let n = slots.len();
     let per_cavity = (budget / n).max(1);
     let mut out = Vec::new();
+    let mut freed = Vec::new();
     let mut made = 0;
     for (p, part) in parts.iter().enumerate() {
         let survey = &part.survey;
-        let here: Vec<(plan::Undercut, f64, f64)> = locked.iter().filter(|x| slots[x.0].part == p).map(|x| (x.1, x.2, x.3)).collect();
+        // (Which of `locked` each is, to say what was freed.)
+        let index: Vec<usize> = (0..locked.len()).filter(|&i| slots[locked[i].0].part == p).collect();
+        let here: Vec<(plan::Undercut, f64, f64)> = index.iter().map(|&i| (locked[i].1, locked[i].2, locked[i].3)).collect();
         if here.is_empty() {
             continue;
         }
@@ -1409,6 +1485,7 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                     {
                         made += 1;
                         out.push(lifter(o, k, &b, s.way_to_mold(lw), travel, angle, cell, reach_w, blk, channels, m.plates, core, made, notes)?);
+                        freed.extend(t.members.iter().map(|&j| index[j]).filter(|&i| locked[i].0 == k));
                         continue;
                     }
                     let why = if free.is_empty() { "nothing pulls straight out of it sideways" } else { "the ways it could pull out are taken by another cavity or the feed" };
@@ -1421,10 +1498,11 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                 made += 1;
                 let cb = s.bounds(&part.pb);
                 out.push(slide(o, m, k, &b, &cb, t.top, way, shape(way), made, notes)?);
+                freed.extend(t.members.iter().map(|&j| index[j]).filter(|&i| locked[i].0 == k));
             }
         }
     }
-    Ok(out)
+    Ok((out, freed))
 }
 
 /// What the moving parts (side actions and lifters) are cut among.

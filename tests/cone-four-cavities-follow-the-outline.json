@@ -1,0 +1,21 @@
+{
+  "entry": "injection-mold",
+  "design": "cone.sc",
+  "params": {
+    "cavities": 4
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parting": {
+          "kind": "follows the outline"
+        },
+        "cavities": 4,
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

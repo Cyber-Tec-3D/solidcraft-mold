@@ -83,6 +83,31 @@ impl Outline {
         for s in &mut sections {
             s.inside = inside_heights(&columns, centre, s, r0, samples);
         }
+        // Where a curved side turns edge-on to the pull, the height its outline is found at
+        // jitters from ray to ray by the mesh's facets (some tenths of a millimetre): a loft
+        // through that zigzag folds. A real step at the rim changes smoothly round the outline, so
+        // each ray's step (rim height less the surface just inside) is taken as the median of its
+        // own and its two neighbours' either side, where that moves it less than noise.
+        // (Measured on the pawn lying down: jitter of ±0.6 mm; a tilted tube's real steps change
+        // smoothly from 0.1 to 5 mm.)
+        let noise = (0.025 * size).max(0.5);
+        let n = sections.len();
+        let steps: Vec<f64> = sections.iter().map(|s| s.height - s.inside[s.inside.len() - 2].1).collect();
+        for k in 0..n {
+            let mut around: Vec<f64> = (0..5).map(|j| steps[(k + n + j - 2) % n]).collect();
+            around.sort_by(f64::total_cmp);
+            let median = around[2];
+            if (median - steps[k]).abs() < noise {
+                // Under a tenth of a millimetre a step is no rim at all (and the little kinks
+                // left alternating from ray to ray fold a loft too): none.
+                let step = if median.abs() < 0.1 { 0.0 } else { median };
+                let s = &mut sections[k];
+                let m = s.inside.len();
+                let h = s.inside[m - 2].1 + step;
+                s.height = h;
+                s.inside[m - 1].1 = h;
+            }
+        }
         Ok(Outline { centre, r0, sections })
     }
 
@@ -95,9 +120,16 @@ impl Outline {
         let t = (dv.atan2(du).rem_euclid(TAU)) / TAU * n as f64;
         let k = (t.floor() as usize) % n;
         let f = t - t.floor();
-        let a = self.along(&self.sections[k], r);
-        let b = self.along(&self.sections[(k + 1) % n], r);
-        a + (b - a) * f
+        // Through the rays either side and the next ones out, smoothly (Catmull-Rom), as the
+        // loft through the sections curves between them: a straight line between two rays can
+        // cut into a part the loft passes by.
+        let at = |j: usize| self.along(&self.sections[(k + n + j - 1) % n], r);
+        let (p0, p1, p2, p3) = (at(0), at(1), at(2), at(3));
+        let h = 0.5 * (2.0 * p1 + (p2 - p0) * f + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * f * f + (3.0 * p1 - p0 - 3.0 * p2 + p3) * f * f * f);
+        // Never past the two rays' own heights by more than the curve can honestly bend.
+        let (lo, hi) = (p1.min(p2), p1.max(p2));
+        let slack = 0.5 * (hi - lo);
+        h.clamp(lo - slack, hi + slack)
     }
 
     fn along(&self, s: &Section, r: f64) -> f64 {
@@ -299,3 +331,4 @@ mod tests {
         assert_eq!(undercut(&[], 5.0, 1e-6), (0.0, 0.0));
     }
 }
+

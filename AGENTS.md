@@ -11,7 +11,9 @@ No host calls, unit tested natively:
 - `src/mesh.rs`: the part's triangles (`model.mesh`): vertical columns through it, how far it
   reaches each way, draft.
 - `src/survey.rs`: a grid of columns through the part: widest section, tops, bottoms, undercuts.
-- `src/parting.rs`: the parting surface that follows the outline (rays, sections, heights).
+- `src/parting.rs`: the parting surface that follows the outline (rays, sections, heights;
+  rim steps smoothed so facet noise doesn't fold the loft; heights between rays curved like the
+  loft).
 - `src/layout.rs`: several cavities, runners, shot and clamp numbers, side actions' blocks,
   slivers (`SLIVER_MM3`).
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
