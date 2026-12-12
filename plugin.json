@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-mold",
   "name": "Mold Maker",
-  "version": "0.3.2",
-  "description": "Molds round a part: injection mold core and cavity inserts (curved parting, several cavities, side actions, feed, ejectors, cooling, press frame, shot and clamp), a casting mold, or a silicone pour box.",
+  "version": "0.4.0",
+  "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, or a silicone pour box.",
   "min_host_version": "0.61.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -790,6 +790,23 @@
                 "eq": true
               }
             },
+            "mold_base": {
+              "type": "boolean",
+              "title": "Build a mold base",
+              "description": "Plates round the inserts, as in a two-plate mold: top and bottom clamp plates, A and B plates holding the inserts, a support plate, spacer rails, and ejector and retainer plates, with guide pins, return pins and the ejector pin holes carried through.",
+              "default": false,
+              "x-solidcraft-section": "Mold base"
+            },
+            "base_margin": {"type": "number", "title": "Plate round the inserts", "default": 25, "minimum": 10, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "clamp_overhang": {"type": "number", "title": "Clamp plate overhang", "description": "How far the clamp plates stand out each side, for the press's clamps.", "default": 20, "minimum": 0, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "clamp_thickness": {"type": "number", "title": "Clamp plates", "default": 15, "minimum": 3, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "support_thickness": {"type": "number", "title": "Support plate", "default": 20, "minimum": 3, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "ejector_plate_thickness": {"type": "number", "title": "Ejector plate", "default": 15, "minimum": 3, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "retainer_thickness": {"type": "number", "title": "Retainer plate", "default": 12, "minimum": 3, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "ejector_stroke": {"type": "number", "title": "Ejector stroke", "description": "How far the ejector plates travel; 0 works it out from the parts' height and any lifters.", "default": 0, "minimum": 0, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "guide_pin_diameter": {"type": "number", "title": "Guide pins", "default": 12, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "return_pin_diameter": {"type": "number", "title": "Return pins", "default": 10, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "knockout_diameter": {"type": "number", "title": "Knock-out hole", "description": "In the bottom clamp plate, for the press's ejector rod.", "default": 25, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
             "density": {
               "type": "number",
               "title": "Plastic density (g/cm\u00b3)",

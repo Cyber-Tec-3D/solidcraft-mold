@@ -4,20 +4,25 @@
 //!
 //! - **Parting**: a surface that follows the part's outline (see [`crate::parting`]), or a flat
 //!   plane.
-//! - **Cavities**: one, or 2 to 8 copies of the part in two columns ([`crate::layout`]). With
-//!   several and a parting that follows the outline, each cavity sits in a pocket that follows
-//!   its outline, and the rest of the parting is level with the gates, so the runners lie on it.
-//! - **Feed**: one cavity is edge gated on its -u side (a tapered sprue, a cold-slug well, a
+//! - **Cavities**: one, or 2 to 8 copies of the part in two columns ([`crate::layout`]), each
+//!   turned if that lets its side actions out ([`crate::slots`]); or a family mold, one each of
+//!   up to 4 parts, each raised or lowered so their partings meet at one level. With several
+//!   and a parting that follows the outline, each cavity sits in a pocket that follows its
+//!   outline, and the rest of the parting is level with the gates, so the runners lie on it.
+//! - **Feed**: one cavity is edge gated on its chosen side (a tapered sprue, a cold-slug well, a
 //!   round runner, a thin gate), or fed by a direct sprue into its top; several are gated on
 //!   their -v sides from runners along each row, joined by a cross runner to the sprue.
 //! - **Ejector pins**, **cooling channels**, **alignment keys**, **bolt holes**.
 //! - **Side actions**: where an insert would lock on the part, a block of it that pulls sideways
-//!   instead is cut out as its own body (one cavity).
+//!   instead is cut out as its own body; **lifters** for undercuts inside the part, under the
+//!   core, that nothing can pull out sideways.
+//! - **Mold base**: plates round the inserts ([`crate::base`]).
 //! - **Press frame**: inserts of a fixed size centred on the sprue, with seats for the press's
 //!   locating ring and sprue bushing.
 //! - **Shot**: the plastic a shot takes, the area it presses on and the force to hold the mold
 //!   shut, against the press's if given.
 
+use crate::base;
 use crate::casting::{self, flag, num, positive};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
@@ -48,6 +53,8 @@ const CAVITY_COLOUR: &str = "#d9534f";
 const CORE_COLOUR: &str = "#5bc0de";
 const SLIDER_COLOUR: &str = "#f0ad4e";
 const LIFTER_COLOUR: &str = "#9b59b6";
+const BASE_COLOUR: &str = "#a7b0ba";
+const EJECTOR_COLOUR: &str = "#6c7a89";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gate {
@@ -92,6 +99,8 @@ pub struct Options {
     /// Lifters (and their angle, degrees from the pull) for undercuts inside the part that no side
     /// action can reach.
     pub lifters: Option<f64>,
+    /// A mold base round the inserts (a stroke of 0: worked out from the parts and lifters).
+    pub base: Option<base::Sizes>,
     pub keys: Option<(f64, f64)>,
     pub bolts: Option<f64>,
     pub press: Option<PressFrame>,
@@ -186,6 +195,25 @@ impl Options {
             cooling: if flag(p, "cooling", true) { Some(positive(p, "cooling_diameter", 6.0)?) } else { None },
             side_actions: flag(p, "side_actions", true),
             turn: flag(p, "turn_cavities", true),
+            base: if flag(p, "mold_base", false) {
+                if flag(p, "lay_out", false) {
+                    return Err(invalid("lay_out", "the inserts stay in the mold base: turn off Lay out for printing"));
+                }
+                Some(base::Sizes {
+                    margin: positive(p, "base_margin", 25.0)?,
+                    overhang: num(p, "clamp_overhang", 20.0).max(0.0),
+                    clamp: positive(p, "clamp_thickness", 15.0)?,
+                    support: positive(p, "support_thickness", 20.0)?,
+                    ejector: positive(p, "ejector_plate_thickness", 15.0)?,
+                    retainer: positive(p, "retainer_thickness", 12.0)?,
+                    stroke: num(p, "ejector_stroke", 0.0).max(0.0),
+                    guide: positive(p, "guide_pin_diameter", 12.0)?,
+                    return_pin: positive(p, "return_pin_diameter", 10.0)?,
+                    knockout: positive(p, "knockout_diameter", 25.0)?,
+                })
+            } else {
+                None
+            },
             lifters: if flag(p, "lifters", true) {
                 let a = num(p, "lifter_angle", 8.0);
                 if !(3.0..=20.0).contains(&a) {
@@ -435,12 +463,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     // The host-call budget: everything else first, the parting's rays with what is left.
     let per_cavity_pins = if n > 1 { o.ejectors.min((24 / n).max(1)) } else { o.ejectors };
-    let base_calls = 95 + n * (7 + per_cavity_pins) + (np - 1) * 12;
+    let base_calls = 90 + n * (7 + per_cavity_pins) + (np - 1) * 6 + if o.base.is_some() { 26 } else { 0 };
     // Side actions: up to 4 for one cavity; with several, one or two for each, if they fit. One
     // cavity tries them whatever the probe says, but only sets steps aside when it finds undercuts.
     let mut slider_budget = if o.side_actions && (likely_locked || n == 1) { if n == 1 { 4 } else { n * (4 / n).max(1) } } else { 0 };
+    // Steps set aside for as many as the probe finds regions to free (side actions or lifters).
+    let found: usize = (0..n).map(|k| layout::trapped(&probes[part_of(k)].0.grid, &probes[part_of(k)].2, 4).len()).sum();
     let rays_for = |sliders: usize| -> usize {
-        let sliders = if likely_locked { sliders } else { 0 };
+        let sliders = if likely_locked { sliders.min(found) } else { 0 };
         let others = base_calls + if sliders > 0 { sliders * 9 + 2 } else { 0 };
         ((HOST_CALLS.saturating_sub(others + 15)) / 3 / np).min(RAYS) / 4 * 4
     };
@@ -559,28 +589,43 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let (wmin, wmax) = ([0, 1, 2].map(|i| corners.0[i].min(corners.1[i])), [0, 1, 2].map(|i| corners.0[i].max(corners.1[i])));
     let mold = host::block(wmin, wmax, "Mold")?;
     host::cut(&mold, &cavities.iter().map(String::as_str).collect::<Vec<_>>())?;
+    // The mold base's plates, first, so the holes through the inserts go on through them in the
+    // same cuts.
+    let plates = match o.base {
+        None => None,
+        Some(mut sizes) => {
+            if sizes.stroke <= 0.0 {
+                sizes.stroke = (all.size(2) + 5.0).ceil();
+            }
+            let plan = base::plan(&blk, base_height, &sizes).map_err(|e| invalid("base_margin", e))?;
+            Some(plates_of(o, plan, sizes)?)
+        }
+    };
 
     step(0.3, "Cutting the feed")?;
     let fed = cut_feed(&mold, o, &plan, &blk)?;
-    if let Some(pf) = o.press {
-        // The press's seats, round the sprue on the cavity insert's top.
-        for (what, (d, depth)) in [("locating ring", pf.ring), ("sprue bushing", pf.bushing)] {
-            if d > 0.0 && depth > 0.0 {
-                if depth >= blk.max[2] - layout_bounds.max[2] {
-                    return Err(invalid("wall", format!("the {what} seat is deeper than the insert above the part: make the wall more than {} mm", plan::round(depth))));
+    // The press's seats, round the sprue on top (cut last: they would make the inserts' meshes
+    // too fine to read). With a mold base they are in the top clamp plate.
+    let seats: Vec<(f64, f64)> = match o.press {
+        Some(pf) => [("locating ring", pf.ring), ("sprue bushing", pf.bushing)]
+            .into_iter()
+            .filter(|(_, (d, depth))| *d > 0.0 && *depth > 0.0)
+            .map(|(what, (d, depth))| {
+                let room = if plates.is_some() { o.base.map_or(0.0, |b| b.clamp) } else { blk.max[2] - layout_bounds.max[2] };
+                if depth >= room {
+                    let r#where = if plates.is_some() { "top clamp plate" } else { "insert above the part" };
+                    return Err(invalid("wall", format!("the {what} seat is deeper than the {where}: make it more than {} mm", plan::round(depth))));
                 }
-                run("solid.cylinder", json!({
-                    "diameter": d, "height": depth + 1.0, "base": f.world(fed.sprue.0, fed.sprue.1, blk.max[2] - depth), "axis": f.axis_name(),
-                    "operation": "cut", "targets": [mold]
-                }))?;
-            }
-        }
-    }
+                Ok((d, depth))
+            })
+            .collect::<Result<_, _>>()?,
+        None => Vec::new(),
+    };
 
     step(0.4, "Cutting the cooling channels and bolt holes")?;
     let mut cooling_lines: Vec<f64> = Vec::new();
     if let Some(d) = o.cooling {
-        cooling_lines = cooling(&mold, o, d, &all, &blk, &cavity_bounds, fed.sprue, &mut notes)?;
+        cooling_lines = cooling(&mold, o, d, &all, &blk, &cavity_bounds, fed.sprue, plates.as_ref(), &mut notes)?;
     }
     // Bolts at the corners and keys mid-side, in from the block's edges by half the wall left
     // round the layout, but never so near an edge that they break through it; any that would
@@ -591,12 +636,24 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         !((g.min[0]..=g.max[0]).contains(&u) && (g.min[1]..=g.max[1]).contains(&v))
     };
     let mut bolt_holes = 0;
+    let mut bolt_at: Vec<(f64, f64)> = Vec::new();
     if let Some(d) = o.bolts {
         let c = inset(d);
         for at in [(blk.min[0] + c, blk.min[1] + c), (blk.max[0] - c, blk.min[1] + c), (blk.max[0] - c, blk.max[1] - c), (blk.min[0] + c, blk.max[1] - c)] {
             if clear_of_layout(at, d) {
-                features::hole(&mold, f, at.0, at.1, blk.min[2] - 1.0, blk.max[2], d)?;
+                match &plates {
+                    // On through the support and top clamp plates.
+                    Some(p) => {
+                        let (w0, w1) = (p.plan.support.0 - 1.0, p.plan.stack.1 + 1.0);
+                        run("solid.cylinder", json!({
+                            "diameter": d, "height": w1 - w0, "base": f.world(at.0, at.1, w0), "axis": f.axis_name(),
+                            "operation": "cut", "targets": [&mold, &p.tcp, &p.support]
+                        }))?;
+                    }
+                    None => features::hole(&mold, f, at.0, at.1, blk.min[2] - 1.0, blk.max[2], d)?,
+                }
                 bolt_holes += 1;
+                bolt_at.push(at);
             }
         }
         if bolt_holes < 4 {
@@ -605,7 +662,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.5, "Cutting the ejector pin holes")?;
-    let pins = ejector_holes(&mold, o, per_cavity_pins, &parts, &slots, &blk, &cooling_lines, fed.sprue)?;
+    let pin_at = ejector_holes(&mold, o, per_cavity_pins, &parts, &slots, &blk, &cooling_lines, fed.sprue, plates.as_ref())?;
+    let pins = pin_at.len();
     if pins < per_cavity_pins * n {
         notes.push(format!("{pins} of {} ejector pins: the part's underside has no more room for them", per_cavity_pins * n));
     }
@@ -700,6 +758,32 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if o.lay_out {
         features::lay_out(&cavity, f, &blk, pivot)?;
     }
+    for &(d, depth) in &seats {
+        let (top, target) = match &plates {
+            Some(p) => (p.plan.stack.1, p.tcp.clone()),
+            None => (blk.max[2], cavity.clone()),
+        };
+        run("solid.cylinder", json!({
+            "diameter": d, "height": depth + 1.0, "base": f.world(fed.sprue.0, fed.sprue.1, top - depth), "axis": f.axis_name(),
+            "operation": "cut", "targets": [target]
+        }))?;
+    }
+    let base_reply = match &plates {
+        None => Value::Null,
+        Some(p) => {
+            step(0.95, "Finishing the mold base")?;
+            let rods: Vec<([f64; 3], [f64; 3])> = sliders
+                .iter()
+                .filter_map(|x| Some((host::triple(&x["rod"]["from"])?, host::triple(&x["rod"]["axis"])?)))
+                .map(|(p, a)| (f.local(p), f.local(a)))
+                .collect();
+            let lifted = sliders.iter().filter_map(|x| x["ejector_stroke_mm"].as_f64()).fold(0.0f64, f64::max);
+            if lifted > p.sizes.stroke {
+                notes.push(format!("the lifters need an ejector stroke of at least {} mm, more than the base's {} mm: set Ejector stroke", plan::round(lifted.ceil()), p.sizes.stroke));
+            }
+            finish_base(o, p, fed.sprue, &rods)?
+        }
+    };
     step(1.0, "Done")?;
 
     // The shot: the parts and the feed, and the area they press the mold open over.
@@ -734,7 +818,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         notes.extend(note.map(|n| {
             let n = n
                 .replace("a rigid casting would lock in the mold there", "the part would lock in the mold there")
-                .replace("Cast in a flexible material, try", "Turn on side actions, use fewer cavities (side actions only leave by the layout's outer sides), try");
+                .replace("Cast in a flexible material, try", "Turn on side actions and lifters, use fewer cavities, try");
             if family { n.replacen("the part has", &format!("`{name}` has"), 1) } else { n }
         }));
     }
@@ -769,6 +853,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "ejector_pins": pins,
         "cooling_channels": cooling_lines.len() + channels.len(),
         "side_actions": sliders,
+        "mold_base": base_reply,
         "keys": key_at.len(),
         "bolt_holes": bolt_holes,
         "shot": {
@@ -779,6 +864,104 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "draft": draft_reply,
         "undercuts": undercut_reply,
         "notes": notes,
+    }))
+}
+
+/// The mold base's plates, as built.
+struct Plates {
+    plan: base::Plan,
+    sizes: base::Sizes,
+    names: Vec<String>,
+    tcp: String,
+    a: String,
+    b: String,
+    support: String,
+    retainer: String,
+    bcp: String,
+}
+
+/// Builds the mold base's plates (see [`crate::base`]).
+fn plates_of(o: &Options, plan: base::Plan, sizes: base::Sizes) -> Result<Plates, PluginError> {
+    let f = o.frame;
+    let mut names = Vec::new();
+    for p in &plan.plates {
+        let (a, b) = world_box(f, &p.bounds);
+        names.push(host::block(a, b, p.name)?);
+    }
+    let name = |n: &str| names[plan.plates.iter().position(|p| p.name == n).unwrap_or(0)].clone();
+    Ok(Plates {
+        tcp: name("Top clamp plate"),
+        a: name("A plate"),
+        b: name("B plate"),
+        support: name("Support plate"),
+        retainer: name("Ejector retainer plate"),
+        bcp: name("Bottom clamp plate"),
+        names,
+        plan,
+        sizes,
+    })
+}
+
+fn world_box(f: Frame, b: &Bounds) -> ([f64; 3], [f64; 3]) {
+    let (p, q) = (f.world(b.min[0], b.min[1], b.min[2]), f.world(b.max[0], b.max[1], b.max[2]));
+    ([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])))
+}
+
+/// Finishes the mold base: pockets the A and B plates for the inserts, the sprue through the top
+/// clamp plate, the knock-out hole in the bottom clamp plate, guide pins through the A and B
+/// plates, return pins up from the retainer plate, and lifter rods on through the support plate
+/// (the ejector pins, cooling channels and bolt holes were cut through it with the inserts'). Its
+/// reply.
+fn finish_base(o: &Options, p: &Plates, sprue: (f64, f64), rods: &[([f64; 3], [f64; 3])]) -> Result<Value, PluginError> {
+    let f = o.frame;
+    let (plan, s) = (&p.plan, &p.sizes);
+    // The inserts' pocket, through both frames.
+    let pk = &plan.pocket;
+    let (a, b) = world_box(f, &Bounds { min: [pk.min[0], pk.min[1], pk.min[2] - 1.0], max: [pk.max[0], pk.max[1], pk.max[2] + 1.0] });
+    let pocket = host::block(a, b, "Insert pocket")?;
+    run("solid.combine", json!({"target": p.a, "tools": [pocket], "operation": "cut", "keep_tools": true}))?;
+    host::cut(&p.b, &[&pocket])?;
+    let hole = |d: f64, u: f64, v: f64, w0: f64, w1: f64, targets: &[&str]| {
+        run("solid.cylinder", json!({"diameter": d, "height": w1 - w0, "base": f.world(u, v, w0), "axis": f.axis_name(), "operation": "cut", "targets": targets}))
+    };
+    let (bot, top) = (plan.support.1, plan.pocket.max[2]);
+    hole(o.sprue + 1.0, sprue.0, sprue.1, top - 1.0, plan.stack.1 + 1.0, &[&p.tcp])?;
+    hole(s.knockout, sprue.0, sprue.1, plan.stack.0 - 1.0, plan.plate("Bottom clamp plate").bounds.max[2] + 1.0, &[&p.bcp])?;
+    for &(u, v) in &plan.guides {
+        hole(s.guide, u, v, bot - 1.0, top + 1.0, &[&p.a, &p.b])?;
+    }
+    for &(u, v) in &plan.returns {
+        hole(s.return_pin, u, v, plan.retainer_bottom - 1.0, plan.level + 1.0, &[&p.retainer, &p.support, &p.b])?;
+    }
+    for &(pt, axis) in rods {
+        // On along the rod's own line (it slides along it) through the support plate.
+        if axis[2] <= 0.0 {
+            continue;
+        }
+        let w0 = plan.support.0 - 1.0;
+        let t = (w0 - pt[2]) / axis[2];
+        let start = [pt[0] + axis[0] * t, pt[1] + axis[1] * t, w0];
+        run("solid.cylinder", json!({
+            "diameter": 5.0, "height": (plan.support.1 + 1.0 - w0) / axis[2], "base": f.world(start[0], start[1], start[2]),
+            "axis": f.world(axis[0], axis[1], axis[2]), "operation": "cut", "targets": [&p.support]
+        }))?;
+    }
+    let mut fixed = Vec::new();
+    let mut moving = Vec::new();
+    for (plate, n) in plan.plates.iter().zip(&p.names) {
+        if plate.moves { moving.push(n.as_str()) } else { fixed.push(n.as_str()) }
+    }
+    run("appearance.assign", json!({"bodies": fixed, "color": BASE_COLOUR}))?;
+    run("appearance.assign", json!({"bodies": moving, "color": EJECTOR_COLOUR}))?;
+    let r = plan::round;
+    let clamp = &plan.plate("Top clamp plate").bounds;
+    Ok(json!({
+        "plates": p.names,
+        "size_mm": [r(clamp.size(0)), r(clamp.size(1)), r(plan.stack.1 - plan.stack.0)],
+        "shut_height_mm": r(plan.stack.1 - plan.stack.0),
+        "ejector_stroke_mm": r(s.stroke),
+        "guide_pins": plan.guides.len(), "return_pins": plan.returns.len(),
+        "knockout_diameter": s.knockout,
     }))
 }
 
@@ -967,7 +1150,8 @@ fn cut_feed(mold: &str, o: &Options, plan: &FeedPlan, blk: &Bounds) -> Result<Fe
 /// clear of the parts' tops and bottoms; along each row of cavities (one cavity: either side of
 /// its middle), clear of the sprue and the corner bolts. The v of each line.
 #[allow(clippy::too_many_arguments)]
-fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, cavities: &[Bounds], sprue: (f64, f64), notes: &mut Vec<String>) -> Result<Vec<f64>, PluginError> {
+#[allow(clippy::too_many_arguments)]
+fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, cavities: &[Bounds], sprue: (f64, f64), plates: Option<&Plates>, notes: &mut Vec<String>) -> Result<Vec<f64>, PluginError> {
     let f = o.frame;
     let gap = d.max(8.0);
     let above = all.max[2] + gap;
@@ -992,11 +1176,17 @@ fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, cavities
     if lines.is_empty() {
         notes.push("no cooling channels: no room for them clear of the sprue inside the block; make the wall thicker".into());
     }
+    // On out through the A and B plates, with a mold base.
+    let (u0, length) = match plates {
+        Some(p) => (p.plan.plate("A plate").bounds.min[0], p.plan.plate("A plate").bounds.size(0)),
+        None => (blk.min[0], blk.size(0)),
+    };
     for &v in &lines {
-        for wline in [above, below] {
+        for (wline, plate) in [(above, plates.map(|p| p.a.as_str())), (below, plates.map(|p| p.b.as_str()))] {
+            let targets: Vec<&str> = std::iter::once(mold).chain(plate).collect();
             run("solid.cylinder", json!({
-                "diameter": d, "height": blk.size(0) + 2.0, "base": f.world(blk.min[0] - 1.0, v, wline), "axis": f.u_axis(),
-                "operation": "cut", "targets": [mold]
+                "diameter": d, "height": length + 2.0, "base": f.world(u0 - 1.0, v, wline), "axis": f.u_axis(),
+                "operation": "cut", "targets": targets
             }))?;
         }
     }
@@ -1005,11 +1195,11 @@ fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, cavities
 
 /// Ejector pin holes from the bottom of the core insert up to each part's underside: where there
 /// is part all round the pin, clear of the cooling channels and the sprue, spread out; the same
-/// places on every cavity of one part. How many were cut.
+/// places on every cavity of one part. Where they were cut (u, v).
 #[allow(clippy::too_many_arguments)]
-fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slots: &[Slot], blk: &Bounds, cooling: &[f64], sprue: (f64, f64)) -> Result<usize, PluginError> {
+fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slots: &[Slot], blk: &Bounds, cooling: &[f64], sprue: (f64, f64), plates: Option<&Plates>) -> Result<Vec<(f64, f64)>, PluginError> {
     if per_cavity == 0 {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     let f = o.frame;
     let d = o.ejector_diameter;
@@ -1031,7 +1221,7 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slo
         let middle = (survey.grid.bounds.mid(0), survey.grid.bounds.mid(1));
         picks.push(survey::spread(&survey.grid, &allowed, per_cavity, middle));
     }
-    let mut cut = 0;
+    let mut cut = Vec::new();
     for s in slots {
         let survey = &parts[s.part].survey;
         let bottoms = survey.bottoms();
@@ -1039,11 +1229,16 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slo
             let (u, v) = survey.grid.column(c);
             let (mu, mv) = s.to_mold(u, v);
             let end = bottoms[c].unwrap_or(0.0) + s.dw + OVERLAP;
+            // With a mold base, from the retainer plate up through the support plate too.
+            let (start, targets) = match plates {
+                Some(p) => (p.plan.retainer_bottom - 1.0, vec![mold, p.support.as_str(), p.retainer.as_str()]),
+                None => (blk.min[2] - 1.0, vec![mold]),
+            };
             run("solid.cylinder", json!({
-                "diameter": d, "height": end - (blk.min[2] - 1.0), "base": f.world(mu, mv, blk.min[2] - 1.0), "axis": f.axis_name(),
-                "operation": "cut", "targets": [mold]
+                "diameter": d, "height": end - start, "base": f.world(mu, mv, start), "axis": f.axis_name(),
+                "operation": "cut", "targets": targets
             }))?;
-            cut += 1;
+            cut.push((mu, mv));
         }
     }
     Ok(cut)
@@ -1301,6 +1496,7 @@ fn lifter(o: &Options, k: usize, b: &Bounds, way: Way, travel: f64, angle: f64, 
         "body": name, "kind": "lifter", "from": "core insert", "cavity": k + 1,
         "slides": f.world(d[0], d[1], d[2]), "angle_deg": angle, "travel_mm": r(travel),
         "ejector_stroke_mm": r(travel / tan), "rod_diameter": r(rod),
+        "rod": {"from": f.world(base[0], base[1], base[2]).map(r), "axis": axis},
         "near": f.world(b.mid(0), b.mid(1), b.mid(2)).map(r)
     }))
 }

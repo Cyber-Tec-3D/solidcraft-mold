@@ -1,0 +1,35 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "mold_base": {
+          "plates": [
+            "Top clamp plate",
+            "A plate",
+            "B plate",
+            "Support plate",
+            "Spacer rail 1",
+            "Spacer rail 2",
+            "Ejector plate",
+            "Ejector retainer plate",
+            "Bottom clamp plate"
+          ],
+          "ejector_stroke_mm": 18,
+          "shut_height_mm": 139.06,
+          "guide_pins": 4,
+          "return_pins": 4
+        },
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 12
+    }
+  }
+}

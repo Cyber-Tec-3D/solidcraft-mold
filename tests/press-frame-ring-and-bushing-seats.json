@@ -1,0 +1,27 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 110,
+    "ring_diameter": 40,
+    "bushing_diameter": 12
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "block_mm": [
+          120,
+          110,
+          42.06
+        ],
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

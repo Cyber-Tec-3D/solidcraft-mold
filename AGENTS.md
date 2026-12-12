@@ -13,13 +13,17 @@ No host calls, unit tested natively:
 - `src/survey.rs`: a grid of columns through the part: widest section, tops, bottoms, undercuts.
 - `src/parting.rs`: the parting surface that follows the outline (rays, sections, heights).
 - `src/layout.rs`: several cavities, runners, shot and clamp numbers, side actions' blocks.
+- `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
+  ways between the part and the mold.
+- `src/base.rs`: the mold base's plates and pins.
 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/casting.rs`,
   `src/injection.rs`, `src/silicone.rs`: one entry each.
 
-A run may make at most 256 host calls: the curved split takes 3 per ray (up to 36), and
-`injection::make` budgets the rays from what else the run needs. A failed command ends the
+A run may make at most 256 host calls: the curved split takes 3 per ray (up to 36, shared by a
+family's parts), and `injection::make` budgets the rays from what else the run needs (keep its
+estimate honest when you add steps: the sweep of combinations in the tests runs close to 256). A failed command ends the
 run: don't call one to see if it works, and choose anything that can be refused (a mesh's
 fineness) up front.
 

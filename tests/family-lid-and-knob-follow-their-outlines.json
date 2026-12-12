@@ -19,7 +19,7 @@
         "undercuts": [],
         "parting": {
           "kind": "follows the outline",
-          "rays": 16
+          "rays": 20
         },
         "shot": {
           "parts_cm3": 7.776

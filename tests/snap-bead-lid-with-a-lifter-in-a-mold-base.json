@@ -1,0 +1,26 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-snap-bead.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "side_actions": [
+          {
+            "body": "Lifter 1"
+          }
+        ],
+        "undercuts": [],
+        "mold_base": {
+          "ejector_stroke_mm": 18
+        }
+      }
+    },
+    "model": {
+      "body_count": 13
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true,
+    "lay_out": true
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "turn off Lay out for printing"
+  }
+}

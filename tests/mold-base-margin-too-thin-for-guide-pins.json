@@ -1,0 +1,13 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true,
+    "base_margin": 12
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "at least 20 mm wide for the guide pins"
+  }
+}
