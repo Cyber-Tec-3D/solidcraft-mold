@@ -1,4 +1,4 @@
-# Mold Maker
+# MoldCraft
 
 A SolidCraft plugin that makes molds around a part. Pick the part and one of three tools on the
 **Mold** ribbon tab:
@@ -121,7 +121,7 @@ design; the inserts keep their own steps.
 Install the latest release from **Preferences › Plugins › Install from URL…** with
 `Cyber-Tec-3D/solidcraft-mold` (SolidCraft then offers updates), or install
 `solidcraft-mold.zip` with **Install plugin…**. Select the part and choose a tool on the **Mold**
-tab (or **Plugins › Mold Maker**).
+tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold` and `solidcraft-mold.silicone-box`; their fields are in

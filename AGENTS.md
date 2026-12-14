@@ -1,4 +1,4 @@
-# Working on Mold Maker (for people and coding agents)
+# Working on MoldCraft (for people and coding agents)
 
 This is a SolidCraft command plugin, written in Rust and built to WebAssembly. It builds molds
 around a part in the open design using SolidCraft's own commands: a casting mold, an injection

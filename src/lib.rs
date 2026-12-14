@@ -1,4 +1,4 @@
-//! Mold Maker: makes a two-part casting mold around a part in the open design.
+//! MoldCraft: makes a two-part casting mold around a part in the open design.
 //!
 //! A command plugin: everything it builds, it builds with SolidCraft's own commands (box, combine,
 //! split, sphere, cylinder), so the mold is ordinary bodies in the design, and one run is one undo
