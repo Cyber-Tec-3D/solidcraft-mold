@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "Mold Maker",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, or a silicone pour box.",
   "min_host_version": "0.61.0",
   "updates": {
@@ -41,6 +41,7 @@
         "name": "casting-mold",
         "effect": "edit",
         "input_schema": {
+          "x-solidcraft-icon": "assets/icons/casting-mold.svg",
           "type": "object",
           "x-solidcraft-field-order": "declared",
           "x-solidcraft-sections": "collapsible",
@@ -304,7 +305,8 @@
         "slots": [
           {
             "kind": "ribbon",
-            "name": "Mold"
+            "name": "Mold",
+            "label": "Casting Mold"
           }
         ]
       },
@@ -312,6 +314,7 @@
         "name": "injection-mold",
         "effect": "edit",
         "input_schema": {
+          "x-solidcraft-icon": "assets/icons/injection-mold.svg",
           "type": "object",
           "x-solidcraft-field-order": "declared",
           "x-solidcraft-sections": "collapsible",
@@ -867,7 +870,8 @@
         "slots": [
           {
             "kind": "ribbon",
-            "name": "Mold"
+            "name": "Mold",
+            "label": "Injection Mold"
           }
         ]
       },
@@ -875,6 +879,7 @@
         "name": "silicone-box",
         "effect": "edit",
         "input_schema": {
+          "x-solidcraft-icon": "assets/icons/silicone-box.svg",
           "type": "object",
           "x-solidcraft-field-order": "declared",
           "x-solidcraft-sections": "collapsible",
@@ -981,7 +986,8 @@
         "slots": [
           {
             "kind": "ribbon",
-            "name": "Mold"
+            "name": "Mold",
+            "label": "Silicone Box"
           }
         ]
       }

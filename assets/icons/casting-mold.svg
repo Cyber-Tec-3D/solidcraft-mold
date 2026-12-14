@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Casting mold</title>
+  <path d="M4.96 43.65L17.84 51.08L17.84 26.30L4.96 18.87Z" fill="#b8c3cf"/>
+  <path d="M43.59 36.21L17.84 51.08L17.84 26.30L43.59 11.43Z" fill="#8e9faf"/>
+  <path d="M30.71 4.00L43.59 11.43L17.84 26.30L4.96 18.87Z" fill="#e2e8ef"/>
+  <path d="M30.71 4.00L43.59 11.43L43.59 36.21L17.84 51.08L4.96 43.65L4.96 18.87Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M4.96 18.87L17.84 26.30L43.59 11.43" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M17.84 26.30L17.84 51.08" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M20.41 52.57L33.29 60.00L33.29 35.22L20.41 27.79Z" fill="#b8c3cf"/>
+  <path d="M59.04 45.13L33.29 60.00L33.29 35.22L59.04 20.35Z" fill="#8e9faf"/>
+  <path d="M46.16 12.92L59.04 20.35L33.29 35.22L20.41 27.79Z" fill="#e2e8ef"/>
+  <path d="M46.16 12.92L59.04 20.35L59.04 45.13L33.29 60.00L20.41 52.57L20.41 27.79Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M20.41 27.79L33.29 35.22L59.04 20.35" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M33.29 35.22L33.29 60.00" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.14 17.38L35.86 17.38L35.86 21.84L28.14 21.84Z" fill="#236ead"/>
+  <path d="M28.14 17.38L35.86 17.38L35.86 21.84L28.14 21.84Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M30.35 4.93L33.65 4.93L33.65 19.61L30.35 19.61Z" fill="#328bd3"/>
+  <path d="M30.35 4.93L30.35 19.61" fill="none" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M33.65 4.93L33.65 19.61" fill="none" stroke="#236ead" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

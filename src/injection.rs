@@ -533,8 +533,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     let spare = HOST_CALLS.saturating_sub(base_calls + 15 + 3 * rays * np + 3);
     let slider_budget = wanted.min(spare / per_slide);
+    // Said only if something is still locked once the side actions are made: the probe can count
+    // one hole as two regions (one each side of a thin wall) that a single slide frees.
+    let mut short_of_steps = None;
     if wanted > 0 && likely_locked && slider_budget < wanted.min(found) {
-        notes.push(format!(
+        short_of_steps = Some(format!(
             "steps for {slider_budget} side action{} of the {} the part may need: a run may take only so many{}",
             if slider_budget == 1 { "" } else { "s" },
             wanted.min(found),
@@ -918,6 +921,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
         // What the slides and lifters free, off the list.
         locked = locked.into_iter().enumerate().filter(|(i, _)| !freed.contains(i)).map(|(_, x)| x).collect();
+    }
+    if !locked.is_empty() {
+        notes.extend(short_of_steps);
     }
 
     host::colour(&cavity, CAVITY_COLOUR)?;

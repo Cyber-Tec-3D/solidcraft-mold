@@ -20,6 +20,9 @@ No host calls, unit tested natively:
   ways between the part and the mold.
 - `src/base.rs`: the mold base's plates and pins.
 
+Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
+colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
+
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/casting.rs`,
   `src/injection.rs`, `src/silicone.rs`: one entry each.

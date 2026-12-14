@@ -21,7 +21,10 @@
         "mold_base": {
           "guide_pins": 4,
           "screws": 8
-        }
+        },
+        "notes": [
+          "55.979% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
       }
     },
     "model": {
