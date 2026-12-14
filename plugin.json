@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "Mold Maker",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, or a silicone pour box.",
   "min_host_version": "0.61.0",
   "updates": {
@@ -628,7 +628,7 @@
             "angle_pin_angle": {
               "type": "number",
               "title": "Angle pin angle",
-              "description": "Each side action is a slide driven by an angle pin from the cavity side: as the mold opens the pin pushes the slide out. Steeper drives it further for the same opening.",
+              "description": "Each side action is a slide driven by an angle pin from the cavity side: as the mold opens the pin pushes the slide out. Steeper drives it further for the same opening. Its heel, which wedges it shut, is 2° steeper.",
               "default": 15,
               "minimum": 5,
               "maximum": 25,
@@ -799,6 +799,8 @@
             "ejector_stroke": {"type": "number", "title": "Ejector stroke", "description": "How far the ejector plates travel; 0 works it out from the parts' height and any lifters.", "default": 0, "minimum": 0, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
             "guide_pin_diameter": {"type": "number", "title": "Guide pins", "default": 12, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
             "return_pin_diameter": {"type": "number", "title": "Return pins", "default": 10, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "base_screws": {"type": "boolean", "title": "Screws", "description": "Socket head cap screws in counterbores: four from the top clamp plate into the A plate, four up through the bottom clamp plate and rails into the B plate (tap their holes there), and counterbores for the inserts' bolts.", "default": true, "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "base_screw_diameter": {"type": "number", "title": "Screw clearance hole", "description": "6.6 mm takes M6 screws, 9 mm M8.", "default": 6.6, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
             "knockout_diameter": {"type": "number", "title": "Knock-out hole", "description": "In the bottom clamp plate, for the press's ejector rod.", "default": 25, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
             "density": {
               "type": "number",

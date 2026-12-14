@@ -212,6 +212,7 @@ impl Options {
                     guide: positive(p, "guide_pin_diameter", 12.0)?,
                     return_pin: positive(p, "return_pin_diameter", 10.0)?,
                     knockout: positive(p, "knockout_diameter", 25.0)?,
+                    screw: if flag(p, "base_screws", true) { positive(p, "base_screw_diameter", 6.6)? } else { 0.0 },
                 })
             } else {
                 None
@@ -485,7 +486,21 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     // The host-call budget: everything else first, the parting's rays with what is left.
     let per_cavity_pins = if n > 1 { o.ejectors.min((24 / n).max(1)) } else { o.ejectors };
-    let base_calls = 90 + n * (7 + per_cavity_pins) + (np - 1) * 6 + if o.base.is_some() { 26 } else { 0 };
+    // The mold base's plates, pockets and pins; its screws (4 + 4, a hole and a counterbore
+    // each) and the inserts' bolts' counterbores, unless they would leave the parting too few
+    // rays: then the screws are left out (the rest of the base is worth more).
+    let screw_calls = match o.base {
+        Some(b) if b.screw > 0.0 => 16 + 2 * o.bolts.map_or(0, |_| 4),
+        _ => 0,
+    };
+    let mut base_calls = 90 + n * (7 + per_cavity_pins) + (np - 1) * 6 + if o.base.is_some() { 26 + screw_calls } else { 0 };
+    let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
+    let least = if n > 1 { 16 } else { 20 };
+    if screws && o.flat.is_none() && (HOST_CALLS.saturating_sub(base_calls + 15) / 3 / np).min(RAYS) / 4 * 4 < least {
+        base_calls -= screw_calls;
+        screws = false;
+        notes.push("the mold base's screws are left out: this run has not the steps for them as well (a flat parting leaves more)".into());
+    }
     // Side actions: up to 4 for one cavity; with several, one or two for each. Steps are set aside
     // for as many as the probe finds regions to free (a slide takes 13, 14 with a mold base for
     // its pocket in the plates, a lifter fewer; and one to colour them all), as far as that
@@ -635,6 +650,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let plates = match o.base {
         None => None,
         Some(mut sizes) => {
+            if !screws {
+                sizes.screw = 0.0;
+            }
             if sizes.stroke <= 0.0 {
                 sizes.stroke = (all.size(2) + 5.0).ceil();
             }
@@ -888,6 +906,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             bolts: (&bolt_at, o.bolts.unwrap_or(0.0) / 2.0 + 1.0),
             above: (&cooling_lines, all.max[2] + o.cooling.unwrap_or(0.0).max(8.0)),
             plates: plates.as_ref(),
+            surface: &surface,
             cavity: &cavity,
             core: &core,
         };
@@ -942,7 +961,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             if lifted > p.sizes.stroke {
                 notes.push(format!("the lifters need an ejector stroke of at least {} mm, more than the base's {} mm: set Ejector stroke", plan::round(lifted.ceil()), p.sizes.stroke));
             }
-            finish_base(o, p, fed.sprue, &rods)?
+            let pockets: Vec<([f64; 3], [f64; 3])> = sliders
+                .iter()
+                .filter_map(|x| Some((host::triple(&x["base_pocket"][0])?, host::triple(&x["base_pocket"][1])?)))
+                .map(|(a, b)| {
+                    let (a, b) = (f.local(a), f.local(b));
+                    ([0, 1, 2].map(|i| a[i].min(b[i])), [0, 1, 2].map(|i| a[i].max(b[i])))
+                })
+                .collect();
+            let cooled = (&cooling_lines[..], o.cooling.unwrap_or(0.0));
+            finish_base(o, p, fed.sprue, &rods, &bolt_at, cooled, &pockets, &mut notes)?
         }
     };
     step(1.0, "Done")?;
@@ -1076,7 +1104,17 @@ fn world_box(f: Frame, b: &Bounds) -> ([f64; 3], [f64; 3]) {
 /// plates, return pins up from the retainer plate, and lifter rods on through the support plate
 /// (the ejector pins, cooling channels and bolt holes were cut through it with the inserts'). Its
 /// reply.
-fn finish_base(o: &Options, p: &Plates, sprue: (f64, f64), rods: &[([f64; 3], [f64; 3])]) -> Result<Value, PluginError> {
+#[allow(clippy::too_many_arguments)]
+fn finish_base(
+    o: &Options,
+    p: &Plates,
+    sprue: (f64, f64),
+    rods: &[([f64; 3], [f64; 3])],
+    bolts: &[(f64, f64)],
+    cooling: (&[f64], f64),
+    pockets: &[([f64; 3], [f64; 3])],
+    notes: &mut Vec<String>,
+) -> Result<Value, PluginError> {
     let f = o.frame;
     let (plan, s) = (&p.plan, &p.sizes);
     // The inserts' pocket, through both frames.
@@ -1110,6 +1148,61 @@ fn finish_base(o: &Options, p: &Plates, sprue: (f64, f64), rods: &[([f64; 3], [f
             "axis": f.world(axis[0], axis[1], axis[2]), "operation": "cut", "targets": [&p.support]
         }))?;
     }
+    // Screws: socket head cap screws in counterbores, their clearance holes on into the next
+    // plate (to be tapped there), each at the first of its places clear of everything else in
+    // its plates; and counterbores for the inserts' own bolts at both ends of the stack.
+    let mut screws = 0;
+    if s.screw > 0.0 {
+        let d = s.screw;
+        let head = (1.65 * d).round();
+        let deep = (d + 0.5).round();
+        let (cool_lines, cool_d) = cooling;
+        let a_plate = &plan.plate("A plate").bounds;
+        let clear = |(u, v): (f64, f64), top: bool| {
+            let r = head / 2.0 + 1.0;
+            // (The return pins only run up to the B plate.)
+            let off_pins = plan.guides.iter().all(|&(gu, gv)| (gu - u).hypot(gv - v) > r + s.guide / 2.0 + 1.0)
+                && (top || plan.returns.iter().all(|&(gu, gv)| (gu - u).hypot(gv - v) > r + s.return_pin / 2.0 + 1.0));
+            let off_pockets = pockets.iter().all(|(min, max)| !(u > min[0] - r && u < max[0] + r && v > min[1] - r && v < max[1] + r));
+            // A top screw ends at the height of the cooling channels, which run on through the
+            // A plate to its sides: off their lines, with 2 mm to spare.
+            let off_cooling = !top || cool_d == 0.0 || cool_lines.iter().all(|&line| (line - v).abs() > cool_d / 2.0 + head.max(d) / 2.0 + 2.0);
+            let off_rods = rods.iter().all(|(pt, _)| (pt[0] - u).hypot(pt[1] - v) > r + 4.0);
+            off_pins && off_pockets && off_cooling && off_rods
+        };
+        let tcp_top = plan.stack.1;
+        for spots in &plan.top_screws {
+            match spots.iter().copied().find(|&at| clear(at, true)) {
+                Some((u, v)) => {
+                    hole(d, u, v, a_plate.max[2] - 1.5 * d, tcp_top + 1.0, &[&p.tcp, &p.a])?;
+                    hole(head, u, v, tcp_top - deep, tcp_top + 1.0, &[&p.tcp])?;
+                    screws += 1;
+                }
+                None => notes.push("a screw from the top clamp plate into the A plate is left out: no room clear of the pins and slides".into()),
+            }
+        }
+        let bcp_bottom = plan.stack.0;
+        let rail_names: Vec<&String> = plan.plates.iter().zip(&p.names).filter(|(pl, _)| pl.name.starts_with("Spacer rail")).map(|(_, n)| n).collect();
+        for spots in &plan.bottom_screws {
+            match spots.iter().copied().find(|&at| clear(at, false)) {
+                Some((u, v)) => {
+                    let mut through: Vec<&str> = vec![&p.bcp, &p.support, &p.b];
+                    through.extend(rail_names.iter().map(|n| n.as_str()));
+                    hole(d, u, v, bcp_bottom - 1.0, plan.support.1 + 1.5 * d, &through)?;
+                    hole(head, u, v, bcp_bottom - 1.0, bcp_bottom + deep, &[&p.bcp])?;
+                    screws += 1;
+                }
+                None => notes.push("a screw up through a rail into the B plate is left out: no room clear of the pins and slides".into()),
+            }
+        }
+        if let Some(bd) = o.bolts {
+            let (bh, bdeep) = ((1.65 * bd).round(), (bd + 0.5).round());
+            for &(u, v) in bolts {
+                hole(bh, u, v, tcp_top - bdeep, tcp_top + 1.0, &[&p.tcp])?;
+                hole(bh, u, v, plan.support.0 - 1.0, plan.support.0 + bdeep, &[&p.support])?;
+            }
+        }
+    }
     let mut fixed = Vec::new();
     let mut moving = Vec::new();
     for (plate, n) in plan.plates.iter().zip(&p.names) {
@@ -1124,7 +1217,7 @@ fn finish_base(o: &Options, p: &Plates, sprue: (f64, f64), rods: &[([f64; 3], [f
         "size_mm": [r(clamp.size(0)), r(clamp.size(1)), r(plan.stack.1 - plan.stack.0)],
         "shut_height_mm": r(plan.stack.1 - plan.stack.0),
         "ejector_stroke_mm": r(s.stroke),
-        "guide_pins": plan.guides.len(), "return_pins": plan.returns.len(),
+        "guide_pins": plan.guides.len(), "return_pins": plan.returns.len(), "screws": screws,
         "knockout_diameter": s.knockout,
     }))
 }
@@ -1516,6 +1609,8 @@ struct Moving<'a> {
     /// The cavity insert's cooling channels (v) and their height.
     above: (&'a [f64], f64),
     plates: Option<&'a Plates>,
+    /// The parting surface (a slide's heel starts at it).
+    surface: &'a Surface,
     cavity: &'a str,
     core: &'a str,
 }
@@ -1551,14 +1646,43 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
     bmin[2] = (mw - hw).max(blk.min[2] + 1.0);
     bmax[2] = (mw + hw).min(blk.max[2] - 1.0);
     let length = (end - start).abs();
-    // The angle pin: through the body's middle, its top leaning back toward the part.
+    // The angle pin, its top leaning back toward the part.
     let across = (bmax[c] - bmin[c]).min(bmax[2] - bmin[2]);
     let pin = (across / 3.0).clamp(3.0, 12.0).round();
     let tan = o.pin_angle.to_radians().tan();
+    // The heel: the slide's outer end sloped back from the parting up, 2° steeper than its pin,
+    // the wedge behind left in the cavity insert. Closing, it wedges the slide shut against the
+    // plastic's push; opening, it lifts clear before the pin starts to pull.
+    let lock = o.pin_angle + 2.0;
+    let lean = lock.to_radians().tan();
+    let mid_c = (bmin[c] + bmax[c]) / 2.0;
+    let heel_w = (0.3 * length).clamp(3.0, 10.0);
+    // From the parting's highest point under the heel (any core above it would block the slide).
+    let mut w_par = bmin[2];
+    for i in 0..5 {
+        for j in 0..4 {
+            let mut pt = [0.0; 2];
+            pt[a] = end - sign * (0.5 + (heel_w + 0.5 * (bmax[2] - bmin[2])) * j as f64 / 3.0);
+            pt[c] = bmin[c] + (bmax[c] - bmin[c]) * i as f64 / 4.0;
+            w_par = w_par.max(m.surface.at(pt[0], pt[1]));
+        }
+    }
+    // Its face at height w.
+    let face = |w: f64| end - sign * (heel_w + (w - w_par) * lean);
+    // Where along the way the pin goes (signed by the way, at the body's middle height): its side
+    // toward the part clear of the part over the part's heights, its other side short of the
+    // heel's face at the body's top; between the two if both fit, else the body's middle.
     let mut p0 = [0.0; 3];
-    p0[a] = (start + end) / 2.0;
-    p0[c] = (bmin[c] + bmax[c]) / 2.0;
+    p0[c] = mid_c;
     p0[2] = (bmin[2] + bmax[2]) / 2.0;
+    let edge_t = sign * if sign > 0.0 { cb.max[a] } else { cb.min[a] };
+    let lo_t = edge_t + 0.5 + pin / 2.0 + (cb.max[2] - p0[2]) * tan;
+    let hi_t = sign * face(bmax[2]) - 1.0 - pin / 2.0 + (bmax[2] - p0[2]) * tan;
+    let tall_enough = bmax[2] - w_par >= 2.0;
+    let heel_fits = tall_enough && lo_t <= hi_t;
+    let (t_lo, t_hi) = (sign * start + pin / 2.0 + 1.0, sign * end - pin / 2.0 - 1.0);
+    let t_mid = if heel_fits { (lo_t + hi_t) / 2.0 } else { (sign * (start + end) / 2.0).max(lo_t) };
+    p0[a] = sign * t_mid.clamp(t_lo.min(t_hi), t_hi.max(t_lo));
     // The pin's middle line at height w.
     let at = |w: f64| p0[a] - sign * (w - p0[2]) * tan;
     // Up into the cavity insert 3 pin diameters past the body, short of its cooling channels and
@@ -1617,6 +1741,40 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
     let shape = host::block(pa, pb, &work)?;
     let (ba, bb) = world_of(bmin, bmax);
     run("solid.box", json!({"length": bb[0] - ba[0], "width": bb[1] - ba[1], "height": bb[2] - ba[2], "corner": ba, "operation": "join", "targets": [shape]}))?;
+    let heel = if !tall_enough {
+        None
+    } else if pin_note.is_none() && !heel_fits {
+        notes.push(format!("side action {made} has no heel: no room for one beside its angle pin (make the wall thicker)"));
+        None
+    } else {
+        let tall = bmax[2] - w_par + 2.0;
+        let mut hmin = [0.0; 3];
+        let mut hmax = [0.0; 3];
+        let x0 = end - sign * heel_w;
+        hmin[a] = x0.min(x0 + sign * (heel_w + tall + 2.0));
+        hmax[a] = x0.max(x0 + sign * (heel_w + tall + 2.0));
+        hmin[c] = bmin[c] - 1.0;
+        hmax[c] = bmax[c] + 1.0;
+        hmin[2] = w_par;
+        hmax[2] = w_par + 2.0 * tall;
+        let (ha, hb) = world_of(hmin, hmax);
+        let wedge = host::block(ha, hb, "Slider heel")?;
+        // Turned about the line along the slide's width through the face's foot, so its face
+        // leans back from the plastic going up.
+        let mut pivot = [0.0; 3];
+        pivot[a] = x0;
+        pivot[c] = mid_c;
+        pivot[2] = w_par;
+        let turn = if a == 0 { -sign } else { sign } * lock;
+        let mut along = [0.0; 3];
+        along[c] = 1.0;
+        run("solid.move", json!({
+            "bodies": [wedge], "axis": f.world(along[0], along[1], along[2]), "angle": format!("{turn} deg"),
+            "origin": f.world(pivot[0], pivot[1], pivot[2]), "translate": [0.0, 0.0, 0.0]
+        }))?;
+        host::cut(&shape, &[&wedge])?;
+        Some(json!({"angle_deg": lock, "width_mm": r(heel_w), "from_height": r(w_par)}))
+    };
     let other = if in_cavity && in_core { Some(host::copy(&shape, "Slider core block")?) } else { None };
     let cutter = host::copy(&shape, "Slider cutter")?;
     let (first, second) = match (in_cavity, in_core) {
@@ -1666,6 +1824,7 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
     }
     // With a mold base: room in the A and B plates for it to slide out into.
     let travel = b.size(a) + 1.0;
+    let mut base_pocket = Value::Null;
     if let Some(p) = m.plates {
         let mut pmin = bmin;
         let mut pmax = bmax;
@@ -1682,6 +1841,7 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
         }
         let (qa, qb) = world_of(pmin, pmax);
         run("solid.box", json!({"length": qb[0] - qa[0], "width": qb[1] - qa[1], "height": qb[2] - qa[2], "corner": qa, "operation": "cut", "targets": [&p.a, &p.b]}))?;
+        base_pocket = json!([qa, qb]);
     }
     let mut dir = [0.0; 3];
     dir[a] = sign;
@@ -1689,7 +1849,7 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
         "body": name, "kind": "slide",
         "from": match (in_cavity, in_core) { (true, true) => "both inserts", (true, false) => "cavity insert", _ => "core insert" },
         "cavity": k + 1, "pulls": f.world(dir[0], dir[1], dir[2]), "travel_mm": r(travel),
-        "angle_pin": pin_reply, "near": near
+        "angle_pin": pin_reply, "heel": heel, "base_pocket": base_pocket, "near": near
     }))
 }
 

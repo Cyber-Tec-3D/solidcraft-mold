@@ -62,7 +62,11 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   body at least 12 mm square outside the part, sitting on the core at the parting. An **angle
   pin** hole (15° by default, 5-25°) leans back through it into the cavity insert, so as the
   mold opens the pin drives the slide out; the reply gives the pin's size and how far the mold
-  must open. Slides go the shortest clear way (never through the gate's side), and the
+  must open. Each slide's outer end slopes back from the parting at 2° more than its pin:
+  the wedge behind it stays in the cavity insert as its **heel**, which locks the slide shut
+  against the plastic's push and lifts clear before the pin starts to pull (the pin moves toward
+  the part to make room; when both won't fit, the slide has no heel and says so). Slides go the
+  shortest clear way (never through the gate's side), and the
   alignment keys move along their sides to keep out of the slides' way. With several cavities
   each gets its own, only out through the layout's outer sides (never through another cavity or
   the runners), and **turn cavities** (on by default) turns each a quarter turn at a time so its
@@ -81,7 +85,11 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   them, with 4 **guide pins** (one off the pattern so the halves only go together one way), 4
   **return pins**, a **knock-out hole**, and the ejector pins, cooling channels, bolt holes and
   lifter rods carried on through the plates, and pockets in the A and B plates for the slides to
-  travel into. The ejector stroke is worked out from the parts'
+  travel into. **Screws** (M6 clearance by default) in counterbores: four from the top clamp
+  plate into the A plate, four up through the bottom clamp plate and rails into the B plate (tap
+  their holes there), and counterbores for the inserts' bolts, each clear of the pins, cooling
+  and slides; left out with a note when a run hasn't the steps for them. The ejector stroke is
+  worked out from the parts'
   height and any lifters, or give it; the reply gives the shut height.
 - **Press frame**: inserts of the size you give, centred on the sprue so it lines up with the
   press's nozzle, with a recess for the **locating ring** and a counterbore for a **sprue
@@ -129,8 +137,8 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
   simulation.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
   thin features can be missed.
-- Slides have their angle pin hole but no wear plates, heel or locking wedge; lifters sit in a
-  plain slot. Pins, guides and bushings are bought parts.
+- Slides have an angle pin hole and a heel, but no wear plates or gib rails; lifters sit in a
+  plain slot. Pins, guides, bushings and screws are bought parts.
 - The parting surface that follows the outline is a loft through up to 36 sections, which
   SolidCraft can still refuse on an awkward shape: if a run stops at "Parting solid", try the
   walls split at the bottom or top edge, fewer cavities, or a flat parting. When it comes out

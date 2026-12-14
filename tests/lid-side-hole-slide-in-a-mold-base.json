@@ -12,11 +12,15 @@
         "side_actions": [
           {
             "body": "Side action 1",
-            "kind": "slide"
+            "kind": "slide",
+            "heel": {
+              "angle_deg": 17
+            }
           }
         ],
         "mold_base": {
-          "guide_pins": 4
+          "guide_pins": 4,
+          "screws": 8
         }
       }
     },

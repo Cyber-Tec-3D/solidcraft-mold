@@ -1,0 +1,21 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true,
+    "base_screws": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "mold_base": {
+          "screws": 0
+        }
+      }
+    },
+    "model": {
+      "body_count": 12
+    }
+  }
+}

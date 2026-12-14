@@ -27,6 +27,8 @@ pub struct Sizes {
     pub guide: f64,
     pub return_pin: f64,
     pub knockout: f64,
+    /// The clearance hole of the screws holding the plates together (0: none).
+    pub screw: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +49,11 @@ pub struct Plan {
     pub guides: Vec<(f64, f64)>,
     /// The return pins (from the retainer plate up through the support and B plates).
     pub returns: Vec<(f64, f64)>,
+    /// The screws, each with the places it may go, best first: from the top clamp plate into
+    /// the A plate (in the A plate's frame, one a side), and up through the bottom clamp plate,
+    /// a rail and the support plate into the B plate (two a rail).
+    pub top_screws: Vec<Vec<(f64, f64)>>,
+    pub bottom_screws: Vec<Vec<(f64, f64)>>,
     /// Heights: the parting level, the support plate (bottom, top), the retainer plate's
     /// bottom, the whole stack (bottom, top).
     pub level: f64,
@@ -97,11 +104,37 @@ pub fn plan(blk: &Bounds, level: f64, s: &Sizes) -> Result<Plan, String> {
     let guides = vec![(u0 + g, v0 + g), (u1 - g, v0 + g), (u1 - g, v1 - g), (u0 + g + 4.0, v1 - g)];
     let rv = s.return_pin / 2.0 + 6.0;
     let returns = vec![(blk.min[0] - g, f0 + rv), (blk.max[0] + g, f0 + rv), (blk.max[0] + g, f1 - rv), (blk.min[0] - g, f1 - rv)];
+    // Top screws mid-side in the A plate's frame (clear of the guide pins in its corners),
+    // or a quarter of the way either side; bottom screws in each rail a quarter of the way in
+    // from each end of the inserts, or nearer the middle.
+    let (mu, mv) = (blk.mid(0), blk.mid(1));
+    let (hu, hv) = (blk.size(0) / 2.0, blk.size(1) / 2.0);
+    let along = |m: f64, h: f64| [0.0, 0.5, -0.5, 0.25, -0.25, 0.75, -0.75].map(|t| m + t * h);
+    let top_screws = if s.screw > 0.0 {
+        vec![
+            along(mu, hu).iter().map(|&u| (u, v0 + g)).collect(),
+            along(mu, hu).iter().map(|&u| (u, v1 - g)).collect(),
+            along(mv, hv).iter().map(|&v| (u0 + g, v)).collect(),
+            along(mv, hv).iter().map(|&v| (u1 - g, v)).collect(),
+        ]
+    } else {
+        Vec::new()
+    };
+    let bottom_screws = if s.screw > 0.0 {
+        let spots = |side: f64| [-0.5f64, 0.5].map(|t| [0.0f64, -0.2, 0.2, 0.35, -0.35].iter().map(|d| (mu + (t + d * t.signum()) * hu, side)).collect::<Vec<_>>());
+        let [a, b] = spots(v0 + g);
+        let [c, d] = spots(v1 - g);
+        vec![a, b, c, d]
+    } else {
+        Vec::new()
+    };
     Ok(Plan {
         plates,
         pocket: *blk,
         guides,
         returns,
+        top_screws,
+        bottom_screws,
         level,
         support,
         retainer_bottom: rail_bottom + s.ejector,
@@ -114,7 +147,7 @@ mod tests {
     use super::*;
 
     fn sizes() -> Sizes {
-        Sizes { margin: 20.0, overhang: 20.0, clamp: 15.0, support: 20.0, ejector: 15.0, retainer: 12.0, stroke: 20.0, guide: 12.0, return_pin: 10.0, knockout: 25.0 }
+        Sizes { margin: 20.0, overhang: 20.0, clamp: 15.0, support: 20.0, ejector: 15.0, retainer: 12.0, stroke: 20.0, guide: 12.0, return_pin: 10.0, knockout: 25.0, screw: 6.6 }
     }
 
     #[test]
@@ -138,6 +171,15 @@ mod tests {
         assert_eq!(p.plate("Top clamp plate").bounds.size(1), 60.0 + 40.0 + 40.0);
         // One guide pin is off the pattern.
         assert_ne!(p.guides[3].0 - p.guides[0].0, 0.0);
+        // Screws: four into the A plate, mid-side in its frame; four up through the rails.
+        assert_eq!(p.top_screws.len(), 4);
+        assert_eq!(p.top_screws[0][0], (0.0, -40.0));
+        assert_eq!(p.bottom_screws.len(), 4);
+        let rail = &p.plate("Spacer rail 1").bounds;
+        assert!(p.bottom_screws[0].iter().all(|&(u, v)| v > rail.min[1] && v < rail.max[1] && u > rail.min[0] && u < rail.max[0]));
+        // Clear of the guide pins.
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 6.0 + 3.3 + 2.0;
+        assert!(p.top_screws.iter().chain(&p.bottom_screws).all(|c| p.guides.iter().all(|&g| !near(c[0], g))));
     }
 
     #[test]

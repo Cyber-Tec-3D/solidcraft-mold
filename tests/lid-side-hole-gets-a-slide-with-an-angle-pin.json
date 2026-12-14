@@ -24,6 +24,10 @@
               "diameter": 4,
               "angle_deg": 15,
               "opening_mm": 10.765
+            },
+            "heel": {
+              "angle_deg": 17,
+              "width_mm": 4.2
             }
           }
         ]
