@@ -982,7 +982,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     };
     step(1.0, "Done")?;
-    host::reveal(&[cavity.as_str(), core.as_str()])?;
+    let mut made: Vec<&str> = vec![cavity.as_str(), core.as_str()];
+    if let Some(p) = &plates {
+        made.extend(p.names.iter().map(String::as_str));
+    }
+    for x in &sliders {
+        if let Some(body) = x["body"].as_str() {
+            made.push(body);
+        }
+    }
+    host::reveal(&made)?;
 
     // The shot: the parts and the feed, and the area they press the mold open over.
     let areas: Vec<f64> = parts
@@ -1276,8 +1285,8 @@ fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_b
         let middle = (survey.grid.bounds.mid(0), survey.grid.bounds.mid(1));
         let c = plan::spout_column(&survey.grid, &tops, middle).ok_or_else(|| PluginError::Unsupported("no top found on the part for a direct gate".into()))?;
         let top_at = Columns::new(local).runs(middle.0, middle.1).last().map(|r| r.1);
-        let at = plan::centred_spout(survey.grid.column(c), tops[c], top_at, middle);
-        let start = tops[c].unwrap_or(pb.max[2]) - OVERLAP;
+        let (at, top) = plan::centred_spout(survey.grid.column(c), tops[c], top_at, middle);
+        let start = top.unwrap_or(pb.max[2]) - OVERLAP;
         let r_bottom = r_top + (pb.max[2] + o.wall - start) * taper;
         return Ok(FeedPlan { sprue: at, height: start, radii: (r_top, r_bottom), runners: Vec::new(), gates: Vec::new(), flow: vec![0.0], direct: Some(start), reach: none(at) });
     }

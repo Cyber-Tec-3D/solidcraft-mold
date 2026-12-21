@@ -1,0 +1,20 @@
+{
+  "entry": "casting-mold",
+  "design": "block.sc",
+  "params": {"parting": "middle", "keys": false, "vents": 0, "bolts": false},
+  "expect": {
+    "reply": {
+      "result": {
+        "spout": {
+          "part": "Block",
+          "at": [15, 10, 22],
+          "diameter": 8
+        },
+        "vents": 0
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

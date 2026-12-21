@@ -253,7 +253,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let s = Survey::new(&p.mesh, Bounds { min: pa, max: pb }, POUR_GRID);
         let tops = s.tops();
         let middle = (s.grid.bounds.mid(0), s.grid.bounds.mid(1));
-        let mut spout_at = None;
+        let mut spout_at: Option<(f64, f64)> = None;
         match (o.spout, hub) {
             (Some(_), Some(h)) => {
                 // A runner from the hub to the nearest of this part's columns cut by the plane.
@@ -275,18 +275,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     None => notes.push(format!("no runner to `{}`: the parting plane does not cross it", p.part)),
                 }
             }
-            (Some(d), None) => {
-                spout_at = plan::spout_column(&s.grid, &tops, middle);
-                match spout_at {
-                    Some(c) => {
-                        let top_at = |(x, y): (f64, f64)| Columns::new(&p.mesh).runs(x, y).last().map(|r| r.1);
-                        let (u, v) = plan::centred_spout(s.grid.column(c), tops[c], top_at(middle), middle);
-                        features::spout(&mold, pour, u, v, tops[c].unwrap_or(pb[2]) - OVERLAP, top_z, d)?;
-                        spouts.push(json!({"part": p.part, "at": pour.world(u, v, top_z).map(plan::round), "diameter": d}));
-                    }
-                    None => notes.push(format!("no spout for `{}`: no high point was found", p.part)),
+            (Some(d), None) => match plan::spout_column(&s.grid, &tops, middle) {
+                Some(c) => {
+                    let top_at = |(x, y): (f64, f64)| Columns::new(&p.mesh).runs(x, y).last().map(|r| r.1);
+                    let ((u, v), top) = plan::centred_spout(s.grid.column(c), tops[c], top_at(middle), middle);
+                    features::spout(&mold, pour, u, v, top.unwrap_or(pb[2]) - OVERLAP, top_z, d)?;
+                    spouts.push(json!({"part": p.part, "at": pour.world(u, v, top_z).map(plan::round), "diameter": d}));
+                    spout_at = Some((u, v));
                 }
-            }
+                None => notes.push(format!("no spout for `{}`: no high point was found", p.part)),
+            },
             _ => {}
         }
         let spacing = (o.spout.unwrap_or(0.0) / 2.0 + o.vent_diameter / 2.0 + 3.0).max(o.vent_diameter + 3.0);

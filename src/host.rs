@@ -146,7 +146,7 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
     // face, so a bigger one can only fail, and failing ends the run: refuse it here, before any edit.
     if faces > MESH_LIMIT {
         return Err(PluginError::Unsupported(format!(
-            "`{part}` has {faces} faces, and this tool can read at most {MESH_LIMIT}. Make a reduced copy first (Mesh, Reduce Mesh, to under {} triangles) or use a simpler body, then pick that",
+            "`{part}` has {faces} faces, and this tool can read at most {MESH_LIMIT} triangles: use a simpler body, or make a reduced mesh copy first (Surface > Mesh > Reduce Mesh, to under {} triangles) and pick that",
             MESH_LIMIT - 384
         )));
     }
