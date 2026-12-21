@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "empty.sc",
+  "params": {},
+  "expect": {"error": "unsupported", "message": "no body"}
+}

@@ -49,6 +49,8 @@ const POCKET: f64 = 2.5;
 /// The gate's land: how long its thin part is.
 const LAND: f64 = 1.5;
 const HOST_CALLS: usize = 256;
+/// Calls kept back for the end of a run: selecting the result and framing it (2), and slack.
+const RESERVE: usize = 17;
 const CAVITY_COLOUR: &str = "#d9534f";
 const CORE_COLOUR: &str = "#5bc0de";
 const SLIDER_COLOUR: &str = "#f0ad4e";
@@ -233,7 +235,7 @@ impl Options {
             } else {
                 None
             },
-            keys: casting::keys(p, true)?,
+            keys: casting::keys(p, true, 8.0, 0.1)?,
             bolts: if flag(p, "bolts", true) { Some(positive(p, "bolt_diameter", 5.5)?) } else { None },
             press,
             density: positive(p, "density", 1.05)?,
@@ -496,7 +498,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut base_calls = 90 + n * (7 + per_cavity_pins) + (np - 1) * 6 + if o.base.is_some() { 26 + screw_calls } else { 0 };
     let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
     let least = if n > 1 { 16 } else { 20 };
-    if screws && o.flat.is_none() && (HOST_CALLS.saturating_sub(base_calls + 15) / 3 / np).min(RAYS) / 4 * 4 < least {
+    if screws && o.flat.is_none() && (HOST_CALLS.saturating_sub(base_calls + RESERVE) / 3 / np).min(RAYS) / 4 * 4 < least {
         base_calls -= screw_calls;
         screws = false;
         notes.push("the mold base's screws are left out: this run has not the steps for them as well (a flat parting leaves more)".into());
@@ -510,7 +512,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let found: usize = (0..n).map(|k| layout::trapped(&probes[part_of(k)].0, &probes[part_of(k)].2, 4).len()).sum();
     let per_slide = 13 + o.base.is_some() as usize;
     let least_rays = if n > 1 { 16 } else { 20 };
-    let left_after = |sliders: usize| HOST_CALLS.saturating_sub(base_calls + 15 + if sliders > 0 { sliders * per_slide + 3 } else { 0 });
+    let left_after = |sliders: usize| HOST_CALLS.saturating_sub(base_calls + RESERVE + if sliders > 0 { sliders * per_slide + 3 } else { 0 });
     let rays_with = |sliders: usize| (left_after(sliders) / 3 / np).min(RAYS) / 4 * 4;
     let mut reserved = if likely_locked { wanted.min(found) } else { 0 };
     if o.flat.is_none() {
@@ -531,7 +533,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     } else {
         0
     };
-    let spare = HOST_CALLS.saturating_sub(base_calls + 15 + 3 * rays * np + 3);
+    let spare = HOST_CALLS.saturating_sub(base_calls + RESERVE + 3 * rays * np + 3);
     let slider_budget = wanted.min(spare / per_slide);
     // Said only if something is still locked once the side actions are made: the probe can count
     // one hole as two regions (one each side of a thin wall) that a single slide frees.
@@ -980,6 +982,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     };
     step(1.0, "Done")?;
+    let mut made: Vec<&str> = vec![cavity.as_str(), core.as_str()];
+    if let Some(p) = &plates {
+        made.extend(p.names.iter().map(String::as_str));
+    }
+    for x in &sliders {
+        if let Some(body) = x["body"].as_str() {
+            made.push(body);
+        }
+    }
+    host::reveal(&made)?;
 
     // The shot: the parts and the feed, and the area they press the mold open over.
     let areas: Vec<f64> = parts
@@ -1036,10 +1048,15 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     };
     Ok(json!({
+        "summary": format!(
+            "Made {cavity} and {core} for {}, {n} cavit{}, a {} x {} x {} mm block, opening along {}.",
+            names.join(", "), if n == 1 { "y" } else { "ies" }, r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2]), f.axis_name()
+        ),
         "part": if family { Value::Null } else { json!(names[0]) },
         "parts": if family { json!(names) } else { Value::Null },
         "turns_deg": if slots.iter().any(|s| s.turn != 0) { json!(slots.iter().map(|s| 90 * s.turn as u32).collect::<Vec<_>>()) } else { Value::Null },
         "inserts": {"cavity": cavity, "core": core},
+        "host_calls": host::calls(),
         "opens_along": f.axis_name(),
         "parting": parting_reply,
         "cavities": n,
@@ -1267,8 +1284,9 @@ fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_b
         let tops = survey.tops();
         let middle = (survey.grid.bounds.mid(0), survey.grid.bounds.mid(1));
         let c = plan::spout_column(&survey.grid, &tops, middle).ok_or_else(|| PluginError::Unsupported("no top found on the part for a direct gate".into()))?;
-        let at = survey.grid.column(c);
-        let start = tops[c].unwrap_or(pb.max[2]) - OVERLAP;
+        let top_at = Columns::new(local).runs(middle.0, middle.1).last().map(|r| r.1);
+        let (at, top) = plan::centred_spout(survey.grid.column(c), tops[c], top_at, middle);
+        let start = top.unwrap_or(pb.max[2]) - OVERLAP;
         let r_bottom = r_top + (pb.max[2] + o.wall - start) * taper;
         return Ok(FeedPlan { sprue: at, height: start, radii: (r_top, r_bottom), runners: Vec::new(), gates: Vec::new(), flow: vec![0.0], direct: Some(start), reach: none(at) });
     }
@@ -2147,9 +2165,27 @@ fn trial(mold: &str, splitter: &str) -> Result<(Vec<String>, Vec<String>), Plugi
     let side = |prefix: &str| {
         let mut v: Vec<(String, f64)> = new.iter().filter(|(n, _)| n == prefix || n.starts_with(&format!("{prefix} ("))).cloned().collect();
         v.sort_by(|a, b| b.1.total_cmp(&a.1));
-        v.into_iter().map(|x| x.0).collect::<Vec<_>>()
+        v
     };
-    let (ups, downs) = (side(&up), side(&down));
+    // Specks the kernel leaves where the splitter's pieces meet (a few thousandths of a cubic
+    // millimetre) are not slivers to reshape the splitter for: joining them back fails on edges
+    // a hair apart and ends the run. Take them away; the largest piece of a side is always kept.
+    let (mut ups, mut downs) = (side(&up), side(&down));
+    let mut specks: Vec<String> = Vec::new();
+    for v in [&mut ups, &mut downs] {
+        let mut i = 1;
+        while i < v.len() {
+            if v[i].1 < layout::DEBRIS_MM3 {
+                specks.push(v.remove(i).0);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    if !specks.is_empty() {
+        run("solid.remove", json!({"bodies": specks}))?;
+    }
+    let (ups, downs): (Vec<String>, Vec<String>) = (ups.into_iter().map(|x| x.0).collect(), downs.into_iter().map(|x| x.0).collect());
     if ups.is_empty() || downs.is_empty() {
         return Err(PluginError::Trap("the split left no core or no cavity insert".into()));
     }

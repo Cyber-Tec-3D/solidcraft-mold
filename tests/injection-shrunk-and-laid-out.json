@@ -1,0 +1,6 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {"shrink": 1.5, "lay_out": true, "cooling": false, "ejectors": 0},
+  "expect": {"reply": {"result": {"shrink_percent": 1.5, "cavities": 1}}, "model": {"body_count": 3}}
+}

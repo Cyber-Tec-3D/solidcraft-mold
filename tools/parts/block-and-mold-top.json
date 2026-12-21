@@ -1,0 +1,4 @@
+{"commands":[
+  {"command":"solid.box","params":{"length":30,"width":20,"height":10,"body_name":"Block"}},
+  {"command":"solid.box","params":{"length":10,"width":10,"height":10,"corner":[100,0,0],"body_name":"Mold top"}}
+]}

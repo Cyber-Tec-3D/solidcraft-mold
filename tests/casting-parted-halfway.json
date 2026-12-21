@@ -1,0 +1,33 @@
+{
+  "entry": "casting-mold",
+  "design": "block.sc",
+  "params": {
+    "parting": "middle",
+    "keys": false,
+    "spout": false,
+    "vents": 0,
+    "bolts": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parting_plane": {
+          "origin": [
+            15,
+            10,
+            5
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        },
+        "summary": "Made Mold top and Mold bottom, a 54 x 44 x 34 mm block round Block, opening along Z."
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

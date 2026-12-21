@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "block.sc",
+  "params": {"lay_out": true, "hide_part": false, "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {"reply": {"result": {"halves": {"top": "Mold top", "bottom": "Mold bottom"}}}, "model": {"body_count": 3}}
+}

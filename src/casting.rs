@@ -95,15 +95,18 @@ pub fn shrink(p: &Value, d: f64) -> Result<f64, PluginError> {
     let s = num(p, "shrink", d);
     if (0.0..=10.0).contains(&s) { Ok(s) } else { Err(invalid("shrink", "must be between 0 and 10 %")) }
 }
-pub fn keys(p: &Value, d: bool) -> Result<Option<(f64, f64)>, PluginError> {
+/// The registration keys: their diameter and clearance, `None` when switched off. The defaults are
+/// the entry's own (the casting mold's keys are 6 mm with 0.2 mm clearance, the injection mold's
+/// 8 mm with 0.1 mm), the same as in plugin.json.
+pub fn keys(p: &Value, d: bool, diameter: f64, clearance: f64) -> Result<Option<(f64, f64)>, PluginError> {
     if !flag(p, "keys", d) {
         return Ok(None);
     }
-    let clearance = num(p, "key_clearance", 0.2);
+    let clearance = num(p, "key_clearance", clearance);
     if !(0.0..=2.0).contains(&clearance) {
         return Err(invalid("key_clearance", "must be between 0 and 2 mm"));
     }
-    Ok(Some((positive(p, "key_diameter", 6.0)?, clearance)))
+    Ok(Some((positive(p, "key_diameter", diameter)?, clearance)))
 }
 
 impl Options {
@@ -129,7 +132,7 @@ impl Options {
             parting_face,
             wall: positive(p, "wall", 12.0)?,
             shrink: shrink(p, 0.0)?,
-            keys: keys(p, true)?,
+            keys: keys(p, true, 6.0, 0.2)?,
             pour,
             spout: if flag(p, "spout", true) { Some(positive(p, "spout_diameter", 8.0)?) } else { None },
             runner: positive(p, "runner_diameter", 5.0)?,
@@ -250,7 +253,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let s = Survey::new(&p.mesh, Bounds { min: pa, max: pb }, POUR_GRID);
         let tops = s.tops();
         let middle = (s.grid.bounds.mid(0), s.grid.bounds.mid(1));
-        let mut spout_at = None;
+        let mut spout_at: Option<(f64, f64)> = None;
         match (o.spout, hub) {
             (Some(_), Some(h)) => {
                 // A runner from the hub to the nearest of this part's columns cut by the plane.
@@ -272,17 +275,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     None => notes.push(format!("no runner to `{}`: the parting plane does not cross it", p.part)),
                 }
             }
-            (Some(d), None) => {
-                spout_at = plan::spout_column(&s.grid, &tops, middle);
-                match spout_at {
-                    Some(c) => {
-                        let (u, v) = s.grid.column(c);
-                        features::spout(&mold, pour, u, v, tops[c].unwrap_or(pb[2]) - OVERLAP, top_z, d)?;
-                        spouts.push(json!({"part": p.part, "at": pour.world(u, v, top_z).map(plan::round), "diameter": d}));
-                    }
-                    None => notes.push(format!("no spout for `{}`: no high point was found", p.part)),
+            (Some(d), None) => match plan::spout_column(&s.grid, &tops, middle) {
+                Some(c) => {
+                    let top_at = |(x, y): (f64, f64)| Columns::new(&p.mesh).runs(x, y).last().map(|r| r.1);
+                    let ((u, v), top) = plan::centred_spout(s.grid.column(c), tops[c], top_at(middle), middle);
+                    features::spout(&mold, pour, u, v, top.unwrap_or(pb[2]) - OVERLAP, top_z, d)?;
+                    spouts.push(json!({"part": p.part, "at": pour.world(u, v, top_z).map(plan::round), "diameter": d}));
+                    spout_at = Some((u, v));
                 }
-            }
+                None => notes.push(format!("no spout for `{}`: no high point was found", p.part)),
+            },
             _ => {}
         }
         let spacing = (o.spout.unwrap_or(0.0) / 2.0 + o.vent_diameter / 2.0 + 3.0).max(o.vent_diameter + 3.0);
@@ -337,11 +339,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         features::lay_out(&top, f, &blk, parting)?;
     }
     step(1.0, "Done")?;
+    host::reveal(&[&top, &bottom])?;
 
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
     notes.extend(undercut_note);
     let r = plan::round;
     Ok(json!({
+        "summary": format!(
+            "Made {top} and {bottom}, a {} x {} x {} mm block round {}, opening along {}.",
+            r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2]), parts.join(", "), f.axis_name()
+        ),
         "parts": parts,
         "halves": {"top": top, "bottom": bottom},
         "opens_along": f.axis_name(),
@@ -349,6 +356,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "block_mm": [r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2])],
         "shrink_percent": o.shrink,
         "keys": key_at.len(),
+        "host_calls": host::calls(),
         "spout": spouts.first().cloned().unwrap_or(Value::Null),
         "spouts": spouts,
         "vents": vents,

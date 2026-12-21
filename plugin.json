@@ -1,9 +1,9 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, or a silicone pour box.",
-  "min_host_version": "0.61.0",
+  "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
   },
@@ -22,6 +22,7 @@
       "inspect.measure",
       "model.mesh",
       "plugin.preview",
+      "select.set",
       "sketch.create",
       "sketch.finish",
       "sketch.line",
@@ -34,7 +35,8 @@
       "solid.remove",
       "solid.scale",
       "solid.sphere",
-      "solid.split_body"
+      "solid.split_body",
+      "view.fit"
     ],
     "entries": [
       {

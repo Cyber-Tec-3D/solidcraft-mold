@@ -6,8 +6,25 @@ use crate::craft::plugin::{commands, control};
 use crate::invalid;
 use crate::mesh::Mesh;
 use serde_json::{Value, json};
+use std::cell::Cell;
+
+thread_local! {
+    /// Host commands called so far this run, against the 256 a run may make.
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Starts the count of a run.
+pub fn start_run() {
+    CALLS.with(|c| c.set(0));
+}
+
+/// How many host commands this run has made.
+pub fn calls() -> usize {
+    CALLS.with(Cell::get)
+}
 
 pub fn run(command: &str, args: Value) -> Result<Value, PluginError> {
+    CALLS.with(|c| c.set(c.get() + 1));
     let reply = commands::run(command, &args.to_string())?;
     serde_json::from_str(&reply).map_err(|e| PluginError::Trap(format!("{command} replied with something that is not JSON: {e}")))
 }
@@ -92,7 +109,11 @@ pub fn parts(picked: &[String], several: bool) -> Result<Vec<String>, PluginErro
     match names.as_slice() {
         [one] => Ok(vec![one.clone()]),
         [] => Err(PluginError::Unsupported("the design has no body to make a mold of".into())),
-        _ => Err(invalid("body", "the design has several bodies: pick the part to make a mold of")),
+        _ => {
+            let shown: Vec<String> = names.iter().take(6).map(|n| format!("`{n}`")).collect();
+            let more = if names.len() > 6 { format!(" and {} more", names.len() - 6) } else { String::new() };
+            Err(invalid("body", format!("the design has several bodies ({}{more}): pick the part to make a mold of", shown.join(", "))))
+        }
     }
 }
 
@@ -121,6 +142,14 @@ pub fn solid_box(part: &str) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
 pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, PluginError> {
     let measured = run("inspect.measure", json!({"bodies": [part], "summary": true}))?;
     let faces = measured["bodies"][0]["faces"].as_u64().unwrap_or(0);
+    // SolidCraft hands a plugin at most 16,384 triangles of a body and a body has at least one per
+    // face, so a bigger one can only fail, and failing ends the run: refuse it here, before any edit.
+    if faces > MESH_LIMIT {
+        return Err(PluginError::Unsupported(format!(
+            "`{part}` has {faces} faces, and this tool can read at most {MESH_LIMIT} triangles: use a simpler body, or make a reduced mesh copy first (Surface > Mesh > Reduce Mesh, to under {} triangles) and pick that",
+            MESH_LIMIT - 384
+        )));
+    }
     let size = (0..3).map(|i| max[i] - min[i]).fold(0.0f64, f64::max);
     let tolerance = (match faces {
         0..=60 => 0.05,
@@ -140,6 +169,18 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
         mesh.translate(shift);
     }
     Ok(mesh)
+}
+
+/// The most triangles SolidCraft's `model.mesh` gives a plugin.
+pub const MESH_LIMIT: u64 = 16384;
+
+/// Selects what a run made and frames it: the app applies the run's last view command when the
+/// run is kept, and `view.fit` frames the selection, so the result is never off screen.
+pub fn reveal(bodies: &[&str]) -> Result<(), PluginError> {
+    let items: Vec<Value> = bodies.iter().map(|b| json!({"type": "body", "name": b})).collect();
+    run("select.set", json!({"items": items}))?;
+    run("view.fit", json!({}))?;
+    Ok(())
 }
 
 /// Fails, naming the bodies there are, unless each of `bodies` exists: a guard before building

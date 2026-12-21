@@ -178,21 +178,32 @@ pub fn spout_column(grid: &Grid, tops: &[Option<f64>], centre: (f64, f64)) -> Op
         .min_by(|&a, &b| distance(grid.column(a), centre).total_cmp(&distance(grid.column(b), centre)))
 }
 
+/// Where to put a spout that is meant for the part's middle: the middle itself when the part is as
+/// high there as at the chosen column (a flat top, say), else the column; and the height there. A
+/// grid column is up to half a cell off the middle, which a flat-topped part shows.
+pub fn centred_spout(column: (f64, f64), top_at_column: Option<f64>, top_at_middle: Option<f64>, middle: (f64, f64)) -> ((f64, f64), Option<f64>) {
+    match (top_at_column, top_at_middle) {
+        (Some(a), Some(b)) if b >= a - 0.05 => (middle, Some(b)),
+        _ => (column, top_at_column),
+    }
+}
+
 /// Columns for `count` air vents: the part's local high points first, highest first, then the
-/// highest of the rest; each at least `spacing` from the spout and from the other vents.
-pub fn vent_columns(grid: &Grid, tops: &[Option<f64>], spout: Option<usize>, count: usize, spacing: f64) -> Vec<usize> {
+/// highest of the rest; each at least `spacing` from the spout at `spout` and from the other vents.
+pub fn vent_columns(grid: &Grid, tops: &[Option<f64>], spout: Option<(f64, f64)>, count: usize, spacing: f64) -> Vec<usize> {
     let mut order: Vec<usize> = (0..tops.len()).filter(|&c| tops[c].is_some()).collect();
     let peak = |c: usize| grid.neighbours(c).all(|d| tops[d].is_none_or(|t| t <= tops[c].unwrap_or(f64::NEG_INFINITY) + 1e-9));
     order.sort_by(|&a, &b| peak(b).cmp(&peak(a)).then(tops[b].unwrap_or(0.0).total_cmp(&tops[a].unwrap_or(0.0))).then(a.cmp(&b)));
-    let mut taken: Vec<usize> = spout.into_iter().collect();
+    let mut taken: Vec<(f64, f64)> = spout.into_iter().collect();
     let mut vents = Vec::new();
     for c in order {
         if vents.len() == count {
             break;
         }
-        if taken.iter().all(|&t| distance(grid.column(t), grid.column(c)) >= spacing) {
+        let at = grid.column(c);
+        if taken.iter().all(|&t| distance(t, at) >= spacing) {
             vents.push(c);
-            taken.push(c);
+            taken.push(at);
         }
     }
     vents
@@ -324,6 +335,15 @@ mod tests {
     }
 
     #[test]
+    fn a_spout_snaps_to_the_middle_only_where_the_part_is_as_high() {
+        assert_eq!(centred_spout((19.0, 14.25), Some(20.0), Some(20.0), (20.0, 15.0)), ((20.0, 15.0), Some(20.0)));
+        // A higher middle takes the spout there at its own height, not the column's lower top.
+        assert_eq!(centred_spout((19.0, 14.25), Some(20.0), Some(24.0), (20.0, 15.0)), ((20.0, 15.0), Some(24.0)));
+        assert_eq!(centred_spout((19.0, 14.25), Some(20.0), Some(19.0), (20.0, 15.0)), ((19.0, 14.25), Some(20.0)));
+        assert_eq!(centred_spout((19.0, 14.25), Some(20.0), None, (20.0, 15.0)), ((19.0, 14.25), Some(20.0)));
+    }
+
+    #[test]
     fn spout_goes_in_the_middle_of_the_high_ground_and_vents_on_other_peaks() {
         // 5 by 5 columns over 0..50: a high middle, and two lower bumps at the corners.
         let grid = Grid { n: 5, bounds: Bounds { min: [0.0, 0.0, 0.0], max: [50.0, 50.0, 40.0] } };
@@ -334,11 +354,16 @@ mod tests {
         tops[4] = None;
         let spout = spout_column(&grid, &tops, (25.0, 25.0));
         assert_eq!(spout, Some(12));
-        let vents = vent_columns(&grid, &tops, spout, 2, 10.0);
+        let spout_at = spout.map(|c| grid.column(c));
+        let vents = vent_columns(&grid, &tops, spout_at, 2, 10.0);
         assert_eq!(vents, vec![0, 24]);
         // Spaced apart: two vents can't both go next to each other.
-        let close = vent_columns(&grid, &tops, spout, 3, 25.0);
+        let close = vent_columns(&grid, &tops, spout_at, 3, 25.0);
         assert!(close.iter().all(|&c| distance(grid.column(c), grid.column(12)) >= 25.0));
+        // The spout's actual place is what vents keep clear of (it can move off its column to the middle).
+        let shifted = vent_columns(&grid, &tops, Some((5.0, 5.0)), 2, 10.0);
+        assert!(!shifted.contains(&0));
+        assert!(shifted.iter().all(|&c| distance(grid.column(c), (5.0, 5.0)) >= 10.0));
     }
 
     #[test]

@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "block-and-mold-top.sc",
+  "params": {},
+  "expect": {"error": "invalid_input", "message": "`Block`, `Mold top`"}
+}
