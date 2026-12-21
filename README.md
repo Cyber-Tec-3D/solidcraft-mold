@@ -138,6 +138,10 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
 - **Doors**: where a half would lock on the part (a hole or a hook in its side), a separate piece
   pulls out sideways, cut from the half with a small **gap**; up to **most pieces** (2 to 8,
   default 6) with the halves.
+- **Exposed face**: leave one side of the part (bottom, top, left, right, front or back) uncovered: the
+  mold stops at the part's face there, with no silicone or wall beyond it, so the part comes out that
+  way and the silicone is poured with that side up (no pour hole or vents). With the parting at that
+  face the mold is one piece.
 - **Top**: closed, with a **pour hole** and **air vents** up from the part's high points, or **open**
   to pour into, with an optional **lid** that fits the opening.
 - The outline method makes a stepped layer (20 slabs from the part's mesh, so at most 16,384

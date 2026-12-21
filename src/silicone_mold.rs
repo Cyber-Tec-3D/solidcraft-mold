@@ -38,6 +38,8 @@ const LID_COLOUR: &str = "#c58af9";
 /// The lid's plate, and how far its lip reaches down into the opening, mm.
 const LID_PLATE: f64 = 3.0;
 const LID_LIP: f64 = 2.0;
+/// How far inside an exposed face the silicone's box ends, mm.
+const EXPOSED_HAIR: f64 = 0.01;
 
 /// How the silicone layer is built.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,6 +72,10 @@ pub struct Options {
     pub parting_face: Option<(String, [f64; 3])>,
     /// No roof: the mold stands open above the part, to pour into.
     pub open_top: bool,
+    /// A side of the part left exposed (world axis, sign): the mold stops at the part's face there,
+    /// with no silicone or wall beyond it, so the part can be taken out and the silicone poured
+    /// with that side up.
+    pub exposed: Option<(usize, f64)>,
     /// With an open top: a lid that closes it after the pour.
     pub lid: bool,
     pub pour: f64,
@@ -121,7 +127,21 @@ impl Options {
         if !(2..=8).contains(&max_pieces) {
             return Err(invalid("max_pieces", "2 to 8"));
         }
+        let exposed = match p.get("exposed_face").and_then(Value::as_str).unwrap_or("none") {
+            "none" => None,
+            "-X" => Some((0, -1.0)),
+            "+X" => Some((0, 1.0)),
+            "-Y" => Some((1, -1.0)),
+            "+Y" => Some((1, 1.0)),
+            "-Z" => Some((2, -1.0)),
+            "+Z" => Some((2, 1.0)),
+            other => return Err(invalid("exposed_face", format!("`{other}` is not none or one of -X, +X, -Y, +Y, -Z, +Z"))),
+        };
+        if exposed.is_some() && open_top {
+            return Err(invalid("top", "an exposed face is the side the silicone is poured from: set Top to Closed"));
+        }
         Ok(Options {
+            exposed,
             method,
             body: host::picked_bodies(p, "body")?,
             support: p.get("support_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
@@ -301,11 +321,23 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let extent = |i: usize| if i == f.w { o.silicone } else { extent_uv };
     // The block, in world coordinates: the layer all round, then the wall; with an open top the
     // walls stand 2 mm above the silicone's fill line.
-    let wmin = [0, 1, 2].map(|i| min[i] - extent(i) - o.shell);
+    let mut wmin = [0, 1, 2].map(|i| min[i] - extent(i) - o.shell);
     let mut wmax = [0, 1, 2].map(|i| max[i] + extent(i) + o.shell);
     let fill = max[2] + extent(2);
     if o.open_top {
         wmax[2] = fill + 2.0;
+    }
+    // The silicone's own box stops a hair inside an exposed face, so the part's face and the box's
+    // never lie on each other (that fails booleans); the mold's block ends at the face itself.
+    let (mut sil_min, mut sil_max) = (wmin, wmax);
+    if let Some((a, s)) = o.exposed {
+        if s < 0.0 {
+            wmin[a] = min[a];
+            sil_min[a] = min[a] + EXPOSED_HAIR;
+        } else {
+            wmax[a] = max[a];
+            sil_max[a] = max[a] - EXPOSED_HAIR;
+        }
     }
     let mold = host::block(wmin, wmax, "Mold")?;
     let silicone;
@@ -317,13 +349,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
         // The silicone: what the cavity holds beside the part.
         step(0.5, "Working out the silicone")?;
-        silicone = host::block(wmin, wmax, "Silicone")?;
+        silicone = host::block(sil_min, sil_max, "Silicone")?;
         run("solid.combine", json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
         run("solid.combine", json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
     } else {
         let grown = grown_by_outline(o, f, &local, &bounds)?;
         run("solid.combine", json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
         step(0.5, "Working out the silicone")?;
+        if o.exposed.is_some() {
+            // The grown part reaches past the exposed face: keep what is inside the block.
+            let clip = host::block(sil_min, sil_max, "Silicone clip")?;
+            run("solid.combine", json!({"target": grown, "tools": [clip], "operation": "intersect"}))?;
+        }
         run("solid.combine", json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}))?;
         silicone = host::rename(&grown, "Silicone")?;
     }
@@ -335,7 +372,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut notes: Vec<String> = Vec::new();
     let mut spout = Value::Null;
     let mut vents = 0;
-    if o.open_top {
+    if o.exposed.is_some() {
+        notes.push("poured through the exposed face: no pour hole or vents".into());
+    } else if o.open_top {
         let opening = host::block(
             [min[0] - extent(0), min[1] - extent(1), fill],
             [max[0] + extent(0), max[1] + extent(1), wmax[2] + 1.0],
@@ -413,12 +452,19 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         max: [bounds.max[0] + extent_uv, bounds.max[1] + extent_uv, bounds.max[2] + o.silicone],
     };
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));
-    let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, parting), "normal": f.normal()}}))?;
-    let other = host::created(&reply, "solid.split_body")?;
-    let boxes = host::boxes(&[&mold, &other])?;
-    let (top, bottom) = if f.local(boxes[0].0)[2] > f.local(boxes[1].0)[2] { (mold, other) } else { (other, mold) };
-    let top = host::rename(&top, "Mold top")?;
-    let bottom = host::rename(&bottom, "Mold bottom")?;
+    // With a face exposed along the pull and the parting at (or past) that face, one half would be
+    // empty: the mold is a single piece, open on that side.
+    let at_face = o.exposed.is_some_and(|(a, s)| a == f.w && if s < 0.0 { parting <= bounds.min[2] + 0.5 } else { parting >= bounds.max[2] - 0.5 });
+    let (top, bottom): (String, Option<String>) = if at_face {
+        notes.push("the parting is at the exposed face, so the mold is one piece".into());
+        (host::rename(&mold, "Mold")?, None)
+    } else {
+        let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, parting), "normal": f.normal()}}))?;
+        let other = host::created(&reply, "solid.split_body")?;
+        let boxes = host::boxes(&[&mold, &other])?;
+        let (top, bottom) = if f.local(boxes[0].0)[2] > f.local(boxes[1].0)[2] { (mold, other) } else { (other, mold) };
+        (host::rename(&top, "Mold top")?, Some(host::rename(&bottom, "Mold bottom")?))
+    };
 
     // Doors: where the mother mold would lock on the part, a piece that pulls out sideways.
     let mut door_list: Vec<Value> = Vec::new();
@@ -461,7 +507,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
             let (p, q) = (f.world(lo[0], lo[1], lo[2]), f.world(hi[0], hi[1], hi[2]));
             let boxed = host::block([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])), "Door box")?;
-            let half = if t.top { &top } else { &bottom };
+            let half = if t.top { &top } else { bottom.as_ref().unwrap_or(&top) };
             let door = host::copy(half, "Door")?;
             run("solid.combine", json!({"target": door, "tools": [boxed], "operation": "intersect", "keep_tools": true}))?;
             run("solid.combine", json!({"target": half, "tools": [boxed], "operation": "cut", "offset": o.door_gap}))?;
@@ -476,7 +522,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     }
 
-    if let Some((d, clearance)) = o.keys {
+    if let (Some((d, clearance)), Some(bottom)) = (o.keys, bottom.as_ref()) {
         step(0.9, "Adding the registration keys")?;
         let reach_key = d / 2.0 + clearance + 1.0;
         let before = plan::key_positions(&inner, o.shell, Side::High);
@@ -488,7 +534,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if key_at.len() < before.len() {
             notes.push("a key left out where a door is".into());
         }
-        features::keys(&top, &bottom, f, &key_at, |_, _| parting, d, clearance)?;
+        features::keys(&top, bottom, f, &key_at, |_, _| parting, d, clearance)?;
     }
 
     // A lid for an open top: a plate over the whole block with a lip that fits the opening.
@@ -509,15 +555,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     host::colour(&top, TOP_COLOUR)?;
-    host::colour(&bottom, BOTTOM_COLOUR)?;
+    if let Some(b) = &bottom {
+        host::colour(b, BOTTOM_COLOUR)?;
+    }
     run("appearance.assign", json!({"bodies": [silicone], "color": SILICONE_COLOUR, "opacity": 0.55}))?;
     if o.hide_part {
         host::hide(&[part])?;
     }
-    let mut made: Vec<&str> = vec![&top, &bottom, &silicone];
+    let mut made: Vec<&str> = vec![&top, &silicone];
+    made.extend(bottom.as_deref());
     made.extend(door_list.iter().filter_map(|d| d["body"].as_str()));
     made.extend(lid.as_deref());
-    if o.lay_out {
+    if o.lay_out && bottom.is_some() {
         let mut moving: Vec<&str> = vec![&top];
         moving.extend(top_doors.iter().map(String::as_str));
         features::lay_out_bodies(&moving, f, &blk, parting)?;
@@ -536,11 +585,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let ml = silicone_mm3 / 1000.0;
     Ok(json!({
         "summary": format!(
-            "Made {top} and {bottom} round {part}, with a {} mm silicone layer ({} ml, about {} g to mix).",
-            r(o.silicone), r(ml), (ml * o.density * 1.1).ceil()
+            "Made {}{} round {part}, with a {} mm silicone layer ({} ml, about {} g to mix){}.",
+            top, bottom.as_ref().map(|b| format!(" and {b}")).unwrap_or_default(),
+            r(o.silicone), r(ml), (ml * o.density * 1.1).ceil(),
+            o.exposed.map(|(a, s)| format!(", the part's {}{} face exposed", if s < 0.0 { "-" } else { "+" }, ["X", "Y", "Z"][a])).unwrap_or_default()
         ),
         "part": part,
         "halves": {"top": top, "bottom": bottom},
+        "exposed_face": o.exposed.map(|(a, s)| format!("{}{}", if s < 0.0 { "-" } else { "+" }, ["X", "Y", "Z"][a])),
         "shell_method": if by_offset { "offset" } else { "outline" },
         "silicone": {"body": silicone, "layer_mm": o.silicone, "ml": r(ml), "g": (ml * o.density).round(), "mix_g": (ml * o.density * 1.1).ceil()},
         "opens_along": f.axis_name(),

@@ -1158,6 +1158,43 @@
                 "eq": "face"
               }
             },
+              "exposed_face": {
+                "type": "string",
+                "title": "Exposed face",
+                "description": "Leave one side of the part exposed: the mold stops at the part's face there, with no silicone or wall beyond it, so the part comes out that way and the silicone is poured with that side up (no pour hole or vents). Bottom keeps the part's underside open.",
+                "default": "none",
+                "oneOf": [
+                  {
+                    "const": "none",
+                    "title": "None: the part is closed in"
+                  },
+                  {
+                    "const": "-Z",
+                    "title": "Bottom (-Z)"
+                  },
+                  {
+                    "const": "+Z",
+                    "title": "Top (+Z)"
+                  },
+                  {
+                    "const": "-X",
+                    "title": "Left (-X)"
+                  },
+                  {
+                    "const": "+X",
+                    "title": "Right (+X)"
+                  },
+                  {
+                    "const": "-Y",
+                    "title": "Front (-Y)"
+                  },
+                  {
+                    "const": "+Y",
+                    "title": "Back (+Y)"
+                  }
+                ],
+                "x-solidcraft-section": "Pour"
+              },
             "top": {
               "type": "string",
               "title": "Top",
@@ -1173,7 +1210,11 @@
                   "title": "Open, to pour into"
                 }
               ],
-              "x-solidcraft-section": "Pour"
+              "x-solidcraft-section": "Pour",
+              "x-solidcraft-visible-when": {
+                "field": "exposed_face",
+                "eq": "none"
+              }
             },
               "lid": {
                 "type": "boolean",
@@ -1181,9 +1222,17 @@
                 "description": "A lid with a lip that fits the opening, to close the mold after the pour.",
                 "default": false,
                 "x-solidcraft-visible-when": {
-                  "field": "top",
-                  "eq": "open"
-                }
+                "all": [
+                  {
+                    "field": "top",
+                    "eq": "open"
+                  },
+                  {
+                    "field": "exposed_face",
+                    "eq": "none"
+                  }
+                ]
+              }
               },
             "pour_diameter": {
               "type": "number",
@@ -1192,8 +1241,16 @@
               "minimum": 1,
               "unit": "mm",
               "x-solidcraft-visible-when": {
-                "field": "top",
-                "eq": "closed"
+                "all": [
+                  {
+                    "field": "top",
+                    "eq": "closed"
+                  },
+                  {
+                    "field": "exposed_face",
+                    "eq": "none"
+                  }
+                ]
               }
             },
             "vents": {
@@ -1204,8 +1261,16 @@
               "minimum": 0,
               "maximum": 8,
               "x-solidcraft-visible-when": {
-                "field": "top",
-                "eq": "closed"
+                "all": [
+                  {
+                    "field": "top",
+                    "eq": "closed"
+                  },
+                  {
+                    "field": "exposed_face",
+                    "eq": "none"
+                  }
+                ]
               }
             },
             "vent_diameter": {
@@ -1215,8 +1280,16 @@
               "minimum": 0.5,
               "unit": "mm",
               "x-solidcraft-visible-when": {
-                "field": "top",
-                "eq": "closed"
+                "all": [
+                  {
+                    "field": "top",
+                    "eq": "closed"
+                  },
+                  {
+                    "field": "exposed_face",
+                    "eq": "none"
+                  }
+                ]
               }
             },
             "keys": {
