@@ -992,6 +992,233 @@
             "label": "Silicone Box"
           }
         ]
+      },
+      {
+        "name": "silicone-mold",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/silicone-mold.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Silicone Mold",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to make a silicone mold of. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "silicone_wall": {
+              "type": "number",
+              "title": "Silicone thickness",
+              "description": "The silicone layer round the part: 3 to 10 mm, thinner for a soft detailed cast, thicker for a tougher mold. Uses a fraction of the silicone a pour box does.",
+              "default": 5,
+              "minimum": 3,
+              "maximum": 10,
+              "unit": "mm",
+              "x-solidcraft-section": "Silicone"
+            },
+            "shell_wall": {
+              "type": "number",
+              "title": "Mold wall",
+              "description": "The rigid mother mold outside the silicone. The keys sit in it, so it must be thick enough for them.",
+              "default": 10,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "pull": {
+              "type": "string",
+              "title": "Opens along",
+              "description": "The direction the two halves pull apart. The parting plane is square to it.",
+              "default": "Z",
+              "oneOf": [
+                {
+                  "const": "Z",
+                  "title": "Z (top and bottom)"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y (front and back)"
+                },
+                {
+                  "const": "X",
+                  "title": "X (left and right)"
+                }
+              ]
+            },
+            "parting": {
+              "type": "string",
+              "title": "Parting plane",
+              "description": "Where the mother mold splits.",
+              "default": "widest",
+              "oneOf": [
+                {
+                  "const": "widest",
+                  "title": "At the widest section"
+                },
+                {
+                  "const": "middle",
+                  "title": "Halfway up the part"
+                },
+                {
+                  "const": "height",
+                  "title": "At a height I give"
+                },
+                {
+                  "const": "face",
+                  "title": "At a face I pick"
+                }
+              ]
+            },
+            "parting_height": {
+              "type": "number",
+              "title": "Height from the part's base",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "height"
+              }
+            },
+            "parting_face": {
+              "type": "array",
+              "title": "Parting face",
+              "description": "A flat face square to Opens along: the mold splits level with it.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "face"
+                ]
+              },
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "face"
+              }
+            },
+            "top": {
+              "type": "string",
+              "title": "Top",
+              "description": "Closed: the silicone goes in through a hole in the top and air leaves by vents. Open: the mold stands open above the part.",
+              "default": "closed",
+              "oneOf": [
+                {
+                  "const": "closed",
+                  "title": "Closed, with a pour hole"
+                },
+                {
+                  "const": "open",
+                  "title": "Open, to pour into"
+                }
+              ],
+              "x-solidcraft-section": "Pour"
+            },
+            "pour_diameter": {
+              "type": "number",
+              "title": "Pour hole diameter",
+              "default": 10,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "top",
+                "eq": "closed"
+              }
+            },
+            "vents": {
+              "type": "integer",
+              "title": "Air vents",
+              "description": "Thin holes up from the part's other high points, where air would be trapped.",
+              "default": 2,
+              "minimum": 0,
+              "maximum": 8,
+              "x-solidcraft-visible-when": {
+                "field": "top",
+                "eq": "closed"
+              }
+            },
+            "vent_diameter": {
+              "type": "number",
+              "title": "Vent diameter",
+              "default": 3,
+              "minimum": 0.5,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "top",
+                "eq": "closed"
+              }
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Registration keys",
+              "description": "Round bumps on the bottom half and matching sockets in the top, so the halves go together only one way.",
+              "default": true,
+              "x-solidcraft-section": "Alignment"
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key diameter",
+              "default": 5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "description": "Gap between a bump and its socket, so 3D-printed halves still close.",
+              "default": 0.2,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "density": {
+              "type": "number",
+              "title": "Silicone density (g/ml)",
+              "description": "For the weight to mix; about 1.1 for most mold silicones.",
+              "default": 1.1,
+              "minimum": 0.5,
+              "maximum": 3,
+              "x-solidcraft-section": "Result"
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "The part stays in the design, hidden, so you can see into the mold.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            },
+            "lay_out": {
+              "type": "boolean",
+              "title": "Lay out for printing",
+              "description": "Turns the top half over and sets it beside the bottom half, both with the parting face up.",
+              "default": false
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Silicone Mold"
+          }
+        ]
       }
     ],
     "limits": {
