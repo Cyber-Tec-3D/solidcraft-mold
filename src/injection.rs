@@ -2147,9 +2147,27 @@ fn trial(mold: &str, splitter: &str) -> Result<(Vec<String>, Vec<String>), Plugi
     let side = |prefix: &str| {
         let mut v: Vec<(String, f64)> = new.iter().filter(|(n, _)| n == prefix || n.starts_with(&format!("{prefix} ("))).cloned().collect();
         v.sort_by(|a, b| b.1.total_cmp(&a.1));
-        v.into_iter().map(|x| x.0).collect::<Vec<_>>()
+        v
     };
-    let (ups, downs) = (side(&up), side(&down));
+    // Specks the kernel leaves where the splitter's pieces meet (a few thousandths of a cubic
+    // millimetre) are not slivers to reshape the splitter for: joining them back fails on edges
+    // a hair apart and ends the run. Take them away; the largest piece of a side is always kept.
+    let (mut ups, mut downs) = (side(&up), side(&down));
+    let mut specks: Vec<String> = Vec::new();
+    for v in [&mut ups, &mut downs] {
+        let mut i = 1;
+        while i < v.len() {
+            if v[i].1 < layout::DEBRIS_MM3 {
+                specks.push(v.remove(i).0);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    if !specks.is_empty() {
+        run("solid.remove", json!({"bodies": specks}))?;
+    }
+    let (ups, downs): (Vec<String>, Vec<String>) = (ups.into_iter().map(|x| x.0).collect(), downs.into_iter().map(|x| x.0).collect());
     if ups.is_empty() || downs.is_empty() {
         return Err(PluginError::Trap("the split left no core or no cavity insert".into()));
     }

@@ -171,6 +171,11 @@ pub struct Trapped {
 /// tens to thousands (a 4 mm side hole 23, a snap bead 143).
 pub const SLIVER_MM3: f64 = 2.0;
 
+/// A piece of a split smaller than this (mm³) is kernel debris where cut faces meet, not a sliver
+/// worth reshaping the parting surface for: it is removed. Real slivers are tenths to units of a
+/// cubic millimetre; debris seen in tests is under 0.1.
+pub const DEBRIS_MM3: f64 = 0.1;
+
 /// Groups locked columns (with the mold heights each traps, `w0..w1`) into blocks: columns next
 /// to each other (diagonals too) in the same insert go together; slivers left out. At most
 /// `most`, largest first.
