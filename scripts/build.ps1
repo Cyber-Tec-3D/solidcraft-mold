@@ -17,6 +17,17 @@ Copy-Item plugin.json $package
 Copy-Item -Recurse tests $package
 # Files plugin.json refers to, such as icons, go in assets\ and ship in the zip.
 if (Test-Path assets) { Copy-Item -Recurse assets $package }
-Get-ChildItem $package -Exclude tests | Compress-Archive -DestinationPath "$package.zip"
+# Not Compress-Archive: Windows PowerShell 5.1 writes backslashes into the entry names, and
+# SolidCraft refuses a .zip with a backslash in a path.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$root = (Resolve-Path $package).Path
+$zip = [System.IO.Compression.ZipFile]::Open("$((Get-Location).Path)\$package.zip", 'Create')
+try {
+  Get-ChildItem $root -Recurse -File | Where-Object { $_.FullName.Substring($root.Length + 1) -notlike 'tests\*' } | ForEach-Object {
+    $name = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+    [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $name)
+  }
+} finally { $zip.Dispose() }
 
 Write-Output "Built $package\ and $package.zip"
