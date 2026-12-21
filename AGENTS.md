@@ -37,7 +37,7 @@ fineness) up front.
 
 - Rust stable with the `wasm32-unknown-unknown` target (`rust-toolchain.toml` asks rustup for it).
 - `wasm-tools` (`cargo install wasm-tools`).
-- `solidcraft-cli` 0.61.0 or later, from a SolidCraft release.
+- `solidcraft-cli` 0.68.0 or later, from a SolidCraft release.
 
 ## Check your work: all of these must pass before you commit
 
