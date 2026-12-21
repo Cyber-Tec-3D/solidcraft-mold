@@ -121,6 +121,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         host::hide(&[part])?;
     }
     step(1.0, "Done")?;
+    host::reveal(&bodies.iter().map(String::as_str).collect::<Vec<_>>())?;
 
     // Silicone: the inside up to the fill line, less the part and the stalk.
     let inside_volume = (inner_max[0] - inner_min[0]) * (inner_max[1] - inner_min[1]) * (fill - inner_min[2]);
@@ -128,7 +129,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let ml = silicone / 1000.0;
     let r = plan::round;
     Ok(json!({
+        "summary": format!(
+            "Made {} round {part}, {} x {} x {} mm inside: mix about {} ml of silicone.",
+            bodies.join(" and "), r(inner_max[0] - inner_min[0]), r(inner_max[1] - inner_min[1]), r(fill - inner_min[2]), (ml * 1.1).ceil()
+        ),
         "part": part,
+        "host_calls": host::calls(),
         "box": bodies,
         "inside_mm": [r(inner_max[0] - inner_min[0]), r(inner_max[1] - inner_min[1]), r(fill - inner_min[2])],
         "fill_to": r(fill),

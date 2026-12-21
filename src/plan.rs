@@ -178,6 +178,16 @@ pub fn spout_column(grid: &Grid, tops: &[Option<f64>], centre: (f64, f64)) -> Op
         .min_by(|&a, &b| distance(grid.column(a), centre).total_cmp(&distance(grid.column(b), centre)))
 }
 
+/// Where to put a spout that is meant for the part's middle: the middle itself when the part is as
+/// high there as at the chosen column (a flat top, say), else the column. A grid column is up to
+/// half a cell off the middle, which a flat-topped part shows.
+pub fn centred_spout(column: (f64, f64), top_at_column: Option<f64>, top_at_middle: Option<f64>, middle: (f64, f64)) -> (f64, f64) {
+    match (top_at_column, top_at_middle) {
+        (Some(a), Some(b)) if b >= a - 0.05 => middle,
+        _ => column,
+    }
+}
+
 /// Columns for `count` air vents: the part's local high points first, highest first, then the
 /// highest of the rest; each at least `spacing` from the spout and from the other vents.
 pub fn vent_columns(grid: &Grid, tops: &[Option<f64>], spout: Option<usize>, count: usize, spacing: f64) -> Vec<usize> {
@@ -321,6 +331,13 @@ mod tests {
         assert_eq!(parting_height(Parting::Height(4.0), &b, &[], &[]).unwrap(), 9.0);
         assert!(parting_height(Parting::Height(21.0), &b, &[], &[]).is_err());
         assert_eq!(parting_height(Parting::Middle, &b, &[], &[]).unwrap(), 15.0);
+    }
+
+    #[test]
+    fn a_spout_snaps_to_the_middle_only_where_the_part_is_as_high() {
+        assert_eq!(centred_spout((19.0, 14.25), Some(20.0), Some(20.0), (20.0, 15.0)), (20.0, 15.0));
+        assert_eq!(centred_spout((19.0, 14.25), Some(20.0), Some(19.0), (20.0, 15.0)), (19.0, 14.25));
+        assert_eq!(centred_spout((19.0, 14.25), Some(20.0), None, (20.0, 15.0)), (19.0, 14.25));
     }
 
     #[test]

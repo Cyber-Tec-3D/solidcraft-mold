@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "block.sc",
+  "params": {"parting": "face", "parting_face": [{"type": "face", "body": "Block", "point": [15, 10, 10]}], "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {"reply": {"result": {"parting_plane": {"origin": [15, 10, 10], "normal": [0, 0, 1]}}}, "model": {"body_count": 3}}
+}

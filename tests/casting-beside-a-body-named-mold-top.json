@@ -1,0 +1,29 @@
+{
+  "entry": "casting-mold",
+  "design": "block-and-mold-top.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Block"
+      }
+    ],
+    "keys": false,
+    "spout": false,
+    "vents": 0,
+    "bolts": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "halves": {
+          "top": "Mold top (2)",
+          "bottom": "Mold bottom"
+        }
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

@@ -27,6 +27,12 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/casting.rs`,
   `src/injection.rs`, `src/silicone.rs`: one entry each.
 
+A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
+it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
+rely on it until a release has it and `min_host_version` is raised.) So check what can fail first,
+and keep the geometry off the edge cases the kernel refuses (faces lying on each other, pieces whose
+edges are a hair apart, specks: `layout::DEBRIS_MM3`).
+
 A run may make at most 256 host calls: the curved split takes 3 per ray (up to 36, shared by a
 family's parts), and `injection::make` budgets the rays from what else the run needs (keep its
 estimate honest when you add steps: the sweep of combinations in the tests runs close to 256). A failed command ends the
@@ -36,8 +42,10 @@ fineness) up front.
 ## Set up
 
 - Rust stable with the `wasm32-unknown-unknown` target (`rust-toolchain.toml` asks rustup for it).
-- `wasm-tools` (`cargo install wasm-tools`).
-- `solidcraft-cli` 0.68.0 or later, from a SolidCraft release.
+- `wasm-tools` (`cargo install wasm-tools --locked`); CI uses 1.263, 1.264 works too.
+- `solidcraft-cli` 0.68.0 or later, from a SolidCraft release (the plugin needs SolidCraft 0.68.0:
+  `min_host_version`). Put it on the PATH (on Windows it is in `C:\Program Files\SolidCraft`).
+- Windows: `scripts\build.ps1` does what `scripts/build.sh` does and needs no `zip`.
 
 ## Check your work: all of these must pass before you commit
 
