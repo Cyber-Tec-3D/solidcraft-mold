@@ -45,8 +45,14 @@ const SUPPORT_COLOUR: &str = "#e06c75";
 /// calls (ribs, a head, or both).
 const MAX_PEGS: usize = 12;
 const MAX_PEGS_RUN: usize = 40;
-/// How thick a backing insert that follows a curved face is, mm.
+/// How thick a backing insert that follows a curved face is by default, mm (see `support_depth`).
 const BACKING_MM: f64 = 3.0;
+/// How far a retention peg's root reaches into the insert by default, mm (clamped pegs).
+const PEG_ROOT_BITE: f64 = 1.0;
+/// How far a staked peg reaches into the mold body behind the insert plate, mm.
+const STAKE_BITE: f64 = 1.5;
+/// Least material kept between a clamped peg root and the back of a plate insert, mm.
+const PEG_BACK_MARGIN: f64 = 0.1;
 /// The lid's plate, and how far its lip reaches down into the opening, mm.
 const LID_PLATE: f64 = 3.0;
 const LID_LIP: f64 = 2.0;
@@ -87,6 +93,27 @@ impl PegLength {
             PegLength::Short => 0.5,
         }
     }
+}
+
+/// What kind of backing insert a supported face gets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SupportStyle {
+    /// The monolithic block: on a flat face the insert runs from the silicone out through the mold
+    /// wall (the existing behaviour).
+    Block,
+    /// A thin face-depth plate (default 3 mm, 1.5 to 5 mm) sitting outside the silicone, pocketed
+    /// into the mold body, so the wall stays behind it and the plate can be lifted out and reused.
+    Plate,
+}
+
+/// Where the root of a retention peg ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PegRootMode {
+    /// Clamped inside the insert: the root stops short of the insert's back face.
+    Clamped,
+    /// Staked: the root passes through the insert and into a matching hole in the mold body behind
+    /// it, so the insert is held in position in the mold before the pour (plate style).
+    Stake,
 }
 
 /// How many slabs the stacked-outline layer uses: standard (20), or high density (32: finer steps;
@@ -150,10 +177,19 @@ pub struct Options {
     /// A backing insert over each supported face that lifts out of the mold and stays with the
     /// cured silicone.
     pub support_insert: bool,
+    /// Monolithic block (existing flat-face behaviour) or a face-depth plate pocketed into the mold.
+    pub support_style: SupportStyle,
+    /// Thickness of a plate insert behind the silicone (and of the conformal backing on a curved
+    /// face), mm: 1.5 to 5, default 3.
+    pub support_depth: f64,
     /// Retention pegs on the backing insert, sunk into the silicone, and how they lock and reach.
     pub pegs: bool,
     pub peg_lock: PegLock,
     pub peg_length: PegLength,
+    /// Clamped inside the insert, or staked through into the mold body behind a plate.
+    pub peg_anchor: PegRootMode,
+    /// Cut a finger notch in the edge of a plate insert (flat faces), to help lift it out.
+    pub finger_notch: bool,
     pub second: Second,
     pub second_splits: Splits,
     /// Faces of the part where the user wants a loose insert (to free a lock), and the way it
@@ -244,6 +280,30 @@ impl Options {
             "short" => PegLength::Short,
             other => return Err(invalid("peg_length", format!("`{other}` is not normal or short"))),
         };
+        let support_style = match p.get("support_style").and_then(Value::as_str).unwrap_or("block") {
+            "block" => SupportStyle::Block,
+            "plate" => SupportStyle::Plate,
+            other => return Err(invalid("support_style", format!("`{other}` is not block or plate"))),
+        };
+        let support_depth = num(p, "support_depth", BACKING_MM);
+        if !(support_depth.is_finite() && (1.5..=5.0).contains(&support_depth)) {
+            return Err(invalid("support_depth", "must be between 1.5 and 5 mm"));
+        }
+        let peg_anchor = match p.get("peg_anchor").and_then(Value::as_str).unwrap_or("clamped") {
+            "clamped" => PegRootMode::Clamped,
+            "stake" => PegRootMode::Stake,
+            other => return Err(invalid("peg_anchor", format!("`{other}` is not clamped or stake"))),
+        };
+        let finger_notch = flag(p, "finger_notch", false);
+        let support_insert = flag(p, "support_insert", true);
+        let pegs = flag(p, "pegs", true);
+        let has_support_faces = p.get("support_faces").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        if has_support_faces && support_insert && pegs && peg_anchor == PegRootMode::Stake && support_style == SupportStyle::Block {
+            return Err(invalid(
+                "peg_anchor",
+                "stake pegs need the plate insert style: the monolithic block has no mold body behind it to anchor into; set Support insert style to Plate, or use clamped pegs",
+            ));
+        }
         let insert_direction = match p.get("insert_direction").and_then(Value::as_str).unwrap_or("auto") {
             "auto" => None,
             "-X" => Some((0, -1.0)),
@@ -388,10 +448,14 @@ impl Options {
             body: host::picked_bodies(p, "body")?,
             support: p.get("support_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
             support_offset,
-            support_insert: flag(p, "support_insert", true),
-            pegs: flag(p, "pegs", true),
+            support_insert,
+            support_style,
+            support_depth,
+            pegs,
             peg_lock,
             peg_length,
+            peg_anchor,
+            finger_notch,
             insert_faces: p.get("insert_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
             insert_direction,
             silicone,
@@ -615,11 +679,10 @@ fn slab_height(fp: &FacePlane, t: f64, wmin: [f64; 3], wmax: [f64; 3]) -> f64 {
     (far + 1.0).max(1.0)
 }
 
-/// The world box of a backing-insert slab for the footprint `[u0, u1] x [v0, v1]` on the plane
-/// `t` outside a flat face.
+/// The world box of a slab of height `h` from the plane `t` outside a flat face, over the footprint
+/// `[u0, u1] x [v0, v1]`.
 #[allow(clippy::too_many_arguments)]
-fn slab_bounds(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
-    let h = slab_height(fp, t, wmin, wmax);
+fn slab_bounds_span(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, h: f64) -> ([f64; 3], [f64; 3]) {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for &(u, v, w) in &[(u0, v0, 0.0), (u1, v0, 0.0), (u1, v1, 0.0), (u0, v1, 0.0), (u0, v0, h), (u1, v0, h), (u1, v1, h), (u0, v1, h)] {
@@ -632,13 +695,20 @@ fn slab_bounds(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, wmin:
     (lo, hi)
 }
 
-/// A slab standing on the plane `t` outside a flat face and reaching out past the mold block: the
-/// tool that cuts a backing insert whose inner surface is parallel to the face. Gives the body
-/// and its world box. Axis-aligned faces take one box; tilted faces a box turned to the normal.
+/// The world box of a backing-insert slab for the footprint `[u0, u1] x [v0, v1]` on the plane
+/// `t` outside a flat face, reaching out past the mold block.
 #[allow(clippy::too_many_arguments)]
-fn oriented_slab(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, wmin: [f64; 3], wmax: [f64; 3]) -> Result<(String, [f64; 3], [f64; 3]), PluginError> {
-    let (lo, hi) = slab_bounds(fp, u0, u1, v0, v1, t, wmin, wmax);
-    let h = slab_height(fp, t, wmin, wmax);
+fn slab_bounds(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    slab_bounds_span(fp, u0, u1, v0, v1, t, slab_height(fp, t, wmin, wmax))
+}
+
+/// A slab of height `h` standing on the plane `t` outside a flat face: the tool that cuts a backing
+/// insert whose inner surface is parallel to the face, either the monolithic block (reaching past
+/// the mold block) or a face-depth plate of `h` mm. Gives the body and its world box. Axis-aligned
+/// faces take one box; tilted faces a box turned to the normal.
+#[allow(clippy::too_many_arguments)]
+fn oriented_slab_span(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, h: f64) -> Result<(String, [f64; 3], [f64; 3]), PluginError> {
+    let (lo, hi) = slab_bounds_span(fp, u0, u1, v0, v1, t, h);
     let plane = fp.along(fp.c, t);
     let slab = if fp.axis_aligned() {
         host::block(lo, hi, "Support slab")?
@@ -855,46 +925,131 @@ fn peg_points(lo: [f64; 2], hi: [f64; 2], d: f64, most: usize) -> Vec<(f64, f64)
     out
 }
 
-/// Retention pegs on a flat backing insert: round pegs that stand on the insert's silicone-side
-/// surface and point straight at the supported face, along its normal (`fp.n`), perpendicular to
-/// it. Each reaches `fraction` of the silicone's thickness `t` into the silicone, leaving the rest
-/// as cover over the face, and is locked with ribs, a flared head, or both. How many pegs.
-#[allow(clippy::too_many_arguments)]
-fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], t: f64, lock: PegLock, fraction: f64, most: usize) -> Result<usize, PluginError> {
+/// Where retention pegs go and how big they are: the grid points, their length into the silicone
+/// and their diameter.
+fn peg_layout(lo: [f64; 2], hi: [f64; 2], t: f64, fraction: f64, most: usize) -> (Vec<(f64, f64)>, f64, f64) {
     let length = fraction * t;
     let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
-    let points = peg_points(lo, hi, d, most);
-    for &(u, v) in &points {
-        add_peg_at(insert, fp.at(u, v), fp.n, t, lock, length, d)?;
+    (peg_points(lo, hi, d, most), length, d)
+}
+
+/// How a peg's root ends: clamped inside the insert, or staked through it into the mold body.
+#[derive(Clone, Copy)]
+struct PegRootSpec<'a> {
+    anchor: PegRootMode,
+    t: f64,
+    /// Distance of the insert's back face from the supported face along the normal, when known
+    /// (plate inserts and curved inserts). `None` for the endless monolithic block.
+    back: Option<f64>,
+    /// Gap behind the insert plate in its pocket, crossed by a stake.
+    gap: f64,
+    /// Radial clearance of a stake hole in the mold body, and of the plate in its pocket.
+    door_gap: f64,
+    /// Mold body the stake holes are cut in.
+    mold: Option<&'a str>,
+}
+
+/// The root distance (along the outward normal from the face) of one peg: inside the insert for a
+/// clamped peg, or through the insert back, the pocket gap and `STAKE_BITE` into the mold for a
+/// staked one. `inner` is the real insert inner surface distance at the peg (on a stepped outline
+/// it can lie outside the nominal layer `t`); the bite is clamped so a clamped root never leaves
+/// the insert's back.
+fn peg_root_base(spec: &PegRootSpec, inner: f64) -> f64 {
+    match spec.anchor {
+        PegRootMode::Clamped => match spec.back {
+            Some(back) => {
+                let room = back - inner;
+                if room <= PEG_BACK_MARGIN {
+                    inner + (room * 0.5).max(0.0)
+                } else {
+                    inner + PEG_ROOT_BITE.min(room - PEG_BACK_MARGIN).max(0.05)
+                }
+            }
+            None => inner + PEG_ROOT_BITE,
+        },
+        PegRootMode::Stake => spec.back.unwrap_or(spec.t) + spec.gap + STAKE_BITE,
+    }
+}
+
+/// For a flat stepped (stacked-outline) layer, finds the real insert inner surface distance at
+/// each peg point by classifying points along the face normal in the mold: the first sample inside
+/// the mold. The slab's inner plane is at `t`, so the result is never below `t`.
+fn stepped_surface_inners(mold: &str, fp: &FacePlane, points: &[(f64, f64)], t: f64, cell: f64) -> Result<Vec<f64>, PluginError> {
+    if points.is_empty() {
+        return Ok(Vec::new());
+    }
+    let samples = (240 / points.len()).clamp(4, 16);
+    let low = (t - 3.0 * cell).max(0.05);
+    let high = t + 4.0 * cell;
+    let mut probes = Vec::with_capacity(points.len() * samples);
+    for &(u, v) in points {
+        let p = fp.at(u, v);
+        for i in 0..samples {
+            let d = low + (high - low) * i as f64 / (samples - 1) as f64;
+            probes.push(fp.along(p, d));
+        }
+    }
+    let reply = run("inspect.classify_points", json!({"body": mold, "points": probes}))?;
+    let results = reply["results"].as_array().cloned().unwrap_or_default();
+    let mut out = Vec::with_capacity(points.len());
+    for k in 0..points.len() {
+        let mut found = None;
+        for i in 0..samples {
+            if results.get(k * samples + i).is_some_and(|x| x["class"] == "inside") {
+                found = Some(low + (high - low) * i as f64 / (samples - 1) as f64);
+                break;
+            }
+        }
+        out.push(found.unwrap_or(t).max(t));
+    }
+    Ok(out)
+}
+
+/// Retention pegs on a flat backing insert: round pegs that point straight at the supported face,
+/// along its normal (`fp.n`), perpendicular to it. Each reaches `fraction` of the silicone's
+/// thickness `t` into the silicone (the tip's cover stays `t - length`), is rooted into the insert
+/// (or staked through it, per `root`), and is locked with ribs, a flared head, or both. `inners`
+/// holds the real insert inner distance per peg for a stepped layer, empty for nominal `t`. How
+/// many pegs.
+#[allow(clippy::too_many_arguments)]
+fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], t: f64, lock: PegLock, fraction: f64, most: usize, inners: &[f64], root: &PegRootSpec) -> Result<usize, PluginError> {
+    let (points, length, d) = peg_layout(lo, hi, t, fraction, most);
+    for (k, &(u, v)) in points.iter().enumerate() {
+        let inner = inners.get(k).copied().unwrap_or(t).max(t);
+        let base_w = peg_root_base(root, inner);
+        add_peg_at(insert, fp.at(u, v), fp.n, t, lock, length, d, base_w, root)?;
     }
     Ok(points.len())
 }
 
 /// Retention pegs at exact points on a face, each along the face's outward normal there. The
-/// insert's surface over the face is at distance `t` along the normal.
-fn add_pegs_on(insert: &str, anchors: &[([f64; 3], [f64; 3])], t: f64, lock: PegLock, fraction: f64) -> Result<usize, PluginError> {
+/// conformal insert's inner surface over the face is at distance `t` along the normal.
+fn add_pegs_on(insert: &str, anchors: &[PegAnchor], t: f64, lock: PegLock, fraction: f64, root: &PegRootSpec) -> Result<usize, PluginError> {
     let length = fraction * t;
     let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
+    let base_w = peg_root_base(root, t);
     for &(p, n) in anchors {
-        add_peg_at(insert, p, n, t, lock, length, d)?;
+        add_peg_at(insert, p, n, t, lock, length, d, base_w, root)?;
     }
     Ok(anchors.len())
 }
 
-/// One peg and its locking features, standing from `p` on the supported face along `n`.
+/// One peg and its locking features, standing from `p` on the supported face along `n`. The tip
+/// is `length` short of the nominal silicone outer surface (`t`), so `t - length` of silicone
+/// stays over the face; the root reaches `base_w` along the normal into the insert (and, staked,
+/// on into the mold body through a matching clearance hole).
 #[allow(clippy::too_many_arguments)]
-fn add_peg_at(insert: &str, p: [f64; 3], n: [f64; 3], t: f64, lock: PegLock, length: f64, d: f64) -> Result<(), PluginError> {
+fn add_peg_at(insert: &str, p: [f64; 3], n: [f64; 3], t: f64, lock: PegLock, length: f64, d: f64, base_w: f64, root: &PegRootSpec) -> Result<(), PluginError> {
     let along = |s: f64| [0, 1, 2].map(|i| p[i] + n[i] * s);
     let toward_insert = n;
     let toward_face = n.map(|x| -x);
     let rib_h = 0.15 * d;
     let rib_t = (0.3 * d).max(0.4);
-    // The peg starts 0.6 mm inside the insert (so it joins it) and ends `length` short of the
-    // outer silicone surface, leaving `t - length` of silicone covering the part face.
-    let base = along(t + 0.6);
+    let base = along(base_w);
     let tip = along(t - length);
+    let height = (base_w - t + length).max(0.05);
     run("solid.cylinder", json!({
-        "diameter": d, "height": length + 0.6, "base": base, "axis": toward_face, "operation": "join", "targets": [insert]
+        "diameter": d, "height": height, "base": base, "axis": toward_face, "operation": "join", "targets": [insert]
     }))?;
     if matches!(lock, PegLock::Ribs | PegLock::Both) {
         for frac in [0.35, 0.7] {
@@ -911,6 +1066,35 @@ fn add_peg_at(insert: &str, p: [f64; 3], n: [f64; 3], t: f64, lock: PegLock, len
             "diameter": 1.8 * d, "height": 0.2 * length, "base": tip, "axis": toward_insert, "operation": "join", "targets": [insert]
         }))?;
     }
+    if root.anchor == PegRootMode::Stake
+        && let (Some(mold), Some(back)) = (root.mold, root.back)
+    {
+        // The matching hole in the mold body behind the plate: it starts just inside the pocket
+        // and runs to the stake's root, with clearance round it so a printed stake fits.
+        let hole_start = (back - 0.2).max(0.0);
+        let hole_h = (base_w - hole_start).max(0.2);
+        let hole_base = along(base_w);
+        run("solid.cylinder", json!({
+            "diameter": d + 2.0 * root.door_gap, "height": hole_h, "base": hole_base, "axis": toward_face,
+            "operation": "cut", "targets": [mold]
+        }))?;
+    }
+    Ok(())
+}
+
+/// A finger notch through the edge of a flat-face plate insert: a round bite at the middle of its
+/// +e1 edge, so a nail or tool can lift the plate out of its pocket.
+fn cut_finger_notch(piece: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], margin: f64, t: f64, depth: f64) -> Result<(), PluginError> {
+    let (u0, u1) = (lo[0] - margin, hi[0] + margin);
+    let (v0, v1) = (lo[1] - margin, hi[1] + margin);
+    let r = ((v1 - v0).min(u1 - u0) * 0.25).clamp(1.2, 3.0);
+    let vm = (v0 + v1) / 2.0;
+    let centre = fp.at(u1, vm);
+    let base = fp.along(centre, t - 1.0);
+    run("solid.cylinder", json!({
+        "diameter": 2.0 * r, "height": depth + 2.0, "base": base, "axis": fp.n,
+        "operation": "cut", "targets": [piece]
+    }))?;
     Ok(())
 }
 
@@ -1034,12 +1218,11 @@ impl CurveKind {
             }
             CurveKind::Torus { center, axis, major, minor } => {
                 let v = [0, 1, 2].map(|i| p[i] - center[i]);
-                let h = dot(v, axis);
-                let q = [0, 1, 2].map(|i| v[i] - axis[i] * h);
+                let q = [0, 1, 2].map(|i| v[i] - axis[i] * dot(v, axis));
                 let qdir = unit(q)?;
-                let ring = [0, 1, 2].map(|i| center[i] + axis[i] * h + qdir[i] * major);
+                let ring = [0, 1, 2].map(|i| center[i] + qdir[i] * major);
                 let tube = [0, 1, 2].map(|i| p[i] - ring[i]);
-                let tdir = unit(tube).unwrap_or(axis);
+                let tdir = unit(tube)?;
                 Some([0, 1, 2].map(|i| ring[i] + tdir[i] * minor))
             }
         }
@@ -1056,10 +1239,13 @@ fn point_segment_distance(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
     dot(d, d).sqrt()
 }
 
-/// Exact peg anchors on a curved face (points on the true trimmed face, and its outward normals).
-/// Mesh triangles lying on the analytic surface around the picked point give the face's extent;
-/// candidate points are projected onto the exact surface, kept `d` in from the face's edges, spread
-/// evenly, and each is confirmed and given its exact outward normal by the host.
+/// A peg anchor on a supported face: the point on the face and its outward unit normal.
+type PegAnchor = ([f64; 3], [f64; 3]);
+
+/// Exact peg anchors on a flat or curved supported face (points on the true trimmed face and its
+/// outward normals). Mesh triangles lying on the analytic surface around the picked point give the
+/// face's extent; candidate points are projected onto the exact surface, kept `d` in from the
+/// face's edges, spread evenly, and each is confirmed and given its exact outward normal by the host.
 fn curved_peg_anchors(
     part: &str,
     mesh: &Mesh,
@@ -1068,7 +1254,7 @@ fn curved_peg_anchors(
     point: [f64; 3],
     d: f64,
     most: usize,
-) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> {
+) -> Result<Vec<PegAnchor>, PluginError> {
     let Some(kind) = curve_kind(face) else { return Ok(Vec::new()) };
     let (lo, hi) = mesh.bounds();
     let size = (0..3).map(|i| hi[i] - lo[i]).fold(0.0f64, f64::max);
@@ -1252,11 +1438,16 @@ fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize
         let t = support_layer(o);
         let length = o.peg_length.fraction() * t;
         let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
-        let per_peg = 1 + if matches!(o.peg_lock, PegLock::Ribs | PegLock::Both) { 2 } else { 0 } + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 };
+        let per_peg = 1
+            + if matches!(o.peg_lock, PegLock::Ribs | PegLock::Both) { 2 } else { 0 }
+            + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 }
+            + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 };
         for g in support_geom {
             if let Some(fp) = &g.fp {
                 let pegs = if o.pegs { peg_points(g.lo, g.hi, d, MAX_PEGS).len() } else { 0 };
-                tail += 9 + if fp.axis_aligned() { 0 } else { 1 } + pegs * per_peg;
+                let notch = if o.finger_notch && o.support_style == SupportStyle::Plate { 1 } else { 0 };
+                let probe = if o.pegs { 1 } else { 0 };
+                tail += 9 + notch + probe + if fp.axis_aligned() { 0 } else { 1 } + pegs * per_peg;
             } else {
                 // A curved (conformal) insert: face surface tools plus up to the peg cap.
                 tail += 20 + if o.pegs { MAX_PEGS * per_peg } else { 0 };
@@ -1542,6 +1733,25 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
         }
     }
+    let plate_style = o.support_style == SupportStyle::Plate;
+    if plate_style && o.support_insert && !support_idx.is_empty() {
+        let need = o.support_depth + o.door_gap + 0.5;
+        let available = o.shell - o.support_offset.max(0.0);
+        if need > available + 1e-9 {
+            let most = (available - o.door_gap - 0.5).max(0.0);
+            return Err(invalid(
+                "support_depth",
+                format!(
+                    "a {} mm support plate and its pocket do not fit in the wall behind the supported face (about {} mm left of the {} mm mold wall with a {} mm support offset): set Support plate depth to {} mm or less, or thicken the mold wall",
+                    plan::round(o.support_depth),
+                    plan::round(available.max(0.0)),
+                    plan::round(o.shell),
+                    plan::round(o.support_offset),
+                    plan::round(most)
+                ),
+            ));
+        }
+    }
     let extent_uv = if by_offset { o.silicone } else { outline::extent(&bounds, o.silicone) };
     let extent = |i: usize| if i == f.w { o.silicone } else { extent_uv };
 
@@ -1574,6 +1784,31 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             sil_max[ea] = max[ea] - EXPOSED_HAIR;
         }
     }
+    if plate_style && o.support_insert && !support_idx.is_empty() {
+        let need = o.support_depth + o.door_gap + 0.5;
+        for g in &support_geom {
+            let Some(fp) = g.fp.as_ref() else { continue };
+            let plane = fp.along(fp.c, support_layer(o));
+            let mut far = f64::NEG_INFINITY;
+            for k in 0..8 {
+                let corner = [0, 1, 2].map(|i| if k >> i & 1 == 0 { wmin[i] } else { wmax[i] });
+                far = far.max(dot([0, 1, 2].map(|i| corner[i] - plane[i]), fp.n));
+            }
+            if far + 1e-9 < need {
+                let most = (far - o.door_gap - 0.5).max(0.0);
+                return Err(invalid(
+                    "support_depth",
+                    format!(
+                        "a {} mm support plate and its pocket need about {} mm of mold behind the supported face, but only {} mm is there: set Support plate depth to {} mm or less, or thicken the mold wall",
+                        plan::round(o.support_depth),
+                        plan::round(need),
+                        plan::round(far.max(0.0)),
+                        plan::round(most)
+                    ),
+                ));
+            }
+        }
+    }
     let mold = host::block(wmin, wmax, "Mold")?;
     let silicone;
     let mut notes: Vec<String> = Vec::new();
@@ -1598,7 +1833,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     let cap = thicken_face(&surface, support_layer(o), "Support cap")?;
                     run("solid.combine", json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
                     if o.support_insert {
-                        let tool = thicken_face(&surface, support_layer(o) + BACKING_MM, "Support insert tool")?;
+                        let tool = thicken_face(&surface, support_layer(o) + o.support_depth, "Support insert tool")?;
                         conformal_tools[k] = Some(tool);
                     }
                 }
@@ -1864,6 +2099,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut insert_boxes: Vec<Bounds> = Vec::new();
     let mut insert_bodies: Vec<String> = Vec::new();
     let mut peg_budget: usize = MAX_PEGS_RUN;
+    let outline_cell = outline::cell(&bounds, o.silicone);
+    let stepped_layer = !by_offset && !outline_smoothed;
+    if o.finger_notch && plate_style && curved_support {
+        notes.push("the finger notch is only cut on flat-face plates".into());
+    }
     // Thinner silicone with no separate insert: the conformal filler is joined to the mold here,
     // since it is not an insert and never enters the insert job list.
     let reach = ((wmax[0] - wmin[0]).powi(2) + (wmax[1] - wmin[1]).powi(2) + (wmax[2] - wmin[2]).powi(2)).sqrt() + 2.0;
@@ -1931,8 +2171,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     let piece = host::copy(&mold, kind)?;
                     run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
                     run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
-                    // Drop any hairline sliver the offset intersection left inside the part.
-                    run("solid.combine", json!({"target": piece, "tools": [part], "operation": "cut", "keep_tools": true}))?;
                     conformal_tools[pos] = None;
                     piece
                 } else {
@@ -1940,24 +2178,46 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     let (rest, surface) = expose_face(part, pt)?;
                     support_temps.push(rest);
                     support_temps.push(surface.clone());
-                    let tool = thicken_face(&surface, o.silicone + BACKING_MM, kind)?;
+                    let tool = thicken_face(&surface, o.silicone + o.support_depth, kind)?;
                     let piece = host::copy(&mold, kind)?;
                     run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
                     run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
-                    run("solid.combine", json!({"target": piece, "tools": [part], "operation": "cut", "keep_tools": true}))?;
                     piece
+                };
+                let thinner_piece = thickness_changes && o.support_offset < -0.05;
+                let back_w = if thinner_piece { o.silicone } else { thickness + o.support_depth };
+                if plate_style
+                    && o.finger_notch
+                    && let Some(fp) = g.fp.as_ref()
+                {
+                    cut_finger_notch(&piece, fp, g.lo, g.hi, extent_uv + o.door_gap, thickness, back_w - thickness)?;
+                }
+                let root = PegRootSpec {
+                    anchor: o.peg_anchor,
+                    t: thickness,
+                    back: Some(back_w),
+                    gap: o.door_gap,
+                    door_gap: o.door_gap,
+                    mold: Some(mold.as_str()),
                 };
                 let pegs = if o.pegs && peg_budget > 0 {
                     let available = MAX_PEGS.min(peg_budget);
                     let length = o.peg_length.fraction() * thickness;
                     let d_peg = (2.0 * length / 3.0).clamp(1.2, 6.0);
                     let anchors = curved_peg_anchors(part, &mesh, &list, face, pt, d_peg, available)?;
-                    let count = add_pegs_on(&piece, &anchors, thickness, o.peg_lock, o.peg_length.fraction())?;
+                    let count = add_pegs_on(&piece, &anchors, thickness, o.peg_lock, o.peg_length.fraction(), &root)?;
                     peg_budget = peg_budget.saturating_sub(count);
                     count
                 } else {
                     0
                 };
+                // Trim any peg (or the backing face) that grazes the part, so insert and part never
+                // overlap. A thinner backing piece without pegs is already cut from the cavity
+                // outside the part, so only a face or pegs with the insert need this pass.
+                let thinner = thickness_changes && o.support_offset < -0.05;
+                if !thinner || pegs > 0 {
+                    run("solid.combine", json!({"target": piece, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+                }
                 let piece = host::rename(&piece, &format!("{kind} {}", k + 1))?;
                 host::colour(&piece, SUPPORT_COLOUR)?;
                 let (plo, phi, _) = host::solid_box(&piece)?;
@@ -1984,10 +2244,35 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             };
             let fp = g.fp.as_ref().ok_or_else(|| PluginError::Trap("curved support reached the flat insert path".into()))?;
             let margin = extent_uv + o.door_gap;
-            let (slab, lo, hi) = oriented_slab(fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, thickness, wmin, wmax)?;
-            let piece = cut_piece_with(&mold, &slab, o.door_gap, kind)?;
             let available = MAX_PEGS.min(peg_budget);
-            let pegs = if o.pegs && available > 0 { add_pegs(&piece, fp, g.lo, g.hi, thickness, o.peg_lock, o.peg_length.fraction(), available)? } else { 0 };
+            // On a stepped outline layer the insert's real inner surface can sit outside the
+            // nominal plane `thickness`; find it per peg before the mold is cut for this insert.
+            let (inners, _layout) = if o.pegs && available > 0 && stepped_layer {
+                let (points, length, d) = peg_layout(g.lo, g.hi, thickness, o.peg_length.fraction(), available);
+                let inners = stepped_surface_inners(&mold, fp, &points, thickness, outline_cell)?;
+                (inners, Some((length, d)))
+            } else {
+                (Vec::new(), None)
+            };
+            let height = if plate_style { o.support_depth } else { slab_height(fp, thickness, wmin, wmax) };
+            let (slab, lo, hi) = oriented_slab_span(fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, thickness, height)?;
+            let piece = cut_piece_with(&mold, &slab, o.door_gap, kind)?;
+            if plate_style && o.finger_notch {
+                cut_finger_notch(&piece, fp, g.lo, g.hi, margin, thickness, height)?;
+            }
+            let root = PegRootSpec {
+                anchor: o.peg_anchor,
+                t: thickness,
+                back: if plate_style { Some(thickness + o.support_depth) } else { None },
+                gap: o.door_gap,
+                door_gap: o.door_gap,
+                mold: Some(mold.as_str()),
+            };
+            let pegs = if o.pegs && available > 0 {
+                add_pegs(&piece, fp, g.lo, g.hi, thickness, o.peg_lock, o.peg_length.fraction(), available, &inners, &root)?
+            } else {
+                0
+            };
             peg_budget = peg_budget.saturating_sub(pegs);
             (piece, lo, hi, pegs)
         } else {
@@ -2270,6 +2555,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "vents": vents,
         "doors": door_list,
         "inserts": insert_list,
+        "support": if o.support.is_empty() { Value::Null } else { json!({
+            "style": if plate_style { "plate" } else { "block" },
+            "depth_mm": r(o.support_depth),
+            "peg_root": if o.peg_anchor == PegRootMode::Stake { "stake" } else { "clamped" },
+            "finger_notch": o.finger_notch
+        }) },
         "secondary_parting": second_plane.map(|(origin, normal)| json!({"plane": {"origin": origin.map(plan::round), "normal": normal.map(plan::round)}, "pieces": second_list})),
         "lid": lid,
         "undercuts": undercut_reply,
@@ -2350,6 +2641,56 @@ mod tests {
         let fp = face_plane(&json!({"centroid": [1.0, 2.0, 3.0], "plane_normal": [0.0, 0.0, 1.0]}), [0.0; 3]).unwrap();
         assert!(fp.axis_aligned());
         assert_eq!((fp.e1, fp.e2, fp.n), ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn analytic_surfaces_project_onto_themselves_and_reject_far_points() {
+        let plane = CurveKind::Plane { origin: [1.0, 2.0, 5.0], normal: [0.0, 0.0, 1.0] };
+        let q = plane.project([4.0, 5.0, 9.0]).unwrap();
+        assert!((0..3).all(|i| (q[i] - [4.0, 5.0, 5.0][i]).abs() < 1e-12));
+        assert!(plane.near(q, 1e-12) && !plane.near([4.0, 5.0, 6.0], 0.5));
+
+        let cyl = CurveKind::Cylinder { origin: [0.0, 1.0, 0.0], axis: [0.0, 0.0, 1.0], radius: 10.0 };
+        let q = cyl.project([12.0, 1.0, 5.0]).unwrap();
+        assert!((0..3).all(|i| (q[i] - [10.0, 1.0, 5.0][i]).abs() < 1e-12));
+        assert!(cyl.near(q, 1e-12) && !cyl.near([11.0, 1.0, 5.0], 0.5));
+
+        let ball = CurveKind::Sphere { center: [0.0, 0.0, 0.0], radius: 5.0 };
+        let q = ball.project([10.0, 0.0, 0.0]).unwrap();
+        assert!((q[0] - 5.0).abs() < 1e-12 && ball.near(q, 1e-12) && !ball.near([6.0, 0.0, 0.0], 0.5));
+
+        let cone = CurveKind::Cone { apex: [0.0, 0.0, 10.0], axis: [0.0, 0.0, -1.0], tan_half: 1.0 };
+        let q = cone.project([4.0, 0.0, 5.0]).unwrap();
+        assert!((q[0] - 5.0).abs() < 1e-12 && (q[2] - 5.0).abs() < 1e-12);
+        assert!(cone.near(q, 1e-12) && !cone.near([4.0, 0.0, 5.0], 0.5));
+
+        let torus = CurveKind::Torus { center: [0.0, 0.0, 0.0], axis: [0.0, 0.0, 1.0], major: 10.0, minor: 3.0 };
+        let q = torus.project([14.0, 0.0, 1.0]).unwrap();
+        let s = 17.0f64.sqrt();
+        assert!((q[0] - (10.0 + 12.0 / s)).abs() < 1e-12 && q[1].abs() < 1e-12 && (q[2] - 3.0 / s).abs() < 1e-12);
+        assert!(torus.near(q, 1e-12) && !torus.near([14.0, 0.0, 1.0], 0.5));
+    }
+
+    #[test]
+    fn a_clamped_peg_root_stays_inside_a_plate_and_a_stake_goes_through_it() {
+        let plate = |depth: f64| PegRootSpec { anchor: PegRootMode::Clamped, t: 4.0, back: Some(4.0 + depth), gap: 0.3, door_gap: 0.3, mold: None };
+        // Plenty of room: the root bites 1 mm into the insert, never out of the back.
+        let b = peg_root_base(&plate(3.0), 4.0);
+        assert!((b - 5.0).abs() < 1e-12 && b < 7.0);
+        // A thin plate clamps the bite short of its back face.
+        let thin = plate(1.5);
+        let b = peg_root_base(&thin, 4.0);
+        assert!(b > 4.0 && b <= 5.5 - 0.1 + 1e-12);
+        // A stepped surface sitting near the back clamps inside the little room left.
+        let b = peg_root_base(&thin, 5.3);
+        assert!(b > 5.3 && b < 5.5);
+        // A monolithic block has no back face to clamp against.
+        let block = PegRootSpec { anchor: PegRootMode::Clamped, t: 4.0, back: None, gap: 0.0, door_gap: 0.3, mold: None };
+        let b = peg_root_base(&block, 4.6);
+        assert!((b - 5.6).abs() < 1e-12);
+        // Staked: through the insert back, the pocket gap and the stake depth.
+        let stake = PegRootSpec { anchor: PegRootMode::Stake, t: 4.0, back: Some(7.0), gap: 0.3, door_gap: 0.3, mold: None };
+        assert!((peg_root_base(&stake, 4.0) - (7.0 + 0.3 + STAKE_BITE)).abs() < 1e-12);
     }
 
     #[test]

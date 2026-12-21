@@ -15,17 +15,23 @@
     "reply": {
       "result": {
         "shell_method": "offset",
+        "host_calls": 97,
         "inserts": [
           {
+            "body": "Support insert 1",
             "kind": "support insert",
             "comes_out": "+X",
-            "silicone_mm": 2.0
+            "silicone_mm": 2,
+            "pegs": 12
           }
         ]
       }
     },
     "model": {
-      "body_count": 5
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 236993.34328938648
+      }
     }
   }
 }

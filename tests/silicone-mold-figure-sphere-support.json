@@ -1,0 +1,37 @@
+{
+  "entry": "silicone-mold",
+  "design": "figure.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Figure",
+        "index": 0
+      }
+    ],
+    "support_offset": 2
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shell_method": "offset",
+        "host_calls": 65,
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "kind": "support insert",
+            "comes_out": "-X",
+            "silicone_mm": 7,
+            "pegs": 2
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 235500.3694950168
+      }
+    }
+  }
+}

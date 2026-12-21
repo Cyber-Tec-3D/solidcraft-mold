@@ -130,7 +130,7 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
   through the part are filled), which works on any part. **Automatic** uses the offset unless the part
   has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
-  **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
+  **Stacked slabs density** is **standard** (20 slabs) or **high** (40 slabs, finer steps; it costs
   more of the run's 256 host calls and is checked against them, refusing with the fix if too few would
   remain). **Smooth the stacked layer** lofts each band between slab sections resampled at equal
   angles round the part's middle (a simple two-section loft per band, joined), turning the steps into
@@ -142,12 +142,25 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   under the mold wall). A **backing insert** stays with the cured silicone: flat faces keep a
   square-cut slab, while curved faces use a conformal insert that follows the face (a finite backing
   behind the real cavity for more silicone, or the filled cavity out to the wall for less). Mixed flat
-  and curved faces work in one run. **Retention pegs** stand on the insert's surface along the face's
-  true normal (on a curve, each peg follows its own point's normal), reaching **normal** (2/3 of the
-  silicone's thickness) or **short** (1/2), leaving cover over the part, with **ribs**, a flared
-  **head**, or both. At most 12 pegs per insert and 40 a run. Pegs on curved faces need a cylinder,
-  cone, sphere or torus face; other curved faces can be backed with pegs off. The stacked-outline
-  method supports flat supported faces only.
+  and curved faces work in one run.
+- **Support insert style**: **Block** (default) is the monolithic insert through the mold wall on a
+  flat face. **Plate** is a thin face-depth insert behind the silicone (**Support plate depth**, 3 mm
+  default, 1.5 to 5 mm), sitting outside the silicone boundary and pocketed into the mold body, so
+  the wall stays solid behind it and the plate lifts out and can be reused. The same depth sets the
+  conformal backing on curved faces. A plate must leave mold wall behind it; a depth that does not
+  fit is refused with the largest depth that does.
+- **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
+  peg follows its own point's normal). Their tips keep the rule: **normal** (2/3 of the silicone's
+  thickness) or **short** (1/2), leaving cover over the part, with **ribs**, a flared **head**, or
+  both. The **root** reaches 1 mm into the insert; on a stepped stacked-outline layer the real insert
+  surface is measured at each peg (it can sit a cell outside the nominal layer) so the root still
+  reaches it. **Peg root** is **clamped** (inside the insert, kept short of a plate's back face) or
+  **stake** (plate style: through the plate, across the pocket gap and 1.5 mm into a matching
+  clearance hole in the mold body behind it, holding the plate in position before the pour). Optional
+  **Finger notch** cuts a round bite in the edge of a flat-face plate to help lift it out. At most 12
+  pegs per insert and 40 a run. Pegs on curved faces need a cylinder, cone, sphere or torus face;
+  other curved faces can be backed with pegs off. The stacked-outline method supports flat supported
+  faces only.
 - **Inserts**: where the mold would lock and no door can slide out sideways, a **loose insert** comes
   out through the parting plane after the other half is off (found automatically, up to **most pieces**),
   and you can pick faces of the part to add an insert over (**Faces to free with an insert**) and the
@@ -174,7 +187,8 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   optional **lid** that fits the opening. Fully open top works with the part's bottom exposed too; the
   pour side being both exposed and open is refused with the fix. **Automatic ports at inserts**:
   *pass through* cuts the spout or vent through an insert in line with it, *move clear* shifts the
-  automatic ones to high points off the inserts' footprints.
+  automatic ones to high points off the square-cut inserts' footprints (a curved conformal insert is
+  cut after the ports, so a port in line passes through it).
 - **Manual ports**: in the tool, pick sketch points or face points for the pour spout and vents to
   replace the automatic placement (manual vents replace automatic vents, manual pour replaces the
   automatic spout); holes go down to the part (leaving a margin above it) or through the mold's

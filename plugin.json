@@ -1249,14 +1249,49 @@
             "support_insert": {
               "type": "boolean",
               "title": "Backing insert",
-              "description": "A separate rigid piece over each supported face, cut out of the mold with a gap, that lifts out and stays with the cured silicone. On a curved face the insert and its silicone contact follow the face (a conformal backing piece) instead of a square-cut slab.",
+              "description": "A separate rigid piece over each supported face, cut from the mold with a gap, that lifts out and stays with the cured silicone. Block style is the monolithic insert through the mold wall on flat faces; Plate style is a face-depth plate (or conformal layer on a curved face) with the mold wall kept behind it.",
               "default": true,
               "x-solidcraft-section": "Support"
+            },
+            "support_style": {
+              "type": "string",
+              "title": "Support insert style",
+              "description": "Block: the monolithic insert through the mold wall (existing flat-face behaviour). Plate: a face-depth plate pocketed into the mold body, so the wall stays behind it and the plate lifts out and can be reused.",
+              "default": "block",
+              "oneOf": [
+                {
+                  "const": "block",
+                  "title": "Monolithic block"
+                },
+                {
+                  "const": "plate",
+                  "title": "Face-depth plate"
+                }
+              ],
+              "x-solidcraft-section": "Support",
+              "x-solidcraft-enabled-when": {
+                "field": "support_insert",
+                "eq": true
+              }
+            },
+            "support_depth": {
+              "type": "number",
+              "title": "Support plate depth",
+              "description": "Thickness of a plate insert behind the silicone, and of the conformal backing on a curved face: 1.5 to 5 mm. The plate sits outside the silicone boundary and is pocketed into the mold body behind it.",
+              "default": 3,
+              "minimum": 1.5,
+              "maximum": 5,
+              "unit": "mm",
+              "x-solidcraft-section": "Support",
+              "x-solidcraft-visible-when": {
+                "field": "support_insert",
+                "eq": true
+              }
             },
             "pegs": {
               "type": "boolean",
               "title": "Retention pegs",
-              "description": "Pegs on the backing insert that stand on its silicone-side surface and point straight at the supported face, along its true normal (on a curved face, each peg follows the face normal at its own point). They reach 2/3 (normal) or 1/2 (short) of the silicone's thickness into it, so the insert stays on the cured silicone.",
+              "description": "Pegs on the backing insert that stand on its insert surface and point straight at the supported face along its normal (on a curved face, each peg follows the face normal at its own point). Their tips reach 2/3 (normal) or 1/2 (short) of the silicone's thickness into it; their roots extend into the insert by 1 mm (clamped), or through a plate and into the mold body behind it (staked).",
               "default": true,
               "x-solidcraft-enabled-when": {
                 "field": "support_insert",
@@ -1305,6 +1340,44 @@
               "x-solidcraft-enabled-when": {
                 "field": "pegs",
                 "eq": true
+              }
+            },
+            "peg_anchor": {
+              "type": "string",
+              "title": "Peg root",
+              "description": "Clamped: the peg root ends inside the insert, short of its back face. Stake: the root passes through the plate and into a matching hole in the mold body behind it, holding the plate in place before the pour (plate style only).",
+              "default": "clamped",
+              "oneOf": [
+                {
+                  "const": "clamped",
+                  "title": "Clamped inside the insert"
+                },
+                {
+                  "const": "stake",
+                  "title": "Stake through into the mold body"
+                }
+              ],
+              "x-solidcraft-enabled-when": {
+                "field": "pegs",
+                "eq": true
+              }
+            },
+            "finger_notch": {
+              "type": "boolean",
+              "title": "Finger notch",
+              "description": "Cut a round finger notch in the edge of a flat-face plate insert, to help lift the plate out of its pocket if it sticks.",
+              "default": false,
+              "x-solidcraft-visible-when": {
+                "all": [
+                  {
+                    "field": "support_insert",
+                    "eq": true
+                  },
+                  {
+                    "field": "support_style",
+                    "eq": "plate"
+                  }
+                ]
               }
             },
             "second_parting": {
@@ -1721,7 +1794,7 @@
             "ports_at_inserts": {
               "type": "string",
               "title": "Automatic ports at inserts",
-              "description": "Pass through: a spout or vent in line with an insert is cut through it too (the insert gets the same hole). Clear: automatic ports move to high points clear of the inserts' footprints.",
+              "description": "Pass through: a spout or vent in line with an insert is cut through it too (the insert gets the same hole). Clear: automatic ports move to high points clear of the square-cut inserts' footprints (a curved conformal insert is cut after the ports, so a port in line passes through it).",
               "default": "through",
               "oneOf": [
                 {
