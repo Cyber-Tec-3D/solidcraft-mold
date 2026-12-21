@@ -139,6 +139,10 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   out through the parting plane after the other half is off (found automatically, up to **most pieces**),
   and you can pick faces of the part to add an insert over (**Faces to free with an insert**) and the
   direction it comes out.
+- **Secondary parting**: a second flat plane (through a flat face you pick, or square to X, Y or Z at a
+  distance from the part's low side) that cuts the top half, the bottom half or both in two, so a mold
+  that cannot open as two halves comes apart in more pieces. The reply gives each new piece's name and
+  the way it slides (the original piece slides the opposite way).
 - **Mold wall** outside the layer (the keys sit in it).
 - **Parting** and **opens along** as in the casting mold: the mother mold splits in two halves
   with registration keys.

@@ -1114,6 +1114,103 @@
                   "eq": true
                 }
               },
+              "second_parting": {
+                "type": "string",
+                "title": "Secondary parting",
+                "description": "A second flat plane that cuts the halves into more pieces, so a mold that cannot open with two halves can come apart in several. The reply says which way each new piece slides.",
+                "default": "none",
+                "oneOf": [
+                  {
+                    "const": "none",
+                    "title": "None"
+                  },
+                  {
+                    "const": "face",
+                    "title": "Through a face I pick"
+                  },
+                  {
+                    "const": "axis",
+                    "title": "At an axis and position"
+                  }
+                ],
+                "x-solidcraft-section": "Pieces"
+              },
+              "second_face": {
+                "type": "array",
+                "title": "Face for the secondary parting",
+                "description": "A flat face of the part: the plane runs through it.",
+                "maxItems": 1,
+                "x-solidcraft-selection": {
+                  "version": 1,
+                  "accept": [
+                    "face"
+                  ]
+                },
+                "x-solidcraft-visible-when": {
+                  "field": "second_parting",
+                  "eq": "face"
+                }
+              },
+              "second_axis": {
+                "type": "string",
+                "title": "Plane square to",
+                "default": "Y",
+                "oneOf": [
+                  {
+                    "const": "X",
+                    "title": "X"
+                  },
+                  {
+                    "const": "Y",
+                    "title": "Y"
+                  },
+                  {
+                    "const": "Z",
+                    "title": "Z"
+                  }
+                ],
+                "x-solidcraft-visible-when": {
+                  "field": "second_parting",
+                  "eq": "axis"
+                }
+              },
+              "second_position": {
+                "type": "number",
+                "title": "Distance from the part's low side",
+                "default": 10,
+                "minimum": 0,
+                "unit": "mm",
+                "x-solidcraft-visible-when": {
+                  "field": "second_parting",
+                  "eq": "axis"
+                }
+              },
+              "second_splits": {
+                "type": "string",
+                "title": "Cuts",
+                "default": "both",
+                "oneOf": [
+                  {
+                    "const": "both",
+                    "title": "Both halves"
+                  },
+                  {
+                    "const": "top",
+                    "title": "The top half"
+                  },
+                  {
+                    "const": "bottom",
+                    "title": "The bottom half"
+                  }
+                ],
+                "x-solidcraft-visible-when": {
+                  "field": "second_parting",
+                  "in": [
+                    "face",
+                    "axis"
+                  ]
+                }
+              },
               "insert_faces": {
                 "type": "array",
                 "title": "Faces to free with an insert",

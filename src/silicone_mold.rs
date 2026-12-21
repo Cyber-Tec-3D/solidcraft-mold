@@ -64,6 +64,24 @@ pub enum PegLock {
     Both,
 }
 
+/// The secondary parting: a second plane that cuts the halves into more pieces.
+#[derive(Clone, Debug)]
+pub enum Second {
+    None,
+    /// The plane through a picked flat face of the part.
+    Face(Value),
+    /// A plane square to a world axis, this far from the part's low side.
+    Axis(usize, f64),
+}
+
+/// Which halves the secondary parting cuts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Splits {
+    Top,
+    Bottom,
+    Both,
+}
+
 /// How many slabs the outline method stacks.
 const SLABS: usize = 20;
 
@@ -82,6 +100,8 @@ pub struct Options {
     /// Retention pegs on the backing insert, sunk into the silicone, and how they lock.
     pub pegs: bool,
     pub peg_lock: PegLock,
+    pub second: Second,
+    pub second_splits: Splits,
     /// Faces of the part where the user wants a loose insert (to free a lock), and the way it
     /// comes out (world axis and sign), or `None` for the way the face points.
     pub insert_faces: Vec<Value>,
@@ -179,7 +199,36 @@ impl Options {
         if exposed.is_some() && open_top {
             return Err(invalid("top", "an exposed face is the side the silicone is poured from: set Top to Closed"));
         }
+        let second = match p.get("second_parting").and_then(Value::as_str).unwrap_or("none") {
+            "none" => Second::None,
+            "face" => match p.get("second_face").and_then(Value::as_array).and_then(|a| a.first()) {
+                Some(item) => Second::Face(item.clone()),
+                None => return Err(invalid("second_face", "pick the flat face the secondary parting runs through")),
+            },
+            "axis" => {
+                let axis = match p.get("second_axis").and_then(Value::as_str).unwrap_or("Y") {
+                    "X" => 0,
+                    "Y" => 1,
+                    "Z" => 2,
+                    other => return Err(invalid("second_axis", format!("`{other}` is not X, Y or Z"))),
+                };
+                let position = num(p, "second_position", 10.0);
+                if !(position.is_finite() && position >= 0.0) {
+                    return Err(invalid("second_position", "must be 0 or more: how far from the part's low side"));
+                }
+                Second::Axis(axis, position)
+            }
+            other => return Err(invalid("second_parting", format!("`{other}` is not none, face or axis"))),
+        };
+        let second_splits = match p.get("second_splits").and_then(Value::as_str).unwrap_or("both") {
+            "top" => Splits::Top,
+            "bottom" => Splits::Bottom,
+            "both" => Splits::Both,
+            other => return Err(invalid("second_splits", format!("`{other}` is not top, bottom or both"))),
+        };
         Ok(Options {
+            second,
+            second_splits,
             exposed,
             method,
             body: host::picked_bodies(p, "body")?,
@@ -655,6 +704,26 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // face (with retention pegs, so it stays on the cured silicone) and the loose inserts the user
     // placed, each out along the way its face points, or the way chosen.
     let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
+    // The secondary parting's plane (origin, normal): through a picked flat face, or square to an
+    // axis at a distance from the part's low side.
+    let second_plane: Option<([f64; 3], [f64; 3])> = match &o.second {
+        Second::None => None,
+        Second::Axis(a, position) => {
+            let mut origin = centre;
+            origin[*a] = min[*a] + position;
+            let mut normal = [0.0; 3];
+            normal[*a] = 1.0;
+            Some((origin, normal))
+        }
+        Second::Face(item) => {
+            let faces = run("model.faces", json!({"body": part}))?["faces"].as_array().cloned().unwrap_or_default();
+            let at = pick_indices(std::slice::from_ref(item), &faces, "second_face")?;
+            let face = &faces[at[0]];
+            let normal = host::triple(&face["plane_normal"]).ok_or_else(|| invalid("second_face", "pick a flat face"))?;
+            let point = host::triple(&face["point"]).ok_or_else(|| PluginError::Trap("the face has no point".into()))?;
+            Some((point, normal))
+        }
+    };
     let mut insert_list: Vec<Value> = Vec::new();
     let mut insert_boxes: Vec<Bounds> = Vec::new();
     let mut insert_bodies: Vec<String> = Vec::new();
@@ -847,6 +916,47 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         lid = Some(name);
     }
 
+    // The secondary parting cuts the chosen halves in two along its plane; a half it misses is left
+    // as it is (a split that takes nothing ends the run, so it is checked first).
+    let mut second_list: Vec<Value> = Vec::new();
+    let mut extra_pieces: Vec<String> = Vec::new();
+    let mut top_extra: Vec<String> = Vec::new();
+    if let Some((origin, normal)) = second_plane {
+        step(0.97, "Splitting on the secondary parting")?;
+        let mut halves: Vec<(&String, bool)> = Vec::new();
+        if o.second_splits != Splits::Bottom {
+            halves.push((&top, true));
+        }
+        if o.second_splits != Splits::Top
+            && let Some(b) = bottom.as_ref()
+        {
+            halves.push((b, false));
+        }
+        for (half, is_top) in halves {
+            let boxes = host::boxes(&[half.as_str()])?;
+            let (lo, hi) = boxes[0];
+            let side = |p: [f64; 3]| -> f64 { (0..3).map(|i| (p[i] - origin[i]) * normal[i]).sum() };
+            let corners = (0..8).map(|k| side([0, 1, 2].map(|i| if k >> i & 1 == 0 { lo[i] } else { hi[i] })));
+            let (dmin, dmax) = corners.fold((f64::INFINITY, f64::NEG_INFINITY), |a, d| (a.0.min(d), a.1.max(d)));
+            if !(dmin < -0.3 && dmax > 0.3) {
+                notes.push(format!("the secondary parting misses `{half}`: it was not split"));
+                continue;
+            }
+            let reply = run("solid.split_body", json!({"body": half, "plane": {"origin": origin, "normal": normal}}))?;
+            let other = host::created(&reply, "solid.split_body")?;
+            let other = host::rename(&other, &format!("{half} 2"))?;
+            host::colour(&other, if is_top { TOP_COLOUR } else { BOTTOM_COLOUR })?;
+            let there = host::boxes(&[other.as_str()])?;
+            let mid = [0, 1, 2].map(|i| (there[0].0[i] + there[0].1[i]) / 2.0);
+            let sign = if side(mid) >= 0.0 { 1.0 } else { -1.0 };
+            second_list.push(json!({"body": other, "from": half, "slides": normal.map(|x| plan::round(x * sign))}));
+            if is_top {
+                top_extra.push(other.clone());
+            }
+            extra_pieces.push(other);
+        }
+    }
+
     host::colour(&top, TOP_COLOUR)?;
     if let Some(b) = &bottom {
         host::colour(b, BOTTOM_COLOUR)?;
@@ -860,9 +970,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     made.extend(door_list.iter().filter_map(|d| d["body"].as_str()));
     made.extend(insert_bodies.iter().map(String::as_str));
     made.extend(lid.as_deref());
+    made.extend(extra_pieces.iter().map(String::as_str));
     if o.lay_out && bottom.is_some() {
         let mut moving: Vec<&str> = vec![&top];
         moving.extend(top_doors.iter().map(String::as_str));
+        moving.extend(top_extra.iter().map(String::as_str));
         features::lay_out_bodies(&moving, f, &blk, parting)?;
     }
     // Specks the kernel leaves where cuts meet are not pieces of the mold: take them away.
@@ -897,6 +1009,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "vents": vents,
         "doors": door_list,
         "inserts": insert_list,
+        "secondary_parting": second_plane.map(|(origin, normal)| json!({"plane": {"origin": origin.map(plan::round), "normal": normal.map(plan::round)}, "pieces": second_list})),
         "lid": lid,
         "undercuts": undercut_reply,
         "notes": notes,
