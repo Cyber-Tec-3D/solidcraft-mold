@@ -130,8 +130,15 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
   through the part are filled), which works on any part. **Automatic** uses the offset unless the part
   has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
-- **Faces to support**: pick faces of the part and the rigid mold comes closer there (the silicone over
-  them is the **support layer**, at least 0.5 mm), with a transition round their edge. Exact offset only.
+- **Faces needing solid support**: pick faces of the part (thin or delicate areas). The silicone over
+  them is **more or less** than the layer (1 to 20 mm; a different thickness needs the exact offset),
+  and a **backing insert** is cut from the mold over each: it lifts out of its pocket and **stays with the cured
+  silicone**, held by **retention pegs** (2/3 of the silicone's thickness long, a third left over their
+  tips, with **ribs**, a flared **head**, or both). At most 12 pegs a run.
+- **Inserts**: where the mold would lock and no door can slide out sideways, a **loose insert** comes
+  out through the parting plane after the other half is off (found automatically, up to **most pieces**),
+  and you can pick faces of the part to add an insert over (**Faces to free with an insert**) and the
+  direction it comes out.
 - **Mold wall** outside the layer (the keys sit in it).
 - **Parting** and **opens along** as in the casting mold: the mother mold splits in two halves
   with registration keys.

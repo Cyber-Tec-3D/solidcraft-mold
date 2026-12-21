@@ -35,6 +35,10 @@ const BOTTOM_COLOUR: &str = "#e8a33d";
 const SILICONE_COLOUR: &str = "#9aa5b1";
 const DOOR_COLOUR: &str = "#6fbf73";
 const LID_COLOUR: &str = "#c58af9";
+const INSERT_COLOUR: &str = "#e5c07b";
+const SUPPORT_COLOUR: &str = "#e06c75";
+/// The most retention pegs one run makes: each takes 2 to 4 host calls.
+const MAX_PEGS: usize = 12;
 /// The lid's plate, and how far its lip reaches down into the opening, mm.
 const LID_PLATE: f64 = 3.0;
 const LID_LIP: f64 = 2.0;
@@ -52,6 +56,14 @@ pub enum Method {
     Outline,
 }
 
+/// How a retention peg locks into the silicone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PegLock {
+    Ribs,
+    Head,
+    Both,
+}
+
 /// How many slabs the outline method stacks.
 const SLABS: usize = 20;
 
@@ -59,10 +71,21 @@ const SLABS: usize = 20;
 pub struct Options {
     pub method: Method,
     pub body: Vec<String>,
-    /// Faces of the part (index, or a point on them) the rigid mold is to hug more closely.
+    /// Faces of the part (index, or a point on them) that need solid support: the silicone over them
+    /// is `support_thickness` thick and a backing insert holds its outside.
     pub support: Vec<Value>,
-    /// The silicone's thickness over those faces, mm.
-    pub support_layer: f64,
+    /// The silicone's thickness over the supported faces, mm: more or less than the layer.
+    pub support_thickness: f64,
+    /// A backing insert over each supported face that lifts out of the mold and stays with the
+    /// cured silicone.
+    pub support_insert: bool,
+    /// Retention pegs on the backing insert, sunk into the silicone, and how they lock.
+    pub pegs: bool,
+    pub peg_lock: PegLock,
+    /// Faces of the part where the user wants a loose insert (to free a lock), and the way it
+    /// comes out (world axis and sign), or `None` for the way the face points.
+    pub insert_faces: Vec<Value>,
+    pub insert_direction: Option<(usize, f64)>,
     /// The silicone layer's thickness, mm.
     pub silicone: f64,
     /// The mother mold's wall outside the layer, mm.
@@ -103,10 +126,26 @@ impl Options {
         if !(shell.is_finite() && shell >= 3.0) {
             return Err(invalid("shell_wall", "must be at least 3 mm"));
         }
-        let support_layer = num(p, "support_layer", 1.5);
-        if !(support_layer.is_finite() && support_layer >= 0.5 && support_layer < silicone) {
-            return Err(invalid("support_layer", "must be at least 0.5 mm and thinner than the silicone layer"));
+        let support_thickness = num(p, "support_thickness", silicone);
+        if !(support_thickness.is_finite() && (1.0..=20.0).contains(&support_thickness)) {
+            return Err(invalid("support_thickness", "must be between 1 and 20 mm"));
         }
+        let peg_lock = match p.get("peg_lock").and_then(Value::as_str).unwrap_or("ribs") {
+            "ribs" => PegLock::Ribs,
+            "head" => PegLock::Head,
+            "both" => PegLock::Both,
+            other => return Err(invalid("peg_lock", format!("`{other}` is not ribs, head or both"))),
+        };
+        let insert_direction = match p.get("insert_direction").and_then(Value::as_str).unwrap_or("auto") {
+            "auto" => None,
+            "-X" => Some((0, -1.0)),
+            "+X" => Some((0, 1.0)),
+            "-Y" => Some((1, -1.0)),
+            "+Y" => Some((1, 1.0)),
+            "-Z" => Some((2, -1.0)),
+            "+Z" => Some((2, 1.0)),
+            other => return Err(invalid("insert_direction", format!("`{other}` is not auto or one of -X, +X, -Y, +Y, -Z, +Z"))),
+        };
         let vents = p.get("vents").and_then(Value::as_u64).unwrap_or(2);
         if vents > 8 {
             return Err(invalid("vents", "at most 8"));
@@ -145,7 +184,12 @@ impl Options {
             method,
             body: host::picked_bodies(p, "body")?,
             support: p.get("support_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
-            support_layer: num(p, "support_layer", 1.5),
+            support_thickness,
+            support_insert: flag(p, "support_insert", true),
+            pegs: flag(p, "pegs", true),
+            peg_lock,
+            insert_faces: p.get("insert_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
+            insert_direction,
             silicone,
             shell,
             frame: casting::frame(p)?,
@@ -215,31 +259,187 @@ fn offset_will_work(o: &Options, part: &str) -> Result<bool, PluginError> {
     Ok(!hollow)
 }
 
-/// The offset cut of the mother mold when some faces of the part are to be hugged more closely:
-/// the cut is made with a copy of the part whose picked faces are pushed in by the difference
-/// between the layer and the support layer, so the whole copy's offset by the layer leaves only
-/// the support layer over them.
-fn cut_with_support(o: &Options, mold: &str, part: &str) -> Result<(), PluginError> {
-    let faces = run("model.faces", json!({"body": part}))?;
-    let list = faces["faces"].as_array().cloned().unwrap_or_default();
-    let mut points: Vec<[f64; 3]> = Vec::new();
-    for item in &o.support {
+/// The index in `list` (the part's faces from `model.faces`) of each picked face: by its `index`,
+/// else the face whose own point is where the pick is.
+fn pick_indices(items: &[Value], list: &[Value], field: &str) -> Result<Vec<usize>, PluginError> {
+    let mut out: Vec<usize> = Vec::new();
+    for item in items {
         let index = item["index"].as_u64().map(|i| i as usize).or_else(|| {
-            // No index: the face whose own point is where the pick is.
             let at = host::triple(&item["point"])?;
             list.iter().position(|f| host::triple(&f["point"]).is_some_and(|p| (0..3).all(|i| (p[i] - at[i]).abs() < 1e-3)))
         });
-        let point = index.and_then(|i| list.get(i)).and_then(|f| host::triple(&f["point"]));
-        points.push(point.ok_or_else(|| invalid("support_faces", "pick faces of the part itself"))?);
+        match index {
+            Some(i) if i < list.len() => {
+                if !out.contains(&i) {
+                    out.push(i);
+                }
+            }
+            _ => return Err(invalid(field, "pick faces of the part itself")),
+        }
     }
-    if points.len() >= list.len() {
+    Ok(out)
+}
+
+/// The offset cut of the mother mold when the silicone over some faces is to be thicker or thinner
+/// than the layer: the cut is made with a copy of the part whose picked faces are moved by the
+/// difference (in for less, out for more), so the whole copy's offset by the layer leaves exactly
+/// the support thickness over them.
+fn cut_with_support(o: &Options, mold: &str, part: &str, list: &[Value], picked: &[usize]) -> Result<(), PluginError> {
+    if picked.len() >= list.len() {
         return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
     }
+    let points: Vec<[f64; 3]> = picked
+        .iter()
+        .map(|&i| host::triple(&list[i]["point"]).ok_or_else(|| PluginError::Trap(format!("face {i} has no point"))))
+        .collect::<Result<_, _>>()?;
     let tool = host::copy(part, "Support tool")?;
-    run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_layer - o.silicone}))?;
+    run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_thickness - o.silicone}))?;
     run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
     run("solid.remove", json!({"bodies": [tool]}))?;
     Ok(())
+}
+
+/// The two world axes across `axis`.
+fn across(axis: usize) -> (usize, usize) {
+    ((axis + 1) % 3, (axis + 2) % 3)
+}
+
+/// The world axis a direction mostly points along, and its sign.
+fn axis_of(n: [f64; 3]) -> (usize, f64) {
+    let a = (0..3).max_by(|&x, &y| n[x].abs().total_cmp(&n[y].abs())).unwrap_or(2);
+    (a, if n[a] < 0.0 { -1.0 } else { 1.0 })
+}
+
+/// The way a face of the part points: its plane's outward normal, else from the part's middle to
+/// the face's.
+fn outward(face: &Value, centre: [f64; 3]) -> [f64; 3] {
+    if let Some(n) = host::triple(&face["plane_normal"]) {
+        return n;
+    }
+    let c = host::triple(&face["centroid"]).unwrap_or(centre);
+    [0, 1, 2].map(|i| c[i] - centre[i])
+}
+
+/// The face's reach across `axis`: the mesh's points on its plane near its middle for a flat face,
+/// else a square about its middle as big as its area. (low, high) in the two axes across.
+fn footprint(mesh: &Mesh, face: &Value, centre: [f64; 3], axis: usize) -> ([f64; 2], [f64; 2]) {
+    let c = host::triple(&face["centroid"]).unwrap_or(centre);
+    let area = face["area"].as_f64().unwrap_or(1.0).max(1.0);
+    let (b, d) = across(axis);
+    let flat = host::triple(&face["plane_normal"]);
+    let reach = 1.5 * area.sqrt() + 1.0;
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    let mut found = 0;
+    if let Some(n) = flat {
+        for p in &mesh.points {
+            let off: f64 = (0..3).map(|i| (p[i] - c[i]) * n[i]).sum();
+            if off.abs() < 0.08 && (p[b] - c[b]).hypot(p[d] - c[d]) <= reach {
+                lo = [lo[0].min(p[b]), lo[1].min(p[d])];
+                hi = [hi[0].max(p[b]), hi[1].max(p[d])];
+                found += 1;
+            }
+        }
+    }
+    if found < 3 {
+        let half = 0.6 * area.sqrt();
+        return ([c[b] - half, c[d] - half], [c[b] + half, c[d] + half]);
+    }
+    (lo, hi)
+}
+
+/// A piece of the mother mold taken out as its own body: what lies in the box, with the mold cut
+/// by the box grown by `gap`, so the piece slides in its pocket. The piece's (working) name.
+fn cut_piece(mold: &str, lo: [f64; 3], hi: [f64; 3], gap: f64, name: &str) -> Result<String, PluginError> {
+    let boxed = host::block(lo, hi, "Piece box")?;
+    let piece = host::copy(mold, name)?;
+    run("solid.combine", json!({"target": piece, "tools": [boxed], "operation": "intersect", "keep_tools": true}))?;
+    run("solid.combine", json!({"target": mold, "tools": [boxed], "operation": "cut", "offset": gap}))?;
+    Ok(piece)
+}
+
+/// A world box as a box in the frame's coordinates.
+fn local_box(f: Frame, lo: [f64; 3], hi: [f64; 3]) -> Bounds {
+    let (a, b) = (f.local(lo), f.local(hi));
+    Bounds { min: [0, 1, 2].map(|i| a[i].min(b[i])), max: [0, 1, 2].map(|i| a[i].max(b[i])) }
+}
+
+/// Where retention pegs go on a face's footprint: a grid `3 d` apart, at least `d` in from its
+/// edges, centred, at most `most` of them (every other point of the grid when there are more).
+fn peg_points(lo: [f64; 2], hi: [f64; 2], d: f64, most: usize) -> Vec<(f64, f64)> {
+    let (w, h) = (hi[0] - lo[0] - 2.0 * d, hi[1] - lo[1] - 2.0 * d);
+    if w < 0.0 || h < 0.0 || most == 0 {
+        return Vec::new();
+    }
+    let pitch = 3.0 * d;
+    let (nx, ny) = ((w / pitch).floor() as usize + 1, (h / pitch).floor() as usize + 1);
+    // Thin the grid evenly until it fits.
+    let (mut stride_x, mut stride_y) = (1, 1);
+    while nx.div_ceil(stride_x) * ny.div_ceil(stride_y) > most {
+        if nx.div_ceil(stride_x) >= ny.div_ceil(stride_y) {
+            stride_x += 1;
+        } else {
+            stride_y += 1;
+        }
+    }
+    let mid = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+    let mut out = Vec::new();
+    for i in (0..nx).step_by(stride_x) {
+        for j in (0..ny).step_by(stride_y) {
+            let x = mid.0 + (i as f64 - (nx as f64 - 1.0) / 2.0) * pitch;
+            let y = mid.1 + (j as f64 - (ny as f64 - 1.0) / 2.0) * pitch;
+            out.push((x, y));
+        }
+    }
+    out
+}
+
+/// Retention pegs on a backing insert: round pegs that stand from its silicone side into the
+/// silicone, 2/3 of the silicone's thickness `t` long (so a third of it is left over their tips),
+/// each locked with ribs, a flared head, or both. The face is at `plane` along `axis`, the insert
+/// beyond it on `sign`'s side, the silicone between. How many pegs.
+#[allow(clippy::too_many_arguments)]
+fn add_pegs(insert: &str, axis: usize, sign: f64, plane: f64, lo: [f64; 2], hi: [f64; 2], t: f64, lock: PegLock) -> Result<usize, PluginError> {
+    let length = 2.0 * t / 3.0;
+    let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
+    let (b, c) = across(axis);
+    let tip = plane + sign * (t - length);
+    let base = plane + sign * (t + 0.6);
+    let dir = {
+        let mut v = [0.0; 3];
+        v[axis] = sign;
+        v
+    };
+    let at = |u: f64, v: f64, w: f64| {
+        let mut p = [0.0; 3];
+        p[axis] = w;
+        p[b] = u;
+        p[c] = v;
+        p
+    };
+    let rib_h = 0.15 * d;
+    let rib_t = (0.3 * d).max(0.4);
+    let points = peg_points(lo, hi, d, MAX_PEGS);
+    for &(u, v) in &points {
+        run("solid.cylinder", json!({
+            "diameter": d, "height": (base - tip).abs(), "base": at(u, v, tip), "axis": dir, "operation": "join", "targets": [insert]
+        }))?;
+        if matches!(lock, PegLock::Ribs | PegLock::Both) {
+            for frac in [0.35, 0.7] {
+                let centre = tip + sign * frac * length;
+                run("solid.cylinder", json!({
+                    "diameter": d + 2.0 * rib_h, "height": rib_t, "base": at(u, v, centre - sign * rib_t / 2.0), "axis": dir,
+                    "operation": "join", "targets": [insert]
+                }))?;
+            }
+        }
+        if matches!(lock, PegLock::Head | PegLock::Both) {
+            run("solid.cylinder", json!({
+                "diameter": 1.8 * d, "height": 0.2 * length, "base": at(u, v, tip), "axis": dir, "operation": "join", "targets": [insert]
+            }))?;
+        }
+    }
+    Ok(points.len())
 }
 
 /// The grown part as a body, by the outline method: its slabs extruded and joined.
@@ -280,10 +480,10 @@ fn volume(body: &str) -> Result<f64, PluginError> {
 }
 
 /// Where a pour hole or vent starts: just inside the silicone layer over `top`. Over a supported
-/// face the layer is `support_layer` thick; the hole still reaches the cavity and stays above the
-/// part.
+/// face the layer is `support_thickness` thick; the hole still reaches the cavity and stays above
+/// the part.
 fn hole_start(o: &Options, top: f64, supported: bool) -> f64 {
-    let layer = if supported { o.support_layer } else { o.silicone };
+    let layer = if supported { o.support_thickness } else { o.silicone };
     top + layer - INTO_CAVITY.min(0.5 * layer)
 }
 
@@ -310,12 +510,22 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // direction; the outline grid reaches a little farther (its sampling reach and cell edge).
     step(0.3, "Making the mold")?;
     let by_offset = offset_will_work(o, part)?;
-    if !o.support.is_empty() && !by_offset {
+    // The part's faces, when any are picked (for supports and for inserts).
+    let list: Vec<Value> = if o.support.is_empty() && o.insert_faces.is_empty() {
+        Vec::new()
+    } else {
+        run("model.faces", json!({"body": part}))?["faces"].as_array().cloned().unwrap_or_default()
+    };
+    let support_idx = pick_indices(&o.support, &list, "support_faces")?;
+    let insert_idx = pick_indices(&o.insert_faces, &list, "insert_faces")?;
+    // More or less silicone over the supported faces needs the offset of part of the part.
+    let thickness_changes = !support_idx.is_empty() && (o.support_thickness - o.silicone).abs() > 0.05;
+    if thickness_changes && !by_offset {
         let reason = match o.method {
-            Method::Outline => "faces to hug more closely need the exact offset: set Silicone layer built by to Exact offset",
-            _ => "faces to hug more closely need the exact offset, and this part looks like the offset will refuse it: leave the faces out",
+            Method::Outline => "a different silicone thickness over supported faces needs the exact offset: set Silicone layer built by to Exact offset, or set the support thickness to the layer",
+            _ => "a different silicone thickness over supported faces needs the exact offset, and this part looks like the offset will refuse it: set the support thickness to the layer",
         };
-        return Err(invalid("support_faces", reason));
+        return Err(invalid("support_thickness", reason));
     }
     let extent_uv = if by_offset { o.silicone } else { outline::extent(&bounds, o.silicone) };
     let extent = |i: usize| if i == f.w { o.silicone } else { extent_uv };
@@ -342,10 +552,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mold = host::block(wmin, wmax, "Mold")?;
     let silicone;
     if by_offset {
-        if o.support.is_empty() {
-            run("solid.combine", json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+        if thickness_changes {
+            cut_with_support(o, &mold, part, &list, &support_idx)?;
         } else {
-            cut_with_support(o, &mold, part)?;
+            run("solid.combine", json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
         }
         // The silicone: what the cavity holds beside the part.
         step(0.5, "Working out the silicone")?;
@@ -403,8 +613,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         // start their holes lower, so a hole never stops short of the cavity.
         let mut spout_supported = false;
         let mut vent_supported = vec![false; vent_cols.len()];
-        if !o.support.is_empty() {
-            let mid = 0.5 * (o.support_layer + o.silicone);
+        if thickness_changes && o.support_thickness < o.silicone {
+            let mid = 0.5 * (o.support_thickness + o.silicone);
             let mut points: Vec<[f64; 3]> = Vec::new();
             if let Some((u, v, top)) = placed {
                 points.push(pour.world(u, v, top + mid));
@@ -441,6 +651,55 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     }
 
+    // Inserts cut out of the whole mold before it is split: a backing insert over each supported
+    // face (with retention pegs, so it stays on the cured silicone) and the loose inserts the user
+    // placed, each out along the way its face points, or the way chosen.
+    let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
+    let mut insert_list: Vec<Value> = Vec::new();
+    let mut insert_boxes: Vec<Bounds> = Vec::new();
+    let mut insert_bodies: Vec<String> = Vec::new();
+    let backing: Vec<usize> = if o.support_insert { support_idx.clone() } else { Vec::new() };
+    let jobs: Vec<(usize, bool)> = backing.iter().map(|&i| (i, true)).chain(insert_idx.iter().map(|&i| (i, false))).collect();
+    for (k, &(idx, is_support)) in jobs.iter().enumerate() {
+        step(0.7, "Cutting the inserts")?;
+        let face = &list[idx];
+        let c = host::triple(&face["centroid"]).unwrap_or(centre);
+        let (a, s) = match (is_support, o.insert_direction) {
+            (false, Some(d)) => d,
+            _ => axis_of(outward(face, centre)),
+        };
+        let (b, d2) = across(a);
+        let (flo, fhi) = footprint(&mesh, face, centre, a);
+        let margin = extent_uv + o.door_gap;
+        let (mut lo, mut hi) = ([0.0; 3], [0.0; 3]);
+        lo[b] = flo[0] - margin;
+        hi[b] = fhi[0] + margin;
+        lo[d2] = flo[1] - margin;
+        hi[d2] = fhi[1] + margin;
+        // The box starts at the silicone's outer side over the face (the face plus its thickness), so
+        // the piece is the mold beyond the silicone and has no skirt up round the layer's rim.
+        let thickness = if is_support { o.support_thickness } else { o.silicone };
+        if s > 0.0 {
+            lo[a] = c[a] + thickness;
+            hi[a] = wmax[a] + 1.0;
+        } else {
+            lo[a] = wmin[a] - 1.0;
+            hi[a] = c[a] - thickness;
+        }
+        let kind = if is_support { "Support insert" } else { "Placed insert" };
+        let piece = cut_piece(&mold, lo, hi, o.door_gap, kind)?;
+        let pegs = if is_support && o.pegs { add_pegs(&piece, a, s, c[a], flo, fhi, thickness, o.peg_lock)? } else { 0 };
+        let piece = host::rename(&piece, &format!("{kind} {}", k + 1))?;
+        host::colour(&piece, if is_support { SUPPORT_COLOUR } else { INSERT_COLOUR })?;
+        insert_list.push(json!({
+            "body": piece, "kind": kind.to_lowercase(), "face": idx,
+            "comes_out": format!("{}{}", if s > 0.0 { "+" } else { "-" }, ["X", "Y", "Z"][a]),
+            "silicone_mm": thickness, "pegs": pegs
+        }));
+        insert_boxes.push(local_box(f, lo, hi));
+        insert_bodies.push(piece);
+    }
+
     step(0.75, "Splitting the mold")?;
     let (ba, bb) = (f.local(wmin), f.local(wmax));
     let blk = Bounds {
@@ -468,9 +727,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     // Doors: where the mother mold would lock on the part, a piece that pulls out sideways.
     let mut door_list: Vec<Value> = Vec::new();
-    let mut door_boxes: Vec<Bounds> = Vec::new();
+    let mut door_boxes: Vec<Bounds> = insert_boxes.clone();
     let mut top_doors: Vec<String> = Vec::new();
-    if o.doors && o.max_pieces > 2 {
+    let pieces_used = 2 + insert_bodies.len();
+    if o.doors && o.max_pieces > pieces_used {
         step(0.8, "Cutting the doors")?;
         let locked: Vec<(plan::Undercut, f64, f64)> = undercuts
             .iter()
@@ -479,7 +739,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 (*u, w0, w1)
             })
             .collect();
-        let regions = layout::trapped(&survey.grid, &locked, o.max_pieces - 2);
+        let regions = layout::trapped(&survey.grid, &locked, o.max_pieces - pieces_used);
         let tol = 1e-3 * survey.grid.bounds.size(2).max(1.0);
         let cell = (survey.grid.bounds.size(0) / survey.grid.n as f64, survey.grid.bounds.size(1) / survey.grid.n as f64);
         let reach = (0.02 * survey.grid.bounds.size(2)).max(0.5);
@@ -488,7 +748,40 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let near = f.world(b.mid(0), b.mid(1), b.mid(2)).map(plan::round);
             let travel = |w: &Way| if w.sign > 0.0 { blk.max[w.axis] - b.max[w.axis] } else { b.min[w.axis] - blk.min[w.axis] };
             let Some(way) = free_ways(&local, b, tol).into_iter().min_by(|x, y| travel(x).total_cmp(&travel(y))) else {
-                notes.push(format!("no door frees the undercut near {near:?}: nothing pulls straight out of it sideways"));
+                // No way out sideways: a loose insert that comes out through the parting plane, if
+                // nothing of the part is between the locked region and that plane.
+                let along = t.members.iter().all(|&m| {
+                    let (u, w0, w1) = locked[m];
+                    if u.top { w0 - parting < 0.3 } else { parting - w1 < 0.3 }
+                });
+                if !along {
+                    notes.push(format!("nothing frees the undercut near {near:?}: it cannot go sideways, and the part is in the way along the opening"));
+                    continue;
+                }
+                let margin = 0.5 * cell.0.max(cell.1) + extent_uv;
+                let mut lo = [b.min[0] - margin, b.min[1] - margin, 0.0];
+                let mut hi = [b.max[0] + margin, b.max[1] + margin, 0.0];
+                if t.top {
+                    lo[2] = parting;
+                    hi[2] = b.max[2];
+                } else {
+                    lo[2] = b.min[2];
+                    hi[2] = parting;
+                }
+                let (p, q) = (f.world(lo[0], lo[1], lo[2]), f.world(hi[0], hi[1], hi[2]));
+                let (wl, wh) = ([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])));
+                let half = if t.top { &top } else { bottom.as_ref().unwrap_or(&top) };
+                let piece = cut_piece(half, wl, wh, o.door_gap, "Loose insert")?;
+                let piece = host::rename(&piece, &format!("Insert {}", door_list.len() + 1))?;
+                host::colour(&piece, INSERT_COLOUR)?;
+                door_list.push(json!({
+                    "body": piece, "kind": "loose insert", "pulls": format!("{}{}", if t.top { "-" } else { "+" }, f.axis_name()),
+                    "near": near, "locks_mm3": plan::round(t.volume), "in": if t.top { "top half" } else { "bottom half" }
+                }));
+                door_boxes.push(Bounds { min: lo, max: hi });
+                if t.top {
+                    top_doors.push(piece);
+                }
                 continue;
             };
             // The door's box: the region and the silicone layer round it, out through the wall.
@@ -514,7 +807,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let door = host::rename(&door, &format!("Door {}", door_list.len() + 1))?;
             host::colour(&door, DOOR_COLOUR)?;
             let sign = if way.sign > 0.0 { "+" } else { "-" };
-            door_list.push(json!({"body": door, "pulls": format!("{sign}{}", if a == 0 { "u" } else { "v" }), "near": near, "locks_mm3": plan::round(t.volume), "in": if t.top { "top half" } else { "bottom half" }}));
+            door_list.push(json!({"body": door, "kind": "door", "pulls": format!("{sign}{}", if a == 0 { "u" } else { "v" }), "near": near, "locks_mm3": plan::round(t.volume), "in": if t.top { "top half" } else { "bottom half" }}));
             door_boxes.push(Bounds { min: lo, max: hi });
             if t.top {
                 top_doors.push(door);
@@ -565,6 +858,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut made: Vec<&str> = vec![&top, &silicone];
     made.extend(bottom.as_deref());
     made.extend(door_list.iter().filter_map(|d| d["body"].as_str()));
+    made.extend(insert_bodies.iter().map(String::as_str));
     made.extend(lid.as_deref());
     if o.lay_out && bottom.is_some() {
         let mut moving: Vec<&str> = vec![&top];
@@ -602,9 +896,53 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "pour_hole": spout,
         "vents": vents,
         "doors": door_list,
+        "inserts": insert_list,
         "lid": lid,
         "undercuts": undercut_reply,
         "notes": notes,
         "host_calls": host::calls(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_direction_is_its_biggest_axis_and_sign() {
+        assert_eq!(axis_of([0.1, -0.2, -0.9]), (2, -1.0));
+        assert_eq!(axis_of([0.0, 1.0, 0.1]), (1, 1.0));
+        assert_eq!(axis_of([-0.7, 0.2, 0.1]), (0, -1.0));
+    }
+
+    #[test]
+    fn the_axes_across_an_axis_are_the_other_two() {
+        assert_eq!(across(0), (1, 2));
+        assert_eq!(across(2), (0, 1));
+    }
+
+    #[test]
+    fn pegs_sit_on_a_grid_inside_the_face_and_never_exceed_the_most() {
+        // A 30 x 20 face, 2 mm pegs: pitch 6, edges kept 2 mm clear.
+        let pts = peg_points([0.0, 0.0], [30.0, 20.0], 2.0, 100);
+        assert!(!pts.is_empty());
+        for &(x, y) in &pts {
+            assert!(x >= 2.0 - 1e-9 && x <= 28.0 + 1e-9 && y >= 2.0 - 1e-9 && y <= 18.0 + 1e-9, "({x}, {y})");
+        }
+        // Centred: the middle of the points is the middle of the face.
+        let (cx, cy) = (pts.iter().map(|p| p.0).sum::<f64>() / pts.len() as f64, pts.iter().map(|p| p.1).sum::<f64>() / pts.len() as f64);
+        assert!((cx - 15.0).abs() < 1e-9 && (cy - 10.0).abs() < 1e-9);
+        // The cap thins the grid.
+        let few = peg_points([0.0, 0.0], [30.0, 20.0], 2.0, 4);
+        assert!(!few.is_empty() && few.len() <= 4);
+        // A face too small for even one peg gets none.
+        assert!(peg_points([0.0, 0.0], [3.0, 3.0], 2.0, 12).is_empty());
+    }
+
+    #[test]
+    fn a_world_box_is_the_same_box_in_the_frame() {
+        let b = local_box(Frame::new(0), [1.0, 2.0, 3.0], [4.0, 6.0, 9.0]);
+        // Frame along X: u is Y, v is Z, w is X.
+        assert_eq!((b.min, b.max), ([2.0, 3.0, 1.0], [6.0, 9.0, 4.0]));
+    }
 }

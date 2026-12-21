@@ -9,7 +9,8 @@
         "index": 0
       }
     ],
-    "keys": false
+    "keys": false,
+    "support_thickness": 1.5
   },
   "expect": {
     "reply": {
@@ -18,9 +19,9 @@
       }
     },
     "model": {
-      "body_count": 4,
+      "body_count": 5,
       "total": {
-        "volume_mm3": 117853.4198173446
+        "volume_mm3": 117123.51340993497
       }
     }
   }

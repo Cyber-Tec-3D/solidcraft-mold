@@ -22,6 +22,7 @@ No host calls, unit tested natively:
 - `src/base.rs`: the mold base's plates and pins.
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification).
+- `src/silicone_mold.rs` (pure helpers: axes of a face, retention peg grid, boxes in the frame).
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.

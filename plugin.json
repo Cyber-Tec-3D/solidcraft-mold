@@ -1052,31 +1052,116 @@
               },
               "support_faces": {
                 "type": "array",
-                "title": "Faces to support",
-                "description": "Faces of the part the rigid mold should hug more closely, so the silicone over them is thin and backed (thin or delicate detail). Needs the exact offset.",
-                "maxItems": 20,
+                "title": "Faces needing solid support",
+                "description": "Faces of the part (thin or delicate areas) to back with a rigid insert that lifts out of the mold and stays on the cured silicone, with the silicone thickness over them set below.",
+                "maxItems": 12,
                 "x-solidcraft-selection": {
                   "version": 1,
                   "accept": [
                     "face"
                   ]
                 },
-                "x-solidcraft-section": "Silicone"
+                "x-solidcraft-section": "Support"
               },
-              "support_layer": {
+              "support_thickness": {
                 "type": "number",
                 "title": "Silicone over supported faces",
-                "description": "The silicone's thickness over the picked faces: at least 0.5 mm and less than the layer.",
-                "default": 1.5,
-                "minimum": 0.5,
+                "description": "The silicone's thickness over the picked faces: more or less than the layer, 1 to 20 mm. Left at the layer, only the backing insert is added. A different thickness needs the exact offset.",
+                "default": 5,
+                "minimum": 1,
+                "maximum": 20,
                 "unit": "mm",
-                "x-solidcraft-visible-when": {
-                  "field": "shell_method",
-                  "in": [
-                    "auto",
-                    "offset"
-                  ]
+                "x-solidcraft-section": "Support"
+              },
+              "support_insert": {
+                "type": "boolean",
+                "title": "Backing insert",
+                "description": "A separate rigid piece over each supported face, cut out of the mold with a gap, that lifts out and stays with the cured silicone.",
+                "default": true,
+                "x-solidcraft-section": "Support"
+              },
+              "pegs": {
+                "type": "boolean",
+                "title": "Retention pegs",
+                "description": "Pegs on the backing insert that sink into the silicone, 2/3 of its thickness long, so the insert stays on it.",
+                "default": true,
+                "x-solidcraft-enabled-when": {
+                  "field": "support_insert",
+                  "eq": true
                 }
+              },
+              "peg_lock": {
+                "type": "string",
+                "title": "Peg locking",
+                "description": "Ribs: rings along each peg. Head: a flared tip. Both.",
+                "default": "ribs",
+                "oneOf": [
+                  {
+                    "const": "ribs",
+                    "title": "Ribs"
+                  },
+                  {
+                    "const": "head",
+                    "title": "Flared head"
+                  },
+                  {
+                    "const": "both",
+                    "title": "Ribs and head"
+                  }
+                ],
+                "x-solidcraft-enabled-when": {
+                  "field": "pegs",
+                  "eq": true
+                }
+              },
+              "insert_faces": {
+                "type": "array",
+                "title": "Faces to free with an insert",
+                "description": "Faces of the part where the mold would lock and no door or loose insert was found: a separate piece over each, out along the direction below. The ones found automatically are listed in the reply.",
+                "maxItems": 12,
+                "x-solidcraft-selection": {
+                  "version": 1,
+                  "accept": [
+                    "face"
+                  ]
+                },
+                "x-solidcraft-section": "Pieces"
+              },
+              "insert_direction": {
+                "type": "string",
+                "title": "Insert comes out",
+                "description": "Automatic: the way each picked face points.",
+                "default": "auto",
+                "oneOf": [
+                  {
+                    "const": "auto",
+                    "title": "Automatic"
+                  },
+                  {
+                    "const": "-Z",
+                    "title": "Down (-Z)"
+                  },
+                  {
+                    "const": "+Z",
+                    "title": "Up (+Z)"
+                  },
+                  {
+                    "const": "-X",
+                    "title": "Left (-X)"
+                  },
+                  {
+                    "const": "+X",
+                    "title": "Right (+X)"
+                  },
+                  {
+                    "const": "-Y",
+                    "title": "Front (-Y)"
+                  },
+                  {
+                    "const": "+Y",
+                    "title": "Back (+Y)"
+                  }
+                ]
               },
             "shell_wall": {
               "type": "number",
