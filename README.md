@@ -124,9 +124,14 @@ design; the inserts keep their own steps.
 A rigid mother mold with a tight silicone layer, for flexible molds that need far less silicone
 than a pour box (for a 60 x 60 x 35 mm part, a few ml against hundreds).
 
-- **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold, made with
-  SolidCraft's offset of the part; the silicone is a body of its own and its volume gives the
-  **ml and grams to mix**.
+- **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold; the
+  silicone is a body of its own and its volume gives the **ml and grams to mix**.
+- **Layer built by**: SolidCraft's exact **offset** of the part (smooth), or **stacked outlines**
+  grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
+  through the part are filled), which works on any part. **Automatic** uses the offset unless the part
+  has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
+- **Faces to support**: pick faces of the part and the rigid mold comes closer there (the silicone over
+  them is the **support layer**, at least 0.5 mm), with a transition round their edge. Exact offset only.
 - **Mold wall** outside the layer (the keys sit in it).
 - **Parting** and **opens along** as in the casting mold: the mother mold splits in two halves
   with registration keys.
@@ -135,9 +140,10 @@ than a pour box (for a 60 x 60 x 35 mm part, a few ml against hundreds).
   default 6) with the halves.
 - **Top**: closed, with a **pour hole** and **air vents** up from the part's high points, or **open**
   to pour into, with an optional **lid** that fits the opening.
-- Needs a clean solid the kernel can offset: a part made from a mesh with tiny curved faces, or one
-  whose concave curves are tighter than the layer, is refused by the offset (SolidCraft says
-  how thick the layer may be). Doors are straight boxes pulled one way; there is no draft on them yet.
+- The outline method makes a stepped layer (20 slabs from the part's mesh, so at most 16,384
+  triangles) and takes 30 to 60 seconds on a part like a corner sweep; the offset is smooth but
+  refuses a part made from a mesh. Doors are straight boxes pulled one way with a gap; there is no draft
+  or chamfer on them yet.
 
 ## Use it
 

@@ -19,7 +19,8 @@ use crate::host::{self, run, step};
 use crate::injection::free_ways;
 use crate::invalid;
 use crate::layout::{self, Way};
-use crate::mesh::Columns;
+use crate::mesh::{Columns, Mesh};
+use crate::outline;
 use crate::plan::{self, Bounds, Frame, Parting, Side};
 use crate::survey::Survey;
 use serde_json::{Value, json};
@@ -38,9 +39,28 @@ const LID_COLOUR: &str = "#c58af9";
 const LID_PLATE: f64 = 3.0;
 const LID_LIP: f64 = 2.0;
 
+/// How the silicone layer is built.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Method {
+    /// The offset when the part looks like one it will take, else the outline.
+    Auto,
+    /// SolidCraft's exact offset of the part: smooth, but it refuses a part with tiny curved faces.
+    Offset,
+    /// A stack of thin slabs grown from the part's mesh: any part, but in steps.
+    Outline,
+}
+
+/// How many slabs the outline method stacks.
+const SLABS: usize = 20;
+
 #[derive(Clone, Debug)]
 pub struct Options {
+    pub method: Method,
     pub body: Vec<String>,
+    /// Faces of the part (index, or a point on them) the rigid mold is to hug more closely.
+    pub support: Vec<Value>,
+    /// The silicone's thickness over those faces, mm.
+    pub support_layer: f64,
     /// The silicone layer's thickness, mm.
     pub silicone: f64,
     /// The mother mold's wall outside the layer, mm.
@@ -77,6 +97,10 @@ impl Options {
         if !(shell.is_finite() && shell >= 3.0) {
             return Err(invalid("shell_wall", "must be at least 3 mm"));
         }
+        let support_layer = num(p, "support_layer", 1.5);
+        if !(support_layer.is_finite() && support_layer >= 0.5 && support_layer < silicone) {
+            return Err(invalid("support_layer", "must be at least 0.5 mm and thinner than the silicone layer"));
+        }
         let vents = p.get("vents").and_then(Value::as_u64).unwrap_or(2);
         if vents > 8 {
             return Err(invalid("vents", "at most 8"));
@@ -87,8 +111,17 @@ impl Options {
             "open" => true,
             other => return Err(invalid("top", format!("`{other}` is not closed or open"))),
         };
+        let method = match p.get("shell_method").and_then(Value::as_str).unwrap_or("auto") {
+            "auto" => Method::Auto,
+            "offset" => Method::Offset,
+            "outline" => Method::Outline,
+            other => return Err(invalid("shell_method", format!("`{other}` is not auto, offset or outline"))),
+        };
         Ok(Options {
+            method,
             body: host::picked_bodies(p, "body")?,
+            support: p.get("support_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
+            support_layer: num(p, "support_layer", 1.5),
             silicone,
             shell,
             frame: casting::frame(p)?,
@@ -108,6 +141,110 @@ impl Options {
             lay_out: flag(p, "lay_out", false),
         })
     }
+}
+
+/// Whether SolidCraft's offset will take the part at this layer. A refused command ends the run, so
+/// `Auto` has to look first: a part with faces that are neither planes nor the usual curves (made
+/// from a mesh, say) is sent to the outline method, and so is one with a hollow curve (a hole, an
+/// inside fillet) tighter than the layer, where the offset folds.
+fn offset_will_work(o: &Options, part: &str) -> Result<bool, PluginError> {
+    match o.method {
+        Method::Offset => return Ok(true),
+        Method::Outline => return Ok(false),
+        Method::Auto => {}
+    }
+    let faces = run("model.faces", json!({"body": part}))?;
+    let list = faces["faces"].as_array().cloned().unwrap_or_default();
+    if list.iter().any(|f| f["surface_type"] == "other") {
+        return Ok(false);
+    }
+    let mut probes: Vec<Value> = Vec::new();
+    for f in &list {
+        let (radius, centre, axis) = if let Some(r) = f["cylinder"]["radius"].as_f64() {
+            (r, host::triple(&f["cylinder"]["origin"]), host::triple(&f["cylinder"]["axis"]))
+        } else if let Some(r) = f["sphere"]["radius"].as_f64() {
+            (r, host::triple(&f["sphere"]["center"]), None)
+        } else {
+            continue;
+        };
+        if radius >= o.silicone {
+            continue;
+        }
+        let (Some(p), Some(c)) = (host::triple(&f["point"]), centre) else { continue };
+        let mut radial = [0, 1, 2].map(|i| p[i] - c[i]);
+        if let Some(a) = axis {
+            let along: f64 = (0..3).map(|i| radial[i] * a[i]).sum();
+            radial = [0, 1, 2].map(|i| radial[i] - along * a[i]);
+        }
+        let len = radial.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if len > 1e-9 && probes.len() < 250 {
+            probes.push(json!([0, 1, 2].map(|i| p[i] + radial[i] / len * 0.3)));
+        }
+    }
+    if probes.is_empty() {
+        return Ok(true);
+    }
+    // A probe just off the face, away from its axis, that is inside the part means the part's
+    // material is outside the curve: a hollow one.
+    let r = run("inspect.classify_points", json!({"body": part, "points": probes}))?;
+    let hollow = r["results"].as_array().into_iter().flatten().any(|x| x["class"] == "inside");
+    Ok(!hollow)
+}
+
+/// The offset cut of the mother mold when some faces of the part are to be hugged more closely:
+/// the cut is made with a copy of the part whose picked faces are pushed in by the difference
+/// between the layer and the support layer, so the whole copy's offset by the layer leaves only
+/// the support layer over them.
+fn cut_with_support(o: &Options, mold: &str, part: &str) -> Result<(), PluginError> {
+    let faces = run("model.faces", json!({"body": part}))?;
+    let list = faces["faces"].as_array().cloned().unwrap_or_default();
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    for item in &o.support {
+        let index = item["index"].as_u64().map(|i| i as usize).or_else(|| {
+            // No index: the face whose own point is where the pick is.
+            let at = host::triple(&item["point"])?;
+            list.iter().position(|f| host::triple(&f["point"]).is_some_and(|p| (0..3).all(|i| (p[i] - at[i]).abs() < 1e-3)))
+        });
+        let point = index.and_then(|i| list.get(i)).and_then(|f| host::triple(&f["point"]));
+        points.push(point.ok_or_else(|| invalid("support_faces", "pick faces of the part itself"))?);
+    }
+    if points.len() >= list.len() {
+        return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
+    }
+    let tool = host::copy(part, "Support tool")?;
+    run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_layer - o.silicone}))?;
+    run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+    run("solid.remove", json!({"bodies": [tool]}))?;
+    Ok(())
+}
+
+/// The grown part as a body, by the outline method: its slabs extruded and joined.
+fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds) -> Result<String, PluginError> {
+    let slabs = outline::slabs(local, bounds, o.silicone, SLABS);
+    let mut bodies: Vec<String> = Vec::new();
+    for (k, s) in slabs.iter().enumerate() {
+        step(0.3 + 0.2 * k as f32 / slabs.len() as f32, "Growing the silicone layer")?;
+        for ring in &s.loops {
+            let reply = run("sketch.create", json!({
+                "plane": {"origin": f.world(0.0, 0.0, s.w0), "x_dir": f.world(1.0, 0.0, 0.0), "y_dir": f.world(0.0, 1.0, 0.0)},
+                "name": format!("Layer {}", k + 1)
+            }))?;
+            let id = reply["sketch"].clone();
+            let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
+            run("sketch.line", json!({"points": points, "closed": true}))?;
+            run("sketch.finish", json!({}))?;
+            // Each slab runs a little into the next, so they join across a face, not along one.
+            let made = run("solid.extrude", json!({"sketch": id, "distance": s.w1 - s.w0 + 0.2, "operation": "new", "body_name": "Layer"}))?;
+            bodies.push(host::created(&made, "solid.extrude")?);
+        }
+    }
+    let first = bodies.first().cloned().ok_or_else(|| PluginError::Unsupported("the part has no material to grow a layer round".into()))?;
+    if bodies.len() > 1 {
+        run("solid.combine", json!({"target": first, "tools": &bodies[1..], "operation": "join", "touching": "one_body"}))?;
+    }
+    // The slabs' sketches would clutter the design (and a plugin's sketches can't be hidden).
+    run("body.remove_history", json!({"body": first}))?;
+    Ok(first)
 }
 
 /// A body's volume, mm³.
@@ -146,14 +283,30 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.3, "Making the mold")?;
+    let by_offset = offset_will_work(o, part)?;
     let mold = host::block(wmin, wmax, "Mold")?;
-    run("solid.combine", json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
-
-    // The silicone: what the cavity holds beside the part.
-    step(0.5, "Working out the silicone")?;
-    let silicone = host::block(wmin, wmax, "Silicone")?;
-    run("solid.combine", json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
-    run("solid.combine", json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+    let silicone;
+    if !o.support.is_empty() && !by_offset {
+        return Err(invalid("support_faces", "faces to hug more closely need the exact offset: set the layer to Exact offset (a part it refuses cannot have them)"));
+    }
+    if by_offset {
+        if o.support.is_empty() {
+            run("solid.combine", json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+        } else {
+            cut_with_support(o, &mold, part)?;
+        }
+        // The silicone: what the cavity holds beside the part.
+        step(0.5, "Working out the silicone")?;
+        silicone = host::block(wmin, wmax, "Silicone")?;
+        run("solid.combine", json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
+        run("solid.combine", json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+    } else {
+        let grown = grown_by_outline(o, f, &local, &bounds)?;
+        run("solid.combine", json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
+        step(0.5, "Working out the silicone")?;
+        run("solid.combine", json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+        silicone = host::rename(&grown, "Silicone")?;
+    }
     let silicone_mm3 = volume(&silicone)?;
 
     // Pouring is by gravity: down world Z.
@@ -318,6 +471,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         ),
         "part": part,
         "halves": {"top": top, "bottom": bottom},
+        "shell_method": if by_offset { "offset" } else { "outline" },
         "silicone": {"body": silicone, "layer_mm": o.silicone, "ml": r(ml), "g": (ml * o.density).round(), "mix_g": (ml * o.density * 1.1).ceil()},
         "opens_along": f.axis_name(),
         "parting_plane": {"origin": f.world(r(uc), r(vc), r(parting)).map(r), "normal": f.normal()},

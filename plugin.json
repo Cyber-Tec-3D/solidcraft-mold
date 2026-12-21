@@ -20,6 +20,7 @@
       "inspect.classify_points",
       "inspect.draft",
       "inspect.measure",
+      "model.faces",
       "model.mesh",
       "plugin.preview",
       "select.set",
@@ -30,8 +31,10 @@
       "solid.combine",
       "solid.cone",
       "solid.cylinder",
+      "solid.extrude",
       "solid.loft",
       "solid.move",
+      "solid.offset_face",
       "solid.remove",
       "solid.scale",
       "solid.sphere",
@@ -1026,6 +1029,55 @@
               "unit": "mm",
               "x-solidcraft-section": "Silicone"
             },
+              "shell_method": {
+                "type": "string",
+                "title": "Silicone layer built by",
+                "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Automatic picks the offset when it will take the part.",
+                "default": "auto",
+                "oneOf": [
+                  {
+                    "const": "auto",
+                    "title": "Automatic"
+                  },
+                  {
+                    "const": "offset",
+                    "title": "Exact offset"
+                  },
+                  {
+                    "const": "outline",
+                    "title": "Stacked outlines"
+                  }
+                ],
+                "x-solidcraft-section": "Silicone"
+              },
+              "support_faces": {
+                "type": "array",
+                "title": "Faces to support",
+                "description": "Faces of the part the rigid mold should hug more closely, so the silicone over them is thin and backed (thin or delicate detail). Needs the exact offset.",
+                "maxItems": 20,
+                "x-solidcraft-selection": {
+                  "version": 1,
+                  "accept": [
+                    "face"
+                  ]
+                },
+                "x-solidcraft-section": "Silicone"
+              },
+              "support_layer": {
+                "type": "number",
+                "title": "Silicone over supported faces",
+                "description": "The silicone's thickness over the picked faces: at least 0.5 mm and less than the layer.",
+                "default": 1.5,
+                "minimum": 0.5,
+                "unit": "mm",
+                "x-solidcraft-visible-when": {
+                  "field": "shell_method",
+                  "in": [
+                    "auto",
+                    "offset"
+                  ]
+                }
+              },
             "shell_wall": {
               "type": "number",
               "title": "Mold wall",

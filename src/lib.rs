@@ -31,6 +31,7 @@ mod host;
 mod injection;
 mod layout;
 mod mesh;
+mod outline;
 mod parting;
 mod plan;
 mod silicone;

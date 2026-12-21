@@ -1,0 +1,26 @@
+{
+  "entry": "silicone-mold",
+  "design": "lid-side-hole.sc",
+  "params": {
+    "silicone_wall": 5
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Lid, with a 5 mm silicone layer (39.65 ml, about 48 g to mix).",
+        "shell_method": "outline",
+        "doors": [
+          {
+            "body": "Door 1"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 174659.36579437472
+      }
+    }
+  }
+}
