@@ -1,0 +1,17 @@
+{
+  "entry": "silicone-mold",
+  "design": "pawn.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Pawn",
+        "index": 1
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "pick flat faces for solid support"
+  }
+}

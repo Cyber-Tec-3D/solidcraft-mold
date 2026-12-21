@@ -1,0 +1,64 @@
+{
+  "entry": "mold-ports",
+  "design": "ports-block.sc",
+  "params": {
+    "bodies": [
+      "Mold top"
+    ],
+    "part": [
+      "Block"
+    ],
+    "pour_at": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0,
+        "point": [
+          10,
+          10,
+          10
+        ]
+      }
+    ],
+    "vents_at": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0,
+        "point": [
+          22,
+          5,
+          10
+        ]
+      }
+    ],
+    "pour_diameter": 6,
+    "vent_diameter": 2
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Cut 1 pour hole and 1 vent in Mold top, stopping 0.5 mm above `Block`.",
+        "from": "+Z",
+        "depth": "part",
+        "pour_holes": [
+          {
+            "at": [
+              10.0,
+              10.0,
+              27.0
+            ],
+            "diameter": 6.0
+          }
+        ],
+        "vents": 1
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 35302.56643090307
+      }
+    }
+  }
+}

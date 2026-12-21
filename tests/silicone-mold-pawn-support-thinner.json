@@ -9,7 +9,7 @@
         "index": 3
       }
     ],
-    "support_thickness": 2
+    "support_offset": -3
   },
   "expect": {
     "reply": {

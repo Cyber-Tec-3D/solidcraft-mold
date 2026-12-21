@@ -1,4 +1,4 @@
-//! The silicone mold: a rigid mother mold that hugs the part with a layer of silicone between
+﻿//! The silicone mold: a rigid mother mold that hugs the part with a layer of silicone between
 //! them, so a flexible mold takes a fraction of the silicone a pour box does.
 //!
 //! 1. read the part and find the parting plane (the casting mold's choices);
@@ -6,11 +6,14 @@
 //!    with the layer as an offset: the mother mold's cavity is the part grown by the layer;
 //! 3. the silicone is what is between: the cavity less the part, a body of its own (its volume
 //!    says how much to mix);
-//! 4. pour from the top: a pour hole and vents through the mother mold, or an open top;
+//! 4. pour from `pour_from` (world +Z by default): a pour hole and vents through the mother mold
+//!    (automatic, or at picked sketch/face points), or an open side;
 //! 5. split the mother mold on the parting plane and add registration keys.
 //!
 //! The mother mold is the box less the offset part, built by SolidCraft's own offset, so the part
-//! must be a clean solid the kernel can offset.
+//! must be a clean solid the kernel can offset. Supported faces may get a different silicone
+//! thickness (`support_offset`, more or less than the layer), a backing insert cut by an oriented
+//! slab parallel to the face, and retention pegs along the face normal, perpendicular to it.
 
 use crate::casting::{self, flag, num, positive};
 use crate::craft::plugin::types::PluginError;
@@ -22,6 +25,7 @@ use crate::layout::{self, Way};
 use crate::mesh::{Columns, Mesh};
 use crate::outline;
 use crate::plan::{self, Bounds, Frame, Parting, Side};
+use crate::ports::{self, Direction, End};
 use crate::survey::Survey;
 use serde_json::{Value, json};
 
@@ -64,6 +68,23 @@ pub enum PegLock {
     Both,
 }
 
+/// How far a retention peg reaches into the silicone: 2/3 of its thickness (standard), or 1/2
+/// (short). Both leave the tip short of the part, so a cover of silicone stays over the face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PegLength {
+    Normal,
+    Short,
+}
+
+impl PegLength {
+    pub fn fraction(self) -> f64 {
+        match self {
+            PegLength::Normal => 2.0 / 3.0,
+            PegLength::Short => 0.5,
+        }
+    }
+}
+
 /// The secondary parting: a second plane that cuts the halves into more pieces.
 #[derive(Clone, Debug)]
 pub enum Second {
@@ -90,16 +111,18 @@ pub struct Options {
     pub method: Method,
     pub body: Vec<String>,
     /// Faces of the part (index, or a point on them) that need solid support: the silicone over them
-    /// is `support_thickness` thick and a backing insert holds its outside.
+    /// is thicker or thinner by `support_offset`, and a backing insert holds its outside.
     pub support: Vec<Value>,
-    /// The silicone's thickness over the supported faces, mm: more or less than the layer.
-    pub support_thickness: f64,
+    /// Offset, mm, from the layer's thickness over the supported faces: positive adds silicone,
+    /// negative thins it. The result stays within 1..20 mm.
+    pub support_offset: f64,
     /// A backing insert over each supported face that lifts out of the mold and stays with the
     /// cured silicone.
     pub support_insert: bool,
-    /// Retention pegs on the backing insert, sunk into the silicone, and how they lock.
+    /// Retention pegs on the backing insert, sunk into the silicone, and how they lock and reach.
     pub pegs: bool,
     pub peg_lock: PegLock,
+    pub peg_length: PegLength,
     pub second: Second,
     pub second_splits: Splits,
     /// Faces of the part where the user wants a loose insert (to free a lock), and the way it
@@ -113,14 +136,28 @@ pub struct Options {
     pub frame: Frame,
     pub parting: Parting,
     pub parting_face: Option<(String, [f64; 3])>,
-    /// No roof: the mold stands open above the part, to pour into.
+    /// No roof on the pour side: the mold stands open there, to pour into.
     pub open_top: bool,
     /// A side of the part left exposed (world axis, sign): the mold stops at the part's face there,
     /// with no silicone or wall beyond it, so the part can be taken out and the silicone poured
     /// with that side up.
     pub exposed: Option<(usize, f64)>,
+    /// A rigid fused floor over the exposed face on this side (axis, sign), with its thickness:
+    /// the silicone keeps its exposed surface flush with the part, and the floor closes the mold.
+    pub floor: Option<(usize, f64)>,
+    pub floor_thickness: f64,
     /// With an open top: a lid that closes it after the pour.
     pub lid: bool,
+    /// The side pouring comes from (outward direction), world +Z by default.
+    pub pour_from: Direction,
+    /// Manual pour points: when any are given they replace the automatic spout.
+    pub pour_at: Vec<Value>,
+    /// Manual vent points: when any are given they replace the automatic vents.
+    pub vents_at: Vec<Value>,
+    /// Where manual ports end, and the margin above the part for `End::Part`.
+    pub port_end: End,
+    /// Automatic ports move clear of inserts instead of passing through them.
+    pub ports_clear_inserts: bool,
     pub pour: f64,
     pub vents: usize,
     pub vent_diameter: f64,
@@ -146,15 +183,35 @@ impl Options {
         if !(shell.is_finite() && shell >= 3.0) {
             return Err(invalid("shell_wall", "must be at least 3 mm"));
         }
-        let support_thickness = num(p, "support_thickness", silicone);
-        if !(support_thickness.is_finite() && (1.0..=20.0).contains(&support_thickness)) {
-            return Err(invalid("support_thickness", "must be between 1 and 20 mm"));
+        let support_offset = num(p, "support_offset", 0.0);
+        if !(support_offset.is_finite() && (-9.0..=9.0).contains(&support_offset)) {
+            return Err(invalid("support_offset", "must be between -9 and 9 mm"));
+        }
+        let support_layer = silicone + support_offset;
+        if !(1.0..=20.0).contains(&support_layer) {
+            let lo = (1.0 - silicone).max(-9.0);
+            let hi = (20.0 - silicone).min(9.0);
+            return Err(invalid(
+                "support_offset",
+                format!("with a {} mm silicone layer the offset must be between {} and {} mm, so the silicone over supported faces stays between 1 and 20 mm", plan::round(silicone), plan::round(lo), plan::round(hi)),
+            ));
+        }
+        if support_offset >= shell {
+            return Err(invalid(
+                "support_offset",
+                format!("the silicone over supported faces would reach as far as the {} mm mold wall: keep the offset under {} mm, or make the mold wall thicker", plan::round(shell), plan::round(shell)),
+            ));
         }
         let peg_lock = match p.get("peg_lock").and_then(Value::as_str).unwrap_or("ribs") {
             "ribs" => PegLock::Ribs,
             "head" => PegLock::Head,
             "both" => PegLock::Both,
             other => return Err(invalid("peg_lock", format!("`{other}` is not ribs, head or both"))),
+        };
+        let peg_length = match p.get("peg_length").and_then(Value::as_str).unwrap_or("normal") {
+            "normal" => PegLength::Normal,
+            "short" => PegLength::Short,
+            other => return Err(invalid("peg_length", format!("`{other}` is not normal or short"))),
         };
         let insert_direction = match p.get("insert_direction").and_then(Value::as_str).unwrap_or("auto") {
             "auto" => None,
@@ -186,18 +243,47 @@ impl Options {
         if !(2..=8).contains(&max_pieces) {
             return Err(invalid("max_pieces", "2 to 8"));
         }
-        let exposed = match p.get("exposed_face").and_then(Value::as_str).unwrap_or("none") {
-            "none" => None,
-            "-X" => Some((0, -1.0)),
-            "+X" => Some((0, 1.0)),
-            "-Y" => Some((1, -1.0)),
-            "+Y" => Some((1, 1.0)),
-            "-Z" => Some((2, -1.0)),
-            "+Z" => Some((2, 1.0)),
-            other => return Err(invalid("exposed_face", format!("`{other}` is not none or one of -X, +X, -Y, +Y, -Z, +Z"))),
+        let pour_from = match p.get("pour_from").and_then(Value::as_str) {
+            None => Direction::TOP,
+            Some(s) => Direction::parse(s).ok_or_else(|| invalid("pour_from", format!("`{s}` is not one of -X, +X, -Y, +Y, -Z, +Z")))?,
         };
-        if exposed.is_some() && open_top {
-            return Err(invalid("top", "an exposed face is the side the silicone is poured from: set Top to Closed"));
+        let mut exposed = match p.get("exposed_face").and_then(Value::as_str).unwrap_or("none") {
+            "none" => None,
+            other => Some(Direction::parse(other).ok_or_else(|| invalid("exposed_face", format!("`{other}` is not none or one of -X, +X, -Y, +Y, -Z, +Z")))?.as_side()),
+        };
+        let floor_on = flag(p, "floor", false);
+        let floor_face = match p.get("floor_face").and_then(Value::as_str) {
+            None => Direction { axis: 2, sign: -1.0 },
+            Some(s) => Direction::parse(s).ok_or_else(|| invalid("floor_face", format!("`{s}` is not one of -X, +X, -Y, +Y, -Z, +Z")))?,
+        };
+        let floor_thickness = num(p, "floor_thickness", 3.0);
+        if !(floor_thickness.is_finite() && floor_thickness >= 0.8) {
+            return Err(invalid("floor_thickness", "must be at least 0.8 mm"));
+        }
+        let floor = if floor_on {
+            let fs = floor_face.as_side();
+            match exposed {
+                None => {
+                    exposed = Some(fs);
+                    Some(fs)
+                }
+                Some(e) if e == fs => Some(fs),
+                Some(e) => {
+                    let name = |(a, s): (usize, f64)| format!("{}{}", if s < 0.0 { "-" } else { "+" }, ["X", "Y", "Z"][a]);
+                    return Err(invalid(
+                        "floor_face",
+                        format!("the floor is on {} but Exposed face is {}: set Floor side to {}, or set Exposed face to None to expose the floor side", floor_face.label(), name(e), name(e)),
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+        if open_top && exposed == Some(pour_from.as_side()) {
+            return Err(invalid(
+                "top",
+                format!("the {} side is both the exposed face and the side pouring comes from, with Top set Open, which leaves no roof: set Top to Closed, set Pour from to another side, or pick another Exposed face", pour_from.label()),
+            ));
         }
         let second = match p.get("second_parting").and_then(Value::as_str).unwrap_or("none") {
             "none" => Second::None,
@@ -226,17 +312,47 @@ impl Options {
             "both" => Splits::Both,
             other => return Err(invalid("second_splits", format!("`{other}` is not top, bottom or both"))),
         };
+        let pour_at = p.get("pour_at").and_then(Value::as_array).cloned().unwrap_or_default();
+        let vents_at = p.get("vents_at").and_then(Value::as_array).cloned().unwrap_or_default();
+        if pour_at.len() > 1 {
+            return Err(invalid("pour_at", "at most one pour point (the automatic spout is one hole)"));
+        }
+        if vents_at.len() > 8 {
+            return Err(invalid("vents_at", "at most 8 vent points"));
+        }
+        let port_margin = num(p, "port_margin", 0.5);
+        if !(port_margin.is_finite() && port_margin >= 0.05) {
+            return Err(invalid("port_margin", "must be at least 0.05 mm"));
+        }
+        let port_end = match p.get("port_depth").and_then(Value::as_str).unwrap_or("part") {
+            "part" => End::Part { margin: port_margin },
+            "through" => End::Through { extra: 1.0 },
+            other => return Err(invalid("port_depth", format!("`{other}` is not part or through"))),
+        };
+        let ports_clear_inserts = match p.get("ports_at_inserts").and_then(Value::as_str).unwrap_or("through") {
+            "through" => false,
+            "clear" => true,
+            other => return Err(invalid("ports_at_inserts", format!("`{other}` is not through or clear"))),
+        };
         Ok(Options {
             second,
             second_splits,
             exposed,
+            floor,
+            floor_thickness,
+            pour_from,
+            pour_at,
+            vents_at,
+            port_end,
+            ports_clear_inserts,
             method,
             body: host::picked_bodies(p, "body")?,
             support: p.get("support_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
-            support_thickness,
+            support_offset,
             support_insert: flag(p, "support_insert", true),
             pegs: flag(p, "pegs", true),
             peg_lock,
+            peg_length,
             insert_faces: p.get("insert_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
             insert_direction,
             silicone,
@@ -331,21 +447,260 @@ fn pick_indices(items: &[Value], list: &[Value], field: &str) -> Result<Vec<usiz
 
 /// The offset cut of the mother mold when the silicone over some faces is to be thicker or thinner
 /// than the layer: the cut is made with a copy of the part whose picked faces are moved by the
-/// difference (in for less, out for more), so the whole copy's offset by the layer leaves exactly
-/// the support thickness over them.
+/// offset (in for less, out for more), so the whole copy's offset by the layer leaves exactly the
+/// asked thickness over them.
 fn cut_with_support(o: &Options, mold: &str, part: &str, list: &[Value], picked: &[usize]) -> Result<(), PluginError> {
     if picked.len() >= list.len() {
         return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
     }
-    let points: Vec<[f64; 3]> = picked
-        .iter()
-        .map(|&i| host::triple(&list[i]["point"]).ok_or_else(|| PluginError::Trap(format!("face {i} has no point"))))
-        .collect::<Result<_, _>>()?;
+    let points = support_face_points(list, picked)?;
     let tool = host::copy(part, "Support tool")?;
-    run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_thickness - o.silicone}))?;
+    run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_offset}))?;
     run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
     run("solid.remove", json!({"bodies": [tool]}))?;
     Ok(())
+}
+
+/// Points on the picked faces, for `solid.offset_face`.
+fn support_face_points(list: &[Value], picked: &[usize]) -> Result<Vec<[f64; 3]>, PluginError> {
+    picked
+        .iter()
+        .map(|&i| host::triple(&list[i]["point"]).ok_or_else(|| PluginError::Trap(format!("face {i} has no point"))))
+        .collect()
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
+    let len = dot(v, v).sqrt();
+    (len > 1e-12).then(|| v.map(|x| x / len))
+}
+
+/// A flat face's frame: centre `c`, outward unit normal `n`, and in-plane axes `e1`, `e2` with
+/// `e1 x e2 = n`.
+#[derive(Clone, Copy, Debug)]
+struct FacePlane {
+    c: [f64; 3],
+    n: [f64; 3],
+    e1: [f64; 3],
+    e2: [f64; 3],
+}
+
+impl FacePlane {
+    /// The point at (u, v) from the face's centre.
+    fn at(&self, u: f64, v: f64) -> [f64; 3] {
+        [0, 1, 2].map(|i| self.c[i] + self.e1[i] * u + self.e2[i] * v)
+    }
+
+    /// `p` moved `w` along the outward normal.
+    fn along(&self, p: [f64; 3], w: f64) -> [f64; 3] {
+        [0, 1, 2].map(|i| p[i] + self.n[i] * w)
+    }
+
+    fn axis_aligned(&self) -> bool {
+        fn one(x: f64) -> bool {
+            x.abs() < 1e-9 || (x.abs() - 1.0).abs() < 1e-9
+        }
+        [self.n, self.e1, self.e2].iter().all(|v| v.iter().all(|&x| one(x)))
+    }
+}
+
+/// The frame of a flat face of the part. Curved faces are refused: pegs and the backing insert are
+/// cut square to a plane.
+fn face_plane(face: &Value, centre: [f64; 3]) -> Result<FacePlane, PluginError> {
+    let n = host::triple(&face["plane_normal"]).and_then(unit).ok_or_else(|| {
+        invalid("support_faces", "pick flat faces for solid support: pegs must point straight at the face, and curved faces are not supported yet")
+    })?;
+    let c = host::triple(&face["centroid"]).or_else(|| host::triple(&face["point"])).unwrap_or(centre);
+    // The rotation taking +Z to n, applied to +X, gives e1; e2 = n x e1 so e1 x e2 = n.
+    let u = cross([0.0, 0.0, 1.0], n);
+    let s = dot(u, u).sqrt();
+    let (e1, e2) = if s < 1e-9 {
+        if n[2] >= 0.0 {
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+        } else {
+            ([1.0, 0.0, 0.0], [0.0, -1.0, 0.0])
+        }
+    } else {
+        let axis = u.map(|x| x / s);
+        let angle = n[2].clamp(-1.0, 1.0).acos();
+        let (c0, sn) = (angle.cos(), angle.sin());
+        let x = [1.0, 0.0, 0.0];
+        let ax = cross(axis, x);
+        let ad = dot(axis, x);
+        let e1 = [0, 1, 2].map(|i| x[i] * c0 + ax[i] * sn + axis[i] * ad * (1.0 - c0));
+        (e1, cross(n, e1))
+    };
+    Ok(FacePlane { c, n, e1, e2 })
+}
+
+/// A flat face's reach in its own plane, from the mesh points on the face near its middle, or a
+/// square about the middle as big as its area. (low, high) on `e1`, `e2` from the face's centre.
+fn plane_footprint(mesh: &Mesh, fp: &FacePlane, area: f64) -> ([f64; 2], [f64; 2]) {
+    let reach = 1.5 * area.sqrt() + 1.0;
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    let mut found = 0;
+    for p in &mesh.points {
+        let d = [0, 1, 2].map(|i| p[i] - fp.c[i]);
+        if dot(d, fp.n).abs() < 0.08 {
+            let (u, v) = (dot(d, fp.e1), dot(d, fp.e2));
+            if u.hypot(v) <= reach {
+                lo = [lo[0].min(u), lo[1].min(v)];
+                hi = [hi[0].max(u), hi[1].max(v)];
+                found += 1;
+            }
+        }
+    }
+    if found < 3 {
+        let half = 0.6 * area.sqrt();
+        return ([-half, -half], [half, half]);
+    }
+    (lo, hi)
+}
+
+/// How far a backing-insert slab reaches past the mold block (h), from the plane `t` outside the
+/// face.
+fn slab_height(fp: &FacePlane, t: f64, wmin: [f64; 3], wmax: [f64; 3]) -> f64 {
+    let plane = fp.along(fp.c, t);
+    let mut far = f64::NEG_INFINITY;
+    for k in 0..8 {
+        let corner = [0, 1, 2].map(|i| if k >> i & 1 == 0 { wmin[i] } else { wmax[i] });
+        let rel = [0, 1, 2].map(|i| corner[i] - plane[i]);
+        far = far.max(dot(rel, fp.n));
+    }
+    (far + 1.0).max(1.0)
+}
+
+/// The world box of a backing-insert slab for the footprint `[u0, u1] x [v0, v1]` on the plane
+/// `t` outside a flat face.
+#[allow(clippy::too_many_arguments)]
+fn slab_bounds(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let h = slab_height(fp, t, wmin, wmax);
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for &(u, v, w) in &[(u0, v0, 0.0), (u1, v0, 0.0), (u1, v1, 0.0), (u0, v1, 0.0), (u0, v0, h), (u1, v0, h), (u1, v1, h), (u0, v1, h)] {
+        let p = fp.along(fp.at(u, v), t + w);
+        for i in 0..3 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    (lo, hi)
+}
+
+/// A slab standing on the plane `t` outside a flat face and reaching out past the mold block: the
+/// tool that cuts a backing insert whose inner surface is parallel to the face. Gives the body
+/// and its world box. Axis-aligned faces take one box; tilted faces a box turned to the normal.
+#[allow(clippy::too_many_arguments)]
+fn oriented_slab(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, wmin: [f64; 3], wmax: [f64; 3]) -> Result<(String, [f64; 3], [f64; 3]), PluginError> {
+    let (lo, hi) = slab_bounds(fp, u0, u1, v0, v1, t, wmin, wmax);
+    let h = slab_height(fp, t, wmin, wmax);
+    let plane = fp.along(fp.c, t);
+    let slab = if fp.axis_aligned() {
+        host::block(lo, hi, "Support slab")?
+    } else {
+        let body = host::block([u0, v0, 0.0], [u1, v1, h], "Support slab")?;
+        // Right-handed rotation taking +X, +Y, +Z to e1, e2, n.
+        let axis = unit(cross([0.0, 0.0, 1.0], fp.n)).unwrap_or([1.0, 0.0, 0.0]);
+        let angle = fp.n[2].clamp(-1.0, 1.0).acos().to_degrees();
+        run(
+            "solid.move",
+            json!({"bodies": [body], "axis": axis, "angle": format!("{angle:.9} deg"), "origin": [0.0, 0.0, 0.0], "translate": plane}),
+        )?;
+        body
+    };
+    Ok((slab, lo, hi))
+}
+
+/// A supported face's frame and footprint on the part.
+struct SupportGeom {
+    fp: FacePlane,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+fn support_geoms(list: &[Value], support_idx: &[usize], mesh: &Mesh, centre: [f64; 3]) -> Result<Vec<SupportGeom>, PluginError> {
+    support_idx
+        .iter()
+        .map(|&i| {
+            let fp = face_plane(&list[i], centre)?;
+            let area = list[i]["area"].as_f64().unwrap_or(1.0).max(1.0);
+            let (lo, hi) = plane_footprint(mesh, &fp, area);
+            Ok(SupportGeom { fp, lo, hi })
+        })
+        .collect()
+}
+
+/// The world box of the backing-insert slab over a supported face (with the slop that clears its
+/// pocket and its rim).
+fn support_slab_box(o: &Options, g: &SupportGeom, extent_uv: f64, wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let margin = extent_uv + o.door_gap;
+    slab_bounds(
+        &g.fp,
+        g.lo[0] - margin,
+        g.hi[0] + margin,
+        g.lo[1] - margin,
+        g.hi[1] + margin,
+        support_layer(o),
+        wmin,
+        wmax,
+    )
+}
+
+/// The world box of a placed (hand-directed) insert over a face, along world axis `axis` on
+/// `sign`'s side.
+#[allow(clippy::too_many_arguments)]
+fn placed_insert_box(mesh: &Mesh, face: &Value, centre: [f64; 3], axis: usize, sign: f64, thickness: f64, extent_uv: f64, door_gap: f64, wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let c = host::triple(&face["centroid"]).unwrap_or(centre);
+    let (b, d2) = across(axis);
+    let (flo, fhi) = footprint(mesh, face, centre, axis);
+    let margin = extent_uv + door_gap;
+    let (mut lo, mut hi) = ([0.0; 3], [0.0; 3]);
+    lo[b] = flo[0] - margin;
+    hi[b] = fhi[0] + margin;
+    lo[d2] = flo[1] - margin;
+    hi[d2] = fhi[1] + margin;
+    if sign > 0.0 {
+        lo[axis] = c[axis] + thickness;
+        hi[axis] = wmax[axis] + 1.0;
+    } else {
+        lo[axis] = wmin[axis] - 1.0;
+        hi[axis] = c[axis] - thickness;
+    }
+    (lo, hi)
+}
+
+/// A world box as a range of (u, v) in the pour direction.
+fn uv_rect(dir: Direction, lo: [f64; 3], hi: [f64; 3]) -> ([f64; 2], [f64; 2]) {
+    let mut a = [f64::INFINITY; 2];
+    let mut b = [f64::NEG_INFINITY; 2];
+    for k in 0..8 {
+        let p = [0, 1, 2].map(|i| if k >> i & 1 == 0 { lo[i] } else { hi[i] });
+        let l = dir.local(p);
+        a = [a[0].min(l[0]), a[1].min(l[1])];
+        b = [b[0].max(l[0]), b[1].max(l[1])];
+    }
+    (a, b)
+}
+
+/// Whether `(u, v)` is at least `clear` away from every insert rectangle.
+fn clear_of(rects: &[([f64; 2], [f64; 2])], at: (f64, f64), clear: f64) -> bool {
+    rects.iter().all(|&(a, b)| {
+        let dx = (a[0] - at.0).max(0.0).max(at.0 - b[0]);
+        let dy = (a[1] - at.1).max(0.0).max(at.1 - b[1]);
+        dx.hypot(dy) > clear
+    })
+}
+
+fn support_layer(o: &Options) -> f64 {
+    o.silicone + o.support_offset
 }
 
 /// The two world axes across `axis`.
@@ -397,14 +752,21 @@ fn footprint(mesh: &Mesh, face: &Value, centre: [f64; 3], axis: usize) -> ([f64;
     (lo, hi)
 }
 
+/// A piece of the mother mold taken out as its own body with `tool` (a box or an oriented slab):
+/// what lies in the tool, with the mold cut by the tool grown by `gap`, so the piece slides in
+/// its pocket. The piece's (working) name; the tool is used up by the cut.
+fn cut_piece_with(mold: &str, tool: &str, gap: f64, name: &str) -> Result<String, PluginError> {
+    let piece = host::copy(mold, name)?;
+    run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
+    run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut", "offset": gap}))?;
+    Ok(piece)
+}
+
 /// A piece of the mother mold taken out as its own body: what lies in the box, with the mold cut
 /// by the box grown by `gap`, so the piece slides in its pocket. The piece's (working) name.
 fn cut_piece(mold: &str, lo: [f64; 3], hi: [f64; 3], gap: f64, name: &str) -> Result<String, PluginError> {
     let boxed = host::block(lo, hi, "Piece box")?;
-    let piece = host::copy(mold, name)?;
-    run("solid.combine", json!({"target": piece, "tools": [boxed], "operation": "intersect", "keep_tools": true}))?;
-    run("solid.combine", json!({"target": mold, "tools": [boxed], "operation": "cut", "offset": gap}))?;
-    Ok(piece)
+    cut_piece_with(mold, &boxed, gap, name)
 }
 
 /// A world box as a box in the frame's coordinates.
@@ -443,48 +805,43 @@ fn peg_points(lo: [f64; 2], hi: [f64; 2], d: f64, most: usize) -> Vec<(f64, f64)
     out
 }
 
-/// Retention pegs on a backing insert: round pegs that stand from its silicone side into the
-/// silicone, 2/3 of the silicone's thickness `t` long (so a third of it is left over their tips),
-/// each locked with ribs, a flared head, or both. The face is at `plane` along `axis`, the insert
-/// beyond it on `sign`'s side, the silicone between. How many pegs.
+/// Retention pegs on a backing insert: round pegs that stand on the insert's silicone-side surface
+/// and point straight at the supported face, along its normal (`fp.n`), perpendicular to it. Each
+/// reaches `fraction` of the silicone's thickness `t` into the silicone, leaving the rest as cover
+/// over the face, and is locked with ribs, a flared head, or both. How many pegs.
 #[allow(clippy::too_many_arguments)]
-fn add_pegs(insert: &str, axis: usize, sign: f64, plane: f64, lo: [f64; 2], hi: [f64; 2], t: f64, lock: PegLock) -> Result<usize, PluginError> {
-    let length = 2.0 * t / 3.0;
+fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], t: f64, lock: PegLock, fraction: f64) -> Result<usize, PluginError> {
+    let length = fraction * t;
     let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
-    let (b, c) = across(axis);
-    let tip = plane + sign * (t - length);
-    let base = plane + sign * (t + 0.6);
-    let dir = {
-        let mut v = [0.0; 3];
-        v[axis] = sign;
-        v
-    };
-    let at = |u: f64, v: f64, w: f64| {
-        let mut p = [0.0; 3];
-        p[axis] = w;
-        p[b] = u;
-        p[c] = v;
-        p
-    };
+    let n = fp.n;
+    let toward_insert = n;
+    let toward_face = n.map(|x| -x);
     let rib_h = 0.15 * d;
     let rib_t = (0.3 * d).max(0.4);
     let points = peg_points(lo, hi, d, MAX_PEGS);
     for &(u, v) in &points {
+        let p = fp.at(u, v);
+        // The insert's surface over the face is at distance t along the normal. The peg starts
+        // 0.6 mm inside the insert (so it joins it) and ends length short of the surface on the
+        // face's side, leaving t - length of silicone over the face.
+        let base = fp.along(p, t + 0.6);
+        let tip = fp.along(p, t - length);
         run("solid.cylinder", json!({
-            "diameter": d, "height": (base - tip).abs(), "base": at(u, v, tip), "axis": dir, "operation": "join", "targets": [insert]
+            "diameter": d, "height": length + 0.6, "base": base, "axis": toward_face, "operation": "join", "targets": [insert]
         }))?;
         if matches!(lock, PegLock::Ribs | PegLock::Both) {
             for frac in [0.35, 0.7] {
-                let centre = tip + sign * frac * length;
+                let centre = fp.along(p, t - length + frac * length);
+                let rb = fp.along(centre, -rib_t / 2.0);
                 run("solid.cylinder", json!({
-                    "diameter": d + 2.0 * rib_h, "height": rib_t, "base": at(u, v, centre - sign * rib_t / 2.0), "axis": dir,
+                    "diameter": d + 2.0 * rib_h, "height": rib_t, "base": rb, "axis": toward_insert,
                     "operation": "join", "targets": [insert]
                 }))?;
             }
         }
         if matches!(lock, PegLock::Head | PegLock::Both) {
             run("solid.cylinder", json!({
-                "diameter": 1.8 * d, "height": 0.2 * length, "base": at(u, v, tip), "axis": dir, "operation": "join", "targets": [insert]
+                "diameter": 1.8 * d, "height": 0.2 * length, "base": tip, "axis": toward_insert, "operation": "join", "targets": [insert]
             }))?;
         }
     }
@@ -522,18 +879,32 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds) -> Res
     Ok(first)
 }
 
-/// A body's volume, mm³.
+/// A body's volume, mmÂ³.
 fn volume(body: &str) -> Result<f64, PluginError> {
     let m = run("inspect.measure", json!({"bodies": [body], "summary": true}))?;
     m["bodies"][0]["volume_mm3"].as_f64().ok_or_else(|| PluginError::Trap(format!("`{body}` could not be measured")))
 }
 
-/// Where a pour hole or vent starts: just inside the silicone layer over `top`. Over a supported
-/// face the layer is `support_thickness` thick; the hole still reaches the cavity and stays above
-/// the part.
+/// Where a pour hole or vent starts: just inside the silicone layer over `top` (w toward the pour
+/// side). Over a supported face the layer is `silicone + support_offset` thick; the hole still
+/// reaches the cavity and stays above the part.
 fn hole_start(o: &Options, top: f64, supported: bool) -> f64 {
-    let layer = if supported { o.support_thickness } else { o.silicone };
+    let layer = if supported { support_layer(o) } else { o.silicone };
     top + layer - INTO_CAVITY.min(0.5 * layer)
+}
+
+/// A world box in the pour direction's coordinates.
+fn port_box(dir: Direction, u0: f64, u1: f64, v0: f64, v1: f64, w0: f64, w1: f64) -> ([f64; 3], [f64; 3]) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for &(u, v, w) in &[(u0, v0, w0), (u1, v0, w0), (u1, v1, w0), (u0, v1, w0), (u0, v1, w1), (u1, v1, w1), (u1, v0, w1), (u0, v0, w1)] {
+        let p = dir.world(u, v, w);
+        for i in 0..3 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    (lo, hi)
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
@@ -554,12 +925,29 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let survey = Survey::new(&local, bounds, GRID);
     let parting = casting::flat_height(o.parting, &o.parting_face, f, &survey)?;
     let undercuts = survey.undercuts(|_, _| parting);
+    let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
 
-    // The layer's reach across the part: the exact offset grows by the silicone layer in every
-    // direction; the outline grid reaches a little farther (its sampling reach and cell edge).
+    // A floor on the pull axis: when the parting is at the exposed face, the floor splits off as
+    // a base plate and carries the registration keys; check it is thick enough for them first.
+    if let (Some((fa, fs)), Some((d, clearance))) = (o.floor, o.keys) {
+        let splits_off = fa == f.w && if fs < 0.0 { parting <= min[fa] + 0.5 } else { parting >= max[fa] - 0.5 };
+        if splits_off {
+            let need = d / 2.0 + clearance + 0.3;
+            if o.floor_thickness < need {
+                return Err(invalid(
+                    "floor_thickness",
+                    format!(
+                        "the floor splits off as a base plate at the parting and carries the alignment keys: make it at least {} mm thick for {} mm keys, or turn Keys off",
+                        plan::round(need),
+                        plan::round(d)
+                    ),
+                ));
+            }
+        }
+    }
+
     step(0.3, "Making the mold")?;
     let by_offset = offset_will_work(o, part)?;
-    // The part's faces, when any are picked (for supports and for inserts).
     let list: Vec<Value> = if o.support.is_empty() && o.insert_faces.is_empty() {
         Vec::new()
     } else {
@@ -567,35 +955,40 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     let support_idx = pick_indices(&o.support, &list, "support_faces")?;
     let insert_idx = pick_indices(&o.insert_faces, &list, "insert_faces")?;
-    // More or less silicone over the supported faces needs the offset of part of the part.
-    let thickness_changes = !support_idx.is_empty() && (o.support_thickness - o.silicone).abs() > 0.05;
-    if thickness_changes && !by_offset {
-        let reason = match o.method {
-            Method::Outline => "a different silicone thickness over supported faces needs the exact offset: set Silicone layer built by to Exact offset, or set the support thickness to the layer",
-            _ => "a different silicone thickness over supported faces needs the exact offset, and this part looks like the offset will refuse it: set the support thickness to the layer",
-        };
-        return Err(invalid("support_thickness", reason));
-    }
+    // Supported faces must be flat, for the backing insert and pegs to be square to them. Check
+    // before any edit.
+    let support_geom = support_geoms(&list, &support_idx, &mesh, centre)?;
+    let thickness_changes = !support_idx.is_empty() && o.support_offset.abs() > 0.05;
     let extent_uv = if by_offset { o.silicone } else { outline::extent(&bounds, o.silicone) };
     let extent = |i: usize| if i == f.w { o.silicone } else { extent_uv };
-    // The block, in world coordinates: the layer all round, then the wall; with an open top the
-    // walls stand 2 mm above the silicone's fill line.
+
+    // The block, in world coordinates: the layer all round, then the wall. With an open pour side
+    // the walls stand 2 mm above the silicone's fill line there.
     let mut wmin = [0, 1, 2].map(|i| min[i] - extent(i) - o.shell);
     let mut wmax = [0, 1, 2].map(|i| max[i] + extent(i) + o.shell);
-    let fill = max[2] + extent(2);
+    let dir = o.pour_from;
+    let pour = dir.as_side();
+    let part_port = dir.local_mesh(&mesh);
+    let part_port_bounds = ports::port_bounds(dir, &[(min, max)]);
+    let fill_w = part_port_bounds.max[2] + extent(dir.axis);
     if o.open_top {
-        wmax[2] = fill + 2.0;
+        let outer = dir.world(0.0, 0.0, fill_w + 2.0);
+        if dir.sign > 0.0 {
+            wmax[dir.axis] = outer[dir.axis];
+        } else {
+            wmin[dir.axis] = outer[dir.axis];
+        }
     }
     // The silicone's own box stops a hair inside an exposed face, so the part's face and the box's
     // never lie on each other (that fails booleans); the mold's block ends at the face itself.
     let (mut sil_min, mut sil_max) = (wmin, wmax);
-    if let Some((a, s)) = o.exposed {
-        if s < 0.0 {
-            wmin[a] = min[a];
-            sil_min[a] = min[a] + EXPOSED_HAIR;
+    if let Some((ea, es)) = o.exposed {
+        if es < 0.0 {
+            wmin[ea] = min[ea];
+            sil_min[ea] = min[ea] + EXPOSED_HAIR;
         } else {
-            wmax[a] = max[a];
-            sil_max[a] = max[a] - EXPOSED_HAIR;
+            wmax[ea] = max[ea];
+            sil_max[ea] = max[ea] - EXPOSED_HAIR;
         }
     }
     let mold = host::block(wmin, wmax, "Mold")?;
@@ -612,7 +1005,26 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         run("solid.combine", json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
         run("solid.combine", json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
     } else {
-        let grown = grown_by_outline(o, f, &local, &bounds)?;
+        let grown = if thickness_changes {
+            if support_idx.len() >= list.len() {
+                return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
+            }
+            // The stacked outlines grow from the mesh: shift the picked faces on a copy first, so
+            // the outline over them sits at the support thickness.
+            let points = support_face_points(&list, &support_idx)?;
+            let tool = host::copy(part, "Support tool")?;
+            run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_offset}))?;
+            let (tmin, tmax, _) = host::solid_box(&tool)?;
+            let tmesh = host::part_mesh(&tool, tmin, tmax)?;
+            let tloc = tmesh.local(f);
+            let (ta, tb) = (f.local(tmin), f.local(tmax));
+            let tbounds = Bounds { min: [0, 1, 2].map(|i| ta[i].min(tb[i])), max: [0, 1, 2].map(|i| ta[i].max(tb[i])) };
+            let g = grown_by_outline(o, f, &tloc, &tbounds)?;
+            run("solid.remove", json!({"bodies": [tool]}))?;
+            g
+        } else {
+            grown_by_outline(o, f, &local, &bounds)?
+        };
         run("solid.combine", json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
         step(0.5, "Working out the silicone")?;
         if o.exposed.is_some() {
@@ -625,87 +1037,198 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     let silicone_mm3 = volume(&silicone)?;
 
-    // Pouring is by gravity: down world Z.
+    // A fused floor over the exposed face: a plain slab under the silicone's exposed surface, joined
+    // to the mold (the parting cuts it along with the mold, so a parting at the face splits it off
+    // as a base plate carrying the registration keys). The silicone is untouched: its exposed face
+    // stays flush with the part's.
+    if let Some((fa, fs)) = o.floor {
+        let mut flo = wmin;
+        let mut fhi = wmax;
+        if fs < 0.0 {
+            flo[fa] = min[fa] - o.floor_thickness;
+            fhi[fa] = min[fa];
+        } else {
+            flo[fa] = max[fa];
+            fhi[fa] = max[fa] + o.floor_thickness;
+        }
+        let slab = host::block(flo, fhi, "Floor")?;
+        run("solid.combine", json!({"target": mold, "tools": [slab], "operation": "join"}))?;
+        for i in 0..3 {
+            wmin[i] = wmin[i].min(flo[i]);
+            wmax[i] = wmax[i].max(fhi[i]);
+        }
+    }
+
+    // Insert areas, when automatic ports must keep clear of them.
+    let mut insert_rects: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    if o.ports_clear_inserts {
+        if o.support_insert {
+            for g in &support_geom {
+                let (lo, hi) = support_slab_box(o, g, extent_uv, wmin, wmax);
+                insert_rects.push(uv_rect(dir, lo, hi));
+            }
+        }
+        for &idx in &insert_idx {
+            let face = &list[idx];
+            let (ia, is) = match o.insert_direction {
+                Some(d) => d,
+                None => axis_of(outward(face, centre)),
+            };
+            let (lo, hi) = placed_insert_box(&mesh, face, centre, ia, is, o.silicone, extent_uv, o.door_gap, wmin, wmax);
+            insert_rects.push(uv_rect(dir, lo, hi));
+        }
+    }
+
+    // Pouring: from `pour_from` (world +Z by default). The side is open when the top is open or the
+    // pour side is the exposed face (with no floor capping it); then there is no pour hole or
+    // vents. Otherwise the pour hole and vents are cut through the mother mold: manual points
+    // replace the automatic selection in their own kind, and both go through the shared
+    // `ports::cut_port`.
     step(0.6, "Cutting the pour hole and vents")?;
-    let pour = Frame::new(2);
     let mut notes: Vec<String> = Vec::new();
     let mut spout = Value::Null;
-    let mut vents = 0;
-    if o.exposed.is_some() {
-        notes.push("poured through the exposed face: no pour hole or vents".into());
-    } else if o.open_top {
-        let opening = host::block(
-            [min[0] - extent(0), min[1] - extent(1), fill],
-            [max[0] + extent(0), max[1] + extent(1), wmax[2] + 1.0],
-            "Opening",
-        )?;
+    let mut vents = 0usize;
+    let block_top_w = if dir.sign > 0.0 { wmax[dir.axis] } else { -wmin[dir.axis] };
+    let capped = o.floor == Some(pour);
+    let exposed_on_pour = o.exposed == Some(pour) && !capped;
+    let pour_open = o.open_top || exposed_on_pour;
+    if exposed_on_pour {
+        notes.push(format!("poured through the exposed {} face: no pour hole or vents", dir.label()));
+    }
+    if o.open_top && !exposed_on_pour {
+        // The opening: everything above the fill line within the part's footprint and layer, out
+        // past the wall on the pour side.
+        let u_idx = dir.u_axis();
+        let v_idx = dir.v_axis();
+        let u0 = min[u_idx] - extent(u_idx);
+        let u1 = max[u_idx] + extent(u_idx);
+        let v0 = min[v_idx] - extent(v_idx);
+        let v1 = max[v_idx] + extent(v_idx);
+        let (lo, hi) = port_box(dir, u0, u1, v0, v1, fill_w, block_top_w + 1.0);
+        let opening = host::block(lo, hi, "Opening")?;
         host::cut(&mold, &[&opening])?;
+    }
+    let pour_world = ports::resolve_picks(&o.pour_at, "pour_at")?;
+    let vent_world = ports::resolve_picks(&o.vents_at, "vents_at")?;
+    let manual_pours = ports::picked_columns(&pour_world, dir);
+    let manual_vents = ports::picked_columns(&vent_world, dir);
+    if pour_open {
+        if !manual_pours.is_empty() || !manual_vents.is_empty() {
+            notes.push("the pour side is open: manual pour and vent points were not used".into());
+        }
     } else {
-        let s = Survey::new(&mesh, Bounds { min, max }, POUR_GRID);
-        let tops = s.tops();
-        let middle = (s.grid.bounds.mid(0), s.grid.bounds.mid(1));
-        let placed = match plan::spout_column(&s.grid, &tops, middle) {
-            Some(c) => {
-                let top_at = |(x, y): (f64, f64)| Columns::new(&mesh).runs(x, y).last().map(|r| r.1);
-                let ((u, v), top) = plan::centred_spout(s.grid.column(c), tops[c], top_at(middle), middle);
-                Some((u, v, top.unwrap_or(max[2])))
+        let target_boxes = host::boxes(&[mold.as_str()])?;
+        let target_port = ports::port_bounds(dir, &target_boxes);
+        let thinner = thickness_changes && o.support_offset < -0.05;
+        let sv = Survey::new(&part_port, part_port_bounds, POUR_GRID);
+        let tops = sv.tops();
+        let middle = (sv.grid.bounds.mid(0), sv.grid.bounds.mid(1));
+        let clear = |at: (f64, f64), d: f64| clear_of(&insert_rects, at, d / 2.0 + 1.5);
+        let top_at = |(x, y): (f64, f64)| Columns::new(&part_port).runs(x, y).last().map(|r| r.1);
+        let manual_spout = manual_pours.first().copied();
+        // Automatic spout: over the allowed columns, centred when the middle is free too.
+        let auto_spout: Option<(f64, f64, f64)> = if manual_spout.is_some() {
+            None
+        } else {
+            let placed = plan::spout_column_allowed(&sv.grid, &tops, middle, |c| clear(sv.grid.column(c), o.pour)).map(|c| {
+                let col = sv.grid.column(c);
+                let ((u, v), top) = if clear(middle, o.pour) { plan::centred_spout(col, tops[c], top_at(middle), middle) } else { (col, tops[c]) };
+                (u, v, top.unwrap_or(part_port_bounds.max[2]))
+            });
+            if placed.is_none() {
+                notes.push(if insert_rects.is_empty() { "no pour hole: no high point was found".into() } else { "no pour hole: every high point is under an insert".into() });
             }
-            None => {
-                notes.push("no pour hole: no high point was found".into());
-                None
-            }
+            placed
         };
+        let spout_anchor = manual_spout.or(auto_spout.map(|(u, v, _)| (u, v)));
         let spacing = (o.pour / 2.0 + o.vent_diameter / 2.0 + 3.0).max(o.vent_diameter + 3.0);
-        let vent_cols = plan::vent_columns(&s.grid, &tops, placed.map(|(u, v, _)| (u, v)), o.vents, spacing);
-        // With faces supported, the silicone over them is thinner than the full layer: find the
-        // high points with rigid mold just below the layer (inside the mold at mid-layer) and
-        // start their holes lower, so a hole never stops short of the cavity.
-        let mut spout_supported = false;
-        let mut vent_supported = vec![false; vent_cols.len()];
-        if thickness_changes && o.support_thickness < o.silicone {
-            let mid = 0.5 * (o.support_thickness + o.silicone);
-            let mut points: Vec<[f64; 3]> = Vec::new();
-            if let Some((u, v, top)) = placed {
-                points.push(pour.world(u, v, top + mid));
-            }
-            for &c in &vent_cols {
-                let (u, v) = s.grid.column(c);
-                points.push(pour.world(u, v, tops[c].unwrap_or(max[2]) + mid));
-            }
-            if !points.is_empty() {
-                let r = run("inspect.classify_points", json!({"body": mold, "points": points}))?;
+        // Automatic vents, clear of the spout (manual or automatic) and the inserts.
+        let auto_vents: Vec<usize> = if manual_vents.is_empty() {
+            plan::vent_columns_allowed(&sv.grid, &tops, spout_anchor, o.vents, spacing, |c| clear(sv.grid.column(c), o.vent_diameter))
+        } else {
+            Vec::new()
+        };
+
+        // Whether the silicone over a point is the thinner supported thickness, by asking the mold
+        // at mid-way between the supported and the full layer.
+        let supported_flags = |points: &[(f64, f64, f64)]| -> Result<Vec<bool>, PluginError> {
+            let mut out = vec![false; points.len()];
+            if thinner && !points.is_empty() {
+                let mid = 0.5 * (support_layer(o) + o.silicone);
+                let probes: Vec<[f64; 3]> = points.iter().map(|&(u, v, top)| dir.world(u, v, top + mid)).collect();
+                let r = run("inspect.classify_points", json!({"body": mold, "points": probes}))?;
                 let results = r["results"].as_array().cloned().unwrap_or_default();
-                let inside = |k: usize| results.get(k).is_some_and(|x| x["class"] == "inside");
-                if placed.is_some() {
-                    spout_supported = inside(0);
-                }
-                let base = placed.is_some() as usize;
-                for (k, flag) in vent_supported.iter_mut().enumerate() {
-                    *flag = inside(base + k);
+                for (k, flag) in out.iter_mut().enumerate() {
+                    *flag = results.get(k).is_some_and(|x| x["class"] == "inside");
                 }
             }
+            Ok(out)
+        };
+
+        // The pour hole.
+        let spout_spec: Option<(f64, f64, f64, f64)> = if let Some((u, v)) = manual_spout {
+            let (start, top) = match o.port_end {
+                End::Part { margin } => match ports::part_surface(&part_port, (u, v)) {
+                    Some(surface) => (surface + margin, target_port.max[2]),
+                    None => return Err(invalid("pour_at", "the pour point is not over the part: pick a point whose line along the pour direction meets the part, or set manual depth to through the mold")),
+                },
+                End::Through { extra } => (target_port.min[2] - extra, target_port.max[2]),
+            };
+            Some((u, v, start, top))
+        } else if let Some((u, v, top)) = auto_spout {
+            let supported = supported_flags(&[(u, v, top)])?[0];
+            Some((u, v, hole_start(o, top, supported), block_top_w))
+        } else {
+            None
+        };
+        if let Some((u, v, start, top)) = spout_spec {
+            ports::cut_port(&[&mold], dir, (u, v), start, top, o.pour, true)?;
+            spout = json!({"at": dir.world(u, v, block_top_w).map(plan::round), "diameter": o.pour});
         }
-        if let Some((u, v, top)) = placed {
-            features::spout(&mold, pour, u, v, hole_start(o, top, spout_supported), wmax[2], o.pour)?;
-            spout = json!({"at": pour.world(u, v, wmax[2]).map(plan::round), "diameter": o.pour});
+
+        // The vents: manual points, else the automatic columns.
+        let mut vent_specs: Vec<(f64, f64, f64, f64)> = Vec::new();
+        if !manual_vents.is_empty() {
+            for &(u, v) in &manual_vents {
+                let (start, top) = match o.port_end {
+                    End::Part { margin } => match ports::part_surface(&part_port, (u, v)) {
+                        Some(surface) => (surface + margin, target_port.max[2]),
+                        None => return Err(invalid("vents_at", "a vent point is not over the part: pick a point whose line along the pour direction meets the part, or set manual depth to through the mold")),
+                    },
+                    End::Through { extra } => (target_port.min[2] - extra, target_port.max[2]),
+                };
+                vent_specs.push((u, v, start, top));
+            }
+        } else {
+            let auto: Vec<(f64, f64, f64)> = auto_vents
+                .iter()
+                .map(|&c| {
+                    let (u, v) = sv.grid.column(c);
+                    (u, v, tops[c].unwrap_or(part_port_bounds.max[2]))
+                })
+                .collect();
+            let flags = supported_flags(&auto)?;
+            for (k, &(u, v, top)) in auto.iter().enumerate() {
+                vent_specs.push((u, v, hole_start(o, top, flags[k]), block_top_w));
+            }
         }
-        for (k, &c) in vent_cols.iter().enumerate() {
-            let (u, v) = s.grid.column(c);
-            let top = tops[c].unwrap_or(max[2]);
-            features::hole(&mold, pour, u, v, hole_start(o, top, vent_supported[k]), wmax[2], o.vent_diameter)?;
+        for (u, v, start, top) in vent_specs {
+            ports::cut_port(&[&mold], dir, (u, v), start, top, o.vent_diameter, false)?;
+            vents += 1;
         }
-        vents = vent_cols.len();
-        if vents < o.vents {
-            notes.push(format!("{vents} of {} vents: the part has no more high points far enough apart", o.vents));
+        if manual_vents.is_empty() && vents < o.vents {
+            notes.push(if insert_rects.is_empty() {
+                format!("{vents} of {} vents: the part has no more high points far enough apart", o.vents)
+            } else {
+                format!("{vents} of {} vents: the part has no more high points far enough apart and clear of the inserts", o.vents)
+            });
         }
     }
 
     // Inserts cut out of the whole mold before it is split: a backing insert over each supported
-    // face (with retention pegs, so it stays on the cured silicone) and the loose inserts the user
-    // placed, each out along the way its face points, or the way chosen.
-    let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
-    // The secondary parting's plane (origin, normal): through a picked flat face, or square to an
-    // axis at a distance from the part's low side.
+    // face (oriented square to the face, with retention pegs along its normal, so it stays on the
+    // cured silicone) and the loose inserts the user placed, each out along the way its face
+    // points, or the way chosen.
     let second_plane: Option<([f64; 3], [f64; 3])> = match &o.second {
         Second::None => None,
         Second::Axis(a, position) => {
@@ -732,38 +1255,40 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     for (k, &(idx, is_support)) in jobs.iter().enumerate() {
         step(0.7, "Cutting the inserts")?;
         let face = &list[idx];
-        let c = host::triple(&face["centroid"]).unwrap_or(centre);
-        let (a, s) = match (is_support, o.insert_direction) {
-            (false, Some(d)) => d,
-            _ => axis_of(outward(face, centre)),
-        };
-        let (b, d2) = across(a);
-        let (flo, fhi) = footprint(&mesh, face, centre, a);
-        let margin = extent_uv + o.door_gap;
-        let (mut lo, mut hi) = ([0.0; 3], [0.0; 3]);
-        lo[b] = flo[0] - margin;
-        hi[b] = fhi[0] + margin;
-        lo[d2] = flo[1] - margin;
-        hi[d2] = fhi[1] + margin;
-        // The box starts at the silicone's outer side over the face (the face plus its thickness), so
-        // the piece is the mold beyond the silicone and has no skirt up round the layer's rim.
-        let thickness = if is_support { o.support_thickness } else { o.silicone };
-        if s > 0.0 {
-            lo[a] = c[a] + thickness;
-            hi[a] = wmax[a] + 1.0;
+        let geom = if is_support {
+            let Some(pos) = support_idx.iter().position(|&i| i == idx) else {
+                return Err(PluginError::Trap("lost the supported face of an insert".into()));
+            };
+            Some(&support_geom[pos])
         } else {
-            lo[a] = wmin[a] - 1.0;
-            hi[a] = c[a] - thickness;
-        }
+            None
+        };
+        let (a, s) = match (is_support, geom) {
+            (true, Some(g)) => axis_of(g.fp.n),
+            _ => match o.insert_direction {
+                Some(d) => d,
+                None => axis_of(outward(face, centre)),
+            },
+        };
+        let thickness = if is_support { support_layer(o) } else { o.silicone };
         let kind = if is_support { "Support insert" } else { "Placed insert" };
-        let piece = cut_piece(&mold, lo, hi, o.door_gap, kind)?;
-        let pegs = if is_support && o.pegs { add_pegs(&piece, a, s, c[a], flo, fhi, thickness, o.peg_lock)? } else { 0 };
+        let (piece, lo, hi, pegs) = if let Some(g) = geom {
+            let margin = extent_uv + o.door_gap;
+            let (slab, lo, hi) = oriented_slab(&g.fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, thickness, wmin, wmax)?;
+            let piece = cut_piece_with(&mold, &slab, o.door_gap, kind)?;
+            let pegs = if o.pegs { add_pegs(&piece, &g.fp, g.lo, g.hi, thickness, o.peg_lock, o.peg_length.fraction())? } else { 0 };
+            (piece, lo, hi, pegs)
+        } else {
+            let (lo, hi) = placed_insert_box(&mesh, face, centre, a, s, thickness, extent_uv, o.door_gap, wmin, wmax);
+            let piece = cut_piece(&mold, lo, hi, o.door_gap, kind)?;
+            (piece, lo, hi, 0)
+        };
         let piece = host::rename(&piece, &format!("{kind} {}", k + 1))?;
         host::colour(&piece, if is_support { SUPPORT_COLOUR } else { INSERT_COLOUR })?;
         insert_list.push(json!({
             "body": piece, "kind": kind.to_lowercase(), "face": idx,
             "comes_out": format!("{}{}", if s > 0.0 { "+" } else { "-" }, ["X", "Y", "Z"][a]),
-            "silicone_mm": thickness, "pegs": pegs
+            "silicone_mm": plan::round(thickness), "pegs": pegs
         }));
         insert_boxes.push(local_box(f, lo, hi));
         insert_bodies.push(piece);
@@ -780,9 +1305,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         max: [bounds.max[0] + extent_uv, bounds.max[1] + extent_uv, bounds.max[2] + o.silicone],
     };
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));
-    // With a face exposed along the pull and the parting at (or past) that face, one half would be
-    // empty: the mold is a single piece, open on that side.
-    let at_face = o.exposed.is_some_and(|(a, s)| a == f.w && if s < 0.0 { parting <= bounds.min[2] + 0.5 } else { parting >= bounds.max[2] - 0.5 });
+    // With a face exposed along the pull, no floor, and the parting at (or past) that face, one half
+    // would be empty: the mold is a single piece, open on that side. With a floor the floor itself
+    // is the piece beyond the parting (a base plate when the parting is at the face).
+    let at_face = o.floor.is_none()
+        && o.exposed.is_some_and(|(ea, es)| ea == f.w && if es < 0.0 { parting <= bounds.min[2] + 0.5 } else { parting >= bounds.max[2] - 0.5 });
     let (top, bottom): (String, Option<String>) = if at_face {
         notes.push("the parting is at the exposed face, so the mold is one piece".into());
         (host::rename(&mold, "Mold")?, None)
@@ -887,28 +1414,36 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if let (Some((d, clearance)), Some(bottom)) = (o.keys, bottom.as_ref()) {
         step(0.9, "Adding the registration keys")?;
         let reach_key = d / 2.0 + clearance + 1.0;
-        let before = plan::key_positions(&inner, o.shell, Side::High);
-        let key_at: Vec<(f64, f64)> = before
+        let before_keys = plan::key_positions(&inner, o.shell, Side::High);
+        let key_at: Vec<(f64, f64)> = before_keys
             .iter()
             .copied()
             .filter(|&(u, v)| !door_boxes.iter().any(|x| u > x.min[0] - reach_key && u < x.max[0] + reach_key && v > x.min[1] - reach_key && v < x.max[1] + reach_key))
             .collect();
-        if key_at.len() < before.len() {
+        if key_at.len() < before_keys.len() {
             notes.push("a key left out where a door is".into());
         }
         features::keys(&top, bottom, f, &key_at, |_, _| parting, d, clearance)?;
     }
 
-    // A lid for an open top: a plate over the whole block with a lip that fits the opening.
+    // A lid for an open pour side: a plate over the whole block with a lip that fits the opening.
     let mut lid: Option<String> = None;
     if o.lid {
         step(0.95, "Making the lid")?;
         let gap = o.door_gap.max(0.2);
-        let plate = host::block([wmin[0], wmin[1], wmax[2]], [wmax[0], wmax[1], wmax[2] + LID_PLATE], "Lid")?;
-        let lip_lo = [min[0] - extent(0) + gap, min[1] - extent(1) + gap, wmax[2] - LID_LIP];
-        let lip_hi = [max[0] + extent(0) - gap, max[1] + extent(1) - gap, wmax[2] + 0.5];
+        let u_idx = dir.u_axis();
+        let v_idx = dir.v_axis();
+        let (w0, w1) = if dir.sign > 0.0 { (block_top_w, block_top_w + LID_PLATE) } else { (-block_top_w - LID_PLATE, -block_top_w) };
+        let (plo, phi) = port_box(dir, wmin[u_idx], wmax[u_idx], wmin[v_idx], wmax[v_idx], w0, w1);
+        let plate = host::block(plo, phi, "Lid")?;
+        let lip_u0 = min[u_idx] - extent(u_idx) + gap;
+        let lip_u1 = max[u_idx] + extent(u_idx) - gap;
+        let lip_v0 = min[v_idx] - extent(v_idx) + gap;
+        let lip_v1 = max[v_idx] + extent(v_idx) - gap;
+        let (l0, l1) = if dir.sign > 0.0 { (block_top_w - LID_LIP, block_top_w + 0.5) } else { (-block_top_w - 0.5, -block_top_w + LID_LIP) };
+        let (llo, lhi) = port_box(dir, lip_u0, lip_u1, lip_v0, lip_v1, l0, l1);
         run("solid.box", json!({
-            "length": lip_hi[0] - lip_lo[0], "width": lip_hi[1] - lip_lo[1], "height": lip_hi[2] - lip_lo[2], "corner": lip_lo,
+            "length": lhi[0] - llo[0], "width": lhi[1] - llo[1], "height": lhi[2] - llo[2], "corner": llo,
             "operation": "join", "targets": [plate]
         }))?;
         let name = host::rename(&plate, "Lid")?;
@@ -980,7 +1515,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // Specks the kernel leaves where cuts meet are not pieces of the mold: take them away.
     let specks = host::specks(&before, layout::DEBRIS_MM3, &made)?;
     if !specks.is_empty() {
-        notes.push(format!("{} speck{} of under {} mm³ left by the cuts removed", specks.len(), if specks.len() == 1 { "" } else { "s" }, layout::DEBRIS_MM3));
+        notes.push(format!("{} speck{} of under {} mmÂ³ left by the cuts removed", specks.len(), if specks.len() == 1 { "" } else { "s" }, layout::DEBRIS_MM3));
     }
     step(1.0, "Done")?;
     host::reveal(&made)?;
@@ -989,22 +1524,26 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     notes.extend(undercut_note);
     let r = plan::round;
     let ml = silicone_mm3 / 1000.0;
+    let side_name = |(a, s): (usize, f64)| format!("{}{}", if s < 0.0 { "-" } else { "+" }, ["X", "Y", "Z"][a]);
     Ok(json!({
         "summary": format!(
-            "Made {}{} round {part}, with a {} mm silicone layer ({} ml, about {} g to mix){}.",
+            "Made {}{} round {part}, with a {} mm silicone layer ({} ml, about {} g to mix){}{}.",
             top, bottom.as_ref().map(|b| format!(" and {b}")).unwrap_or_default(),
             r(o.silicone), r(ml), (ml * o.density * 1.1).ceil(),
-            o.exposed.map(|(a, s)| format!(", the part's {}{} face exposed", if s < 0.0 { "-" } else { "+" }, ["X", "Y", "Z"][a])).unwrap_or_default()
+            o.exposed.map(|e| format!(", the part's {} face exposed", side_name(e))).unwrap_or_default(),
+            o.floor.map(|_| format!(", with a {} mm floor", r(o.floor_thickness))).unwrap_or_default()
         ),
         "part": part,
         "halves": {"top": top, "bottom": bottom},
-        "exposed_face": o.exposed.map(|(a, s)| format!("{}{}", if s < 0.0 { "-" } else { "+" }, ["X", "Y", "Z"][a])),
+        "exposed_face": o.exposed.map(side_name),
+        "floor": o.floor.map(|e| json!({"side": side_name(e), "thickness": r(o.floor_thickness), "fused": true})),
         "shell_method": if by_offset { "offset" } else { "outline" },
         "silicone": {"body": silicone, "layer_mm": o.silicone, "ml": r(ml), "g": (ml * o.density).round(), "mix_g": (ml * o.density * 1.1).ceil()},
         "opens_along": f.axis_name(),
         "parting_plane": {"origin": f.world(r(uc), r(vc), r(parting)).map(r), "normal": f.normal()},
         "block_mm": [r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2])],
         "top": if o.open_top { "open" } else { "closed" },
+        "pour_from": dir.label(),
         "pour_hole": spout,
         "vents": vents,
         "doors": door_list,
@@ -1057,5 +1596,46 @@ mod tests {
         let b = local_box(Frame::new(0), [1.0, 2.0, 3.0], [4.0, 6.0, 9.0]);
         // Frame along X: u is Y, v is Z, w is X.
         assert_eq!((b.min, b.max), ([2.0, 3.0, 1.0], [6.0, 9.0, 4.0]));
+    }
+
+    #[test]
+    fn a_face_plane_is_orthonormal_and_right_handed_for_any_normal() {
+        let face = json!({
+            "centroid": [10.0, 5.0, 3.0],
+            "plane_normal": [-0.31622776601683794, 0.0, -0.9486832980505139],
+            "point": [10.0, 5.0, 3.0]
+        });
+        let fp = face_plane(&face, [0.0, 0.0, 0.0]).unwrap();
+        for v in [fp.n, fp.e1, fp.e2] {
+            assert!((dot(v, v) - 1.0).abs() < 1e-12);
+        }
+        assert!(dot(fp.n, fp.e1).abs() < 1e-12 && dot(fp.n, fp.e2).abs() < 1e-12 && dot(fp.e1, fp.e2).abs() < 1e-12);
+        // e1 x e2 = n: the peg frame keeps its handedness.
+        let c = cross(fp.e1, fp.e2);
+        assert!((0..3).all(|i| (c[i] - fp.n[i]).abs() < 1e-12));
+        assert!(!fp.axis_aligned());
+        // A peg along the normal is perpendicular to the face's in-plane axes.
+        let base = fp.along(fp.at(2.0, -1.0), 4.6);
+        let tip = fp.along(fp.at(2.0, -1.0), 4.0 - 2.0);
+        let peg = [0, 1, 2].map(|i| base[i] - tip[i]);
+        assert!(dot(peg, fp.e1).abs() < 1e-12 && dot(peg, fp.e2).abs() < 1e-12);
+        assert!((dot(peg, fp.n) - (0.6 + 2.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_face_plane_refuses_a_curved_face_and_accepts_an_axis_aligned_one() {
+        assert!(face_plane(&json!({"plane_normal": null, "point": [0.0, 0.0, 0.0]}), [0.0; 3]).is_err());
+        let fp = face_plane(&json!({"centroid": [1.0, 2.0, 3.0], "plane_normal": [0.0, 0.0, 1.0]}), [0.0; 3]).unwrap();
+        assert!(fp.axis_aligned());
+        assert_eq!((fp.e1, fp.e2, fp.n), ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn ports_keep_clear_of_insert_rectangles_by_the_requested_distance() {
+        let rects = [([0.0, 0.0], [10.0, 10.0])];
+        assert!(!clear_of(&rects, (5.0, 5.0), 1.0));
+        assert!(!clear_of(&rects, (10.5, 5.0), 1.0));
+        assert!(clear_of(&rects, (12.0, 5.0), 1.5));
+        assert!(clear_of(&rects, (14.0, 15.0), 2.5));
     }
 }

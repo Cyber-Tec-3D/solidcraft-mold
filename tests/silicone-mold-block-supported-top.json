@@ -10,7 +10,7 @@
       }
     ],
     "keys": false,
-    "support_thickness": 1.5
+    "support_offset": -3.5
   },
   "expect": {
     "reply": {

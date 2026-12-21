@@ -130,11 +130,15 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
   through the part are filled), which works on any part. **Automatic** uses the offset unless the part
   has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
-- **Faces needing solid support**: pick faces of the part (thin or delicate areas). The silicone over
-  them is **more or less** than the layer (1 to 20 mm; a different thickness needs the exact offset),
-  and a **backing insert** is cut from the mold over each: it lifts out of its pocket and **stays with the cured
-  silicone**, held by **retention pegs** (2/3 of the silicone's thickness long, a third left over their
-  tips, with **ribs**, a flared **head**, or both). At most 12 pegs a run.
+- **Faces needing solid support**: pick flat faces of the part (thin or delicate areas; curved faces
+  are refused for now). The silicone over them changes by an **offset** from the layer (-9 to +9 mm;
+  positive adds silicone, negative thins it; the result stays 1 to 20 mm and under the mold wall),
+  and a **backing insert** is cut from the mold over each, square to the face: it lifts out of its
+  pocket and **stays with the cured silicone**, held by **retention pegs** that stand on the insert's
+  surface and point straight at the face along its normal, perpendicular to it. Pegs are **normal**
+  (2/3 of the silicone's thickness) or **short** (1/2), leaving cover over the part, with **ribs**, a
+  flared **head**, or both. At most 12 pegs a run. Both the exact offset and stacked outlines use the
+  same offset.
 - **Inserts**: where the mold would lock and no door can slide out sideways, a **loose insert** comes
   out through the parting plane after the other half is off (found automatically, up to **most pieces**),
   and you can pick faces of the part to add an insert over (**Faces to free with an insert**) and the
@@ -151,10 +155,25 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   default 6) with the halves.
 - **Exposed face**: leave one side of the part (bottom, top, left, right, front or back) uncovered: the
   mold stops at the part's face there, with no silicone or wall beyond it, so the part comes out that
-  way and the silicone is poured with that side up (no pour hole or vents). With the parting at that
-  face the mold is one piece.
-- **Top**: closed, with a **pour hole** and **air vents** up from the part's high points, or **open**
-  to pour into, with an optional **lid** that fits the opening.
+  way. A **base/floor** option adds a fused floor slab over the exposed side (thickness set; side
+  default bottom -Z, any side definable) while the silicone keeps its exposed surface flush with the
+  part's face; set the parting at that face and the floor splits off as a base plate carrying the
+  alignment keys (its thickness is checked against the key size). With no floor and the parting at the
+  exposed face the mold is one piece. An exposed bottom or side does not stop pouring from the top.
+- **Top** and **pour from**: pouring is from the chosen side (world +Z by default), closed with a
+  **pour hole** and **air vents** up from the part's high points, or **open** to pour into, with an
+  optional **lid** that fits the opening. Fully open top works with the part's bottom exposed too; the
+  pour side being both exposed and open is refused with the fix. **Automatic ports at inserts**:
+  *pass through* cuts the spout or vent through an insert in line with it, *move clear* shifts the
+  automatic ones to high points off the inserts' footprints.
+- **Manual ports**: in the tool, pick sketch points or face points for the pour spout and vents to
+  replace the automatic placement (manual vents replace automatic vents, manual pour replaces the
+  automatic spout); holes go down to the part (leaving a margin above it) or through the mold's
+  material plus 1 mm.
+- **Pour & Vents** (the `mold-ports` entry, also on the Mold tab): a stand-alone tool to cut pour holes
+  (with a funnel) and air vents after the mold exists, along any world side, at picked sketch or face
+  points, through any bodies picked (mold pieces, silicone, ...), either down to a picked part with a
+  margin or through the picked bodies plus 1 mm. It shares the same hole cutter as the silicone mold.
 - The outline method makes a stepped layer (20 slabs from the part's mesh, so at most 16,384
   triangles) and takes 30 to 60 seconds on a part like a corner sweep; the offset is smooth but
   refuses a part made from a mesh. Doors are straight boxes pulled one way with a gap; there is no draft
@@ -168,8 +187,8 @@ Install the latest release from **Preferences › Plugins › Install from URL�
 tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
-`solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box` and
-`solidcraft-mold.silicone-mold`; their fields are in
+`solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
+`solidcraft-mold.silicone-mold` and `solidcraft-mold.mold-ports`; their fields are in
 `plugin.json`.
 
 ## Limits

@@ -1,0 +1,38 @@
+{
+  "entry": "silicone-mold",
+  "design": "stepped-block.sc",
+  "params": {
+    "silicone_wall": 4,
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Stepped",
+        "index": 7
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "pour_hole": {
+          "at": [
+            30.0,
+            20.0,
+            30.0
+          ],
+          "diameter": 10.0
+        },
+        "vents": 2,
+        "notes": []
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 261342.76745649183
+      }
+    }
+  }
+}

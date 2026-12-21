@@ -166,15 +166,21 @@ pub struct Undercut {
 }
 
 /// The column to pour into: one of the highest (within a quarter of the part's height of the
-/// top), the nearest of them to the middle of the part's widest section.
+/// top), the nearest of them to the middle of the part's widest section. `allowed` leaves out
+/// columns a port must keep clear of (an insert, say).
 pub fn spout_column(grid: &Grid, tops: &[Option<f64>], centre: (f64, f64)) -> Option<usize> {
-    let highest = tops.iter().flatten().copied().fold(f64::NEG_INFINITY, f64::max);
+    spout_column_allowed(grid, tops, centre, |_| true)
+}
+
+/// [`spout_column`] over the allowed columns only.
+pub fn spout_column_allowed(grid: &Grid, tops: &[Option<f64>], centre: (f64, f64), allowed: impl Fn(usize) -> bool) -> Option<usize> {
+    let highest = (0..tops.len()).filter(|&c| allowed(c)).filter_map(|c| tops[c]).fold(f64::NEG_INFINITY, f64::max);
     if !highest.is_finite() {
         return None;
     }
     let near = highest - grid.bounds.size(2) / 4.0;
     (0..tops.len())
-        .filter(|&c| tops[c].is_some_and(|t| t >= near))
+        .filter(|&c| allowed(c) && tops[c].is_some_and(|t| t >= near))
         .min_by(|&a, &b| distance(grid.column(a), centre).total_cmp(&distance(grid.column(b), centre)))
 }
 
@@ -191,7 +197,12 @@ pub fn centred_spout(column: (f64, f64), top_at_column: Option<f64>, top_at_midd
 /// Columns for `count` air vents: the part's local high points first, highest first, then the
 /// highest of the rest; each at least `spacing` from the spout at `spout` and from the other vents.
 pub fn vent_columns(grid: &Grid, tops: &[Option<f64>], spout: Option<(f64, f64)>, count: usize, spacing: f64) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..tops.len()).filter(|&c| tops[c].is_some()).collect();
+    vent_columns_allowed(grid, tops, spout, count, spacing, |_| true)
+}
+
+/// [`vent_columns`] over the allowed columns only.
+pub fn vent_columns_allowed(grid: &Grid, tops: &[Option<f64>], spout: Option<(f64, f64)>, count: usize, spacing: f64, allowed: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tops.len()).filter(|&c| allowed(c) && tops[c].is_some()).collect();
     let peak = |c: usize| grid.neighbours(c).all(|d| tops[d].is_none_or(|t| t <= tops[c].unwrap_or(f64::NEG_INFINITY) + 1e-9));
     order.sort_by(|&a, &b| peak(b).cmp(&peak(a)).then(tops[b].unwrap_or(0.0).total_cmp(&tops[a].unwrap_or(0.0))).then(a.cmp(&b)));
     let mut taken: Vec<(f64, f64)> = spout.into_iter().collect();
@@ -364,6 +375,12 @@ mod tests {
         let shifted = vent_columns(&grid, &tops, Some((5.0, 5.0)), 2, 10.0);
         assert!(!shifted.contains(&0));
         assert!(shifted.iter().all(|&c| distance(grid.column(c), (5.0, 5.0)) >= 10.0));
+        // Allowed columns: a spout moves to the nearest kept high point, and none when all are out.
+        let blocked = spout_column_allowed(&grid, &tops, (25.0, 25.0), |c| c != 12);
+        assert!(blocked.is_some() && blocked != Some(12));
+        assert_eq!(spout_column_allowed(&grid, &tops, (25.0, 25.0), |_| false), None);
+        let kept_out = vent_columns_allowed(&grid, &tops, spout_at, 2, 10.0, |c| c != 0);
+        assert!(!kept_out.contains(&0) && kept_out.contains(&24));
     }
 
     #[test]
