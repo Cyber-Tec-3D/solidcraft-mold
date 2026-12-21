@@ -318,7 +318,7 @@ fn angle_of(w: Way) -> f64 {
 
 /// The ways a block from `b` (a box on the part) can pull out sideways with nothing of the part
 /// beyond it, on the part as it is (not turned).
-fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
+pub(crate) fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
     Way::ALL
         .into_iter()
         .filter(|way| {

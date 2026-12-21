@@ -8,6 +8,9 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of thr
   follows the part's outline (the SolidWorks Mold Tools kind), several cavities, side actions,
   sprue, runners, gates, ejector pins, cooling, a press frame, and the shot and clamp force.
 - **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
+- **Silicone mold**: a rigid mother mold that hugs the part with a thin layer of silicone
+  between them, in two halves with doors for undercuts, so it takes a fraction of the silicone
+  a box does.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -116,6 +119,26 @@ design; the inserts keep their own steps.
   two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
+## Silicone mold
+
+A rigid mother mold with a tight silicone layer, for flexible molds that need far less silicone
+than a pour box (for a 60 x 60 x 35 mm part, a few ml against hundreds).
+
+- **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold, made with
+  SolidCraft's offset of the part; the silicone is a body of its own and its volume gives the
+  **ml and grams to mix**.
+- **Mold wall** outside the layer (the keys sit in it).
+- **Parting** and **opens along** as in the casting mold: the mother mold splits in two halves
+  with registration keys.
+- **Doors**: where a half would lock on the part (a hole or a hook in its side), a separate piece
+  pulls out sideways, cut from the half with a small **gap**; up to **most pieces** (2 to 8,
+  default 6) with the halves.
+- **Top**: closed, with a **pour hole** and **air vents** up from the part's high points, or **open**
+  to pour into, with an optional **lid** that fits the opening.
+- Needs a clean solid the kernel can offset: a part made from a mesh with tiny curved faces, or one
+  whose concave curves are tighter than the layer, is refused by the offset (SolidCraft says
+  how thick the layer may be). Doors are straight boxes pulled one way; there is no draft on them yet.
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
@@ -124,7 +147,8 @@ Install the latest release from **Preferences › Plugins › Install from URL�
 tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
-`solidcraft-mold.injection-mold` and `solidcraft-mold.silicone-box`; their fields are in
+`solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box` and
+`solidcraft-mold.silicone-mold`; their fields are in
 `plugin.json`.
 
 ## Limits

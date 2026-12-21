@@ -1123,6 +1123,16 @@
               ],
               "x-solidcraft-section": "Pour"
             },
+              "lid": {
+                "type": "boolean",
+                "title": "Lid over the open top",
+                "description": "A lid with a lip that fits the opening, to close the mold after the pour.",
+                "default": false,
+                "x-solidcraft-visible-when": {
+                  "field": "top",
+                  "eq": "open"
+                }
+              },
             "pour_diameter": {
               "type": "number",
               "title": "Pour hole diameter",
@@ -1188,6 +1198,38 @@
                 "eq": true
               }
             },
+              "doors": {
+                "type": "boolean",
+                "title": "Removable doors for undercuts",
+                "description": "Where the mother mold would lock on the part (a hole or a hook in its side), a separate piece that pulls out sideways, cut from the mold with a small gap so it still slides.",
+                "default": true,
+                "x-solidcraft-section": "Pieces"
+              },
+              "max_pieces": {
+                "type": "integer",
+                "title": "Most pieces",
+                "description": "The two halves and the doors in all: 2 to 8.",
+                "default": 6,
+                "minimum": 2,
+                "maximum": 8,
+                "x-solidcraft-visible-when": {
+                  "field": "doors",
+                  "eq": true
+                }
+              },
+              "door_gap": {
+                "type": "number",
+                "title": "Door gap",
+                "description": "Gap round a door in its pocket, so a printed door still slides.",
+                "default": 0.3,
+                "minimum": 0,
+                "maximum": 2,
+                "unit": "mm",
+                "x-solidcraft-enabled-when": {
+                  "field": "doors",
+                  "eq": true
+                }
+              },
             "density": {
               "type": "number",
               "title": "Silicone density (g/ml)",

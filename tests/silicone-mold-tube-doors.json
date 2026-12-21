@@ -1,0 +1,42 @@
+{
+  "entry": "silicone-mold",
+  "design": "tube.sc",
+  "params": {
+    "silicone_wall": 3
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Tube, with a 3 mm silicone layer (9.193 ml, about 12 g to mix).",
+        "doors": [
+          {
+            "body": "Door 1",
+            "in": "bottom half",
+            "pulls": "-u"
+          },
+          {
+            "body": "Door 2",
+            "in": "bottom half",
+            "pulls": "-u"
+          },
+          {
+            "body": "Door 3",
+            "in": "top half",
+            "pulls": "+u"
+          },
+          {
+            "body": "Door 4",
+            "in": "top half",
+            "pulls": "+u"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 8,
+      "total": {
+        "volume_mm3": 155597.14869032594
+      }
+    }
+  }
+}

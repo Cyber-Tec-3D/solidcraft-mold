@@ -183,6 +183,29 @@ pub fn reveal(bodies: &[&str]) -> Result<(), PluginError> {
     Ok(())
 }
 
+/// The names of the design's bodies.
+pub fn names() -> Result<Vec<String>, PluginError> {
+    let m = run("inspect.measure", json!({"names_only": true}))?;
+    Ok(m["bodies"].as_array().into_iter().flatten().filter_map(|b| b["name"].as_str().or_else(|| b.as_str()).map(str::to_string)).collect())
+}
+
+/// Removes the bodies made since `before` whose volume is under `least` mm³, and gives their names.
+pub fn specks(before: &[String], least: f64) -> Result<Vec<String>, PluginError> {
+    let m = run("inspect.measure", json!({"summary": true}))?;
+    let specks: Vec<String> = m["bodies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| Some((b["name"].as_str()?, b["volume_mm3"].as_f64()?)))
+        .filter(|(n, v)| *v < least && !before.iter().any(|x| x == n))
+        .map(|(n, _)| n.to_string())
+        .collect();
+    if !specks.is_empty() {
+        run("solid.remove", json!({"bodies": specks}))?;
+    }
+    Ok(specks)
+}
+
 /// Fails, naming the bodies there are, unless each of `bodies` exists: a guard before building
 /// on names an earlier step gave.
 pub fn ensure(bodies: &[&str]) -> Result<(), PluginError> {
