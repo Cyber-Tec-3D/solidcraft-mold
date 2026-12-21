@@ -10,6 +10,10 @@
 //! part's faces being clean.
 //!
 //! Holes through the part are filled: only the outer boundary of each slab is kept.
+//!
+//! For a smoother layer, [`smooth_sections`] samples the single star-shaped loop of each slab at
+//! equal angles round the part's middle and gives sections for lofts between neighbouring slabs;
+//! `silicone_mold::grown_by_outline` joins those two-section lofts into the layer.
 
 use crate::mesh::{Columns, Mesh};
 use crate::plan::Bounds;
@@ -78,6 +82,80 @@ pub fn slabs(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize) -> Vec<Slab> {
             Slab { w0: z0, w1: z1, loops: trace(&occupied, nx, ny, (u0, v0), c) }
         })
         .collect()
+}
+
+/// Smooth sections for a lofted layer: the slabs must each have one loop, star-shaped around the
+/// part's middle, and every loop is sampled at the same `samples` angles round that middle. Gives
+/// (w, loop) from the bottom of the layer to its top: a cap at each end and one section at the
+/// middle of each slab. `None` when the slabs cannot be matched point for point (several loops in
+/// a slab, or a loop a ray from the middle meets more than once), so the caller keeps the steps.
+pub fn smooth_sections(slabs: &[Slab], bounds: &Bounds, samples: usize) -> Option<Vec<(f64, Vec<(f64, f64)>)>> {
+    if slabs.len() < 3 || samples < 8 || slabs.iter().any(|s| s.loops.len() != 1) {
+        return None;
+    }
+    let centre = (bounds.mid(0), bounds.mid(1));
+    let mut loops: Vec<Vec<(f64, f64)>> = Vec::with_capacity(slabs.len());
+    for s in slabs {
+        let mut poly = s.loops[0].clone();
+        if signed_area(&poly) < 0.0 {
+            poly.reverse();
+        }
+        loops.push(resample_star(&poly, centre, samples)?);
+    }
+    let mut out: Vec<(f64, Vec<(f64, f64)>)> = Vec::with_capacity(slabs.len() + 2);
+    out.push((slabs[0].w0, loops[0].clone()));
+    for (k, s) in slabs.iter().enumerate() {
+        out.push(((s.w0 + s.w1) / 2.0, loops[k].clone()));
+    }
+    out.push((slabs[slabs.len() - 1].w1, loops[loops.len() - 1].clone()));
+    Some(out)
+}
+
+fn signed_area(p: &[(f64, f64)]) -> f64 {
+    let n = p.len();
+    (0..n).map(|k| p[k].0 * p[(k + 1) % n].1 - p[(k + 1) % n].0 * p[k].1).sum::<f64>() / 2.0
+}
+
+fn cross2(a: (f64, f64), b: (f64, f64)) -> f64 {
+    a.0 * b.1 - a.1 * b.0
+}
+
+/// Samples a simple polygon star-shaped around `centre` at `samples` equal angles, starting from +u.
+/// A ray that misses the boundary, or meets it at two different distances, gives `None`.
+fn resample_star(poly: &[(f64, f64)], centre: (f64, f64), samples: usize) -> Option<Vec<(f64, f64)>> {
+    let n = poly.len();
+    if n < 3 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(samples);
+    for j in 0..samples {
+        let angle = 2.0 * std::f64::consts::PI * j as f64 / samples as f64;
+        let dir = (angle.cos(), angle.sin());
+        let mut hits: Vec<f64> = Vec::new();
+        for k in 0..n {
+            let a = (poly[k].0 - centre.0, poly[k].1 - centre.1);
+            let b = (poly[(k + 1) % n].0 - centre.0, poly[(k + 1) % n].1 - centre.1);
+            let e = (b.0 - a.0, b.1 - a.1);
+            let den = cross2(dir, e);
+            if den.abs() < 1e-12 {
+                continue;
+            }
+            let t = cross2(a, e) / den;
+            let u = cross2(a, dir) / den;
+            let edge = -1e-9..=1.0 + 1e-9;
+            if t > 1e-9 && edge.contains(&u) {
+                hits.push(t);
+            }
+        }
+        hits.sort_by(f64::total_cmp);
+        hits.dedup_by(|x, y| (*x - *y).abs() < 1e-6);
+        if hits.len() != 1 {
+            return None;
+        }
+        let r = hits[0];
+        out.push((centre.0 + r * dir.0, centre.1 + r * dir.1));
+    }
+    Some(out)
 }
 
 type Vertex = (i64, i64);
@@ -256,5 +334,35 @@ mod tests {
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [45.0, 5.0, 5.0] };
         let s = slabs(&m, &bounds, 3.0, 3);
         assert_eq!(s[1].loops.len(), 2);
+        // Two loops in a slab cannot be lofted point for point: no smooth sections.
+        assert!(smooth_sections(&s, &bounds, 32).is_none());
+    }
+
+    #[test]
+    fn a_box_gives_smooth_sections_from_bottom_to_top_at_equal_angles() {
+        let mesh = cuboid([0.0, 0.0, 0.0], [20.0, 10.0, 6.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [20.0, 10.0, 6.0] };
+        let s = slabs(&mesh, &bounds, 3.0, 6);
+        let sec = smooth_sections(&s, &bounds, 32).unwrap();
+        assert_eq!(sec.len(), s.len() + 2);
+        assert!((sec[0].0 - s[0].w0).abs() < 1e-12 && (sec[sec.len() - 1].0 - s[5].w1).abs() < 1e-12);
+        for (_, loop_) in &sec {
+            assert_eq!(loop_.len(), 32);
+            // Counter-clockwise around the middle, every point outside the part's footprint.
+            assert!(signed_area(loop_) > 0.0);
+            let c = (bounds.mid(0), bounds.mid(1));
+            for &(x, y) in loop_ {
+                assert!((x - c.0).hypot(y - c.1) > 2.5);
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_not_star_shaped_around_the_middle_has_no_smooth_sections() {
+        // A C-shaped loop: a ray from the middle through the opening meets it twice.
+        let loop_ = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 2.0), (2.0, 2.0), (2.0, 8.0), (10.0, 8.0), (10.0, 10.0), (0.0, 10.0)];
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 10.0, 9.0] };
+        let s: Vec<Slab> = (0..5).map(|k| Slab { w0: k as f64, w1: k as f64 + 1.0, loops: vec![loop_.clone()] }).collect();
+        assert!(smooth_sections(&s, &bounds, 24).is_none());
     }
 }

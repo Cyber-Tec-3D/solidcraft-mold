@@ -41,8 +41,12 @@ const DOOR_COLOUR: &str = "#6fbf73";
 const LID_COLOUR: &str = "#c58af9";
 const INSERT_COLOUR: &str = "#e5c07b";
 const SUPPORT_COLOUR: &str = "#e06c75";
-/// The most retention pegs one run makes: each takes 2 to 4 host calls.
+/// The most retention pegs one backing insert gets, and one run in all: each peg takes 2 to 4 host
+/// calls (ribs, a head, or both).
 const MAX_PEGS: usize = 12;
+const MAX_PEGS_RUN: usize = 40;
+/// How thick a backing insert that follows a curved face is, mm.
+const BACKING_MM: f64 = 3.0;
 /// The lid's plate, and how far its lip reaches down into the opening, mm.
 const LID_PLATE: f64 = 3.0;
 const LID_LIP: f64 = 2.0;
@@ -85,6 +89,29 @@ impl PegLength {
     }
 }
 
+/// How many slabs the stacked-outline layer uses: standard (20), or high density (32: finer steps;
+/// each slab costs host calls, so high density is checked against the run's budget).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OutlineDensity {
+    Standard,
+    High,
+}
+
+impl OutlineDensity {
+    pub fn slabs(self) -> usize {
+        match self {
+            OutlineDensity::Standard => SLABS,
+            OutlineDensity::High => 32,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            OutlineDensity::Standard => "standard",
+            OutlineDensity::High => "high",
+        }
+    }
+}
+
 /// The secondary parting: a second plane that cuts the halves into more pieces.
 #[derive(Clone, Debug)]
 pub enum Second {
@@ -109,6 +136,10 @@ const SLABS: usize = 20;
 #[derive(Clone, Debug)]
 pub struct Options {
     pub method: Method,
+    /// Slabs in the stacked-outline layer: standard or high density.
+    pub outline_density: OutlineDensity,
+    /// Loft the outline layer through smoothed slab sections instead of stacking the steps.
+    pub outline_smooth: bool,
     pub body: Vec<String>,
     /// Faces of the part (index, or a point on them) that need solid support: the silicone over them
     /// is thicker or thinner by `support_offset`, and a backing insert holds its outside.
@@ -239,6 +270,12 @@ impl Options {
             "outline" => Method::Outline,
             other => return Err(invalid("shell_method", format!("`{other}` is not auto, offset or outline"))),
         };
+        let outline_density = match p.get("outline_density").and_then(Value::as_str).unwrap_or("standard") {
+            "standard" => OutlineDensity::Standard,
+            "high" => OutlineDensity::High,
+            other => return Err(invalid("outline_density", format!("`{other}` is not standard or high"))),
+        };
+        let outline_smooth = flag(p, "outline_smooth", false);
         let max_pieces = p.get("max_pieces").and_then(Value::as_u64).unwrap_or(6);
         if !(2..=8).contains(&max_pieces) {
             return Err(invalid("max_pieces", "2 to 8"));
@@ -346,6 +383,8 @@ impl Options {
             port_end,
             ports_clear_inserts,
             method,
+            outline_density,
+            outline_smooth,
             body: host::picked_bodies(p, "body")?,
             support: p.get("support_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
             support_offset,
@@ -514,9 +553,7 @@ impl FacePlane {
 /// The frame of a flat face of the part. Curved faces are refused: pegs and the backing insert are
 /// cut square to a plane.
 fn face_plane(face: &Value, centre: [f64; 3]) -> Result<FacePlane, PluginError> {
-    let n = host::triple(&face["plane_normal"]).and_then(unit).ok_or_else(|| {
-        invalid("support_faces", "pick flat faces for solid support: pegs must point straight at the face, and curved faces are not supported yet")
-    })?;
+    let n = host::triple(&face["plane_normal"]).and_then(unit).ok_or_else(|| invalid("support_faces", "pick a face: a flat face, or a curved one with the exact offset method"))?;
     let c = host::triple(&face["centroid"]).or_else(|| host::triple(&face["point"])).unwrap_or(centre);
     // The rotation taking +Z to n, applied to +X, gives e1; e2 = n x e1 so e1 x e2 = n.
     let u = cross([0.0, 0.0, 1.0], n);
@@ -619,35 +656,48 @@ fn oriented_slab(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, wmi
     Ok((slab, lo, hi))
 }
 
-/// A supported face's frame and footprint on the part.
+/// A supported face's frame and footprint on the part. A flat face keeps its plane frame (and uses
+/// the original square-cut backing insert); a curved face has no plane frame and is backed by a
+/// piece that follows it (`surface.unstitch` + `surface.thicken`), with its own footprint `None`.
 struct SupportGeom {
-    fp: FacePlane,
+    fp: Option<FacePlane>,
     lo: [f64; 2],
     hi: [f64; 2],
+}
+
+impl SupportGeom {
+    fn is_flat(&self) -> bool {
+        self.fp.is_some()
+    }
 }
 
 fn support_geoms(list: &[Value], support_idx: &[usize], mesh: &Mesh, centre: [f64; 3]) -> Result<Vec<SupportGeom>, PluginError> {
     support_idx
         .iter()
         .map(|&i| {
-            let fp = face_plane(&list[i], centre)?;
-            let area = list[i]["area"].as_f64().unwrap_or(1.0).max(1.0);
+            let face = &list[i];
+            let flat = face["surface_type"] == "plane" || face.get("plane_normal").is_some_and(|n| !n.is_null());
+            if !flat {
+                return Ok(SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2] });
+            }
+            let fp = face_plane(face, centre)?;
+            let area = face["area"].as_f64().unwrap_or(1.0).max(1.0);
             let (lo, hi) = plane_footprint(mesh, &fp, area);
-            Ok(SupportGeom { fp, lo, hi })
+            Ok(SupportGeom { fp: Some(fp), lo, hi })
         })
         .collect()
 }
 
 /// The world box of the backing-insert slab over a supported face (with the slop that clears its
 /// pocket and its rim).
-fn support_slab_box(o: &Options, g: &SupportGeom, extent_uv: f64, wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+fn support_slab_box(o: &Options, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], extent_uv: f64, wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let margin = extent_uv + o.door_gap;
     slab_bounds(
-        &g.fp,
-        g.lo[0] - margin,
-        g.hi[0] + margin,
-        g.lo[1] - margin,
-        g.hi[1] + margin,
+        fp,
+        lo[0] - margin,
+        hi[0] + margin,
+        lo[1] - margin,
+        hi[1] + margin,
         support_layer(o),
         wmin,
         wmax,
@@ -805,62 +855,502 @@ fn peg_points(lo: [f64; 2], hi: [f64; 2], d: f64, most: usize) -> Vec<(f64, f64)
     out
 }
 
-/// Retention pegs on a backing insert: round pegs that stand on the insert's silicone-side surface
-/// and point straight at the supported face, along its normal (`fp.n`), perpendicular to it. Each
-/// reaches `fraction` of the silicone's thickness `t` into the silicone, leaving the rest as cover
-/// over the face, and is locked with ribs, a flared head, or both. How many pegs.
+/// Retention pegs on a flat backing insert: round pegs that stand on the insert's silicone-side
+/// surface and point straight at the supported face, along its normal (`fp.n`), perpendicular to
+/// it. Each reaches `fraction` of the silicone's thickness `t` into the silicone, leaving the rest
+/// as cover over the face, and is locked with ribs, a flared head, or both. How many pegs.
 #[allow(clippy::too_many_arguments)]
-fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], t: f64, lock: PegLock, fraction: f64) -> Result<usize, PluginError> {
+fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], t: f64, lock: PegLock, fraction: f64, most: usize) -> Result<usize, PluginError> {
     let length = fraction * t;
     let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
-    let n = fp.n;
-    let toward_insert = n;
-    let toward_face = n.map(|x| -x);
-    let rib_h = 0.15 * d;
-    let rib_t = (0.3 * d).max(0.4);
-    let points = peg_points(lo, hi, d, MAX_PEGS);
+    let points = peg_points(lo, hi, d, most);
     for &(u, v) in &points {
-        let p = fp.at(u, v);
-        // The insert's surface over the face is at distance t along the normal. The peg starts
-        // 0.6 mm inside the insert (so it joins it) and ends length short of the surface on the
-        // face's side, leaving t - length of silicone over the face.
-        let base = fp.along(p, t + 0.6);
-        let tip = fp.along(p, t - length);
-        run("solid.cylinder", json!({
-            "diameter": d, "height": length + 0.6, "base": base, "axis": toward_face, "operation": "join", "targets": [insert]
-        }))?;
-        if matches!(lock, PegLock::Ribs | PegLock::Both) {
-            for frac in [0.35, 0.7] {
-                let centre = fp.along(p, t - length + frac * length);
-                let rb = fp.along(centre, -rib_t / 2.0);
-                run("solid.cylinder", json!({
-                    "diameter": d + 2.0 * rib_h, "height": rib_t, "base": rb, "axis": toward_insert,
-                    "operation": "join", "targets": [insert]
-                }))?;
-            }
-        }
-        if matches!(lock, PegLock::Head | PegLock::Both) {
-            run("solid.cylinder", json!({
-                "diameter": 1.8 * d, "height": 0.2 * length, "base": tip, "axis": toward_insert, "operation": "join", "targets": [insert]
-            }))?;
-        }
+        add_peg_at(insert, fp.at(u, v), fp.n, t, lock, length, d)?;
     }
     Ok(points.len())
 }
 
-/// The grown part as a body, by the outline method: its slabs extruded and joined.
-fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds) -> Result<String, PluginError> {
-    let slabs = outline::slabs(local, bounds, o.silicone, SLABS);
+/// Retention pegs at exact points on a face, each along the face's outward normal there. The
+/// insert's surface over the face is at distance `t` along the normal.
+fn add_pegs_on(insert: &str, anchors: &[([f64; 3], [f64; 3])], t: f64, lock: PegLock, fraction: f64) -> Result<usize, PluginError> {
+    let length = fraction * t;
+    let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
+    for &(p, n) in anchors {
+        add_peg_at(insert, p, n, t, lock, length, d)?;
+    }
+    Ok(anchors.len())
+}
+
+/// One peg and its locking features, standing from `p` on the supported face along `n`.
+#[allow(clippy::too_many_arguments)]
+fn add_peg_at(insert: &str, p: [f64; 3], n: [f64; 3], t: f64, lock: PegLock, length: f64, d: f64) -> Result<(), PluginError> {
+    let along = |s: f64| [0, 1, 2].map(|i| p[i] + n[i] * s);
+    let toward_insert = n;
+    let toward_face = n.map(|x| -x);
+    let rib_h = 0.15 * d;
+    let rib_t = (0.3 * d).max(0.4);
+    // The peg starts 0.6 mm inside the insert (so it joins it) and ends `length` short of the
+    // outer silicone surface, leaving `t - length` of silicone covering the part face.
+    let base = along(t + 0.6);
+    let tip = along(t - length);
+    run("solid.cylinder", json!({
+        "diameter": d, "height": length + 0.6, "base": base, "axis": toward_face, "operation": "join", "targets": [insert]
+    }))?;
+    if matches!(lock, PegLock::Ribs | PegLock::Both) {
+        for frac in [0.35, 0.7] {
+            let centre = along(t - length + frac * length);
+            let rb = [0, 1, 2].map(|i| centre[i] - n[i] * rib_t / 2.0);
+            run("solid.cylinder", json!({
+                "diameter": d + 2.0 * rib_h, "height": rib_t, "base": rb, "axis": toward_insert,
+                "operation": "join", "targets": [insert]
+            }))?;
+        }
+    }
+    if matches!(lock, PegLock::Head | PegLock::Both) {
+        run("solid.cylinder", json!({
+            "diameter": 1.8 * d, "height": 0.2 * length, "base": tip, "axis": toward_insert, "operation": "join", "targets": [insert]
+        }))?;
+    }
+    Ok(())
+}
+
+/// The analytic surface of a curved support face, for sampling exact peg points on its trimmed
+/// mesh and projecting them back onto the true surface. Anything else (a B-spline patch or a mesh
+/// face) has no closed form here; it can still be backed, or followed, without pegs.
+#[derive(Clone, Copy, Debug)]
+enum CurveKind {
+    Plane { origin: [f64; 3], normal: [f64; 3] },
+    Cylinder { origin: [f64; 3], axis: [f64; 3], radius: f64 },
+    Sphere { center: [f64; 3], radius: f64 },
+    Cone { apex: [f64; 3], axis: [f64; 3], tan_half: f64 },
+    Torus { center: [f64; 3], axis: [f64; 3], major: f64, minor: f64 },
+}
+
+fn curve_kind(face: &Value) -> Option<CurveKind> {
+    if face["surface_type"] == "plane" || face.get("plane_normal").is_some_and(|n| !n.is_null()) {
+        let normal = unit(host::triple(&face["plane_normal"])?)?;
+        let origin = host::triple(&face["centroid"]).or_else(|| host::triple(&face["point"]))?;
+        return Some(CurveKind::Plane { origin, normal });
+    }
+    match face["surface_type"].as_str()? {
+        "cylinder" => {
+            let c = &face["cylinder"];
+            let origin = host::triple(&c["origin"])?;
+            let axis = unit(host::triple(&c["axis"])?)?;
+            let radius = c["radius"].as_f64()?;
+            (radius > 0.0).then_some(CurveKind::Cylinder { origin, axis, radius })
+        }
+        "sphere" => {
+            let s = &face["sphere"];
+            let center = host::triple(&s["center"])?;
+            let radius = s["radius"].as_f64()?;
+            (radius > 0.0).then_some(CurveKind::Sphere { center, radius })
+        }
+        "cone" => {
+            let c = &face["cone"];
+            let apex = host::triple(&c["apex"])?;
+            let axis = unit(host::triple(&c["axis"])?)?;
+            let half = c["half_angle_deg"].as_f64()?.to_radians();
+            let tan_half = half.tan();
+            (tan_half > 0.0 && half < std::f64::consts::FRAC_PI_2).then_some(CurveKind::Cone { apex, axis, tan_half })
+        }
+        "torus" => {
+            let t = &face["torus"];
+            let center = host::triple(&t["center"])?;
+            let axis = unit(host::triple(&t["axis"])?)?;
+            let major = t["major"].as_f64()?;
+            let minor = t["minor"].as_f64()?;
+            (major > 0.0 && minor > 0.0).then_some(CurveKind::Torus { center, axis, major, minor })
+        }
+        _ => None,
+    }
+}
+
+impl CurveKind {
+    fn near(self, p: [f64; 3], tol: f64) -> bool {
+        match self {
+            CurveKind::Plane { origin, normal } => {
+                let v = [0, 1, 2].map(|i| p[i] - origin[i]);
+                dot(v, normal).abs() <= tol
+            }
+            CurveKind::Cylinder { origin, axis, radius } => {
+                let v = [0, 1, 2].map(|i| p[i] - origin[i]);
+                let radial = [0, 1, 2].map(|i| v[i] - axis[i] * dot(v, axis));
+                (dot(radial, radial).sqrt() - radius).abs() <= tol
+            }
+            CurveKind::Sphere { center, radius } => {
+                let v = [0, 1, 2].map(|i| p[i] - center[i]);
+                (dot(v, v).sqrt() - radius).abs() <= tol
+            }
+            CurveKind::Cone { apex, axis, tan_half } => {
+                let v = [0, 1, 2].map(|i| p[i] - apex[i]);
+                let s = dot(v, axis);
+                if s <= 0.0 {
+                    return false;
+                }
+                let radial = [0, 1, 2].map(|i| v[i] - axis[i] * s);
+                (dot(radial, radial).sqrt() - s * tan_half).abs() <= tol
+            }
+            CurveKind::Torus { center, axis, major, minor } => {
+                let v = [0, 1, 2].map(|i| p[i] - center[i]);
+                let h = dot(v, axis);
+                let q = [0, 1, 2].map(|i| v[i] - axis[i] * h);
+                let rho = dot(q, q).sqrt();
+                ((rho - major).hypot(h) - minor).abs() <= tol
+            }
+        }
+    }
+
+    /// The nearest point on the infinite analytic surface, if one can be taken from `p`.
+    fn project(self, p: [f64; 3]) -> Option<[f64; 3]> {
+        match self {
+            CurveKind::Plane { origin, normal } => {
+                let v = [0, 1, 2].map(|i| p[i] - origin[i]);
+                let d = dot(v, normal);
+                Some([0, 1, 2].map(|i| p[i] - normal[i] * d))
+            }
+            CurveKind::Cylinder { origin, axis, radius } => {
+                let v = [0, 1, 2].map(|i| p[i] - origin[i]);
+                let s = dot(v, axis);
+                let radial = [0, 1, 2].map(|i| v[i] - axis[i] * s);
+                let u = unit(radial)?;
+                Some([0, 1, 2].map(|i| origin[i] + axis[i] * s + u[i] * radius))
+            }
+            CurveKind::Sphere { center, radius } => {
+                let v = [0, 1, 2].map(|i| p[i] - center[i]);
+                let u = unit(v)?;
+                Some([0, 1, 2].map(|i| center[i] + u[i] * radius))
+            }
+            CurveKind::Cone { apex, axis, tan_half } => {
+                let v = [0, 1, 2].map(|i| p[i] - apex[i]);
+                let s = dot(v, axis);
+                if s <= 1e-9 {
+                    return None;
+                }
+                let radial = [0, 1, 2].map(|i| v[i] - axis[i] * s);
+                let u = unit(radial)?;
+                let r = s * tan_half;
+                Some([0, 1, 2].map(|i| apex[i] + axis[i] * s + u[i] * r))
+            }
+            CurveKind::Torus { center, axis, major, minor } => {
+                let v = [0, 1, 2].map(|i| p[i] - center[i]);
+                let h = dot(v, axis);
+                let q = [0, 1, 2].map(|i| v[i] - axis[i] * h);
+                let qdir = unit(q)?;
+                let ring = [0, 1, 2].map(|i| center[i] + axis[i] * h + qdir[i] * major);
+                let tube = [0, 1, 2].map(|i| p[i] - ring[i]);
+                let tdir = unit(tube).unwrap_or(axis);
+                Some([0, 1, 2].map(|i| ring[i] + tdir[i] * minor))
+            }
+        }
+    }
+}
+
+fn point_segment_distance(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let ab = [0, 1, 2].map(|i| b[i] - a[i]);
+    let ap = [0, 1, 2].map(|i| p[i] - a[i]);
+    let den = dot(ab, ab);
+    let t = if den > 1e-18 { (dot(ap, ab) / den).clamp(0.0, 1.0) } else { 0.0 };
+    let q = [0, 1, 2].map(|i| a[i] + ab[i] * t);
+    let d = [0, 1, 2].map(|i| p[i] - q[i]);
+    dot(d, d).sqrt()
+}
+
+/// Exact peg anchors on a curved face (points on the true trimmed face, and its outward normals).
+/// Mesh triangles lying on the analytic surface around the picked point give the face's extent;
+/// candidate points are projected onto the exact surface, kept `d` in from the face's edges, spread
+/// evenly, and each is confirmed and given its exact outward normal by the host.
+fn curved_peg_anchors(
+    part: &str,
+    mesh: &Mesh,
+    list: &[Value],
+    face: &Value,
+    point: [f64; 3],
+    d: f64,
+    most: usize,
+) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> {
+    let Some(kind) = curve_kind(face) else { return Ok(Vec::new()) };
+    let (lo, hi) = mesh.bounds();
+    let size = (0..3).map(|i| hi[i] - lo[i]).fold(0.0f64, f64::max);
+    let base_tol = match list.len() {
+        0..=60 => 0.05,
+        61..=250 => 0.12,
+        251..=800 => 0.3,
+        _ => 0.6,
+    };
+    let tol = base_tol * (size / 50.0).clamp(1.0, 4.0);
+    let near_tol = tol + 1e-4;
+    // Triangles whose corners and middle all lie on this surface.
+    let mut selected: Vec<usize> = Vec::new();
+    for (ti, t) in mesh.triangles.iter().enumerate() {
+        let ps = t.map(|i| mesh.points[i]);
+        let mid = [0, 1, 2].map(|k| (ps[0][k] + ps[1][k] + ps[2][k]) / 3.0);
+        if ps.iter().all(|&p| kind.near(p, near_tol)) && kind.near(mid, near_tol) {
+            selected.push(ti);
+        }
+    }
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
+    // The connected patch of those triangles nearest the picked point (other faces on the same
+    // analytic surface are left out).
+    let mut by_vertex: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    for (k, &ti) in selected.iter().enumerate() {
+        for &v in &mesh.triangles[ti] {
+            by_vertex.entry(v).or_default().push(k);
+        }
+    }
+    let seed = selected
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            let da = mesh.triangles[**a].iter().map(|&i| {
+                let v = [0, 1, 2].map(|k| mesh.points[i][k] - point[k]);
+                dot(v, v)
+            }).fold(f64::INFINITY, f64::min);
+            let db = mesh.triangles[**b].iter().map(|&i| {
+                let v = [0, 1, 2].map(|k| mesh.points[i][k] - point[k]);
+                dot(v, v)
+            }).fold(f64::INFINITY, f64::min);
+            da.total_cmp(&db)
+        })
+        .map(|(k, _)| k)
+        .unwrap_or(0);
+    let mut seen = vec![false; selected.len()];
+    let mut queue = std::collections::VecDeque::from([seed]);
+    seen[seed] = true;
+    let mut comp: Vec<usize> = Vec::new();
+    while let Some(k) = queue.pop_front() {
+        let ti = selected[k];
+        comp.push(ti);
+        for &v in &mesh.triangles[ti] {
+            if let Some(adj) = by_vertex.get(&v) {
+                for &j in adj {
+                    if !seen[j] {
+                        seen[j] = true;
+                        queue.push_back(j);
+                    }
+                }
+            }
+        }
+    }
+    if comp.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Boundary edges of the patch, and its area.
+    let mut edge_count: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+    let mut area = 0.0;
+    for &ti in &comp {
+        let [a, b, c] = mesh.triangles[ti];
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            *edge_count.entry((u.min(v), u.max(v))).or_default() += 1;
+        }
+        let (pa, pb, pc) = (mesh.points[a], mesh.points[b], mesh.points[c]);
+        let ab = [0, 1, 2].map(|i| pb[i] - pa[i]);
+        let ac = [0, 1, 2].map(|i| pc[i] - pa[i]);
+        area += dot(cross(ab, ac), cross(ab, ac)).sqrt() / 2.0;
+    }
+    let boundary: Vec<([f64; 3], [f64; 3])> = edge_count
+        .iter()
+        .filter(|(_, n)| **n == 1)
+        .map(|(&(u, v), _)| (mesh.points[u], mesh.points[v]))
+        .collect();
+    // Candidate exact points inside the trimmed patch, at least d in from its edges.
+    let sub = if comp.len() > 1500 { 1 } else if comp.len() > 300 { 2 } else { 3 };
+    let mut candidates: Vec<[f64; 3]> = Vec::new();
+    for &ti in &comp {
+        let [a, b, c] = mesh.triangles[ti];
+        let (pa, pb, pc) = (mesh.points[a], mesh.points[b], mesh.points[c]);
+        for i in 0..=sub {
+            for j in 0..=sub - i {
+                let k = sub - i - j;
+                let (wi, wj, wk) = (i as f64 / sub as f64, j as f64 / sub as f64, k as f64 / sub as f64);
+                let q = [0, 1, 2].map(|m| pa[m] * wi + pb[m] * wj + pc[m] * wk);
+                let Some(p) = kind.project(q) else { continue };
+                let off = [0, 1, 2].map(|m| p[m] - q[m]);
+                if dot(off, off).sqrt() > 3.0 * tol + 0.2 {
+                    continue;
+                }
+                if boundary.iter().any(|&(e0, e1)| point_segment_distance(p, e0, e1) < d) {
+                    continue;
+                }
+                candidates.push(p);
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Thin very dense meshes evenly before choosing anchors.
+    if candidates.len() > 4000 {
+        let stride = candidates.len().div_ceil(4000);
+        candidates = candidates.into_iter().step_by(stride).collect();
+    }
+    let pitch = 3.0 * d;
+    let target = ((area / (pitch * pitch)).round() as usize).clamp(1, most);
+    // Farthest-point spread from the candidate nearest the pick.
+    let mut chosen: Vec<[f64; 3]> = Vec::with_capacity(target);
+    let seed_c = candidates
+        .iter()
+        .min_by(|a, b| {
+            let da = (0..3).map(|i| (a[i] - point[i]).powi(2)).sum::<f64>();
+            let db = (0..3).map(|i| (b[i] - point[i]).powi(2)).sum::<f64>();
+            da.total_cmp(&db)
+        })
+        .copied();
+    if let Some(first) = seed_c {
+        chosen.push(first);
+        while chosen.len() < target {
+            let best = candidates.iter().max_by(|a, b| {
+                let da = chosen.iter().map(|q| (0..3).map(|i| (a[i] - q[i]).powi(2)).sum::<f64>()).fold(f64::INFINITY, f64::min);
+                let db = chosen.iter().map(|q| (0..3).map(|i| (b[i] - q[i]).powi(2)).sum::<f64>()).fold(f64::INFINITY, f64::min);
+                da.total_cmp(&db)
+            });
+            let Some(best) = best.copied() else { break };
+            if chosen.iter().any(|q| (0..3).map(|i| (best[i] - q[i]).powi(2)).sum::<f64>() < (0.8 * pitch).powi(2)) {
+                break;
+            }
+            chosen.push(best);
+        }
+    }
+    // Confirm each point is on the picked face and read its exact outward normal.
+    let reply = run("inspect.classify_points", json!({"body": part, "points": chosen}))?;
+    let face_name = face["name"].as_str().unwrap_or("");
+    let mut out = Vec::new();
+    for (p, r) in chosen.into_iter().zip(reply["results"].as_array().into_iter().flatten()) {
+        if r["class"] != "on" {
+            continue;
+        }
+        if !face_name.is_empty() && r["face"].as_str().is_some_and(|f| f != face_name) {
+            continue;
+        }
+        if let Some(n) = host::triple(&r["normal"]).and_then(unit) {
+            out.push((p, n));
+        }
+    }
+    Ok(out)
+}
+
+/// Host calls kept back after growing the layer for the rest of the mold run: pour holes and
+/// vents, inserts and pegs, splitting, keys and framing. High density is refused when it would
+/// eat into this.
+fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize) -> usize {
+    let mut tail = 22usize;
+    let floor_caps_pour = o.floor == Some(o.pour_from.as_side());
+    let pour_side_exposed = o.exposed == Some(o.pour_from.as_side()) && !floor_caps_pour;
+    let pour_open = o.open_top || pour_side_exposed;
+    if o.open_top && !pour_side_exposed {
+        tail += 2;
+    }
+    if !pour_open {
+        tail += 5 + o.vents;
+    }
+    if o.floor.is_some() {
+        tail += 2;
+    }
+    if o.support_insert {
+        let t = support_layer(o);
+        let length = o.peg_length.fraction() * t;
+        let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
+        let per_peg = 1 + if matches!(o.peg_lock, PegLock::Ribs | PegLock::Both) { 2 } else { 0 } + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 };
+        for g in support_geom {
+            if let Some(fp) = &g.fp {
+                let pegs = if o.pegs { peg_points(g.lo, g.hi, d, MAX_PEGS).len() } else { 0 };
+                tail += 9 + if fp.axis_aligned() { 0 } else { 1 } + pegs * per_peg;
+            } else {
+                // A curved (conformal) insert: face surface tools plus up to the peg cap.
+                tail += 20 + if o.pegs { MAX_PEGS * per_peg } else { 0 };
+            }
+        }
+    }
+    tail += 7 * placed;
+    if o.keys.is_some() {
+        tail += 8;
+    }
+    if o.doors {
+        tail += 25;
+    }
+    if o.lid {
+        tail += 5;
+    }
+    if matches!(o.second, Second::Face(_) | Second::Axis(_, _)) {
+        tail += 10;
+    }
+    tail
+}
+
+/// The grown part as a body, by the outline method. Gives the body and whether it was lofted
+/// smooth. Smooth: two-section lofts between the slab sections resampled at equal angles round
+/// the part's middle, joined (only when every slab has one star-shaped loop; otherwise the steps
+/// are kept). Stepped: each slab extruded and joined, at standard or high density. Refuses up
+/// front when the host calls it needs would leave too few for the rest of the run.
+fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: usize) -> Result<(String, bool), PluginError> {
+    let count = o.outline_density.slabs();
+    let slabs = outline::slabs(local, bounds, o.silicone, count);
+    if o.outline_smooth
+        && let Some(sections) = outline::smooth_sections(&slabs, bounds, 96)
+    {
+        // One two-section loft per band between neighbouring sections, then joined: a simple ruled
+        // loft between close sections, where one loft through all the sections makes a control net
+        // that doubles back on parts with a taper or a sharp change. Each section costs 3 commands
+        // and a progress step; each band one loft, then the join and the history clean-up.
+        let bands = sections.len() - 1;
+        let cost = 4 * sections.len() + bands + 2;
+        if host::calls() + cost + tail > 256 {
+            return Err(PluginError::Unsupported(format!(
+                "the smooth {} outline layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: use standard density, turn smoothing off, or use the exact offset",
+                o.outline_density.label()
+            )));
+        }
+        let mut ids: Vec<Value> = Vec::with_capacity(sections.len());
+        for (k, (w, ring)) in sections.iter().enumerate() {
+            step(0.3 + 0.2 * k as f32 / sections.len() as f32, "Growing the silicone layer")?;
+            let reply = run("sketch.create", json!({
+                "plane": {"origin": f.world(0.0, 0.0, *w), "x_dir": f.world(1.0, 0.0, 0.0), "y_dir": f.world(0.0, 1.0, 0.0)},
+                "name": format!("Layer section {}", k + 1)
+            }))?;
+            let id = reply["sketch"].clone();
+            let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
+            run("sketch.line", json!({"points": points, "closed": true}))?;
+            run("sketch.finish", json!({}))?;
+            ids.push(json!({"sketch": id}));
+        }
+        let mut bodies: Vec<String> = Vec::with_capacity(bands);
+        for k in 0..bands {
+            let made = run("solid.loft", json!({"sections": [ids[k], ids[k + 1]], "body_name": "Layer band"}))?;
+            bodies.push(host::created(&made, "solid.loft")?);
+        }
+        let Some(first) = bodies.first().cloned() else {
+            return Err(PluginError::Trap("the smooth layer made no band".into()));
+        };
+        if bodies.len() > 1 {
+            run("solid.combine", json!({"target": first, "tools": &bodies[1..], "operation": "join", "touching": "one_body"}))?;
+        }
+        // The sections' sketches would clutter the design (and a plugin's sketches can't be hidden).
+        run("body.remove_history", json!({"body": first}))?;
+        return Ok((first, true));
+    }
+    let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
+    let cost = 4 * loops + count + 2;
+    if host::calls() + cost + tail > 256 {
+        return Err(PluginError::Unsupported(format!(
+            "the {} outline layer needs {} slabs ({} loops), about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: use standard density, turn smoothing on, or use the exact offset",
+            o.outline_density.label(),
+            count,
+            loops
+        )));
+    }
     let mut bodies: Vec<String> = Vec::new();
     for (k, s) in slabs.iter().enumerate() {
         step(0.3 + 0.2 * k as f32 / slabs.len() as f32, "Growing the silicone layer")?;
         // Each slab but the last runs a little into the next, so they join across a face, not
         // along one; the last ends at the layer's top.
         let extra = if k + 1 < slabs.len() { 0.2 } else { 0.0 };
-        for ring in &s.loops {
+        for (r, ring) in s.loops.iter().enumerate() {
+            let label = if s.loops.len() > 1 { format!("Layer {}-{}", k + 1, r + 1) } else { format!("Layer {}", k + 1) };
             let reply = run("sketch.create", json!({
                 "plane": {"origin": f.world(0.0, 0.0, s.w0), "x_dir": f.world(1.0, 0.0, 0.0), "y_dir": f.world(0.0, 1.0, 0.0)},
-                "name": format!("Layer {}", k + 1)
+                "name": label
             }))?;
             let id = reply["sketch"].clone();
             let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
@@ -876,7 +1366,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds) -> Res
     }
     // The slabs' sketches would clutter the design (and a plugin's sketches can't be hidden).
     run("body.remove_history", json!({"body": first}))?;
-    Ok(first)
+    Ok((first, false))
 }
 
 /// A body's volume, mmÂ³.
@@ -905,6 +1395,78 @@ fn port_box(dir: Direction, u0: f64, u1: f64, v0: f64, v1: f64, w0: f64, w1: f64
         }
     }
     (lo, hi)
+}
+
+/// Takes one picked face of the part off a copy as its own surface body: (the rest of the part,
+/// the face surface).
+fn expose_face(part: &str, point: [f64; 3]) -> Result<(String, String), PluginError> {
+    let rest = host::copy(part, "Support face source")?;
+    let reply = run("surface.unstitch", json!({"body": rest, "faces": [point]}))?;
+    let surface = reply["created_bodies"][0]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| PluginError::Trap("surface.unstitch made no face body".into()))?;
+    Ok((rest, surface))
+}
+
+fn thicken_face(surface: &str, thickness: f64, name: &str) -> Result<String, PluginError> {
+    let reply = run("surface.thicken", json!({"bodies": [surface], "thickness": thickness, "body_name": name}))?;
+    host::created(&reply, "surface.thicken")
+}
+
+/// The part of the base silicone over one face that lies beyond `layer` along the face's normals:
+/// the piece that backs thinner silicone, or fills the mold when fused. `reach` must pass the
+/// farthest cavity wall from the face. The piece follows the real cavity all round, including
+/// bulges the offset round a neighbouring wider face makes.
+fn conformal_fill(silicone: &str, surface: &str, layer: f64, reach: f64) -> Result<String, PluginError> {
+    let inner = thicken_face(surface, layer, "Support layer tool")?;
+    let outer = thicken_face(surface, reach, "Support reach tool")?;
+    let piece = host::copy(silicone, "Support fill")?;
+    run("solid.combine", json!({"target": piece, "tools": [outer], "operation": "intersect"}))?;
+    run("solid.combine", json!({"target": piece, "tools": [inner], "operation": "cut"}))?;
+    Ok(piece)
+}
+
+/// Cuts a backing piece out of the silicone. A support that would pinch the silicone into separate
+/// bodies is refused (the run rolls back) rather than leaving a mold that cannot be poured.
+fn subtract_support(silicone: &str, piece: &str) -> Result<(), PluginError> {
+    let reply = run("solid.combine", json!({"target": silicone, "tools": [piece], "operation": "cut", "keep_tools": true}))?;
+    let split = reply["created_bodies"].as_array().is_some_and(|a| !a.is_empty()) || reply["note"].as_str().is_some_and(|n| n.contains("split"));
+    if split {
+        return Err(PluginError::Unsupported(
+            "thinner silicone over this face would pinch the silicone into separate pieces: use a smaller offset, pick a less wrapping face, or leave this face at the full layer".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn remove_bodies(names: &[String]) -> Result<(), PluginError> {
+    if !names.is_empty() {
+        run("solid.remove", json!({"bodies": names}))?;
+    }
+    Ok(())
+}
+
+/// The outward normal of a curved face near `point`, from its mesh triangle (winding outward).
+fn mesh_outward(mesh: &Mesh, point: [f64; 3], kind: CurveKind, tol: f64) -> Option<[f64; 3]> {
+    let mut best: Option<(f64, [f64; 3])> = None;
+    for t in &mesh.triangles {
+        let ps = t.map(|i| mesh.points[i]);
+        let mid = [0, 1, 2].map(|k| (ps[0][k] + ps[1][k] + ps[2][k]) / 3.0);
+        let d = (0..3).map(|k| (mid[k] - point[k]).powi(2)).sum::<f64>();
+        if best.as_ref().is_some_and(|(b, _)| *b <= d) {
+            continue;
+        }
+        if !ps.iter().all(|&p| kind.near(p, tol + 1e-3)) {
+            continue;
+        }
+        let ab = [0, 1, 2].map(|i| ps[1][i] - ps[0][i]);
+        let ac = [0, 1, 2].map(|i| ps[2][i] - ps[0][i]);
+        if let Some(n) = unit(cross(ab, ac)) {
+            best = Some((d, n));
+        }
+    }
+    best.map(|(_, n)| n)
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
@@ -955,10 +1517,31 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     let support_idx = pick_indices(&o.support, &list, "support_faces")?;
     let insert_idx = pick_indices(&o.insert_faces, &list, "insert_faces")?;
-    // Supported faces must be flat, for the backing insert and pegs to be square to them. Check
-    // before any edit.
+    // Curved supported faces are backed and shaped by tools that follow the face; flat ones keep
+    // the original square-cut slab. Check the method and face count before any edit.
     let support_geom = support_geoms(&list, &support_idx, &mesh, centre)?;
     let thickness_changes = !support_idx.is_empty() && o.support_offset.abs() > 0.05;
+    let curved_support = support_geom.iter().any(|g| !g.is_flat());
+    let conformal = by_offset && curved_support && !support_idx.is_empty();
+    if !by_offset && curved_support && (thickness_changes || o.support_insert) {
+        return Err(PluginError::Unsupported(
+            "solid support for a curved face needs the exact offset layer: set Silicone layer built by to Exact offset, or pick flat faces for the outline method".into(),
+        ));
+    }
+    if conformal && (thickness_changes || o.support_insert) && support_idx.len() >= list.len() {
+        return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
+    }
+    if conformal && o.support_insert && o.pegs {
+        for (k, &idx) in support_idx.iter().enumerate() {
+            if !support_geom[k].is_flat() && curve_kind(&list[idx]).is_none() {
+                let ty = list[idx]["surface_type"].as_str().unwrap_or("free-form");
+                return Err(invalid(
+                    "support_faces",
+                    format!("face {idx} is a {ty} surface, where retention pegs cannot be placed reliably: turn Retention pegs off to follow it with the backing insert, or pick a flat, cylinder, cone, sphere or torus face"),
+                ));
+            }
+        }
+    }
     let extent_uv = if by_offset { o.silicone } else { outline::extent(&bounds, o.silicone) };
     let extent = |i: usize| if i == f.w { o.silicone } else { extent_uv };
 
@@ -993,11 +1576,33 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     let mold = host::block(wmin, wmax, "Mold")?;
     let silicone;
+    let mut notes: Vec<String> = Vec::new();
+    let mut outline_smoothed = false;
+    // Temporary face surfaces and tools used by the conformal support path, removed before the
+    // run finishes; insert tools already thickened for the thicker-silicone case.
+    let mut support_temps: Vec<String> = Vec::new();
+    let mut conformal_tools: Vec<Option<String>> = vec![None; support_geom.len()];
     if by_offset {
-        if thickness_changes {
+        if thickness_changes && !conformal {
             cut_with_support(o, &mold, part, &list, &support_idx)?;
         } else {
             run("solid.combine", json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+            if conformal && thickness_changes && o.support_offset > 0.05 {
+                // Thicker silicone over picked faces: cut each face's cap out to the support layer.
+                for k in 0..support_idx.len() {
+                    let pt = host::triple(&list[support_idx[k]]["point"])
+                        .ok_or_else(|| PluginError::Trap("supported face has no point".into()))?;
+                    let (rest, surface) = expose_face(part, pt)?;
+                    support_temps.push(rest);
+                    support_temps.push(surface.clone());
+                    let cap = thicken_face(&surface, support_layer(o), "Support cap")?;
+                    run("solid.combine", json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
+                    if o.support_insert {
+                        let tool = thicken_face(&surface, support_layer(o) + BACKING_MM, "Support insert tool")?;
+                        conformal_tools[k] = Some(tool);
+                    }
+                }
+            }
         }
         // The silicone: what the cavity holds beside the part.
         step(0.5, "Working out the silicone")?;
@@ -1005,6 +1610,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         run("solid.combine", json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
         run("solid.combine", json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
     } else {
+        let tail = outline_tail_reserve(o, &support_geom, insert_idx.len());
         let grown = if thickness_changes {
             if support_idx.len() >= list.len() {
                 return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
@@ -1019,12 +1625,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let tloc = tmesh.local(f);
             let (ta, tb) = (f.local(tmin), f.local(tmax));
             let tbounds = Bounds { min: [0, 1, 2].map(|i| ta[i].min(tb[i])), max: [0, 1, 2].map(|i| ta[i].max(tb[i])) };
-            let g = grown_by_outline(o, f, &tloc, &tbounds)?;
+            let (g, smooth) = grown_by_outline(o, f, &tloc, &tbounds, tail)?;
             run("solid.remove", json!({"bodies": [tool]}))?;
+            outline_smoothed = smooth;
             g
         } else {
-            grown_by_outline(o, f, &local, &bounds)?
+            let (g, smooth) = grown_by_outline(o, f, &local, &bounds, tail)?;
+            outline_smoothed = smooth;
+            g
         };
+        if o.outline_smooth && !outline_smoothed {
+            notes.push("the outline layer could not be lofted smooth (a slab has several loops, or a loop is not star-shaped around the part's middle): built as steps instead".into());
+        }
         run("solid.combine", json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
         step(0.5, "Working out the silicone")?;
         if o.exposed.is_some() {
@@ -1064,8 +1676,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if o.ports_clear_inserts {
         if o.support_insert {
             for g in &support_geom {
-                let (lo, hi) = support_slab_box(o, g, extent_uv, wmin, wmax);
-                insert_rects.push(uv_rect(dir, lo, hi));
+                if let Some(fp) = g.fp.as_ref() {
+                    let (lo, hi) = support_slab_box(o, fp, g.lo, g.hi, extent_uv, wmin, wmax);
+                    insert_rects.push(uv_rect(dir, lo, hi));
+                }
             }
         }
         for &idx in &insert_idx {
@@ -1085,7 +1699,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // replace the automatic selection in their own kind, and both go through the shared
     // `ports::cut_port`.
     step(0.6, "Cutting the pour hole and vents")?;
-    let mut notes: Vec<String> = Vec::new();
     let mut spout = Value::Null;
     let mut vents = 0usize;
     let block_top_w = if dir.sign > 0.0 { wmax[dir.axis] } else { -wmin[dir.axis] };
@@ -1250,33 +1863,132 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut insert_list: Vec<Value> = Vec::new();
     let mut insert_boxes: Vec<Bounds> = Vec::new();
     let mut insert_bodies: Vec<String> = Vec::new();
+    let mut peg_budget: usize = MAX_PEGS_RUN;
+    // Thinner silicone with no separate insert: the conformal filler is joined to the mold here,
+    // since it is not an insert and never enters the insert job list.
+    let reach = ((wmax[0] - wmin[0]).powi(2) + (wmax[1] - wmin[1]).powi(2) + (wmax[2] - wmin[2]).powi(2)).sqrt() + 2.0;
+    if conformal && !o.support_insert && thickness_changes && o.support_offset < -0.05 {
+        let layer = support_layer(o);
+        for &idx in &support_idx {
+            let pt = host::triple(&list[idx]["point"]).ok_or_else(|| PluginError::Trap("supported face has no point".into()))?;
+            let (rest, surface) = expose_face(part, pt)?;
+            support_temps.push(rest);
+            support_temps.push(surface.clone());
+            let piece = conformal_fill(&silicone, &surface, layer, reach)?;
+            subtract_support(&silicone, &piece)?;
+            run("solid.combine", json!({"target": mold, "tools": [piece], "operation": "join"}))?;
+        }
+    }
     let backing: Vec<usize> = if o.support_insert { support_idx.clone() } else { Vec::new() };
     let jobs: Vec<(usize, bool)> = backing.iter().map(|&i| (i, true)).chain(insert_idx.iter().map(|&i| (i, false))).collect();
     for (k, &(idx, is_support)) in jobs.iter().enumerate() {
         step(0.7, "Cutting the inserts")?;
         let face = &list[idx];
-        let geom = if is_support {
-            let Some(pos) = support_idx.iter().position(|&i| i == idx) else {
-                return Err(PluginError::Trap("lost the supported face of an insert".into()));
+        let support_pos = if is_support { support_idx.iter().position(|&i| i == idx) } else { None };
+        let geom = support_pos.map(|pos| &support_geom[pos]);
+        let thickness = if is_support { support_layer(o) } else { o.silicone };
+        let kind = if is_support { "Support insert" } else { "Placed insert" };
+        // With any curved supported face the run uses the conformal support path for all its
+        // supported faces, flat and curved alike, so their pegs stay within their own footprints.
+        // Flat-only support runs keep the original square-cut slab geometry.
+        if let (true, Some(pos), Some(g)) = (is_support, support_pos, geom) && conformal {
+            let pt = host::triple(&face["point"]).ok_or_else(|| PluginError::Trap("supported face has no point".into()))?;
+            let normal = if let Some(fp) = g.fp.as_ref() {
+                fp.n
+            } else {
+                curve_kind(face)
+                    .and_then(|kind| {
+                        let (lo, hi) = mesh.bounds();
+                        let size = (0..3).map(|i| hi[i] - lo[i]).fold(0.0f64, f64::max);
+                        let base_tol = match list.len() {
+                            0..=60 => 0.05,
+                            61..=250 => 0.12,
+                            251..=800 => 0.3,
+                            _ => 0.6,
+                        };
+                        let tol = base_tol * (size / 50.0).clamp(1.0, 4.0);
+                        mesh_outward(&mesh, pt, kind, tol)
+                    })
+                    .unwrap_or_else(|| outward(face, centre))
             };
-            Some(&support_geom[pos])
-        } else {
-            None
-        };
+            let (a, s) = axis_of(normal);
+            if o.support_insert {
+                let piece = if thickness_changes && o.support_offset < -0.05 {
+                    // Thinner silicone: the backing piece fills the cavity from the support layer
+                    // out to the real cavity wall (which may bulge round a wider neighbour), and
+                    // the silicone loses that volume.
+                    let (rest, surface) = expose_face(part, pt)?;
+                    support_temps.push(rest);
+                    support_temps.push(surface.clone());
+                    let piece = conformal_fill(&silicone, &surface, thickness, reach)?;
+                    subtract_support(&silicone, &piece)?;
+                    piece
+                } else if thickness_changes {
+                    // Thicker silicone: the tool already spans from the face out through the
+                    // backing; cut it out of the mold wall and cut its pocket (no offset on the
+                    // pocket, so the kernel does not offset the curved tool again).
+                    let tool = conformal_tools[pos].clone().ok_or_else(|| PluginError::Trap("lost the support insert tool".into()))?;
+                    let piece = host::copy(&mold, kind)?;
+                    run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
+                    run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
+                    // Drop any hairline sliver the offset intersection left inside the part.
+                    run("solid.combine", json!({"target": piece, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+                    conformal_tools[pos] = None;
+                    piece
+                } else {
+                    // Same thickness: a finite backing layer behind the real silicone surface.
+                    let (rest, surface) = expose_face(part, pt)?;
+                    support_temps.push(rest);
+                    support_temps.push(surface.clone());
+                    let tool = thicken_face(&surface, o.silicone + BACKING_MM, kind)?;
+                    let piece = host::copy(&mold, kind)?;
+                    run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
+                    run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
+                    run("solid.combine", json!({"target": piece, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+                    piece
+                };
+                let pegs = if o.pegs && peg_budget > 0 {
+                    let available = MAX_PEGS.min(peg_budget);
+                    let length = o.peg_length.fraction() * thickness;
+                    let d_peg = (2.0 * length / 3.0).clamp(1.2, 6.0);
+                    let anchors = curved_peg_anchors(part, &mesh, &list, face, pt, d_peg, available)?;
+                    let count = add_pegs_on(&piece, &anchors, thickness, o.peg_lock, o.peg_length.fraction())?;
+                    peg_budget = peg_budget.saturating_sub(count);
+                    count
+                } else {
+                    0
+                };
+                let piece = host::rename(&piece, &format!("{kind} {}", k + 1))?;
+                host::colour(&piece, SUPPORT_COLOUR)?;
+                let (plo, phi, _) = host::solid_box(&piece)?;
+                insert_list.push(json!({
+                    "body": piece, "kind": kind.to_lowercase(), "face": idx,
+                    "comes_out": format!("{}{}", if s > 0.0 { "+" } else { "-" }, ["X", "Y", "Z"][a]),
+                    "silicone_mm": plan::round(thickness), "pegs": pegs
+                }));
+                insert_boxes.push(local_box(f, plo, phi));
+                insert_bodies.push(piece);
+            }
+            continue;
+        }
         let (a, s) = match (is_support, geom) {
-            (true, Some(g)) => axis_of(g.fp.n),
+            (true, Some(g)) => axis_of(g.fp.as_ref().map(|fp| fp.n).unwrap_or([0.0, 0.0, 1.0])),
             _ => match o.insert_direction {
                 Some(d) => d,
                 None => axis_of(outward(face, centre)),
             },
         };
-        let thickness = if is_support { support_layer(o) } else { o.silicone };
-        let kind = if is_support { "Support insert" } else { "Placed insert" };
-        let (piece, lo, hi, pegs) = if let Some(g) = geom {
+        let (piece, lo, hi, pegs) = if is_support {
+            let Some(g) = geom else {
+                return Err(PluginError::Trap("lost the supported face of an insert".into()));
+            };
+            let fp = g.fp.as_ref().ok_or_else(|| PluginError::Trap("curved support reached the flat insert path".into()))?;
             let margin = extent_uv + o.door_gap;
-            let (slab, lo, hi) = oriented_slab(&g.fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, thickness, wmin, wmax)?;
+            let (slab, lo, hi) = oriented_slab(fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, thickness, wmin, wmax)?;
             let piece = cut_piece_with(&mold, &slab, o.door_gap, kind)?;
-            let pegs = if o.pegs { add_pegs(&piece, &g.fp, g.lo, g.hi, thickness, o.peg_lock, o.peg_length.fraction())? } else { 0 };
+            let available = MAX_PEGS.min(peg_budget);
+            let pegs = if o.pegs && available > 0 { add_pegs(&piece, fp, g.lo, g.hi, thickness, o.peg_lock, o.peg_length.fraction(), available)? } else { 0 };
+            peg_budget = peg_budget.saturating_sub(pegs);
             (piece, lo, hi, pegs)
         } else {
             let (lo, hi) = placed_insert_box(&mesh, face, centre, a, s, thickness, extent_uv, o.door_gap, wmin, wmax);
@@ -1293,6 +2005,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         insert_boxes.push(local_box(f, lo, hi));
         insert_bodies.push(piece);
     }
+    // Drop the temporary face surfaces and any tools the conformal support path no longer needs.
+    for tool in conformal_tools.into_iter().flatten() {
+        support_temps.push(tool);
+    }
+    remove_bodies(&support_temps)?;
 
     step(0.75, "Splitting the mold")?;
     let (ba, bb) = (f.local(wmin), f.local(wmax));
@@ -1538,6 +2255,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "exposed_face": o.exposed.map(side_name),
         "floor": o.floor.map(|e| json!({"side": side_name(e), "thickness": r(o.floor_thickness), "fused": true})),
         "shell_method": if by_offset { "offset" } else { "outline" },
+        "outline": if by_offset { Value::Null } else { json!({
+            "slabs": o.outline_density.slabs(),
+            "density": o.outline_density.label(),
+            "smooth": outline_smoothed
+        }) },
         "silicone": {"body": silicone, "layer_mm": o.silicone, "ml": r(ml), "g": (ml * o.density).round(), "mix_g": (ml * o.density * 1.1).ceil()},
         "opens_along": f.axis_name(),
         "parting_plane": {"origin": f.world(r(uc), r(vc), r(parting)).map(r), "normal": f.normal()},

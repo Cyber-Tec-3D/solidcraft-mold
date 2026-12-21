@@ -130,15 +130,24 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
   through the part are filled), which works on any part. **Automatic** uses the offset unless the part
   has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
-- **Faces needing solid support**: pick flat faces of the part (thin or delicate areas; curved faces
-  are refused for now). The silicone over them changes by an **offset** from the layer (-9 to +9 mm;
-  positive adds silicone, negative thins it; the result stays 1 to 20 mm and under the mold wall),
-  and a **backing insert** is cut from the mold over each, square to the face: it lifts out of its
-  pocket and **stays with the cured silicone**, held by **retention pegs** that stand on the insert's
-  surface and point straight at the face along its normal, perpendicular to it. Pegs are **normal**
-  (2/3 of the silicone's thickness) or **short** (1/2), leaving cover over the part, with **ribs**, a
-  flared **head**, or both. At most 12 pegs a run. Both the exact offset and stacked outlines use the
-  same offset.
+  **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
+  more of the run's 256 host calls and is checked against them, refusing with the fix if too few would
+  remain). **Smooth the stacked layer** lofts each band between slab sections resampled at equal
+  angles round the part's middle (a simple two-section loft per band, joined), turning the steps into
+  a smooth skin; a slab with several loops or a loop that is not star-shaped around the middle falls
+  back to the steps with a note.
+- **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
+  curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
+  the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
+  under the mold wall). A **backing insert** stays with the cured silicone: flat faces keep a
+  square-cut slab, while curved faces use a conformal insert that follows the face (a finite backing
+  behind the real cavity for more silicone, or the filled cavity out to the wall for less). Mixed flat
+  and curved faces work in one run. **Retention pegs** stand on the insert's surface along the face's
+  true normal (on a curve, each peg follows its own point's normal), reaching **normal** (2/3 of the
+  silicone's thickness) or **short** (1/2), leaving cover over the part, with **ribs**, a flared
+  **head**, or both. At most 12 pegs per insert and 40 a run. Pegs on curved faces need a cylinder,
+  cone, sphere or torus face; other curved faces can be backed with pegs off. The stacked-outline
+  method supports flat supported faces only.
 - **Inserts**: where the mold would lock and no door can slide out sideways, a **loose insert** comes
   out through the parting plane after the other half is off (found automatically, up to **most pieces**),
   and you can pick faces of the part to add an insert over (**Faces to free with an insert**) and the
@@ -176,8 +185,9 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   margin or through the picked bodies plus 1 mm. It shares the same hole cutter as the silicone mold.
 - The outline method makes a stepped layer (20 slabs from the part's mesh, so at most 16,384
   triangles) and takes 30 to 60 seconds on a part like a corner sweep; the offset is smooth but
-  refuses a part made from a mesh. Doors are straight boxes pulled one way with a gap; there is no draft
-  or chamfer on them yet.
+  refuses a part made from a mesh. Curved supported faces use the exact offset (thickening or
+  filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
+  Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
 
 ## Use it
 

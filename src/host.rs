@@ -30,6 +30,8 @@ pub fn run(command: &str, args: Value) -> Result<Value, PluginError> {
 }
 
 pub fn step(fraction: f32, message: &str) -> Result<(), PluginError> {
+    // The host counts a progress call against the same budget as a command call.
+    CALLS.with(|c| c.set(c.get() + 1));
     if control::cancelled() {
         return Err(PluginError::Cancelled);
     }

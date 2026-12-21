@@ -1,0 +1,31 @@
+{
+  "entry": "silicone-mold",
+  "design": "pawn.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Pawn",
+        "index": 6
+      }
+    ],
+    "support_offset": 2
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shell_method": "offset",
+        "inserts": [
+          {
+            "kind": "support insert",
+            "comes_out": "+X",
+            "silicone_mm": 7.0
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

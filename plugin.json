@@ -40,6 +40,8 @@
       "solid.scale",
       "solid.sphere",
       "solid.split_body",
+      "surface.thicken",
+      "surface.unstitch",
       "view.fit"
     ],
     "entries": [
@@ -1165,7 +1167,7 @@
             "shell_method": {
               "type": "string",
               "title": "Silicone layer built by",
-              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Automatic picks the offset when it will take the part.",
+              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Automatic picks the offset when it will take the part. Curved faces needing solid support use the exact offset method; Outline mode supports flat supported faces.",
               "default": "auto",
               "oneOf": [
                 {
@@ -1183,10 +1185,48 @@
               ],
               "x-solidcraft-section": "Silicone"
             },
+            "outline_density": {
+              "type": "string",
+              "title": "Stacked slabs density",
+              "description": "Standard: 20 slabs. High: 32 slabs, finer steps (uses more host calls; checked against the run's 256-call budget).",
+              "default": "standard",
+              "oneOf": [
+                {
+                  "const": "standard",
+                  "title": "Standard (20 slabs)"
+                },
+                {
+                  "const": "high",
+                  "title": "High density (32 slabs)"
+                }
+              ],
+              "x-solidcraft-section": "Silicone",
+              "x-solidcraft-visible-when": {
+                "field": "shell_method",
+                "in": [
+                  "auto",
+                  "outline"
+                ]
+              }
+            },
+            "outline_smooth": {
+              "type": "boolean",
+              "title": "Smooth the stacked layer",
+              "description": "Loft the outline layer through slab sections resampled at equal angles, so the steps become a smooth skin. Falls back to steps when a slab has several loops or is not star-shaped around the middle.",
+              "default": false,
+              "x-solidcraft-section": "Silicone",
+              "x-solidcraft-visible-when": {
+                "field": "shell_method",
+                "in": [
+                  "auto",
+                  "outline"
+                ]
+              }
+            },
             "support_faces": {
               "type": "array",
               "title": "Faces needing solid support",
-              "description": "Flat faces of the part (thin or delicate areas) to back with a rigid insert that lifts out of the mold and stays on the cured silicone. The silicone over them changes by the offset below, and the insert and its pegs are square to the face (curved faces are not supported yet).",
+              "description": "Faces of the part (flat, or curved with the exact offset layer) to back with a rigid insert that lifts out of the mold and stays on the cured silicone. The silicone over them changes by the offset below; for curved faces the insert and pegs follow the face (the outline method supports flat faces only). Flat, cylinder, cone, sphere and torus faces take pegs; curved faces of other types can be backed with pegs off.",
               "maxItems": 12,
               "x-solidcraft-selection": {
                 "version": 1,
@@ -1209,14 +1249,14 @@
             "support_insert": {
               "type": "boolean",
               "title": "Backing insert",
-              "description": "A separate rigid piece over each supported face, cut out of the mold with a gap, that lifts out and stays with the cured silicone.",
+              "description": "A separate rigid piece over each supported face, cut out of the mold with a gap, that lifts out and stays with the cured silicone. On a curved face the insert and its silicone contact follow the face (a conformal backing piece) instead of a square-cut slab.",
               "default": true,
               "x-solidcraft-section": "Support"
             },
             "pegs": {
               "type": "boolean",
               "title": "Retention pegs",
-              "description": "Pegs on the backing insert that stand on its silicone-side surface and point straight at the supported face, along its normal. They reach 2/3 (normal) or 1/2 (short) of the silicone's thickness into it, so the insert stays on the cured silicone.",
+              "description": "Pegs on the backing insert that stand on its silicone-side surface and point straight at the supported face, along its true normal (on a curved face, each peg follows the face normal at its own point). They reach 2/3 (normal) or 1/2 (short) of the silicone's thickness into it, so the insert stays on the cured silicone.",
               "default": true,
               "x-solidcraft-enabled-when": {
                 "field": "support_insert",
