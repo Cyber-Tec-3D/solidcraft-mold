@@ -189,15 +189,16 @@ pub fn names() -> Result<Vec<String>, PluginError> {
     Ok(m["bodies"].as_array().into_iter().flatten().filter_map(|b| b["name"].as_str().or_else(|| b.as_str()).map(str::to_string)).collect())
 }
 
-/// Removes the bodies made since `before` whose volume is under `least` mm³, and gives their names.
-pub fn specks(before: &[String], least: f64) -> Result<Vec<String>, PluginError> {
+/// Removes the bodies made since `before` whose volume is under `least` mm³ and which are not in
+/// `keep`, and gives their names.
+pub fn specks(before: &[String], least: f64, keep: &[&str]) -> Result<Vec<String>, PluginError> {
     let m = run("inspect.measure", json!({"summary": true}))?;
     let specks: Vec<String> = m["bodies"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|b| Some((b["name"].as_str()?, b["volume_mm3"].as_f64()?)))
-        .filter(|(n, v)| *v < least && !before.iter().any(|x| x == n))
+        .filter(|(n, v)| *v < least && !before.iter().any(|x| x == n) && !keep.contains(n))
         .map(|(n, _)| n.to_string())
         .collect();
     if !specks.is_empty() {

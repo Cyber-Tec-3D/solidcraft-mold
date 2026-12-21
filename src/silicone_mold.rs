@@ -117,6 +117,10 @@ impl Options {
             "outline" => Method::Outline,
             other => return Err(invalid("shell_method", format!("`{other}` is not auto, offset or outline"))),
         };
+        let max_pieces = p.get("max_pieces").and_then(Value::as_u64).unwrap_or(6);
+        if !(2..=8).contains(&max_pieces) {
+            return Err(invalid("max_pieces", "2 to 8"));
+        }
         Ok(Options {
             method,
             body: host::picked_bodies(p, "body")?,
@@ -134,7 +138,7 @@ impl Options {
             vent_diameter: positive(p, "vent_diameter", 3.0)?,
             keys: casting::keys(p, true, 5.0, 0.2)?,
             doors: flag(p, "doors", true),
-            max_pieces: p.get("max_pieces").and_then(Value::as_u64).unwrap_or(6).clamp(2, 8) as usize,
+            max_pieces: max_pieces as usize,
             door_gap: num(p, "door_gap", 0.3).clamp(0.0, 2.0),
             density: num(p, "density", 1.1).clamp(0.5, 3.0),
             hide_part: flag(p, "hide_part", true),
@@ -224,6 +228,9 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds) -> Res
     let mut bodies: Vec<String> = Vec::new();
     for (k, s) in slabs.iter().enumerate() {
         step(0.3 + 0.2 * k as f32 / slabs.len() as f32, "Growing the silicone layer")?;
+        // Each slab but the last runs a little into the next, so they join across a face, not
+        // along one; the last ends at the layer's top.
+        let extra = if k + 1 < slabs.len() { 0.2 } else { 0.0 };
         for ring in &s.loops {
             let reply = run("sketch.create", json!({
                 "plane": {"origin": f.world(0.0, 0.0, s.w0), "x_dir": f.world(1.0, 0.0, 0.0), "y_dir": f.world(0.0, 1.0, 0.0)},
@@ -233,8 +240,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds) -> Res
             let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
             run("sketch.line", json!({"points": points, "closed": true}))?;
             run("sketch.finish", json!({}))?;
-            // Each slab runs a little into the next, so they join across a face, not along one.
-            let made = run("solid.extrude", json!({"sketch": id, "distance": s.w1 - s.w0 + 0.2, "operation": "new", "body_name": "Layer"}))?;
+            let made = run("solid.extrude", json!({"sketch": id, "distance": s.w1 - s.w0 + extra, "operation": "new", "body_name": "Layer"}))?;
             bodies.push(host::created(&made, "solid.extrude")?);
         }
     }
@@ -253,6 +259,14 @@ fn volume(body: &str) -> Result<f64, PluginError> {
     m["bodies"][0]["volume_mm3"].as_f64().ok_or_else(|| PluginError::Trap(format!("`{body}` could not be measured")))
 }
 
+/// Where a pour hole or vent starts: just inside the silicone layer over `top`. Over a supported
+/// face the layer is `support_layer` thick; the hole still reaches the cavity and stays above the
+/// part.
+fn hole_start(o: &Options, top: f64, supported: bool) -> f64 {
+    let layer = if supported { o.support_layer } else { o.silicone };
+    top + layer - INTO_CAVITY.min(0.5 * layer)
+}
+
 pub fn make(o: &Options) -> Result<Value, PluginError> {
     let f = o.frame;
     plan::check_wall(o.shell, o.keys, None).map_err(|e| invalid("shell_wall", e))?;
@@ -268,27 +282,33 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let bounds = Bounds { min: [0, 1, 2].map(|i| a[i].min(b[i])), max: [0, 1, 2].map(|i| a[i].max(b[i])) };
     step(0.15, "Finding the parting plane")?;
     let local = mesh.local(f);
-    let survey = Survey::new(&local, bounds.clone(), GRID);
+    let survey = Survey::new(&local, bounds, GRID);
     let parting = casting::flat_height(o.parting, &o.parting_face, f, &survey)?;
     let undercuts = survey.undercuts(|_, _| parting);
 
+    // The layer's reach across the part: the exact offset grows by the silicone layer in every
+    // direction; the outline grid reaches a little farther (its sampling reach and cell edge).
+    step(0.3, "Making the mold")?;
+    let by_offset = offset_will_work(o, part)?;
+    if !o.support.is_empty() && !by_offset {
+        let reason = match o.method {
+            Method::Outline => "faces to hug more closely need the exact offset: set Silicone layer built by to Exact offset",
+            _ => "faces to hug more closely need the exact offset, and this part looks like the offset will refuse it: leave the faces out",
+        };
+        return Err(invalid("support_faces", reason));
+    }
+    let extent_uv = if by_offset { o.silicone } else { outline::extent(&bounds, o.silicone) };
+    let extent = |i: usize| if i == f.w { o.silicone } else { extent_uv };
     // The block, in world coordinates: the layer all round, then the wall; with an open top the
     // walls stand 2 mm above the silicone's fill line.
-    let grow = o.silicone + o.shell;
-    let wmin = min.map(|x| x - grow);
-    let mut wmax = max.map(|x| x + grow);
-    let fill = max[2] + o.silicone;
+    let wmin = [0, 1, 2].map(|i| min[i] - extent(i) - o.shell);
+    let mut wmax = [0, 1, 2].map(|i| max[i] + extent(i) + o.shell);
+    let fill = max[2] + extent(2);
     if o.open_top {
         wmax[2] = fill + 2.0;
     }
-
-    step(0.3, "Making the mold")?;
-    let by_offset = offset_will_work(o, part)?;
     let mold = host::block(wmin, wmax, "Mold")?;
     let silicone;
-    if !o.support.is_empty() && !by_offset {
-        return Err(invalid("support_faces", "faces to hug more closely need the exact offset: set the layer to Exact offset (a part it refuses cannot have them)"));
-    }
     if by_offset {
         if o.support.is_empty() {
             run("solid.combine", json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
@@ -316,28 +336,65 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut spout = Value::Null;
     let mut vents = 0;
     if o.open_top {
-        let opening = host::block([min[0] - o.silicone, min[1] - o.silicone, max[2]], [max[0] + o.silicone, max[1] + o.silicone, wmax[2] + 1.0], "Opening")?;
+        let opening = host::block(
+            [min[0] - extent(0), min[1] - extent(1), fill],
+            [max[0] + extent(0), max[1] + extent(1), wmax[2] + 1.0],
+            "Opening",
+        )?;
         host::cut(&mold, &[&opening])?;
     } else {
         let s = Survey::new(&mesh, Bounds { min, max }, POUR_GRID);
         let tops = s.tops();
         let middle = (s.grid.bounds.mid(0), s.grid.bounds.mid(1));
-        let mut spout_at = None;
-        match plan::spout_column(&s.grid, &tops, middle) {
+        let placed = match plan::spout_column(&s.grid, &tops, middle) {
             Some(c) => {
                 let top_at = |(x, y): (f64, f64)| Columns::new(&mesh).runs(x, y).last().map(|r| r.1);
                 let ((u, v), top) = plan::centred_spout(s.grid.column(c), tops[c], top_at(middle), middle);
-                features::spout(&mold, pour, u, v, top.unwrap_or(max[2]) + o.silicone - INTO_CAVITY, wmax[2], o.pour)?;
-                spout = json!({"at": pour.world(u, v, wmax[2]).map(plan::round), "diameter": o.pour});
-                spout_at = Some((u, v));
+                Some((u, v, top.unwrap_or(max[2])))
             }
-            None => notes.push("no pour hole: no high point was found".into()),
-        }
+            None => {
+                notes.push("no pour hole: no high point was found".into());
+                None
+            }
+        };
         let spacing = (o.pour / 2.0 + o.vent_diameter / 2.0 + 3.0).max(o.vent_diameter + 3.0);
-        let vent_cols = plan::vent_columns(&s.grid, &tops, spout_at, o.vents, spacing);
-        for &c in &vent_cols {
+        let vent_cols = plan::vent_columns(&s.grid, &tops, placed.map(|(u, v, _)| (u, v)), o.vents, spacing);
+        // With faces supported, the silicone over them is thinner than the full layer: find the
+        // high points with rigid mold just below the layer (inside the mold at mid-layer) and
+        // start their holes lower, so a hole never stops short of the cavity.
+        let mut spout_supported = false;
+        let mut vent_supported = vec![false; vent_cols.len()];
+        if !o.support.is_empty() {
+            let mid = 0.5 * (o.support_layer + o.silicone);
+            let mut points: Vec<[f64; 3]> = Vec::new();
+            if let Some((u, v, top)) = placed {
+                points.push(pour.world(u, v, top + mid));
+            }
+            for &c in &vent_cols {
+                let (u, v) = s.grid.column(c);
+                points.push(pour.world(u, v, tops[c].unwrap_or(max[2]) + mid));
+            }
+            if !points.is_empty() {
+                let r = run("inspect.classify_points", json!({"body": mold, "points": points}))?;
+                let results = r["results"].as_array().cloned().unwrap_or_default();
+                let inside = |k: usize| results.get(k).is_some_and(|x| x["class"] == "inside");
+                if placed.is_some() {
+                    spout_supported = inside(0);
+                }
+                let base = placed.is_some() as usize;
+                for (k, flag) in vent_supported.iter_mut().enumerate() {
+                    *flag = inside(base + k);
+                }
+            }
+        }
+        if let Some((u, v, top)) = placed {
+            features::spout(&mold, pour, u, v, hole_start(o, top, spout_supported), wmax[2], o.pour)?;
+            spout = json!({"at": pour.world(u, v, wmax[2]).map(plan::round), "diameter": o.pour});
+        }
+        for (k, &c) in vent_cols.iter().enumerate() {
             let (u, v) = s.grid.column(c);
-            features::hole(&mold, pour, u, v, tops[c].unwrap_or(max[2]) + o.silicone - INTO_CAVITY, wmax[2], o.vent_diameter)?;
+            let top = tops[c].unwrap_or(max[2]);
+            features::hole(&mold, pour, u, v, hole_start(o, top, vent_supported[k]), wmax[2], o.vent_diameter)?;
         }
         vents = vent_cols.len();
         if vents < o.vents {
@@ -346,7 +403,15 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.75, "Splitting the mold")?;
-    let inner = bounds.grown(o.silicone);
+    let (ba, bb) = (f.local(wmin), f.local(wmax));
+    let blk = Bounds {
+        min: [0, 1, 2].map(|i| ba[i].min(bb[i])),
+        max: [0, 1, 2].map(|i| ba[i].max(bb[i])),
+    };
+    let inner = Bounds {
+        min: [bounds.min[0] - extent_uv, bounds.min[1] - extent_uv, bounds.min[2] - o.silicone],
+        max: [bounds.max[0] + extent_uv, bounds.max[1] + extent_uv, bounds.max[2] + o.silicone],
+    };
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));
     let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, parting), "normal": f.normal()}}))?;
     let other = host::created(&reply, "solid.split_body")?;
@@ -356,9 +421,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let bottom = host::rename(&bottom, "Mold bottom")?;
 
     // Doors: where the mother mold would lock on the part, a piece that pulls out sideways.
-    let blk = inner.grown(o.shell);
     let mut door_list: Vec<Value> = Vec::new();
     let mut door_boxes: Vec<Bounds> = Vec::new();
+    let mut top_doors: Vec<String> = Vec::new();
     if o.doors && o.max_pieces > 2 {
         step(0.8, "Cutting the doors")?;
         let locked: Vec<(plan::Undercut, f64, f64)> = undercuts
@@ -382,17 +447,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             };
             // The door's box: the region and the silicone layer round it, out through the wall.
             let (a, c) = (way.axis, 1 - way.axis);
-            let across = if c == 0 { cell.0 } else { cell.1 } / 2.0 + o.silicone;
+            let across = if c == 0 { cell.0 } else { cell.1 } / 2.0 + extent_uv;
             let mut lo = [b.min[0], b.min[1], b.min[2] - reach - o.silicone];
             let mut hi = [b.max[0], b.max[1], b.max[2] + reach + o.silicone];
             lo[c] -= across;
             hi[c] += across;
             if way.sign > 0.0 {
-                lo[a] -= o.silicone;
+                lo[a] -= extent_uv;
                 hi[a] = blk.max[a] + 1.0;
             } else {
                 lo[a] = blk.min[a] - 1.0;
-                hi[a] += o.silicone;
+                hi[a] += extent_uv;
             }
             let (p, q) = (f.world(lo[0], lo[1], lo[2]), f.world(hi[0], hi[1], hi[2]));
             let boxed = host::block([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])), "Door box")?;
@@ -405,6 +470,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let sign = if way.sign > 0.0 { "+" } else { "-" };
             door_list.push(json!({"body": door, "pulls": format!("{sign}{}", if a == 0 { "u" } else { "v" }), "near": near, "locks_mm3": plan::round(t.volume), "in": if t.top { "top half" } else { "bottom half" }}));
             door_boxes.push(Bounds { min: lo, max: hi });
+            if t.top {
+                top_doors.push(door);
+            }
         }
     }
 
@@ -429,8 +497,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         step(0.95, "Making the lid")?;
         let gap = o.door_gap.max(0.2);
         let plate = host::block([wmin[0], wmin[1], wmax[2]], [wmax[0], wmax[1], wmax[2] + LID_PLATE], "Lid")?;
-        let lip_lo = [min[0] - o.silicone + gap, min[1] - o.silicone + gap, wmax[2] - LID_LIP];
-        let lip_hi = [max[0] + o.silicone - gap, max[1] + o.silicone - gap, wmax[2] + 0.5];
+        let lip_lo = [min[0] - extent(0) + gap, min[1] - extent(1) + gap, wmax[2] - LID_LIP];
+        let lip_hi = [max[0] + extent(0) - gap, max[1] + extent(1) - gap, wmax[2] + 0.5];
         run("solid.box", json!({
             "length": lip_hi[0] - lip_lo[0], "width": lip_hi[1] - lip_lo[1], "height": lip_hi[2] - lip_lo[2], "corner": lip_lo,
             "operation": "join", "targets": [plate]
@@ -446,18 +514,20 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if o.hide_part {
         host::hide(&[part])?;
     }
+    let mut made: Vec<&str> = vec![&top, &bottom, &silicone];
+    made.extend(door_list.iter().filter_map(|d| d["body"].as_str()));
+    made.extend(lid.as_deref());
     if o.lay_out {
-        features::lay_out(&top, f, &blk, parting)?;
+        let mut moving: Vec<&str> = vec![&top];
+        moving.extend(top_doors.iter().map(String::as_str));
+        features::lay_out_bodies(&moving, f, &blk, parting)?;
     }
     // Specks the kernel leaves where cuts meet are not pieces of the mold: take them away.
-    let specks = host::specks(&before, layout::DEBRIS_MM3)?;
+    let specks = host::specks(&before, layout::DEBRIS_MM3, &made)?;
     if !specks.is_empty() {
         notes.push(format!("{} speck{} of under {} mm³ left by the cuts removed", specks.len(), if specks.len() == 1 { "" } else { "s" }, layout::DEBRIS_MM3));
     }
     step(1.0, "Done")?;
-    let mut made: Vec<&str> = vec![&top, &bottom, &silicone];
-    made.extend(door_list.iter().filter_map(|d| d["body"].as_str()));
-    made.extend(lid.as_deref());
     host::reveal(&made)?;
 
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);

@@ -53,16 +53,22 @@ pub fn keys(top: &str, bottom: &str, f: Frame, at: &[(f64, f64)], height: impl F
     Ok(())
 }
 
-/// Turns the top half over about a line along u at height `pivot`, so its parting face is up, and
-/// sets it beside the bottom half on the same base.
-pub fn lay_out(top: &str, f: Frame, blk: &Bounds, pivot: f64) -> Result<(), PluginError> {
+/// Turns the top half and anything cut from it (its doors) over about a line along u at height
+/// `pivot`, so their parting faces are up, and sets them beside the bottom half on the same base.
+pub fn lay_out_bodies(bodies: &[&str], f: Frame, blk: &Bounds, pivot: f64) -> Result<(), PluginError> {
     let (uc, vc) = (blk.mid(0), blk.mid(1));
     let flipped_base = 2.0 * pivot - blk.max[2];
     run("solid.move", json!({
-        "bodies": [top], "axis": f.u_axis(), "angle": "180 deg", "origin": f.world(uc, vc, pivot),
+        "bodies": bodies, "axis": f.u_axis(), "angle": "180 deg", "origin": f.world(uc, vc, pivot),
         "translate": f.world(blk.size(0) + 10.0, 0.0, blk.min[2] - flipped_base)
     }))?;
     Ok(())
+}
+
+/// Turns the top half over about a line along u at height `pivot`, so its parting face is up, and
+/// sets it beside the bottom half on the same base.
+pub fn lay_out(top: &str, f: Frame, blk: &Bounds, pivot: f64) -> Result<(), PluginError> {
+    lay_out_bodies(&[top], f, blk, pivot)
 }
 
 /// The undercuts as the reply gives them, one entry per half with where the first is, and the

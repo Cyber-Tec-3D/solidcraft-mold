@@ -122,7 +122,7 @@ design; the inserts keep their own steps.
 ## Silicone mold
 
 A rigid mother mold with a tight silicone layer, for flexible molds that need far less silicone
-than a pour box (for a 60 x 60 x 35 mm part, a few ml against hundreds).
+than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
 
 - **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold; the
   silicone is a body of its own and its volume gives the **ml and grams to mix**.

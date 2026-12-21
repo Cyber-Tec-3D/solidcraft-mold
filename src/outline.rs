@@ -23,13 +23,25 @@ pub struct Slab {
     pub loops: Vec<Vec<(f64, f64)>>,
 }
 
+/// The cell size across (u, v) for the outline grid.
+pub fn cell(bounds: &Bounds, r: f64) -> f64 {
+    let size = bounds.size(0).max(bounds.size(1));
+    (size / 100.0).max(r / 8.0).max(0.3)
+}
+
+/// The farthest the grown outline reaches across (u, v) beyond the part's bounds: the sampling
+/// reach plus the cell edge.
+pub fn extent(bounds: &Bounds, r: f64) -> f64 {
+    let c = cell(bounds, r);
+    r + 1.2 * c + c
+}
+
 /// The grown part in `count` slabs from `r` below the part to `r` above it. `mesh` is in the frame's
 /// (u, v, w) coordinates.
 pub fn slabs(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize) -> Vec<Slab> {
-    let size = bounds.size(0).max(bounds.size(1));
     // The part is sampled at cell centres, up to a cell inside its surface, and a cell's edge is half
     // a cell from its centre: the reach allows for it, so the layer comes out within a cell of `r`.
-    let c = (size / 100.0).max(r / 8.0).max(0.3);
+    let c = cell(bounds, r);
     let reach = r + 1.2 * c;
     let (u0, v0) = (bounds.min[0] - reach - c, bounds.min[1] - reach - c);
     let nx = ((bounds.size(0) + 2.0 * (reach + c)) / c).ceil() as usize + 1;
@@ -129,7 +141,7 @@ fn trace(occupied: &[bool], nx: usize, ny: usize, origin: (f64, f64), c: f64) ->
     out
 }
 
-/// Twice the area, positive counter-clockwise.
+/// The area, positive counter-clockwise.
 fn area(ring: &[Vertex]) -> f64 {
     let n = ring.len();
     (0..n).map(|k| (ring[k].0 * ring[(k + 1) % n].1 - ring[(k + 1) % n].0 * ring[k].1) as f64).sum::<f64>() / 2.0
@@ -214,7 +226,10 @@ mod tests {
         assert!(a > 26.0 * 16.0 - 7.7 - 25.0 && a < 26.0 * 16.0 + 50.0, "area {a}");
         let (lo, hi) = mid.loops[0].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |acc, p| (acc.0.min(p.0), acc.1.max(p.0)));
         // Within about a cell (0.375 mm here) of the layer, on either side.
-        assert!(lo <= -3.0 + 0.4 && lo > -3.0 - 1.2 && hi >= 23.0 - 0.4 && hi < 23.0 + 1.2, "u from {lo} to {hi}");
+        assert!((-3.0 - 1.2..=-3.0 + 0.4).contains(&lo) && (23.0 - 0.4..23.0 + 1.2).contains(&hi), "u from {lo} to {hi}");
+        // The declared extent contains the traced outline.
+        let e = extent(&bounds, r);
+        assert!(lo >= -e - 1e-9 && hi <= 20.0 + e + 1e-9, "u from {lo} to {hi} outside extent {e}");
         // The slab below the box (inside the layer's reach) is smaller than the middle ones, and
         // the one at the very bottom still exists.
         let bottom = polygon_area(&s[0].loops[0]);
