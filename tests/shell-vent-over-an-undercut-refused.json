@@ -1,0 +1,15 @@
+{
+  "entry": "shell-mold",
+  "design": "block-undercut.sc",
+  "params": {
+    "parting": "height",
+    "parting_height": 4,
+    "wall": 1,
+    "vent": true,
+    "vent_diameter": 10
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "loose piece"
+  }
+}

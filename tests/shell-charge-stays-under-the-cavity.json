@@ -3,7 +3,7 @@
   "design": "short-bar.sc",
   "params": {"part_wall": 2.65, "density": 1},
   "expect": {
-    "reply": {"result": {"charge": {"volume_cm3": 1.06, "weight_g": 1.06}}},
+    "reply": {"result": {"charge": {"volume_cm3": 1.056, "weight_g": 1.056}}},
     "model": {"body_count": 3}
   }
 }

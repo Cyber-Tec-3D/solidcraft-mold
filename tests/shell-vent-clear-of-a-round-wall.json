@@ -1,0 +1,23 @@
+{
+  "entry": "shell-mold",
+  "design": "block-bored.sc",
+  "params": {
+    "vent": true,
+    "vent_diameter": 8,
+    "vent_x": -2.9289,
+    "vent_y": -0.8356
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "vent": {
+          "half": "top",
+          "diameter": 8
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

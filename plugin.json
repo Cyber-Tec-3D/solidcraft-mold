@@ -19,6 +19,7 @@
       "browser.visibility",
       "inspect.classify_points",
       "inspect.draft",
+      "inspect.interference",
       "inspect.measure",
       "model.mesh",
       "plugin.preview",

@@ -1,0 +1,14 @@
+{
+  "entry": "shell-mold",
+  "design": "block-bored.sc",
+  "params": {
+    "vent": true,
+    "vent_diameter": 8,
+    "vent_x": -3.0486,
+    "vent_y": -0.8273
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "runs into the shell's wall"
+  }
+}

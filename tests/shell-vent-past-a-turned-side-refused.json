@@ -1,6 +1,13 @@
 {
   "entry": "shell-mold",
   "design": "block-turned.sc",
-  "params": {"parting": "height", "parting_height": 9.9, "vent": true, "vent_diameter": 16, "vent_y": 2.25},
-  "expect": {"error": "invalid_input", "message": "cut into the bottom half"}
+  "params": {
+    "vent_diameter": 16,
+    "vent": true,
+    "vent_y": 2.25
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "not over the part"
+  }
 }
