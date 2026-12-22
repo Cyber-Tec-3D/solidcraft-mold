@@ -43,6 +43,11 @@ const GAP: f64 = 1e-5;
 const RING: usize = 24;
 /// How far outside the hole's wall it is checked for material (mm).
 const BEHIND: f64 = 0.05;
+/// The least the dialog takes for these (mm, as in plugin.json): no message names a smaller one.
+const LEAST_CLEARANCE: f64 = 0.05;
+const LEAST_VENT: f64 = 0.5;
+const LEAST_KEY: f64 = 1.0;
+const LEAST_BOLT: f64 = 1.0;
 const CORE_COLOUR: &str = "#d9b36c";
 const SEAT_COLOUR: &str = "#c0504d";
 const TOP_COLOUR: &str = "#5b8def";
@@ -85,7 +90,7 @@ impl Options {
             face: picked_wall(p)?,
             taper: within("taper", 0.0, 0.0, 10.0, "degrees")?,
             print: (print > 0.0).then_some(print),
-            clearance: within("print_clearance", 0.2, 0.05, 5.0, "mm")?,
+            clearance: within("print_clearance", 0.2, LEAST_CLEARANCE, 5.0, "mm")?,
             vent: if flag(p, "vent", false) { Some(positive(p, "vent_diameter", 3.0)?) } else { None },
             wall: positive(p, "wall", 12.0)?,
             keys: casting::keys(p, true, 6.0, 0.2)?,
@@ -292,6 +297,41 @@ fn comes_within(flat: &[V3], axis: V3, radius: f64) -> bool {
     left != right
 }
 
+/// A limit as a message names it, on the side that works: to a hundredth, rounded down.
+fn down(x: f64) -> f64 {
+    (x * 100.0).floor() / 100.0
+}
+
+/// The shortest print (mm, to a tenth) that every check on the core's length takes: its flat stops the
+/// core going in the wrong way, and the box is long enough for its keys and bolt holes.
+fn least_print(diameter: f64, hole: f64, o: &Options) -> f64 {
+    let mut length = o.bolts.map_or(0.0, |b| b + MIN_MATERIAL);
+    if let Some((d, clearance)) = o.keys {
+        // A quarter of the length is between a side key and the bolt holes beside it, and has to be
+        // more than the key clearance; three quarters are, along, between a side key and the end's.
+        length = length.max(4.0 * (clearance + 1e-6));
+        if let Some(b) = o.bolts {
+            length = length.max(4.0 * (d / 2.0 + clearance + b / 2.0 + MIN_MATERIAL));
+        }
+        let (apart, across) = (d + MIN_MATERIAL + 2.0 * clearance, (diameter + o.wall) / 2.0);
+        if o.vent.is_none() && apart > across {
+            length = length.max((apart * apart - across * across).sqrt() / 0.75);
+        }
+    }
+    let least = flat_print(o.clearance).max((length - hole) / 2.0);
+    ((least * 10.0).floor() + 1.0) / 10.0
+}
+
+/// The print length whose flat is just too short to stop the core going in the wrong way.
+fn flat_print(clearance: f64) -> f64 {
+    2.0 * clearance / (1.0 - COLLAR) + 1e-6
+}
+
+/// The loosest print clearance a print this long takes (mm), to a hundredth.
+fn clearance_for(print: f64) -> f64 {
+    down((print - 1e-5) * (1.0 - COLLAR) / 2.0)
+}
+
 /// The core and its box, as numbers (mm).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
@@ -314,9 +354,9 @@ impl Plan {
         let step = depth * o.taper.to_radians().tan();
         let narrow = if step < LEAST_STEP { r } else { r - step };
         if narrow < r / 2.0 {
-            // Rounded down, so the taper named is one that works.
-            let most = ((r / 2.0 / depth).atan().to_degrees() * 100.0).floor() / 100.0;
-            return Err(invalid("taper", format!("a taper of {}° over {} mm leaves less than half the hole's diameter at the core's narrow end: use at most {most}°", o.taper, round(depth))));
+            let most = down((r / 2.0 / depth).atan().to_degrees());
+            let fix = if most > 0.0 { format!("use at most {most}°") } else { "it is too long and thin for one, so set the taper to 0".into() };
+            return Err(invalid("taper", format!("a taper of {}° over {} mm leaves less than half the hole's diameter at the core's narrow end: {fix}", o.taper, round(depth))));
         }
         let p = Plan { r, narrow, hole: depth, print: o.print.unwrap_or_else(|| default_print(diameter)), clearance: o.clearance, vent: o.vent, wall: o.wall };
         // Turned round, the full print must not go into the seat with the flat. The seat's flat is
@@ -325,22 +365,30 @@ impl Plan {
         // and less than it is long.
         // A hair less, so that rounding does not let a clearance through that leaves nothing.
         let loose = (r - p.flat()) / 2.0 - 1e-6;
-        if o.clearance >= loose {
-            return Err(invalid("print_clearance", format!("{} mm is too loose for a {} mm core: the flat would no longer stop it going in the wrong way. Use at most {} mm", o.clearance, round(diameter), (loose * 100.0).floor() / 100.0)));
+        if loose <= LEAST_CLEARANCE {
+            let least = (4.0 * (LEAST_CLEARANCE + 1e-6) / (1.0 - FLAT) * 100.0).ceil() / 100.0;
+            return Err(invalid("hole_face", format!("a {} mm hole is too small for this tool: even with the smallest print clearance, {LEAST_CLEARANCE} mm, the flat would not stop so thin a core going in the wrong way. It makes cores for holes of {least} mm or more: leave this one out of the casting's part and drill it after", round(diameter))));
         }
-        let least = 2.0 * o.clearance / (1.0 - COLLAR) + 1e-6;
-        if p.print <= least {
-            return Err(invalid("print_length", format!("a {} mm core print is too short for a {} mm print clearance: the flat would no longer stop the core going in the wrong way. Make the prints at least {} mm, or the clearance smaller", round(p.print), o.clearance, ((least * 10.0).floor() + 1.0) / 10.0)));
+        // What this print length takes too, unless it is too short for any clearance.
+        let by_print = clearance_for(p.print);
+        if o.clearance >= loose {
+            let most = if by_print >= LEAST_CLEARANCE { down(loose).min(by_print) } else { down(loose) };
+            return Err(invalid("print_clearance", format!("{} mm is too loose for a {} mm core: the flat would no longer stop it going in the wrong way. Use at most {most} mm", o.clearance, round(diameter))));
+        }
+        let longer = format!("make the core prints at least {} mm", least_print(diameter, depth, o));
+        if p.print <= flat_print(o.clearance) {
+            let or = if by_print >= LEAST_CLEARANCE { format!(", or the print clearance at most {by_print} mm") } else { String::new() };
+            return Err(invalid("print_length", format!("a {} mm core print is too short for a {} mm print clearance: the flat would no longer stop the core going in the wrong way. To fix it, {longer}{or}", round(p.print), o.clearance)));
         }
         if let Some(d) = o.vent {
             let room = 2.0 * (narrow.min(p.flat()) - MIN_MATERIAL);
             if d > room {
-                let fix = if room >= 0.5 { format!("use at most {} mm", (room * 100.0).floor() / 100.0) } else { "the core is too thin for one: turn the vent channel off".to_string() };
+                let fix = if down(room) >= LEAST_VENT { format!("use at most {} mm", down(room)) } else { "the core is too thin for one: turn the vent channel off".to_string() };
                 return Err(invalid("vent_diameter", format!("a {d} mm vent leaves less than {MIN_MATERIAL} mm of sand round it: {fix}")));
             }
         }
-        plan::check_wall(o.wall, o.keys, o.bolts).map_err(|e| invalid("wall", e))?;
-        p.check_spacing(o.keys, o.bolts)?;
+        p.check_wall(o.keys, o.bolts)?;
+        p.check_spacing(o.keys, o.bolts, &longer)?;
         Ok(p)
     }
     pub fn length(&self) -> f64 {
@@ -378,34 +426,75 @@ impl Plan {
         }
         all
     }
-    fn check_spacing(&self, keys: Option<(f64, f64)>, bolts: Option<f64>) -> Result<(), PluginError> {
+    /// The largest key (mm) that leaves [`MIN_MATERIAL`] between its socket and the box's sides, another
+    /// socket, and a bolt hole: across the wall, along the box between two keys, and beside a bolt.
+    fn largest_key(&self, clearance: f64, bolts: Option<f64>) -> [f64; 3] {
         let gap = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+        let at = self.keys();
+        let keys = at.iter().enumerate().flat_map(|(i, &a)| at[i + 1..].iter().map(move |&b| gap(a, b))).fold(f64::INFINITY, f64::min);
+        let holes = plan::bolt_positions(&self.bounds(), self.wall);
+        let beside = at.iter().flat_map(|&k| holes.iter().map(move |&b| gap(k, b))).fold(f64::INFINITY, f64::min);
+        [
+            self.wall - 2.0 * (MIN_MATERIAL + clearance),
+            keys - MIN_MATERIAL - 2.0 * clearance,
+            bolts.map_or(f64::INFINITY, |bolt| 2.0 * (beside - clearance - bolt / 2.0 - MIN_MATERIAL)),
+        ]
+    }
+    /// "make the keys at most ... mm, or ", with a key that has room every way, if the dialog has one.
+    fn smaller_keys(&self, clearance: f64, bolts: Option<f64>) -> String {
+        let most = down(self.largest_key(clearance, bolts).into_iter().fold(f64::INFINITY, f64::min));
+        if most >= LEAST_KEY { format!("make the keys at most {most} mm, or ") } else { String::new() }
+    }
+    /// Checks the wall is thick enough for the keys and bolt holes, as [`plan::check_wall`] does, and
+    /// that the closed end's key has room between the two bolt holes there, which are half a wall past
+    /// the core's sides. The wall it names is rounded up.
+    fn check_wall(&self, keys: Option<(f64, f64)>, bolts: Option<f64>) -> Result<(), PluginError> {
+        let sides = 2.0 * MIN_MATERIAL;
+        // What it is for, the wall it needs, and the other ways out.
+        let mut needs: Vec<(&str, f64, String)> = Vec::new();
+        if let Some(d) = bolts {
+            let most = down(self.wall - sides);
+            let smaller = if most >= LEAST_BOLT { format!("make them at most {most} mm, or ") } else { String::new() };
+            needs.push(("the bolt holes", d + sides, format!("{smaller}turn the bolt holes off")));
+        }
         if let Some((d, clearance)) = keys {
-            let at = self.keys();
-            let apart = at.iter().enumerate().flat_map(|(i, &a)| at[i + 1..].iter().map(move |&b| gap(a, b))).fold(f64::INFINITY, f64::min);
-            let most = apart - MIN_MATERIAL - 2.0 * clearance;
-            if d > most {
-                let fix = if most >= 0.5 { format!("use at most {} mm", (most * 100.0).floor() / 100.0) } else { "make the key clearance smaller".to_string() };
-                return Err(invalid("key_diameter", format!("{d} mm keys are too close together on a box this short: {fix}, or make the core prints longer")));
-            }
-            // Turned round, the side keys are half the core's length off their sockets. The
-            // right way round the halves can be a clearance out of line; the wrong way must always
-            // be out by more, so that it shows.
-            let loose = self.length() / 4.0 - 1e-6;
-            if clearance >= loose {
-                return Err(invalid("key_clearance", format!("{clearance} mm is too loose for a box this short: its halves would also go together the wrong way round. Use at most {} mm, or make the core prints longer", (loose * 100.0).floor() / 100.0)));
+            let need = d + 2.0 * clearance + sides;
+            let smaller = self.smaller_keys(clearance, bolts);
+            needs.push(("the alignment keys", need, format!("{smaller}turn the keys off")));
+            // With a vent there is no key at that end.
+            if let (Some(b), None) = (bolts, self.vent) {
+                needs.push(("the end's alignment key between the bolt holes", need + b - 2.0 * self.r, format!("{smaller}turn the bolt holes off")));
             }
         }
-        let Some(bolt) = bolts else { return Ok(()) };
-        let at = plan::bolt_positions(&self.bounds(), self.wall);
-        if self.length() < bolt + MIN_MATERIAL {
-            return Err(invalid("bolt_diameter", "the core is too short for a bolt hole at each corner of its box: turn the bolt holes off, or make the core prints longer"));
-        }
-        if let Some((d, clearance)) = keys {
-            let need = d / 2.0 + clearance + bolt / 2.0 + MIN_MATERIAL;
-            if self.keys().iter().any(|&k| at.iter().any(|&b| gap(k, b) < need)) {
-                return Err(invalid("key_diameter", "the core is too short for the keys to sit beside the bolt holes: make the core prints longer, the keys smaller, or turn the bolt holes off"));
+        match needs.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+            Some((what, need, or)) if self.wall + 1e-9 < need => {
+                let need = (need * 1000.0 - 1e-6).ceil() / 1000.0;
+                Err(invalid("wall", format!("a {} mm wall is too thin for {what}: make the wall at least {need} mm, or {or}", plan::round(self.wall))))
             }
+            _ => Ok(()),
+        }
+    }
+    /// Checks the keys and bolt holes have room along the box. `longer` says how long the core prints
+    /// must be for all of it.
+    fn check_spacing(&self, keys: Option<(f64, f64)>, bolts: Option<f64>, longer: &str) -> Result<(), PluginError> {
+        if bolts.is_some_and(|b| self.length() < b + MIN_MATERIAL) {
+            return Err(invalid("bolt_diameter", format!("the core is too short for a bolt hole at each corner of its box: {longer}, or turn the bolt holes off")));
+        }
+        let Some((d, clearance)) = keys else { return Ok(()) };
+        let [_, by_keys, by_bolts] = self.largest_key(clearance, bolts);
+        let smaller = self.smaller_keys(clearance, bolts);
+        if d > by_keys + 1e-9 {
+            return Err(invalid("key_diameter", format!("{d} mm keys are too close together on a box this short: {smaller}{longer}")));
+        }
+        // Turned round, the side keys are half the core's length off their sockets. The right way round
+        // the halves can be a clearance out of line; the wrong way must always be out by more, so that
+        // it shows.
+        let loose = self.length() / 4.0 - 1e-6;
+        if clearance >= loose {
+            return Err(invalid("key_clearance", format!("{clearance} mm is too loose for a box this short: its halves would also go together the wrong way round. Use at most {} mm, or {longer}", down(loose))));
+        }
+        if d > by_bolts + 1e-9 {
+            return Err(invalid("key_diameter", format!("the core is too short for the keys to sit beside the bolt holes: {smaller}{longer}, or turn the bolt holes off")));
         }
         Ok(())
     }
@@ -504,18 +593,19 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let p = Plan::new(hole.diameter, hole.depth, o)?;
     let mesh = host::part_mesh(part, min, max)?;
     check_ends(&hole, part, &mesh)?;
+    let mut shortest: Option<(f64, V3)> = None;
     for far in [false, true] {
         // The part's own end face lies at 0: look from just past it.
         let flat = far.then_some((p.flat() + p.clearance, p.clearance));
         if let Some(clear) = hole.clear_length(&mesh, far, 0.02, p.print + p.clearance, p.r + p.clearance, flat) {
-            let at = hole.at(if far { hole.depth } else { 0.0 }).map(r);
             let room = ((clear - p.clearance) * 10.0).floor() / 10.0;
-            return Err(if room < 1.0 {
-                invalid("hole_face", format!("`{part}` goes on past the hole's end near {at:?}, where the core's print has to sit: the hole must end on a flat face square to it, with no rounded edge and nothing in front"))
-            } else {
-                invalid("print_length", format!("a {} mm core print would run into `{part}` in front of the hole's end near {at:?}: use at most {room} mm", r(p.print)))
-            });
+            if shortest.is_none_or(|s| room < s.0) {
+                shortest = Some((room, hole.at(if far { hole.depth } else { 0.0 }).map(r)));
+            }
         }
+    }
+    if let Some((room, at)) = shortest {
+        return Err(no_room(part, &hole, p.print, room, at, o));
     }
 
     // The box lies beside everything in the design, and clear of the core in the hole; its bottom
@@ -667,6 +757,27 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "host_calls": host::calls(),
         "notes": notes,
     }))
+}
+
+/// The refusal when the part is in the way of a core print at `at`, where one of `room` mm fits: it names
+/// that length only when the core works with it.
+fn no_room(part: &str, hole: &Hole, print: f64, room: f64, at: V3, o: &Options) -> PluginError {
+    if room < 1.0 {
+        return invalid("hole_face", format!("`{part}` goes on past the hole's end near {at:?}, where the core's print has to sit: the hole must end on a flat face square to it, with no rounded edge and nothing in front"));
+    }
+    let hits = format!("a {} mm core print would run into `{part}` in front of the hole's end near {at:?}", plan::round(print));
+    if Plan::new(hole.diameter, hole.depth, &Options { print: Some(room), ..o.clone() }).is_ok() {
+        return invalid("print_length", format!("{hits}: use at most {room} mm"));
+    }
+    // Shorter, it needs smaller clearances, keys or bolt holes: try the smallest of each.
+    let bare = Options { print: Some(room), clearance: LEAST_CLEARANCE, keys: None, bolts: None, ..o.clone() };
+    let least = least_print(hole.diameter, hole.depth, o);
+    let or = if Plan::new(hole.diameter, hole.depth, &bare).is_ok() {
+        format!(". Or use {room} mm prints with a print clearance of {LEAST_CLEARANCE} mm, and the keys and bolt holes off")
+    } else {
+        String::new()
+    };
+    invalid("print_length", format!("{hits}: only {room} mm fits there, and with these settings the prints have to be at least {least} mm. Leave what is in front of the hole out of the casting's part{or}"))
 }
 
 /// How much of the part `body` takes (mm³), from `inspect.interference`' reply. A pair it could not
@@ -841,14 +952,14 @@ mod tests {
             Plan::new(16.0, 6.0, &options(json!({"print_length": print, "bolts": false, "wall": 37, "key_diameter": key, "key_clearance": 2})))
         };
         let e = refusal(plan(2.0, 30.0));
-        assert!(e.starts_with("key_diameter") && e.contains("too close together") && e.contains("at most 22.04 mm"), "{e}");
+        assert!(e.starts_with("key_diameter") && e.contains("too close together") && e.contains("the keys at most 22.04 mm"), "{e}");
         assert!(plan(2.0, 22.04).is_ok());
         // Longer prints move them apart: 36 of 48 mm along, 44.7 mm away.
         assert!(plan(21.0, 30.0).is_ok());
         // 1 mm keys in 5 mm sockets, 5.83 mm apart: no key is small enough, so it names none.
         let tiny = json!({"print_length": 1, "print_clearance": 0.05, "bolts": false, "wall": 8, "key_diameter": 1, "key_clearance": 2});
         let e = refusal(Plan::new(2.0, 2.0, &options(tiny)));
-        assert!(e.contains("make the key clearance smaller") && !e.contains("at most"), "{e}");
+        assert!(e.contains("make the core prints at least") && !e.contains("at most"), "{e}");
     }
 
     /// Turned round, the side keys are half the core's length off their sockets. The right way
@@ -913,9 +1024,166 @@ mod tests {
         assert!(refusal(plan(16.0, 60.0, json!({"wall": 5}))).contains("at least 9.4 mm"));
         assert!(refusal(plan(16.0, 5.0, json!({"print_length": 2}))).starts_with("key_diameter"));
         assert!(refusal(plan(16.0, 1.0, json!({"print_length": 1}))).starts_with("bolt_diameter"));
+        // The review's 0.6 mm hole: 0.045 mm is the most it takes, and the dialog starts at 0.05.
+        for clearance in [0.05, 0.2] {
+            let e = refusal(plan(0.6, 5.0, json!({"print_clearance": clearance})));
+            assert!(e.starts_with("hole_face") && e.contains("holes of 0.67 mm or more") && !e.contains("at most"), "{e}");
+        }
+        assert!(plan(0.67, 5.0, json!({"print_clearance": 0.05, "bolts": false})).is_ok());
+        // The end's key is 6 + 0.335 mm from the bolt holes beside it, however long the core is, and
+        // needs 3 + 0.2 + 1.7 + 1.5: a 12.13 mm wall. Longer prints would not help.
+        let e = refusal(plan(0.67, 5.0, json!({"print_clearance": 0.05})));
+        assert!(e.starts_with("wall") && e.contains("at least 12.13 mm") && !e.contains("prints"), "{e}");
+        assert!(plan(0.67, 5.0, json!({"print_clearance": 0.05, "wall": 12.13})).is_ok());
+        // A wall of 9.4004 mm is needed, and 9.4 mm would be refused.
+        assert!(refusal(plan(16.0, 60.0, json!({"wall": 5, "key_diameter": 6.0004}))).contains("at least 9.401 mm"));
         for bad in [json!({"taper": 11}), json!({"print_length": -1}), json!({"print_clearance": 0}), json!({"hole_face": [{"body": "Pipe"}]})] {
             assert!(Options::read(&bad).is_err(), "{bad}");
         }
+    }
+
+    /// The dialog's settings, from plugin.json.
+    fn dialog() -> Value {
+        let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        fn find(v: &Value) -> Option<&Value> {
+            if v["name"] == "sand-core" && v["input_schema"].is_object() {
+                return Some(&v["input_schema"]["properties"]);
+            }
+            match v {
+                Value::Object(m) => m.values().find_map(find),
+                Value::Array(a) => a.iter().find_map(find),
+                _ => None,
+            }
+        }
+        find(&manifest).unwrap().clone()
+    }
+
+    /// Every setting a refusal names, as (field, value): `None` for one to turn off.
+    fn advice(field: &str, reason: &str) -> Vec<(&'static str, Option<f64>)> {
+        let number = |after: &str| -> Option<f64> {
+            let rest = &reason[reason.find(after)? + after.len()..];
+            let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
+            Some(rest[..end].trim_end_matches('.').parse().unwrap())
+        };
+        let mut all = Vec::new();
+        let mut known = 0;
+        for (words, setting) in [
+            ("the core prints at least ", "print_length"),
+            ("the print clearance at most ", "print_clearance"),
+            ("the keys at most ", "key_diameter"),
+            ("the wall at least ", "wall"),
+            ("make them at most ", "bolt_diameter"),
+            ("se at most ", match field {
+                "taper" => "taper",
+                "print_clearance" => "print_clearance",
+                "vent_diameter" => "vent_diameter",
+                "key_clearance" => "key_clearance",
+                "print_length" => "print_length",
+                _ => "none",
+            }),
+        ] {
+            if let Some(x) = number(words) {
+                all.push((setting, Some(x)));
+                known += 1;
+            }
+        }
+        // No limit is worded in a way this test does not read.
+        assert_eq!(known, reason.matches("at most ").count() + reason.matches("at least ").count(), "{reason}");
+        for (words, setting) in [
+            ("turn the vent channel off", "vent"),
+            ("turn the bolt holes off", "bolts"),
+            ("turn the keys off", "keys"),
+        ] {
+            if reason.contains(words) {
+                all.push((setting, None));
+            }
+        }
+        if reason.contains("set the taper to 0") {
+            all.push(("taper", Some(0.0)));
+        }
+        all
+    }
+
+    /// Every message of the checks on the numbers, over many holes and settings the dialog takes: what
+    /// it says to use is something the dialog takes, and does away with that refusal.
+    #[test]
+    fn every_setting_a_message_names_works() {
+        let dialog = dialog();
+        for (field, least) in [("print_clearance", LEAST_CLEARANCE), ("vent_diameter", LEAST_VENT), ("key_diameter", LEAST_KEY), ("bolt_diameter", LEAST_BOLT)] {
+            assert_eq!(dialog[field]["minimum"].as_f64(), Some(least), "{field}");
+        }
+        let mut seen = std::collections::BTreeMap::new();
+        // Made-up settings, the same each run: mostly near the limits, where the refusals are.
+        let mut state = 7u64;
+        let mut pick = |from: &[f64]| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            from[(state >> 33) as usize % from.len()]
+        };
+        for _ in 0..60_000 {
+            let diameter = pick(&[0.3, 0.6, 0.6666, 0.6667, 0.66671, 0.67, 0.7, 1.0, 2.0, 3.0, 4.2858, 5.0, 16.0, 40.0, 100.0]);
+            let depth = pick(&[0.5, 1.0, 2.0, 6.0, 30.0, 60.0, 400.0, 3000.0]);
+            let settings = json!({
+                "taper": pick(&[0.0, 0.0, 0.0, 0.01, 0.5, 3.0, 10.0]),
+                "print_length": pick(&[0.0, 0.05, 0.1, 0.13, 0.14, 0.4, 0.6, 1.0, 2.0, 5.0, 9.3, 20.0]),
+                "print_clearance": pick(&[0.05, 0.05, 0.051, 0.1, 0.2, 0.3337, 1.0, 5.0]),
+                "vent": pick(&[0.0, 1.0]) > 0.0, "vent_diameter": pick(&[0.5, 1.0, 3.0, 9.0]),
+                "wall": pick(&[3.0, 4.0, 4.004, 5.0, 8.0, 12.0, 37.0]),
+                "keys": pick(&[0.0, 1.0, 1.0]) > 0.0, "key_diameter": pick(&[1.0, 1.5, 6.0, 6.0004, 30.0]), "key_clearance": pick(&[0.0, 0.2, 0.7, 2.0]),
+                "bolts": pick(&[0.0, 1.0]) > 0.0, "bolt_diameter": pick(&[1.0, 3.4, 3.4004, 12.0])
+            });
+            let plan = |s: &Value| Plan::new(diameter, depth, &options(s.clone()));
+            let Err(PluginError::InvalidInput(was)) = plan(&settings) else { continue };
+            let named = advice(&was.field, &was.reason);
+            // Only a hole that is too small has nothing to set.
+            assert_eq!(named.is_empty(), was.field == "hole_face", "{}", was.reason);
+            for (setting, value) in named {
+                *seen.entry((was.field.clone(), setting)).or_insert(0) += 1;
+                let mut next = settings.clone();
+                match value {
+                    Some(x) => {
+                        let field = &dialog[setting];
+                        let (least, most) = (field["minimum"].as_f64().unwrap(), field["maximum"].as_f64().unwrap_or(f64::INFINITY));
+                        assert!((least..=most).contains(&x), "{setting} {x}: {}", was.reason);
+                        next[setting] = json!(x);
+                    }
+                    None => next[setting] = json!(false),
+                }
+                // Something else may be wrong too, but no message may then ask for another value of this.
+                if let Err(PluginError::InvalidInput(e)) = plan(&next) {
+                    let again = advice(&e.field, &e.reason).iter().any(|a| a.0 == setting);
+                    assert!(!again && e.reason != was.reason, "{setting} {value:?} for {settings} on {diameter} x {depth}: {} THEN {}", was.reason, e.reason);
+                }
+            }
+        }
+        // Each kind of message came up, with each of its ways out.
+        let all: Vec<String> = seen.keys().map(|(field, setting)| format!("{field}>{setting}")).collect();
+        for kind in [
+            "taper>taper", "print_clearance>print_clearance", "print_length>print_length", "print_length>print_clearance",
+            "vent_diameter>vent_diameter", "vent_diameter>vent", "wall>wall", "wall>key_diameter", "wall>keys", "wall>bolt_diameter", "wall>bolts",
+            "bolt_diameter>print_length", "bolt_diameter>bolts", "key_diameter>key_diameter", "key_diameter>print_length", "key_diameter>bolts",
+            "key_clearance>key_clearance", "key_clearance>print_length",
+        ] {
+            assert!(all.iter().any(|k| k == kind), "{kind} is not in {all:?}");
+        }
+    }
+
+    /// The part stands 3 mm in front of a 16 x 30 mm hole.
+    #[test]
+    fn the_print_that_fits_is_named_only_when_the_core_works_with_it() {
+        let hole = Hole { depth: 30.0, ..bore() };
+        let ask = |room: f64, extra: Value| match no_room("Shelf", &hole, 50.8, room, [0.0, 0.0, 30.0], &options(extra)) {
+            PluginError::InvalidInput(f) => f.reason,
+            other => panic!("{other:?}"),
+        };
+        let e = ask(2.7, json!({}));
+        assert!(e.ends_with("use at most 2.7 mm"), "{e}");
+        assert!(Plan::new(16.0, 30.0, &options(json!({"print_length": 2.7}))).is_ok());
+        // A 1 mm clearance needs 2.7 mm prints, and only 1.9 mm fits.
+        let e = ask(1.9, json!({"print_clearance": 1}));
+        assert!(e.contains("only 1.9 mm fits there") && e.contains("at least 2.7 mm") && !e.contains("at most"), "{e}");
+        assert!(e.contains("use 1.9 mm prints with a print clearance of 0.05 mm"), "{e}");
+        assert!(Plan::new(16.0, 30.0, &options(json!({"print_length": 1.9, "print_clearance": 0.05, "keys": false, "bolts": false}))).is_ok());
+        assert!(ask(0.9, json!({})).contains("nothing in front"));
     }
 
     fn reply(extra: Value) -> Value {
