@@ -5,12 +5,12 @@
   "expect": {
     "reply": {
       "result": {
-        "inside_mm": [146.05, 171.45],
+        "inside_mm": [146.05, 158.75],
         "parting_z": 65,
-        "drag": {"body": "Drag (2)", "board": "1 x 6", "volume_mm3": 2012945.974},
-        "cope": {"body": "Cope", "board": "1 x 6", "volume_mm3": 2012320.785},
+        "drag": {"body": "Drag (2)", "board": "1 x 6", "volume_mm3": 1946373.527},
+        "cope": {"body": "Cope", "board": "1 x 6", "volume_mm3": 1945748.338},
         "screws_shorter_than_mm": 31.75,
-        "sand_ready": {"kg": 12.2, "liters_rammed": 7.6, "allowance_percent": 10},
+        "sand_ready": {"kg": 11.3, "liters_rammed": 7.1, "allowance_percent": 10},
         "checked": {
           "overlap": false,
           "open": [
@@ -32,8 +32,8 @@
       "body_count": 3,
       "bodies": [
         {"name": "Drag", "volume_mm3": 144000, "bbox": {"min": [100, -15, 5], "max": [140, 15, 125]}},
-        {"name": "Drag (2)", "volume_mm3": 2012945.974},
-        {"name": "Cope", "volume_mm3": 2012320.785}
+        {"name": "Drag (2)", "volume_mm3": 1946373.527},
+        {"name": "Cope", "volume_mm3": 1945748.338}
       ]
     }
   }

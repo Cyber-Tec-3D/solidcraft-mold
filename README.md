@@ -230,8 +230,8 @@ top and bottom, sized round the pattern or part. Up is +Z.
 - The frames **meet** where the part is widest, halfway up it, or at a height.
 - **Sand grooves** round the inside of each frame, so the rammed sand has something to grip.
 - **Locks** on the two ends: a long block on the cope drops between two blocks on the drag. One
-  lock is off center, so the cope does not close turned end for end. The locks do not stop a
-  quarter turn: match the letters. **Screw holes** through them, if you like.
+  lock is off center and narrower than the other, so the cope does not close turned end for end.
+  The locks do not stop a quarter turn: match the letters. **Screw holes** through them, if you like.
 - The frames are marked **C** and **D**: keep both letters on the same side. The result
   gives the **cut list** and how much **sand** to have ready, 10% spare included.
 - The frames hold only the sand. **Metal must never touch wood**, so keep enough sand on every

@@ -2,8 +2,9 @@
 //! part. Each is a plain frame of boards, open at the top and the bottom, with grooves round the
 //! inside that the rammed sand grips, and locks on the two X ends: two blocks on the drag with a
 //! slot between them, and one long block (the tongue) on the cope that drops into the slot. One
-//! lock is off center, so the cope does not close turned end for end. Nothing stops a quarter turn:
-//! the letters C and D on the front boards tell.
+//! lock is off center and its tongue is narrower, so the cope does not close turned end for end:
+//! off center alone is not enough, because equal tongues swap slots when the turned cope is slid
+//! over by the offset. Nothing stops a quarter turn: the letters C and D on the front boards tell.
 //!
 //! The sizes are worked out from numbers alone ([`layout`]), and so are the boxes the frames are
 //! made of ([`Layout::boxes`]), their volumes and the cut list; [`make`] builds them, then reads
@@ -35,9 +36,14 @@ const ROUND_UP_TOLERANCE: f64 = 1e-6;
 /// The inside length and width go up to a whole number of these, so the boards are cut to marks
 /// on a tape. Our choice.
 const LENGTH_STEP: f64 = 0.25 * INCH;
-/// How far off center the +X lock is, unless the lock blocks are narrower ([`Sizes::lock_offset`]).
-/// Our choice.
+/// How far off center the +X lock is, unless the lock blocks are narrower ([`Sizes::lock_offset`]):
+/// the offset in the script this tool is based on.
 const LOCK_OFFSET: f64 = INCH;
+/// The tongues' widths over the drag's blocks': the wide one in the middle of the -X end, the
+/// narrow one off center on the +X end. Together they are two blocks wide, so the frames have the
+/// wood of two equal tongues. Our choice.
+const WIDE_TONGUE: f64 = 4.0 / 3.0;
+const NARROW_TONGUE: f64 = 2.0 / 3.0;
 /// Extra sand to have ready, in percent of what the frames hold: for what is spilled and struck
 /// off. Our choice.
 const SAND_ALLOWANCE: f64 = 10.0;
@@ -71,10 +77,19 @@ pub struct Sizes {
 }
 
 impl Sizes {
-    /// How far off center the +X lock is: well over the play, and no more than a block's width, or
-    /// the cope turned end for end would pass outside the drag's blocks and close.
+    /// How far off center the +X lock is: well over the play, and little enough that the cope
+    /// turned end for end has to be slid over by more than a board's thickness before its tongues
+    /// pass outside the drag's blocks.
     fn lock_offset(&self) -> f64 {
-        LOCK_OFFSET.min(self.block_width)
+        LOCK_OFFSET.min(NARROW_TONGUE * self.block_width)
+    }
+
+    fn wide_tongue(&self) -> f64 {
+        WIDE_TONGUE * self.block_width
+    }
+
+    fn narrow_tongue(&self) -> f64 {
+        NARROW_TONGUE * self.block_width
     }
 }
 
@@ -110,7 +125,7 @@ impl Options {
                 grooves: within(p, "grooves", 2.0, 0.0, MAX_GROOVES as f64)? as usize,
                 groove_width: within(p, "groove_width", 6.35, 1.0, 50.0)?,
                 groove_depth: positive(p, "groove_depth", 6.35)?,
-                block_width: within(p, "block_width", 38.1, 10.0, 200.0)?,
+                block_width: within(p, "block_width", 38.1, 15.0, 200.0)?,
                 block_height: within(p, "block_height", 50.8, 10.0, 300.0)?,
                 play: within(p, "play", 0.508, 0.1, 3.0)?,
                 screw: if flag(p, "screw_holes", false) { Some(positive(p, "screw_hole_diameter", 4.5)?) } else { None },
@@ -158,6 +173,15 @@ struct Cut {
     count: usize,
     board: &'static str,
     size: [f64; 3],
+}
+
+/// A lock: where its blocks start and end along X, the middle of its tongue in Y, and the
+/// tongue's width.
+#[derive(Clone, Copy, Debug)]
+struct Lock {
+    x: (f64, f64),
+    y: f64,
+    tongue: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -222,19 +246,20 @@ pub fn layout(s: Sizes, min: [f64; 3], max: [f64; 3], parting: f64) -> Result<La
     if s.block_height > lowest + ROUND_UP_TOLERANCE {
         return Err(("block_height", format!("the lock blocks are higher than the lowest frame: make them at most {} mm high", r(lowest))));
     }
-    if s.block_width > lowest + ROUND_UP_TOLERANCE {
-        return Err(("block_width", format!("the lock blocks are wider than the lowest frame's board, which they are cut from: make them at most {} mm wide", r(lowest))));
+    if s.wide_tongue() > lowest + ROUND_UP_TOLERANCE {
+        return Err(("block_width", format!("the cope's wide tongue, a third wider than the lock blocks, is wider than the lowest frame's board, which it is cut from: make the blocks at most {} mm wide", at_most(lowest / WIDE_TONGUE))));
     }
     if let Some(d) = s.screw {
-        let most = s.block_width.min(s.block_height) / 3.0;
+        let most = s.narrow_tongue().min(s.block_height) / 3.0;
         if d > most + ROUND_UP_TOLERANCE {
-            return Err(("screw_hole_diameter", format!("too big for the lock blocks: at most {} mm, a third of the block, or make the blocks bigger", at_most(most))));
+            return Err(("screw_hole_diameter", format!("too big for the cope's narrow tongue: at most {} mm, a third of the tongue, or make the lock blocks bigger", at_most(most))));
         }
     }
 
-    // The off-center lock has to fit on the end board, which is as long as the inside is wide.
+    // Both locks have to fit on the end boards, which are as long as the inside is wide.
     let wanted = round_up(max[1] - min[1] + 2.0 * s.side, LENGTH_STEP);
-    let locks = round_up(2.0 * (s.lock_offset() + 1.5 * s.block_width + s.play), LENGTH_STEP);
+    let reach = (s.wide_tongue() / 2.0).max(s.lock_offset() + s.narrow_tongue() / 2.0);
+    let locks = round_up(2.0 * (reach + s.play + s.block_width), LENGTH_STEP);
     Ok(Layout {
         s,
         centre: [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0],
@@ -261,11 +286,14 @@ impl Layout {
         (1..=n).map(|i| self.height(half) * i as f64 / (n + 1) as f64).collect()
     }
 
-    /// The two locks: where each block starts and ends along X, and its middle in Y.
-    fn locks(&self) -> [(f64, f64, f64); 2] {
+    /// The two locks: the wide one on the -X end, the narrow one on the +X end.
+    fn locks(&self) -> [Lock; 2] {
         let out = self.inside[0] / 2.0 + THICKNESS;
         let [cx, cy] = self.centre;
-        [(cx - out - THICKNESS, cx - out, cy), (cx + out, cx + out + THICKNESS, cy + self.s.lock_offset())]
+        [
+            Lock { x: (cx - out - THICKNESS, cx - out), y: cy, tongue: self.s.wide_tongue() },
+            Lock { x: (cx + out, cx + out + THICKNESS), y: cy + self.s.lock_offset(), tongue: self.s.narrow_tongue() },
+        ]
     }
 
     /// A box centred on the frames, `grow` bigger than the inside on each side.
@@ -287,13 +315,13 @@ impl Layout {
                 all.push(self.ring(half, Op::Cut, s.groove_depth, (z0 + h - s.groove_width / 2.0, z0 + h + s.groove_width / 2.0)));
             }
         }
-        for (x0, x1, y) in self.locks() {
-            let mut join = |half, y0: f64, z1: f64| {
-                all.push(Piece { half, op: Op::Join, min: [x0, y0, self.parting - s.block_height], max: [x1, y0 + s.block_width, z1] });
+        for Lock { x, y, tongue } in self.locks() {
+            let mut join = |half, y0: f64, width: f64, z1: f64| {
+                all.push(Piece { half, op: Op::Join, min: [x.0, y0, self.parting - s.block_height], max: [x.1, y0 + width, z1] });
             };
-            join(Half::Drag, y - 1.5 * s.block_width - s.play, self.parting);
-            join(Half::Drag, y + 0.5 * s.block_width + s.play, self.parting);
-            join(Half::Cope, y - 0.5 * s.block_width, self.parting + s.block_height);
+            join(Half::Drag, y - tongue / 2.0 - s.play - s.block_width, s.block_width, self.parting);
+            join(Half::Drag, y + tongue / 2.0 + s.play, s.block_width, self.parting);
+            join(Half::Cope, y - tongue / 2.0, tongue, self.parting + s.block_height);
         }
         let front = self.centre[1] - self.inside[1] / 2.0 - THICKNESS;
         for half in [Half::Drag, Half::Cope] {
@@ -307,7 +335,7 @@ impl Layout {
 
     /// What the locks stop, and what they don't.
     fn lock_note(&self) -> String {
-        format!("the lock on the +X end is {} off center, so the cope does not close turned end for end. The locks do not stop a quarter turn: keep the C and the D on the same side", length(self.s.lock_offset()))
+        format!("the lock on the +X end is {} off center and its tongue is narrower ({}, the other {}), so the cope does not close turned end for end. The locks do not stop a quarter turn: keep the C and the D on the same side", length(self.s.lock_offset()), length(self.s.narrow_tongue()), length(self.s.wide_tongue()))
     }
 
     /// The screw holes' middles: through each tongue, half way down the part below the parting.
@@ -315,7 +343,7 @@ impl Layout {
         if self.s.screw.is_none() {
             return Vec::new();
         }
-        self.locks().iter().map(|&(x0, x1, y)| [(x0 + x1) / 2.0, y, self.parting - self.s.block_height / 2.0]).collect()
+        self.locks().iter().map(|l| [(l.x.0 + l.x.1) / 2.0, l.y, self.parting - self.s.block_height / 2.0]).collect()
     }
 
     /// What the grooves of a frame take out of its wood, mm³.
@@ -329,7 +357,8 @@ impl Layout {
         let [x, y] = self.inside;
         let s = &self.s;
         let boards = ((x + 2.0 * THICKNESS) * (y + 2.0 * THICKNESS) - x * y) * self.height(half);
-        // The same wood in both: four blocks, or two tongues twice as long.
+        // The same wood in both: four blocks, or two tongues, two blocks wide together and twice
+        // as long.
         let locks = 4.0 * THICKNESS * s.block_width * s.block_height;
         let holes = if half == Half::Cope { self.screw_holes().len() as f64 * PI / 4.0 * s.screw.unwrap_or(0.0).powi(2) * THICKNESS } else { 0.0 };
         boards - self.groove_volume() + locks - holes - mark_area(half) * MARK_DEPTH
@@ -350,7 +379,8 @@ impl Layout {
             cut("cope side", 2, self.cope, long),
             cut("cope end", 2, self.cope, self.inside[1]),
             cut("drag lock block", 4, (self.drag.0, w), h),
-            cut("cope lock tongue", 2, (self.cope.0, w), 2.0 * h),
+            cut("wide cope lock tongue", 1, (self.cope.0, self.s.wide_tongue()), 2.0 * h),
+            cut("narrow cope lock tongue", 1, (self.cope.0, self.s.narrow_tongue()), 2.0 * h),
         ]
     }
 
@@ -368,8 +398,8 @@ impl Layout {
                 probe(half, format!("sand groove {}", i + 1), [x, cy, z + g], true);
             }
         }
-        for (i, (x0, x1, y)) in self.locks().into_iter().enumerate() {
-            let at = [(x0 + x1) / 2.0, y, self.parting - 0.25 * self.s.block_height];
+        for (i, Lock { x, y, .. }) in self.locks().into_iter().enumerate() {
+            let at = [(x.0 + x.1) / 2.0, y, self.parting - 0.25 * self.s.block_height];
             probe(Half::Drag, format!("lock slot {}", i + 1), at, true);
             probe(Half::Cope, format!("lock tongue {}", i + 1), at, false);
         }
@@ -472,7 +502,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     notes.push(lay.lock_note());
     if lay.widened {
-        notes.push(format!("the frames are {} wide inside, more than the sand you asked for, so that the lock off center fits on the end boards", length(lay.inside[1])));
+        notes.push(format!("the frames are {} wide inside, more than the sand you asked for, so that the locks fit on the end boards", length(lay.inside[1])));
     }
     let screw_under = o.sizes.screw.map(|_| 2.0 * THICKNESS - if o.sizes.grooves > 0 { o.sizes.groove_depth } else { 0.0 });
     if let Some(under) = screw_under {
@@ -588,8 +618,8 @@ mod tests {
         let l = plaque(sizes()).unwrap();
         let cuts = l.cut_list();
         let inches: Vec<[f64; 3]> = cuts.iter().map(|c| c.size.map(|x| plan::round(x / INCH))).collect();
-        assert_eq!(inches, [[0.75, 3.5, 12.5], [0.75, 3.5, 11.0], [0.75, 3.5, 12.5], [0.75, 3.5, 11.0], [0.75, 1.5, 2.0], [0.75, 1.5, 4.0]]);
-        assert_eq!(cuts.iter().map(|c| c.count).collect::<Vec<_>>(), [2, 2, 2, 2, 4, 2]);
+        assert_eq!(inches, [[0.75, 3.5, 12.5], [0.75, 3.5, 11.0], [0.75, 3.5, 12.5], [0.75, 3.5, 11.0], [0.75, 1.5, 2.0], [0.75, 2.0, 4.0], [0.75, 1.0, 4.0]]);
+        assert_eq!(cuts.iter().map(|c| c.count).collect::<Vec<_>>(), [2, 2, 2, 2, 4, 1, 1]);
         let wood: f64 = cuts.iter().map(|c| c.count as f64 * c.size.iter().product::<f64>()).sum();
         let marks = (mark_area(Half::Cope) + mark_area(Half::Drag)) * MARK_DEPTH;
         close(wood - 2.0 * l.groove_volume() - marks, l.volume(Half::Drag) + l.volume(Half::Cope));
@@ -629,38 +659,51 @@ mod tests {
         assert_eq!(plaque(Sizes { groove_width: 14.9, ..sizes() }).unwrap_err().0, "groove_width");
         assert_eq!(plaque(Sizes { groove_depth: 9.6, ..sizes() }).unwrap_err().0, "groove_depth");
         assert_eq!(plaque(Sizes { block_height: 89.0, ..sizes() }).unwrap_err().0, "block_height");
-        assert_eq!(plaque(Sizes { block_width: 89.0, ..sizes() }).unwrap_err().0, "block_width");
-        assert_eq!(plaque(Sizes { screw: Some(12.8), ..sizes() }).unwrap_err().0, "screw_hole_diameter");
+        // The wide tongue, 4/3 of a block, from a board 88.9 mm wide: blocks up to 66.675 mm.
+        assert!(plaque(Sizes { block_width: 66.675, ..sizes() }).is_ok());
+        assert_eq!(plaque(Sizes { block_width: 66.7, ..sizes() }).unwrap_err().0, "block_width");
+        // A third of the narrow tongue's 25.4 mm: 8.467.
+        assert!(plaque(Sizes { screw: Some(8.4), ..sizes() }).is_ok());
+        assert_eq!(plaque(Sizes { screw: Some(8.5), ..sizes() }).unwrap_err().0, "screw_hole_diameter");
+        assert!(Options::read(&json!({"block_width": 14.9})).is_err());
     }
 
     #[test]
     fn a_narrow_part_gets_room_for_the_locks_on_the_end_boards() {
         let l = layout(sizes(), [0.0; 3], [40.0, 30.0, 20.0], 10.0).unwrap();
-        // 30 + 101.6 asks for 131.6; the locks need 2 x (25.4 + 57.15 + 0.508) = 166.116, so 171.45.
+        // 30 + 101.6 asks for 131.6; the off-center lock needs 2 x (25.4 + 12.7 + 0.508 + 38.1)
+        // = 153.416, so 158.75.
         assert!(l.widened);
-        close(l.inside[1], 171.45);
+        close(l.inside[1], 158.75);
         let ends = (l.centre[1] - l.inside[1] / 2.0, l.centre[1] + l.inside[1] / 2.0);
         assert!(l.boxes().iter().filter(|b| b.op == Op::Join).all(|b| b.min[1] >= ends.0 && b.max[1] <= ends.1));
     }
 
-    /// Turned half a turn about Z, each tongue has to hit a block of the other lock, with the
-    /// frames' boards lined up to within the play.
+    /// Turned half a turn about Z and slid along the end boards by anything up to a board's
+    /// thickness (past that the frames are plainly not on each other), or by the lock's offset,
+    /// where two equal tongues would swap slots, a tongue still hits a block.
     #[test]
     fn the_cope_does_not_close_turned_end_for_end() {
-        for block_width in [10.0, 12.0, 20.0, 25.4, 38.1, 88.9] {
+        for block_width in [15.0, 16.0, 20.0, 25.4, 38.1, 66.675] {
             for play in [0.1, 0.508, 3.0] {
                 let l = plaque(Sizes { block_width, play, ..sizes() }).unwrap();
-                let joins = |half| l.boxes().into_iter().filter(move |b| b.half == half && b.op == Op::Join).collect::<Vec<_>>();
-                for t in joins(Half::Cope) {
-                    let turned = |i: usize| (2.0 * l.centre[i] - t.max[i], 2.0 * l.centre[i] - t.min[i]);
-                    let (x, y) = (turned(0), turned(1));
-                    for shift in [-play, 0.0, play] {
-                        let hit = joins(Half::Drag).iter().any(|b| {
+                let joins = |half| l.boxes().into_iter().filter(|b| b.half == half && b.op == Op::Join).collect::<Vec<_>>();
+                let (blocks, tongues) = (joins(Half::Drag), joins(Half::Cope));
+                let closes = |turned: bool, shift: f64| {
+                    !tongues.iter().any(|t| {
+                        let span = |i: usize| if turned { (2.0 * l.centre[i] - t.max[i], 2.0 * l.centre[i] - t.min[i]) } else { (t.min[i], t.max[i]) };
+                        let (x, y) = (span(0), span(1));
+                        blocks.iter().any(|b| {
                             let shared = |i: usize, (lo, hi): (f64, f64)| hi.min(b.max[i]) - lo.max(b.min[i]);
-                            shared(0, x) > 1.0 && shared(1, (y.0 + shift, y.1 + shift)) > 1.0
-                        });
-                        assert!(hit, "blocks {block_width} wide with {play} play, shifted {shift}");
-                    }
+                            shared(0, x) > 1.0 && shared(1, (y.0 + shift, y.1 + shift)) > 0.05
+                        })
+                    })
+                };
+                assert!(closes(false, 0.0));
+                let offset = l.s.lock_offset();
+                let steps = (THICKNESS / 0.1).ceil() as i32;
+                for shift in (-steps..=steps).map(|i| i as f64 * 0.1).chain([offset, -offset]) {
+                    assert!(!closes(true, shift), "blocks {block_width} wide with {play} play, slid {shift}");
                 }
             }
         }
@@ -691,7 +734,7 @@ mod tests {
                 assert!(try_width(most(&why)).is_ok(), "{why}");
             }
         }
-        for block_width in [10.0, 20.0, 38.1] {
+        for block_width in [15.0, 20.0, 38.1] {
             let try_screw = |d| plaque(Sizes { block_width, screw: Some(d), ..sizes() });
             let (field, why) = try_screw(40.0).unwrap_err();
             assert_eq!(field, "screw_hole_diameter");
