@@ -142,7 +142,9 @@ can be added beside it).
   silicone the box holds round the part.
 - It estimates how much of the silicone is in the box's **corners and sides**, farther from the
   part than the thickness you chose: **fillers** there save silicone. Silicone in a notch of the
-  part's outline is not counted.
+  part's outline is not counted. The estimate is only made for a part with flat faces and straight
+  edges (not too many: a plate with 400 square pockets still gets it) and for a plain cylinder,
+  cone or ball. Any other part gets its box and the amount to mix, with a note instead.
 - A **hollow under the part**, open only onto the base plate, and a **cavity sealed inside** the
   part stay empty: the tool says so and leaves both out of the amount to mix.
 
@@ -265,7 +267,8 @@ sand casting and small injection molds.
 - The modular box uses one kit per layer (each layer needs its own four corners) and the blocks
   go in pairs: one layer of the BBDINO kit makes sides of up to 177.2 mm square (or longer
   rectangles), so a bigger part is refused with what to do instead. The walls are plain bodies of
-  the right size, not printable copies of the kit's pieces.
+  the right size, not printable copies of the kit's pieces. A part with about a thousand separate
+  hollows underneath (961 worked, 1,024 did not) stops the run: SolidCraft can't cut it out.
 - Several cavities are copies of one part (or one each of up to 4 parts), gated on their -v sides
   (-Y opening along Z). Side actions leave by the layout's outer sides only.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed

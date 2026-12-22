@@ -1,0 +1,40 @@
+{
+  "entry": "modular-box",
+  "design": "split-plate.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Plate",
+        "inside_mm": [
+          126.7,
+          126.7,
+          63.5
+        ],
+        "fill_to": 22.7,
+        "layers": 1,
+        "silicone_ml": 264.4,
+        "silicone_g": 291,
+        "corner_ml": null,
+        "notes": [
+          "264.4 ml in the box (about 291 g); mix 291 ml, about 320 g (10 % extra), and pour it to 12.7 mm above the part",
+          "the box holds 264.4 ml of silicone round a 100 ml part",
+          "the box has no bottom: set it on tape, film or a board, sealed well, before you pour",
+          "how much silicone the box's corners take could not be worked out for this part: it is only worked out for a part with flat faces and straight edges (not too many), and for a plain cylinder, cone or ball"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        { "name": "Plate" },
+        { "name": "Mold box" },
+        {
+          "name": "Silicone",
+          "volume_mm3": 264400.6,
+          "bbox": { "min": [-63.35, -63.35, 0.0], "max": [63.35, 63.35, 22.7] }
+        }
+      ]
+    }
+  }
+}

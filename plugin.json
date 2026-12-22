@@ -21,6 +21,7 @@
       "inspect.classify_points",
       "inspect.draft",
       "inspect.measure",
+      "model.edges",
       "model.faces",
       "model.mesh",
       "occurrence.properties",

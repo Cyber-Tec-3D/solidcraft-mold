@@ -209,6 +209,87 @@ pub fn corner_ml(inside_x: f64, inside_y: f64, fill: f64, gap: f64, points: &[[f
     (inside_x * inside_y - needed).max(0.0) * fill / 1000.0
 }
 
+/// The most edges a flat-sided part may have for [`fits`]: `model.edges` lists them all, and a test
+/// reads a part of nearly this size.
+const MOST_EDGES: u64 = 5000;
+
+/// Whether `model.mesh` is sure to stay under its limit, from the number and kind of a part's faces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fits {
+    Yes,
+    /// Only if every edge is straight: a flat face can be split along a curve.
+    IfStraight,
+    /// It may fit, but nothing promises it.
+    Unsure,
+}
+
+/// The rule for reading a part's triangles for the corner estimate. A mesh over the limit (16,384
+/// triangles, 8,192 points) ends the run, and the box does not need the estimate, so a part is read
+/// only when it is sure to fit. The number of faces alone does not tell: a coil of three faces and a
+/// ball with one thin slot (five faces) are both over the limit. So only two kinds are read:
+///
+/// - A whole round shape: one cylinder or cone face with at most two flat ones, or one ball face
+///   with at most one, and no edges but their rims and seam. There is no formula for these; the most
+///   of any tried (balls, long and short cylinders and cones, ends cut aslant) was 5,890 triangles.
+/// - Flat faces only, with straight edges. A flat face with n edges in l loops makes n + 2 l - 4
+///   triangles, an edge is in two faces and a loop has at least three edges, so E edges and F faces
+///   make at most 2 E + 4 E / 3 - 4 F. The mesher can add points of its own (32 triangles instead of
+///   28 was the most, for its size, of the parts tried), so this must be under half the limit. A
+///   closed mesh has no more points than triangles, so the limit on points holds too.
+fn fits(kinds: &Value, faces: u64, edges: u64) -> Fits {
+    let n = |kind: &str| kinds[kind].as_u64().unwrap_or(0);
+    let (flat, ball, tapered) = (n("plane"), n("sphere"), n("cylinder") + n("cone"));
+    if faces == 0 || flat + ball + tapered != faces {
+        return Fits::Unsure;
+    }
+    match (ball, tapered) {
+        // (10 E - 12 F) / 3 is at most half the limit.
+        (0, 0) if edges <= MOST_EDGES && 10 * edges <= 12 * faces + 3 * host::MESH_LIMIT / 2 => {
+            Fits::IfStraight
+        }
+        (1, 0) if flat <= 1 && edges <= 3 => Fits::Yes,
+        (0, 1) if flat <= 2 && edges <= 3 => Fits::Yes,
+        _ => Fits::Unsure,
+    }
+}
+
+/// Whether every edge in a `model.edges` reply is straight: as long as its ends are apart.
+fn all_straight(reply: &Value) -> bool {
+    let straight = |e: &Value| {
+        let (a, b) = (host::triple(&e["start"])?, host::triple(&e["end"])?);
+        let apart = (0..3).map(|i| (b[i] - a[i]).powi(2)).sum::<f64>().sqrt();
+        Some((e["length"].as_f64()? - apart).abs() <= 1e-6)
+    };
+    reply["edges"]
+        .as_array()
+        .is_some_and(|edges| !edges.is_empty() && edges.iter().all(|e| straight(e) == Some(true)))
+}
+
+/// The part's points for the corner estimate, or none when [`fits`] does not promise that they can
+/// be read or when they can't be made sense of: the estimate is optional, so it never ends a run.
+fn outline_points(
+    part: &str,
+    min: [f64; 3],
+    max: [f64; 3],
+) -> Result<Option<Vec<[f64; 3]>>, PluginError> {
+    let measured = run("inspect.measure", json!({"bodies": [part]}))?;
+    let body = &measured["bodies"][0];
+    let count = |what: &str| body[what].as_u64().unwrap_or(0);
+    let sure = match fits(&body["face_types"], count("faces"), count("edges")) {
+        Fits::Yes => true,
+        Fits::IfStraight => all_straight(&run("model.edges", json!({"body": part}))?),
+        Fits::Unsure => false,
+    };
+    if !sure {
+        return Ok(None);
+    }
+    match host::part_mesh(part, min, max) {
+        Ok(mesh) => Ok(Some(mesh.points)),
+        Err(PluginError::Cancelled) => Err(PluginError::Cancelled),
+        Err(_) => Ok(None),
+    }
+}
+
 /// The layers a box needs to be twice the height of the silicone, for degassing it in the box.
 pub fn degas_layers(kit: &Kit, fill: f64) -> usize {
     (((2.0 * fill - EPS) / kit.layer_height).ceil() as usize).max(1)
@@ -249,19 +330,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let fill = max[2] - min[2] + o.gap;
     let lay = layout(kit, need[0], need[1], fill).map_err(PluginError::Unsupported)?;
 
-    // Only the corner estimate needs the part's triangles, so a part `part_mesh` refuses (one with
-    // too many faces) still gets its box, and a note instead of the number.
-    let corners_ml = match host::part_mesh(part, min, max) {
-        Ok(mesh) => Some(corner_ml(
-            lay.inside_x,
-            lay.inside_y,
-            fill,
-            o.gap,
-            &mesh.points,
-        )),
-        Err(PluginError::Unsupported(_)) => None,
-        Err(e) => return Err(e),
-    };
+    let corners_ml = outline_points(part, min, max)?
+        .map(|points| corner_ml(lay.inside_x, lay.inside_y, fill, o.gap, &points));
 
     let (cx, cy) = ((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0);
     let (hx, hy) = (lay.inside_x / 2.0, lay.inside_y / 2.0);
@@ -411,7 +481,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         )),
         Some(_) => {}
         None => notes.push(
-            "how much silicone the box's corners take could not be worked out for this part, most likely because it has too many faces".to_string(),
+            "how much silicone the box's corners take could not be worked out for this part: it is only worked out for a part with flat faces and straight edges (not too many), and for a plain cylinder, cone or ball".to_string(),
         ),
     }
     Ok(json!({
@@ -534,6 +604,43 @@ mod tests {
         let thin = corner_ml(126.7, 177.2, 95.0, 55.0, &slab(0.2, 60.0));
         let needed = 0.2 * 60.0 + 2.0 * 60.2 * 55.0 + pi * 55.0 * 55.0;
         close(thin, (126.7 * 177.2 - needed) * 0.095);
+    }
+
+    #[test]
+    fn only_a_part_sure_to_fit_is_read() {
+        let flat = |faces: u64, edges: u64| fits(&json!({"plane": faces}), faces, edges);
+        assert_eq!(flat(6, 12), Fits::IfStraight);
+        // A plate with n x n square pockets has 5 n^2 + 6 faces and 12 n^2 + 12 edges. 32 x 32 is
+        // over the mesh's limit (16,396 triangles); 20 x 20 is the last under this rule's.
+        let pockets = |n: u64| flat(5 * n * n + 6, 12 * n * n + 12);
+        assert_eq!(pockets(16), Fits::IfStraight);
+        assert_eq!(pockets(20), Fits::IfStraight);
+        assert_eq!(pockets(21), Fits::Unsure);
+        assert_eq!(pockets(32), Fits::Unsure);
+        // 30 x 30 holes right through a plate: 18,090 triangles.
+        assert_eq!(flat(3606, 10812), Fits::Unsure);
+        // Whole round shapes.
+        assert_eq!(fits(&json!({"cylinder": 1, "plane": 2}), 3, 3), Fits::Yes);
+        assert_eq!(fits(&json!({"cone": 1, "plane": 1}), 2, 3), Fits::Yes);
+        assert_eq!(fits(&json!({"sphere": 1}), 1, 1), Fits::Yes);
+        // A ball with a thin slot (29,032 triangles), a coil (24,588), a cylinder with 20 slots
+        // (16,814), and a half ball whose flat face is split along some curve.
+        assert_eq!(fits(&json!({"sphere": 1, "plane": 4}), 5, 14), Fits::Unsure);
+        assert_eq!(fits(&json!({"other": 1, "plane": 2}), 3, 3), Fits::Unsure);
+        assert_eq!(fits(&json!({"cylinder": 1, "plane": 82}), 83, 243), Fits::Unsure);
+        assert_eq!(fits(&json!({"sphere": 1, "plane": 2}), 3, 3), Fits::Unsure);
+        // Kinds that are missing or don't add up promise nothing.
+        assert_eq!(fits(&Value::Null, 6, 12), Fits::Unsure);
+        assert_eq!(fits(&json!({"plane": 6}), 7, 12), Fits::Unsure);
+    }
+
+    #[test]
+    fn a_curved_edge_is_not_straight() {
+        let edge = |length: f64| json!({"start": [0, 0, 0], "end": [3, 4, 0], "length": length});
+        assert!(all_straight(&json!({"edges": [edge(5.0), edge(5.0)]})));
+        assert!(!all_straight(&json!({"edges": [edge(5.0), edge(5.01)]})));
+        assert!(!all_straight(&json!({"edges": []})));
+        assert!(!all_straight(&json!({"edges": [{"length": 5.0}]})));
     }
 
     #[test]

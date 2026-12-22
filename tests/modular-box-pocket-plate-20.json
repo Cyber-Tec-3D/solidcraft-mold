@@ -1,0 +1,41 @@
+{
+  "entry": "modular-box",
+  "design": "pocket-plate-20.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Plate",
+        "inside_mm": [
+          126.7,
+          126.7,
+          63.5
+        ],
+        "fill_to": 22.7,
+        "layers": 1,
+        "silicone_ml": 264.4,
+        "silicone_g": 291,
+        "corner_ml": 10.6,
+        "notes": [
+          "264.4 ml in the box (about 291 g); mix 291 ml, about 320 g (10 % extra), and pour it to 12.7 mm above the part",
+          "the box holds 264.4 ml of silicone round a 88.8 ml part",
+          "the box has no bottom: set it on tape, film or a board, sealed well, before you pour",
+          "the hollow under the part stays empty: silicone cannot flow into a hollow that opens only onto the base plate, so about 11.2 ml under the part stays empty: turn the part over, or plug the hollow with clay before you pour",
+          "about 11 ml of the silicone is in the box's corners and sides, more than 12.7 mm from the part: fillers there save silicone, if they stay at least that far from the part"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        { "name": "Plate" },
+        { "name": "Mold box" },
+        {
+          "name": "Silicone",
+          "volume_mm3": 264400.6,
+          "bbox": { "min": [-63.35, -63.35, 0.0], "max": [63.35, 63.35, 22.7] }
+        }
+      ]
+    }
+  }
+}
