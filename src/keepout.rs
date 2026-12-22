@@ -12,8 +12,10 @@ type Point = (f64, f64);
 type Triangle = [Point; 3];
 type Loops = Vec<Vec<Point>>;
 
-/// Added to the protected distance, so simplifying and welding the edge never brings it short.
-const MARGIN: f64 = 0.06;
+/// Added to the protected distance so simplifying, welding and nudging the edge never bring it
+/// short: Douglas-Peucker moves an edge at most 0.02, welding drops corners up to `SHORT` (0.04)
+/// inside it, and the tiny nudge below is under 0.0002.
+const MARGIN: f64 = 0.08;
 /// Edges shorter than this are welded away, within the margin.
 const SHORT: f64 = 0.04;
 /// The closest a corner of the masked footprint may come to an edge it is not part of: nearer,
@@ -24,9 +26,21 @@ const WIDER: f64 = 0.15;
 const TRIES: usize = 8;
 /// Outer loops under this area (mm²) are not worth flattening.
 const LEAST_AREA: f64 = 1.0;
-/// More loops than this (a face studded with pins) would cost more of the run's host calls, two a
-/// loop, than the flat face is worth.
-const MOST_LOOPS: usize = 8;
+/// The most cells across the sampled grid. A face much wider than the layer is sampled coarser
+/// and its contour is widened by the error bound that goes with that cell size.
+const MOST_CELLS: f64 = 1000.0;
+
+/// What the keep-out leaves of a footprint.
+#[derive(Debug)]
+pub enum Mask {
+    /// The loops to flatten: the footprint itself, bit for bit, when nothing raised reaches it.
+    Keep(Loops),
+    /// Nothing of the footprint is left outside the protected band: skip flattening this face.
+    Protected,
+    /// No clean outline could be found in `TRIES` tries. The caller refuses with a reason and a
+    /// fix; this is not the same as a face with nothing left to flatten.
+    Unbuildable,
+}
 
 /// What of the mesh rises more than `tol` above the plane through `c` with normal `n`, as
 /// triangles in the plane's (u, v) from `c`.
@@ -56,21 +70,40 @@ pub fn above(mesh: &Mesh, c: [f64; 3], n: [f64; 3], e1: [f64; 3], e2: [f64; 3], 
     out
 }
 
-/// The footprint (outer loops and holes) less everything within `r` of the raised triangles. The
-/// footprint comes back exactly as given when nothing raised reaches it, and empty when there is
-/// nothing left of it to flatten, or what is left can't be drawn cleanly in `MOST_LOOPS`.
-pub fn mask(footprint: &[Vec<Point>], raised: &[Triangle], r: f64) -> Loops {
-    if footprint.is_empty() || raised.is_empty() {
-        return footprint.to_vec();
+/// The grid spacing for a footprint `span` wide and a keep-out radius `r`: fine against the layer
+/// where the grid fits, never coarser than `MOST_CELLS` across the footprint (so the grid fits in
+/// memory on a huge face). The interpolation error of a coarser grid is added to the contour's
+/// protected distance by `contour_error`.
+fn cell_size(span: f64, r: f64) -> f64 {
+    (r / 32.0).max(span / MOST_CELLS)
+}
+
+/// The most linear interpolation on the distance grid (spacing `cell`) can overstate the true
+/// distance of a point on the contour: along a cell edge at most `cell / 2` (a 1-Lipschitz
+/// distance's chord rises at most that far above it), and from the nearer chord end to any point of
+/// the chord at most half its length, `cell * sqrt(2) / 2`.
+fn contour_error(cell: f64) -> f64 {
+    cell * (0.5 + std::f64::consts::FRAC_1_SQRT_2)
+}
+
+/// The footprint (outer loops and holes) less everything within `r` of the raised triangles.
+/// `Keep` gives the footprint exactly as given when nothing raised reaches it; `Protected` means
+/// nothing is left to flatten; `Unbuildable` means no clean, valid outline was found in `TRIES`
+/// tries.
+pub fn mask(footprint: &[Vec<Point>], raised: &[Triangle], r: f64) -> Mask {
+    if footprint.is_empty() {
+        return Mask::Keep(Vec::new());
+    }
+    if raised.is_empty() {
+        return Mask::Keep(footprint.to_vec());
     }
     let subject = oriented(footprint);
     let near = bounds(footprint.iter().flatten());
     let span = (near.1.0 - near.0.0).max(near.1.1 - near.0.1);
-    // Fine against the layer, coarser on a big face, but never so coarse for a huge one that the
-    // grid does not fit in memory.
-    let cell = (r / 16.0).max(0.2).max(span / 240.0).min(r / 4.0).max(span / 1000.0);
-    // Distances taken straight between samples can cut a rounded corner short by this much.
-    let level = r + MARGIN + cell * cell / (8.0 * r);
+    let cell = cell_size(span, r);
+    // The contour's level is raised by the most the sampled field can overstate the true distance,
+    // so the kept area never comes within `r` (plus the margin) of the raised geometry.
+    let level = r + MARGIN + contour_error(cell);
     for attempt in 0..TRIES {
         let mut keep = oriented(&within(raised, near, level + attempt as f64 * WIDER, cell));
         // A hair off, so a corner lying exactly on a footprint edge (a wall ending flush with the
@@ -79,10 +112,7 @@ pub fn mask(footprint: &[Vec<Point>], raised: &[Triangle], r: f64) -> Loops {
             *p = (p.0 + 7.3e-5, p.1 + 11.9e-5);
         }
         if apart(&subject, &keep) {
-            return footprint.to_vec();
-        }
-        if keep.len() > MOST_LOOPS {
-            return Vec::new();
+            return Mask::Keep(footprint.to_vec());
         }
         let Some(left) = subtract(&subject, &keep) else { continue };
         let mut left: Loops = left.iter().map(|l| welded(l)).filter(|l| l.len() >= 3).collect();
@@ -92,10 +122,9 @@ pub fn mask(footprint: &[Vec<Point>], raised: &[Triangle], r: f64) -> Loops {
         left.sort_by(|a, b| area(b).abs().total_cmp(&area(a).abs()));
         let specks: Loops = left.iter().filter(|l| area(l) > 0.0 && area(l) < LEAST_AREA).cloned().collect();
         left.retain(|l| !specks.iter().any(|s| s == l || inside(std::slice::from_ref(s), l[0])));
-        return if left.len() > MOST_LOOPS { Vec::new() } else { left };
+        return if left.is_empty() { Mask::Protected } else { Mask::Keep(left) };
     }
-    // No clean outline at any width: flatten nothing rather than risk the neighbour.
-    Vec::new()
+    Mask::Unbuildable
 }
 
 fn bounds<'a>(points: impl Iterator<Item = &'a Point>) -> (Point, Point) {
@@ -108,14 +137,23 @@ fn edges(l: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
     (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()]))
 }
 
+/// Whether p is inside one loop, by the even-odd rule a sketch's profiles use.
+fn inside_loop(l: &[Point], p: Point) -> bool {
+    let mut odd = false;
+    for (a, b) in edges(l) {
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
 /// Whether p is inside the loops, by the even-odd rule a sketch's profiles use.
 fn inside(loops: &[Vec<Point>], p: Point) -> bool {
     let mut odd = false;
     for l in loops {
-        for (a, b) in edges(l) {
-            if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
-                odd = !odd;
-            }
+        if inside_loop(l, p) {
+            odd = !odd;
         }
     }
     odd
@@ -373,8 +411,71 @@ pub fn area(l: &[Point]) -> f64 {
 }
 
 /// How many separate regions the loops make: one per counter-clockwise (outer) loop.
+#[cfg(test)]
 pub fn regions(loops: &[Vec<Point>]) -> usize {
     loops.iter().filter(|l| area(l) > 0.0).count()
+}
+
+/// Splits loops into drawable regions by the even-odd nesting rule a sketch uses: each region is
+/// one outer loop with its direct holes. A sketch extruded per region makes one body per region,
+/// so each body's history can be removed without touching another body built by the same feature.
+pub fn grouped(loops: &[Vec<Point>]) -> Vec<Loops> {
+    let depth: Vec<usize> = loops
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let p = interior_point(l);
+            loops.iter().enumerate().filter(|(j, o)| *j != i && inside(std::slice::from_ref(*o), p)).count()
+        })
+        .collect();
+    let mut groups: Vec<Loops> = Vec::new();
+    let mut which = vec![usize::MAX; loops.len()];
+    for (i, l) in loops.iter().enumerate() {
+        if depth[i].is_multiple_of(2) {
+            which[i] = groups.len();
+            groups.push(vec![l.clone()]);
+        }
+    }
+    for (i, l) in loops.iter().enumerate() {
+        if depth[i].is_multiple_of(2) {
+            continue;
+        }
+        let p = interior_point(l);
+        let parent = loops
+            .iter()
+            .enumerate()
+            .filter(|(j, o)| depth[*j].is_multiple_of(2) && inside(std::slice::from_ref(*o), p))
+            .min_by(|(_, a), (_, b)| area(a).abs().total_cmp(&area(b).abs()))
+            .map(|(j, _)| j);
+        if let Some(j) = parent {
+            groups[which[j]].push(l.clone());
+        }
+    }
+    groups
+}
+
+/// A point strictly inside a simple loop: just inside the middle of an edge, away from a vertex.
+fn interior_point(l: &[Point]) -> Point {
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    for &p in l {
+        (x0, x1, y0, y1) = (x0.min(p.0), x1.max(p.0), y0.min(p.1), y1.max(p.1));
+    }
+    let u = if area(l) >= 0.0 { 1.0 } else { -1.0 };
+    for &eps in &[1e-4, 1e-3, 1e-2] {
+        let step = eps * (x1 - x0).max(y1 - y0).max(1.0);
+        for (a, b) in edges(l) {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let len = dx.hypot(dy);
+            if len == 0.0 {
+                continue;
+            }
+            let p = ((a.0 + b.0) / 2.0 - u * dy / len * step, (a.1 + b.1) / 2.0 + u * dx / len * step);
+            if inside_loop(l, p) {
+                return p;
+            }
+        }
+    }
+    ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
 }
 
 #[cfg(test)]
@@ -402,6 +503,14 @@ mod tests {
 
     fn face() -> Loops {
         vec![rect(-30.0, -20.0, 30.0, 20.0)]
+    }
+
+    /// The kept loops, or a panic naming the other outcome.
+    fn kept(m: Mask) -> Loops {
+        match m {
+            Mask::Keep(l) => l,
+            other => panic!("expected kept loops, got {other:?}"),
+        }
     }
 
     fn to_segment(p: Point, a: Point, b: Point) -> f64 {
@@ -455,35 +564,40 @@ mod tests {
     #[test]
     fn a_plain_face_keeps_its_footprint_exactly() {
         let footprint = vec![rect(-30.0, -20.0, 30.0, 20.0), vec![(-5.0, -5.0), (-5.0, 5.0), (5.0, 5.0), (5.0, -5.0)]];
-        assert_eq!(mask(&footprint, &raised(&[]), 4.0), footprint);
+        assert_eq!(kept(mask(&footprint, &raised(&[]), 4.0)), footprint);
         // Raised geometry farther from the footprint than the layer changes nothing either.
-        assert_eq!(mask(&footprint, &raised(&[(40.0, 0.0, 45.0, 5.0, 6.0)]), 4.0), footprint);
+        assert_eq!(kept(mask(&footprint, &raised(&[(40.0, 0.0, 45.0, 5.0, 6.0)]), 4.0)), footprint);
     }
 
     #[test]
     fn a_boss_keeps_its_footprint_grown_by_the_layer_out_of_the_flat_area() {
-        let got = mask(&face(), &raised(&[(-5.0, -5.0, 5.0, 5.0, 6.0)]), 4.0);
+        let got = kept(mask(&face(), &raised(&[(-5.0, -5.0, 5.0, 5.0, 6.0)]), 4.0));
         valid(&got);
         assert_eq!((got.len(), regions(&got)), (2, 1));
         assert_eq!(got[0], face()[0]);
+        let reach = 4.0 + MARGIN + contour_error(cell_size(60.0, 4.0));
         for &p in &got[1] {
             let d = to_box(p, -5.0, -5.0, 5.0, 5.0);
-            assert!((4.0..4.2).contains(&d), "{p:?} is {d} from the boss");
+            assert!((4.0..reach + 0.02).contains(&d), "{p:?} is {d} from the boss, reach {reach}");
         }
         for k in 0..got[1].len() {
             let (a, b) = (got[1][k], got[1][(k + 1) % got[1].len()]);
-            let d = to_box(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0), -5.0, -5.0, 5.0, 5.0);
-            assert!(d >= 4.0, "edge {a:?}-{b:?} comes {d} from the boss");
+            for s in 0..=4 {
+                let t = s as f64 / 4.0;
+                let p = (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+                let d = to_box(p, -5.0, -5.0, 5.0, 5.0);
+                assert!(d >= 4.0, "edge {a:?}-{b:?} comes {d} from the boss");
+            }
         }
-        // 100 + 40 r + pi r^2 is kept back.
-        let kept = 100.0 + 40.0 * 4.05 + std::f64::consts::PI * 4.05 * 4.05;
-        assert!((total(&got) - (2400.0 - kept)).abs() < 4.0, "{}", total(&got));
+        // 100 + 40 reach + pi reach^2 is kept back.
+        let kept_back = 100.0 + 40.0 * reach + std::f64::consts::PI * reach * reach;
+        assert!((total(&got) - (2400.0 - kept_back)).abs() < 8.0, "{} against {kept_back}", 2400.0 - total(&got));
     }
 
     #[test]
     fn the_face_outlines_own_hole_round_a_boss_gives_way_to_the_wider_one() {
         let footprint = vec![rect(-30.0, -20.0, 30.0, 20.0), vec![(-5.0, -5.0), (-5.0, 5.0), (5.0, 5.0), (5.0, -5.0)]];
-        let got = mask(&footprint, &raised(&[(-5.0, -5.0, 5.0, 5.0, 6.0)]), 4.0);
+        let got = kept(mask(&footprint, &raised(&[(-5.0, -5.0, 5.0, 5.0, 6.0)]), 4.0));
         valid(&got);
         assert_eq!(got.len(), 2);
         assert!(area(&got[1]) < -250.0);
@@ -492,26 +606,31 @@ mod tests {
     #[test]
     fn a_thin_layer_on_a_big_face_is_still_kept_whole() {
         let face = vec![rect(-200.0, -150.0, 200.0, 150.0)];
-        let got = mask(&face, &raised(&[(-5.0, -0.1, 5.0, 0.1, 6.0)]), 1.0);
+        let got = kept(mask(&face, &raised(&[(-5.0, -0.1, 5.0, 0.1, 6.0)]), 1.0));
         valid(&got);
         assert_eq!(got.len(), 2);
+        let reach = 1.0 + MARGIN + contour_error(cell_size(400.0, 1.0));
         for k in 0..got[1].len() {
             let (a, b) = (got[1][k], got[1][(k + 1) % got[1].len()]);
             for p in [a, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)] {
                 let d = to_box(p, -5.0, -0.1, 5.0, 0.1);
-                assert!((1.0..1.3).contains(&d), "{p:?} is {d} from the wall");
+                assert!((1.0..reach + 0.02).contains(&d), "{p:?} is {d} from the wall, reach {reach}");
             }
         }
     }
 
     #[test]
-    fn a_face_studded_with_pins_is_left_alone() {
+    fn a_face_studded_with_pins_keeps_each_pin_protected() {
         let pins: Vec<_> = (0..12)
             .map(|k| (-22.0 + 14.0 * (k % 4) as f64, -12.0 + 12.0 * (k / 4) as f64))
             .map(|(u, v)| (u, v, u + 1.0, v + 1.0, 3.0))
             .collect();
-        assert!(mask(&face(), &raised(&pins), 4.0).is_empty());
-        let few = mask(&face(), &raised(&pins[..3]), 4.0);
+        // More than the old eight-loop cap: each pin still gets its own hole, for the preflight
+        // budget to count rather than silently skipping the face.
+        let all = kept(mask(&face(), &raised(&pins), 4.0));
+        valid(&all);
+        assert_eq!((all.len(), regions(&all)), (pins.len() + 1, 1));
+        let few = kept(mask(&face(), &raised(&pins[..3]), 4.0));
         valid(&few);
         assert_eq!(few.len(), 4);
     }
@@ -519,43 +638,43 @@ mod tests {
     #[test]
     fn a_boss_lower_than_the_support_plane_is_protected_too() {
         for height in [1.0, 4.0] {
-            let got = mask(&face(), &raised(&[(-5.0, -5.0, 5.0, 5.0, height)]), 4.0);
+            let got = kept(mask(&face(), &raised(&[(-5.0, -5.0, 5.0, 5.0, height)]), 4.0));
             assert_eq!(got.len(), 2, "height {height}");
         }
     }
 
     #[test]
     fn nothing_is_left_of_a_footprint_that_is_all_protected() {
-        assert!(mask(&[rect(-8.0, -8.0, 8.0, 8.0)], &raised(&[(-5.0, -5.0, 5.0, 5.0, 6.0)]), 4.0).is_empty());
+        assert!(matches!(mask(&[rect(-8.0, -8.0, 8.0, 8.0)], &raised(&[(-5.0, -5.0, 5.0, 5.0, 6.0)]), 4.0), Mask::Protected));
     }
 
     #[test]
     fn each_boss_has_its_own_hole_and_close_ones_share_one() {
-        let apart = mask(&face(), &raised(&[(-20.0, -4.0, -12.0, 4.0, 6.0), (12.0, -4.0, 20.0, 4.0, 3.0)]), 4.0);
+        let apart = kept(mask(&face(), &raised(&[(-20.0, -4.0, -12.0, 4.0, 6.0), (12.0, -4.0, 20.0, 4.0, 3.0)]), 4.0));
         valid(&apart);
         assert_eq!((apart.len(), regions(&apart)), (3, 1));
-        let close = mask(&face(), &raised(&[(-10.0, -4.0, -2.0, 4.0, 6.0), (2.0, -4.0, 10.0, 4.0, 3.0)]), 4.0);
+        let close = kept(mask(&face(), &raised(&[(-10.0, -4.0, -2.0, 4.0, 6.0), (2.0, -4.0, 10.0, 4.0, 3.0)]), 4.0));
         valid(&close);
         assert_eq!((close.len(), regions(&close)), (2, 1));
     }
 
     #[test]
     fn a_wall_beside_the_face_leaves_a_protected_band_along_that_edge() {
-        let got = mask(&face(), &raised(&[(30.0, -20.0, 33.0, 20.0, 6.0)]), 4.0);
+        let got = kept(mask(&face(), &raised(&[(30.0, -20.0, 33.0, 20.0, 6.0)]), 4.0));
         valid(&got);
         assert_eq!(got.len(), 1);
         let max_u = got[0].iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-        assert!((25.8..=26.0).contains(&max_u), "{max_u}");
-        assert!((total(&got) - 56.0 * 40.0).abs() < 10.0, "{}", total(&got));
+        assert!((25.6..=25.8).contains(&max_u), "{max_u}");
+        assert!((total(&got) - 55.77 * 40.0).abs() < 20.0, "{}", total(&got));
     }
 
     #[test]
     fn a_boss_near_the_edge_notches_the_boundary_and_a_wall_across_splits_it() {
-        let notched = mask(&face(), &raised(&[(20.0, 10.0, 28.0, 18.0, 6.0)]), 4.0);
+        let notched = kept(mask(&face(), &raised(&[(20.0, 10.0, 28.0, 18.0, 6.0)]), 4.0));
         valid(&notched);
         assert_eq!((notched.len(), regions(&notched)), (1, 1));
         assert!(total(&notched) < 2400.0 - 150.0 && total(&notched) > 2400.0 - 260.0, "{}", total(&notched));
-        let split = mask(&face(), &raised(&[(-1.0, -25.0, 1.0, 25.0, 6.0)]), 4.0);
+        let split = kept(mask(&face(), &raised(&[(-1.0, -25.0, 1.0, 25.0, 6.0)]), 4.0));
         valid(&split);
         assert_eq!((split.len(), regions(&split)), (2, 2));
         assert!(split.iter().flatten().all(|p| p.0.abs() >= 5.0));
@@ -564,29 +683,79 @@ mod tests {
     #[test]
     fn a_ring_wall_leaves_the_floor_inside_it_as_its_own_region() {
         let ring = [(-15.0, -12.0, 15.0, -10.0, 5.0), (-15.0, 10.0, 15.0, 12.0, 5.0), (-15.0, -10.0, -13.0, 10.0, 5.0), (13.0, -10.0, 15.0, 10.0, 5.0)];
-        let got = mask(&face(), &raised(&ring), 4.0);
+        let got = kept(mask(&face(), &raised(&ring), 4.0));
         valid(&got);
         assert_eq!((got.len(), regions(&got)), (3, 2));
         assert!(total(&got) > 0.0);
     }
 
     #[test]
+    fn loops_group_into_even_odd_regions_for_separate_extrusions() {
+        let outer = rect(0.0, 0.0, 10.0, 10.0);
+        let hole = vec![(2.0, 2.0), (2.0, 4.0), (4.0, 4.0), (4.0, 2.0)];
+        let island = rect(2.5, 2.5, 3.5, 3.5);
+        let apart = rect(20.0, 0.0, 30.0, 10.0);
+        let groups = grouped(&[outer.clone(), hole, island.clone(), apart.clone()]);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].len(), 2);
+        assert_eq!(groups[0][0], outer);
+        assert_eq!(groups[1], vec![island]);
+        assert_eq!(groups[2], vec![apart]);
+        // Winding does not matter to the sketch's even-odd nesting.
+        let same_winding = vec![(2.0, 2.0), (4.0, 2.0), (4.0, 4.0), (2.0, 4.0)];
+        let one = grouped(&[outer, same_winding]);
+        assert_eq!((one.len(), one[0].len()), (1, 2));
+    }
+
+    #[test]
     fn a_boss_anywhere_about_the_edges_and_corners_gives_loops_a_sketch_can_take() {
         // In steps that put it flush with, just the layer from, and past the face's edges.
+        let reach = 4.0 + MARGIN + contour_error(cell_size(60.0, 4.0));
         for i in 0..40 {
             let (u, v) = (14.0 + 0.5 * i as f64, -2.0 + 0.55 * i as f64);
-            let got = mask(&face(), &raised(&[(u, v, u + 8.0, v + 8.0, 6.0)]), 4.0);
+            let got = kept(mask(&face(), &raised(&[(u, v, u + 8.0, v + 8.0, 6.0)]), 4.0));
             assert!(!got.is_empty(), "boss at ({u}, {v})");
             valid(&got);
-            // Nothing kept comes nearer the boss than the layer, and no more than that is lost.
+            // Nothing kept comes nearer the boss than the layer, and no more than the grid's bound
+            // is lost.
             let kept_back = 2400.0 - total(&got);
-            assert!((0.0..=64.0 + 32.0 * 4.3 + 3.15 * 4.3 * 4.3).contains(&kept_back), "boss at ({u}, {v}): {kept_back}");
+            let most = 64.0 + 32.0 * (reach + 0.1) + std::f64::consts::PI * (reach + 0.1) * (reach + 0.1);
+            assert!((0.0..=most).contains(&kept_back), "boss at ({u}, {v}): {kept_back} over {most}");
             assert!(got.iter().flatten().all(|&p| to_box(p, u, v, u + 8.0, v + 8.0) >= 4.0 - 1e-6), "boss at ({u}, {v})");
         }
         for gap in [0.0, 4.0, 4.05, 4.1, 4.2] {
-            let got = mask(&face(), &raised(&[(30.0 - gap - 8.0, -4.0, 30.0 - gap, 4.0, 6.0)]), 4.0);
+            let got = kept(mask(&face(), &raised(&[(30.0 - gap - 8.0, -4.0, 30.0 - gap, 4.0, 6.0)]), 4.0));
             assert!(!got.is_empty(), "gap {gap}");
             valid(&got);
         }
+    }
+
+    #[test]
+    fn a_coarse_grid_contour_never_comes_closer_than_the_layer() {
+        // 6000 mm across with a 3 mm layer caps the grid at 6 mm cells: a tiny square boss between
+        // samples must still keep its whole 3 mm collar out of the flattened footprint.
+        let footprint = vec![rect(-3000.0, -3000.0, 3000.0, 3000.0)];
+        let r = 3.0;
+        let boss = (10.03, -7.07, 10.13, -6.97, 6.0);
+        let cell = cell_size(6000.0, r);
+        assert_eq!((cell, MOST_CELLS), (6.0, 1000.0));
+        let Mask::Keep(got) = mask(&footprint, &raised(&[boss]), r) else { panic!("expected kept loops") };
+        valid(&got);
+        assert_eq!((got.len(), regions(&got)), (2, 1));
+        let far = r + MARGIN + contour_error(cell);
+        let hole = got.iter().find(|l| area(l) < 0.0).expect("a hole round the boss");
+        let mut nearest = f64::INFINITY;
+        for k in 0..hole.len() {
+            let (a, b) = (hole[k], hole[(k + 1) % hole.len()]);
+            for s in 0..=8 {
+                let t = s as f64 / 8.0;
+                let p = (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+                let d = to_box(p, boss.0, boss.1, boss.2, boss.3);
+                nearest = nearest.min(d);
+                assert!(d >= r, "{p:?} is {d} from the tiny boss, under {r}");
+                assert!(d <= far + contour_error(cell), "{p:?} is {d} from the tiny boss, past the bound");
+            }
+        }
+        assert!(nearest >= r && nearest < far + contour_error(cell), "{nearest}");
     }
 }

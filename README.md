@@ -162,7 +162,9 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   so the insert is a clean prism in full contact with the silicone instead of a stair-notched plate;
   it stays outside the silicone boundary and trimmed against the mold. Where a boss or wall rises
   from the face, the layer within the silicone thickness of it is left as grown, so the silicone over
-  and round it stays whole. Curved faces always follow the face tightly.
+  and round it stays whole; there the insert keeps its nominal overall depth but can be locally
+  thinner along that protected band, where the grown layer sits above the nominal support plane.
+  Curved faces always follow the face tightly.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
   port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**

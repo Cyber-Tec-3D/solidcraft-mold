@@ -21,12 +21,12 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Mold top and Mold bottom round Stepped, with a 4 mm silicone layer (37.304 ml, about 46 g to mix).",
+        "summary": "Made Mold top and Mold bottom round Stepped, with a 4 mm silicone layer (37.338 ml, about 46 g to mix).",
         "shell_method": "outline",
         "silicone": {
           "body": "Silicone",
           "layer_mm": 4.0,
-          "ml": 37.304
+          "ml": 37.338
         },
         "notes": [],
         "support": {
@@ -48,7 +48,7 @@
     "model": {
       "body_count": 5,
       "total": {
-        "volume_mm3": 279375.61545369745
+        "volume_mm3": 279377.3345918135
       }
     }
   }

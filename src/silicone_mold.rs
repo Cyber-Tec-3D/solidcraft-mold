@@ -817,6 +817,13 @@ fn plane_tolerance(mesh: &Mesh) -> f64 {
     (2e-3 * size).max(0.02)
 }
 
+/// How far above a flat face's plane mesh may sit and still be taken as on the face when working
+/// out what rises from it. Bounded (unlike `plane_tolerance`, which grows with the part size to
+/// absorb its tessellation): a 1 mm boss on a 1 m face must still count as rising.
+fn raised_tolerance(mesh: &Mesh) -> f64 {
+    plane_tolerance(mesh).min(0.05)
+}
+
 /// The boundary loops of the flat face of the part lying in `fp`'s plane, taken from the part's
 /// mesh triangles on that plane (the connected patch at `seed`). Returns plane coordinates (u, v)
 /// from the face centroid, the largest loop first and counter-clockwise, any holes after it.
@@ -967,29 +974,32 @@ fn face_outline(mesh: &Mesh, fp: &FacePlane, seed: [f64; 3]) -> Option<Vec<Vec<(
 }
 
 /// A prism over a flat face's outline: its sketch on the plane at `start` outside the face, extruded
-/// `height` along the face normal. Its sketch and feature are removed from the history so the tool
-/// leaves nothing behind in the design. Gives every body made: loops apart from one another make one
-/// each.
+/// `height` along the face normal. Each region (an outer loop with its holes, by the sketch's
+/// even-odd nesting) gets its own sketch and extrusion, one body each, so its history belongs only
+/// to that body and is removed: a single extrusion of several regions would share its feature
+/// between bodies and the host refuses to remove it. The tool leaves nothing behind in the design.
 fn outline_prism(f: Frame, fp: &FacePlane, outline: &[Vec<(f64, f64)>], start: f64, height: f64, name: &str) -> Result<Vec<String>, PluginError> {
     let _ = f;
-    let reply = run("sketch.create", json!({
-        "plane": {"origin": fp.along(fp.c, start), "x_dir": fp.e1, "y_dir": fp.e2},
-        "name": format!("{name} outline")
-    }))?;
-    let id = reply["sketch"].clone();
-    for ring in outline {
-        let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
-        run("sketch.line", json!({"points": points, "closed": true}))?;
-    }
-    run("sketch.finish", json!({}))?;
-    let made = run("solid.extrude", json!({"sketch": id, "distance": height, "operation": "new", "body_name": name}))?;
-    let first = host::created(&made, "solid.extrude")?;
-    let mut bodies: Vec<String> = made["created_bodies"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
-    if bodies.is_empty() {
-        bodies.push(first);
-    }
-    for body in &bodies {
+    let regions = keepout::grouped(outline);
+    let many = regions.len() > 1;
+    let mut bodies = Vec::with_capacity(regions.len());
+    for (r, region) in regions.into_iter().enumerate() {
+        let tag = if many { format!(" {}", r + 1) } else { String::new() };
+        let reply = run("sketch.create", json!({
+            "plane": {"origin": fp.along(fp.c, start), "x_dir": fp.e1, "y_dir": fp.e2},
+            "name": format!("{name} outline{tag}")
+        }))?;
+        let id = reply["sketch"].clone();
+        for ring in &region {
+            let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
+            run("sketch.line", json!({"points": points, "closed": true}))?;
+        }
+        run("sketch.finish", json!({}))?;
+        let made = run("solid.extrude", json!({"sketch": id, "distance": height, "operation": "new", "body_name": format!("{name}{tag}")}))?;
+        let first = host::created(&made, "solid.extrude")?;
+        let body = made["created_bodies"].as_array().into_iter().flatten().find_map(|v| v.as_str()).map(str::to_string).unwrap_or(first);
         run("body.remove_history", json!({"body": body}))?;
+        bodies.push(body);
     }
     Ok(bodies)
 }
@@ -1044,27 +1054,59 @@ fn support_insert_footprint(g: &SupportGeom, footprint: SupportFootprint) -> (Ve
 /// (on the rectangular plate, with a thin halo round it, so the pocket's clearance offset never
 /// meets a stair step just outside the plate corner), less the silicone layer's reach round any of
 /// the part that rises above the face: the layer there belongs to that boss or wall, not the face.
-fn flatten_footprint(o: &Options, mesh: &Mesh, g: &SupportGeom) -> Vec<Vec<(f64, f64)>> {
-    let Some(fp) = g.fp.as_ref() else { return Vec::new() };
+/// A face with nothing left outside the keep-out is legitimately left as grown (no flattening);
+/// one whose masked outline cannot be drawn cleanly is refused with a reason and a fix.
+fn flatten_footprint(o: &Options, mesh: &Mesh, g: &SupportGeom, label: &str) -> Result<Vec<Vec<(f64, f64)>>, PluginError> {
+    let Some(fp) = g.fp.as_ref() else { return Ok(Vec::new()) };
     if g.outline.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let (mut footprint, lo, hi) = support_insert_footprint(g, o.support_footprint);
     if o.support_footprint == SupportFootprint::Plate {
         let m = o.door_gap + 0.2;
         footprint = vec![vec![(lo[0] - m, lo[1] - m), (hi[0] + m, lo[1] - m), (hi[0] + m, hi[1] + m), (lo[0] - m, hi[1] + m)]];
     }
-    let raised = keepout::above(mesh, fp.c, fp.n, fp.e1, fp.e2, plane_tolerance(mesh));
-    keepout::mask(&footprint, &raised, o.silicone)
+    let raised = keepout::above(mesh, fp.c, fp.n, fp.e1, fp.e2, raised_tolerance(mesh));
+    flatten_outline(label, keepout::mask(&footprint, &raised, o.silicone))
 }
 
-/// The host calls flattening one face takes: a trim and a fill prism (a sketch line per loop, a
-/// history clean-up per body), two combines, and the part's re-cut on the mold.
-fn flatten_calls(g: &SupportGeom) -> usize {
+/// Turns a keep-out result into the outline to flatten: the masked loops, none when everything of
+/// the footprint is protected (the layer stays as grown), or an actionable refusal when no clean
+/// sketch outline could be made round the raised geometry.
+fn flatten_outline(label: &str, masked: keepout::Mask) -> Result<Vec<Vec<(f64, f64)>>, PluginError> {
+    match masked {
+        keepout::Mask::Keep(loops) => Ok(loops),
+        keepout::Mask::Protected => Ok(Vec::new()),
+        keepout::Mask::Unbuildable => Err(invalid(
+            "support_faces",
+            format!(
+                "the silicone layer over {label} cannot be flattened cleanly round the part geometry rising from it: its protected edge leaves a loop too narrow or touching itself. Use the exact offset layer, or pick a face whose raised features are spaced farther apart"
+            ),
+        )),
+    }
+}
+
+/// Host calls flattening one flat supported face takes: a trim prism and a fill prism. Each prism
+/// draws and extrudes every region on its own (a sketch create, finish, extrusion and history
+/// clean-up per region, and a line per loop), runs its combine, and may need one join if that
+/// combine splits `grown` into extra bodies (`merge_created`).
+fn flatten_face_calls(g: &SupportGeom) -> usize {
     if g.flatten.is_empty() {
         return 0;
     }
-    11 + 2 * g.flatten.len() + 2 * keepout::regions(&g.flatten).saturating_sub(1)
+    let loops = g.flatten.len();
+    let regions = keepout::grouped(&g.flatten).len().max(1);
+    2 * (4 * regions + loops + 2)
+}
+
+/// Host calls shared once by a run that flattens any face: the mold's re-cut by the part, and the
+/// join that re-cut's combine can need when it splits the mold (`merge_created`).
+const FLATTEN_SHARED_CALLS: usize = 2;
+
+/// The most host calls flattening every supported flat face of a run can take.
+fn flatten_run_calls(support_geom: &[SupportGeom]) -> usize {
+    let faces: usize = support_geom.iter().map(flatten_face_calls).sum();
+    if faces > 0 { faces + FLATTEN_SHARED_CALLS } else { 0 }
 }
 
 /// Flattens the stacked-outline layer over each flat supported face to the nominal support plane
@@ -1863,9 +1905,7 @@ fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize
                 }
                 continue;
             }
-            let flatten = flatten_calls(g);
             if !o.support_insert {
-                tail += flatten;
                 continue;
             }
             let pegs = if o.pegs { peg_points(g.lo, g.hi, d, MAX_PEGS).len() } else { 0 };
@@ -1873,8 +1913,9 @@ fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize
             let probe = if o.pegs { if loops > 0 { 1 } else { 2 } } else { 0 };
             let prism = 5;
             let merge = if o.pegs && pegs > 0 { 1 } else { 0 };
-            tail += 9 + notch + probe + flatten + prism + merge + pegs * per_peg;
+            tail += 9 + notch + probe + prism + merge + pegs * per_peg;
         }
+        tail += flatten_run_calls(support_geom);
     }
     tail += 7 * placed;
     if o.keys.is_some() {
@@ -2033,6 +2074,9 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
     }
     let changing = o.support_offset.abs() > 0.05;
     if (o.support_insert || changing) && !support_idx.is_empty() {
+        if !by_offset {
+            est += flatten_run_calls(support_geom);
+        }
         let t = support_layer(o);
         let per_peg = 1
             + if matches!(o.peg_lock, PegLock::Ribs | PegLock::Both) { 2 } else { 0 }
@@ -2040,9 +2084,6 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
             + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 };
         let mut peg_budget = MAX_PEGS_RUN;
         for g in support_geom {
-            if !by_offset {
-                est += flatten_calls(g);
-            }
             if !o.support_insert {
                 continue;
             }
@@ -2209,13 +2250,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let insert_idx = pick_indices(&o.insert_faces, &list, "insert_faces")?;
     // Curved supported faces are backed and shaped by tools that follow the face; flat ones keep
     // the original square-cut slab. Check the method and face count before any edit.
+    let thickness_changes = !support_idx.is_empty() && o.support_offset.abs() > 0.05;
     let mut support_geom = support_geoms(&list, &support_idx, &mesh, centre)?;
     if !by_offset {
-        for g in &mut support_geom {
-            g.flatten = flatten_footprint(o, &mesh, g);
+        for (k, g) in support_geom.iter_mut().enumerate() {
+            let label = format!("supported face {}", k + 1);
+            g.flatten = flatten_footprint(o, &mesh, g, &label)?;
         }
     }
-    let thickness_changes = !support_idx.is_empty() && o.support_offset.abs() > 0.05;
     let estimate = estimate_run_calls(o, &support_geom, &support_idx, insert_idx.len(), by_offset, &local, &bounds)?;
     if estimate > 256 {
         return Err(invalid(
@@ -3384,20 +3426,98 @@ mod tests {
         let mut o = Options::read(&json!({"silicone_wall": 4})).unwrap();
         for (footprint, outer) in [(SupportFootprint::Tight, 2400.0), (SupportFootprint::Plate, 61.0 * 41.0)] {
             o.support_footprint = footprint;
-            let flat = flatten_footprint(&o, &mesh, &g);
+            let flat = flatten_footprint(&o, &mesh, &g, "supported face 1").unwrap();
             assert_eq!(flat.len(), 2);
             assert!((poly_area(&flat[0]) - outer).abs() < 1e-6, "{}", poly_area(&flat[0]));
-            // The hole is the boss grown by the 4 mm layer, not just the boss.
-            assert!((-320.0..-305.0).contains(&poly_area(&flat[1])), "{}", poly_area(&flat[1]));
-            assert_eq!(flatten_calls(&SupportGeom { flatten: flat, ..g.clone() }), 15);
+            // The hole is the boss grown by the 4 mm layer (plus the margin and grid bound), not
+            // just the boss.
+            assert!((-335.0..-315.0).contains(&poly_area(&flat[1])), "{}", poly_area(&flat[1]));
+            let face = SupportGeom { flatten: flat, ..g.clone() };
+            assert_eq!(flatten_face_calls(&face), 16);
+            assert_eq!(flatten_run_calls(&[face]), 18);
         }
         // With no boss the tight footprint is the face's own outline and the plate its rectangle.
         let plain = crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [60.0, 40.0, 10.0]);
         o.support_footprint = SupportFootprint::Tight;
-        assert_eq!(flatten_footprint(&o, &plain, &g), g.outline);
+        assert_eq!(flatten_footprint(&o, &plain, &g, "supported face 1").unwrap(), g.outline);
         o.support_footprint = SupportFootprint::Plate;
-        let flat = flatten_footprint(&o, &plain, &g);
+        let flat = flatten_footprint(&o, &plain, &g, "supported face 1").unwrap();
         assert_eq!(flat, vec![vec![(-30.5, -20.5), (30.5, -20.5), (30.5, 20.5), (-30.5, 20.5)]]);
+    }
+
+    #[test]
+    fn a_low_boss_on_a_large_face_still_stays_out_of_the_flattened_area() {
+        // A 1000 mm face: the face outline tolerance is about 2 mm, which would hide a 1 mm boss
+        // from the keep-out; the raised tolerance is bounded so the boss still protects its cap.
+        let mesh = Mesh::merged(&[
+            crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [1000.0, 1000.0, 10.0]),
+            crate::mesh::tests::cuboid([400.0, 400.0, 10.0], [420.0, 420.0, 11.0]),
+        ]);
+        let fp = FacePlane { c: [500.0, 500.0, 10.0], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] };
+        let outline = vec![
+            vec![(-500.0, -500.0), (500.0, -500.0), (500.0, 500.0), (-500.0, 500.0)],
+            vec![(-100.0, -100.0), (-100.0, -80.0), (-80.0, -80.0), (-80.0, -100.0)],
+        ];
+        let g = SupportGeom { fp: Some(fp), lo: [-500.0, -500.0], hi: [500.0, 500.0], outline, flatten: Vec::new() };
+        assert!(plane_tolerance(&mesh) > 1.9, "{}", plane_tolerance(&mesh));
+        assert!(raised_tolerance(&mesh) <= 0.05 + 1e-12, "{}", raised_tolerance(&mesh));
+        let mut o = Options::read(&json!({"silicone_wall": 4})).unwrap();
+        for (footprint, outer) in [(SupportFootprint::Tight, 1e6), (SupportFootprint::Plate, 1001.0 * 1001.0)] {
+            o.support_footprint = footprint;
+            let flat = flatten_footprint(&o, &mesh, &g, "supported face 1").unwrap();
+            assert_eq!(flat.len(), 2, "{footprint:?}");
+            assert!((poly_area(&flat[0]) - outer).abs() < 1e-3, "{}", poly_area(&flat[0]));
+            let hole = &flat[1];
+            assert!(poly_area(hole) < -700.0, "{}", poly_area(hole));
+            let (mut u0, mut u1, mut v0, mut v1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+            for &(u, v) in hole {
+                (u0, u1, v0, v1) = (u0.min(u), u1.max(u), v0.min(v), v1.max(v));
+            }
+            assert!((-107.0..=-104.0).contains(&u0) && (-76.0..=-73.0).contains(&u1), "u {u0}..{u1}");
+            assert!((-107.0..=-104.0).contains(&v0) && (-76.0..=-73.0).contains(&v1), "v {v0}..{v1}");
+        }
+    }
+
+    #[test]
+    fn a_protected_face_is_skipped_and_an_unbuildable_mask_is_refused_with_a_fix() {
+        assert!(flatten_outline("supported face 1", keepout::Mask::Protected).unwrap().is_empty());
+        let refused = flatten_outline("supported face 2", keepout::Mask::Unbuildable).unwrap_err();
+        let msg = format!("{refused:?}");
+        assert!(msg.contains("supported face 2"), "{msg}");
+        assert!(msg.contains("cannot be flattened cleanly") && msg.contains("exact offset"), "{msg}");
+    }
+
+    #[test]
+    fn the_flatten_budget_counts_each_face_and_the_shared_recut_once() {
+        let one = |flatten: Vec<Vec<(f64, f64)>>, fp: Option<FacePlane>| SupportGeom { fp, lo: [0.0; 2], hi: [1.0; 2], outline: Vec::new(), flatten };
+        let fp = Some(FacePlane { c: [0.0; 3], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] });
+        let square = |u: f64, v: f64| vec![(u, v), (u + 1.0, v), (u + 1.0, v + 1.0), (u, v + 1.0)];
+        // Nothing to flatten: no calls at all.
+        assert_eq!(flatten_face_calls(&one(Vec::new(), fp)), 0);
+        assert_eq!(flatten_run_calls(&[one(Vec::new(), fp)]), 0);
+        // One loop, one body: two prisms with a join each (14), plus the shared re-cut and its
+        // join (2).
+        let simple = one(vec![square(0.0, 0.0)], fp);
+        assert_eq!(flatten_face_calls(&simple), 14);
+        assert_eq!(flatten_run_calls(&[simple.clone(), simple]), 14 + 14 + 2);
+        // Two regions (disjoint outer loops): each region has its own sketch and extrusion, so a
+        // prism is 4 + 2 lines + 4 = 10, with combine and join 12: two prisms 24, plus 2 shared.
+        let split = one(vec![square(0.0, 0.0), square(5.0, 0.0)], fp);
+        assert_eq!((keepout::regions(&split.flatten), flatten_face_calls(&split)), (2, 24));
+        assert_eq!(flatten_run_calls(&[split]), 26);
+        // Many protected pins are kept as loops for the preflight to price, not silently skipped:
+        // outer loop plus 12 holes is one region, 13 loops, 38 calls for the face and 2 shared.
+        let pins: Vec<_> = (0..12)
+            .map(|k| {
+                let u = k as f64 * 5.0 + 1.0;
+                vec![(u, 1.0), (u, 2.0), (u + 1.0, 2.0), (u + 1.0, 1.0)]
+            })
+            .collect();
+        let mut studded = vec![vec![(0.0, 0.0), (80.0, 0.0), (80.0, 5.0), (0.0, 5.0)]];
+        studded.extend(pins);
+        let studded = one(studded, fp);
+        assert_eq!((studded.flatten.len(), keepout::regions(&studded.flatten), flatten_face_calls(&studded)), (13, 1, 38));
+        assert_eq!(flatten_run_calls(&[studded]), 40);
     }
 
     #[test]
