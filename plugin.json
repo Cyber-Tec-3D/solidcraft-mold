@@ -1794,7 +1794,7 @@
             "ports_at_inserts": {
               "type": "string",
               "title": "Automatic ports at inserts",
-              "description": "Pass through: a spout or vent in line with an insert is cut through it too (the insert gets the same hole). Clear: automatic ports move to high points clear of the square-cut inserts' footprints (a curved conformal insert is cut after the ports, so a port in line passes through it).",
+              "description": "Pass through: a spout or vent in line with an insert is cut through it too (the insert gets the same hole). Clear: automatic ports move to high points clear of the flat-face inserts' footprints (a curved conformal insert is cut after the ports, so a port in line passes through it).",
               "default": "through",
               "oneOf": [
                 {

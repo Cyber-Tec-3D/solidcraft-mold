@@ -23,7 +23,7 @@
             "body": "Support insert 1",
             "kind": "support insert",
             "comes_out": "+Z",
-            "pegs": 12,
+            "pegs": 10,
             "silicone_mm": 3.0
           }
         ]
@@ -32,7 +32,7 @@
     "model": {
       "body_count": 5,
       "total": {
-        "volume_mm3": 112521.53464426227
+        "volume_mm3": 112787.15959823884
       }
     }
   }

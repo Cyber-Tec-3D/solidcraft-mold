@@ -17,7 +17,7 @@
         "inserts": [
           {
             "body": "Support insert 1",
-            "pegs": 8
+            "pegs": 6
           }
         ]
       }
@@ -25,7 +25,7 @@
     "model": {
       "body_count": 5,
       "total": {
-        "volume_mm3": 236435.19471324727
+        "volume_mm3": 236834.83664548607
       }
     }
   }

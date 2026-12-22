@@ -77,7 +77,7 @@ impl Direction {
 
     /// A world mesh in these coordinates.
     pub fn local_mesh(self, mesh: &Mesh) -> Mesh {
-        Mesh { points: mesh.points.iter().map(|&p| self.local(p)).collect(), triangles: mesh.triangles.clone() }
+        Mesh { points: mesh.points.iter().map(|&p| self.local(p)).collect(), triangles: mesh.triangles.clone(), shift: [0.0; 3] }
     }
 
 }

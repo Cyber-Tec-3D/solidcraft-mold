@@ -695,13 +695,6 @@ fn slab_bounds_span(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, 
     (lo, hi)
 }
 
-/// The world box of a backing-insert slab for the footprint `[u0, u1] x [v0, v1]` on the plane
-/// `t` outside a flat face, reaching out past the mold block.
-#[allow(clippy::too_many_arguments)]
-fn slab_bounds(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64, wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
-    slab_bounds_span(fp, u0, u1, v0, v1, t, slab_height(fp, t, wmin, wmax))
-}
-
 /// A slab of height `h` standing on the plane `t` outside a flat face: the tool that cuts a backing
 /// insert whose inner surface is parallel to the face, either the monolithic block (reaching past
 /// the mold block) or a face-depth plate of `h` mm. Gives the body and its world box. Axis-aligned
@@ -726,13 +719,16 @@ fn oriented_slab_span(fp: &FacePlane, u0: f64, u1: f64, v0: f64, v1: f64, t: f64
     Ok((slab, lo, hi))
 }
 
-/// A supported face's frame and footprint on the part. A flat face keeps its plane frame (and uses
-/// the original square-cut backing insert); a curved face has no plane frame and is backed by a
-/// piece that follows it (`surface.unstitch` + `surface.thicken`), with its own footprint `None`.
+/// A supported face's frame and footprint on the part. A flat face keeps its plane frame and its
+/// true outline (the boundary loops of the face on the part mesh, in plane coordinates from the
+/// face centroid); a curved face has no plane frame and is backed by a piece that follows it
+/// (`surface.unstitch` + `surface.thicken`), with its own footprint `None`.
 struct SupportGeom {
     fp: Option<FacePlane>,
     lo: [f64; 2],
     hi: [f64; 2],
+    /// Boundary loops of the flat face (outer first in size, holes after), counter-clockwise outer.
+    outline: Vec<Vec<(f64, f64)>>,
 }
 
 impl SupportGeom {
@@ -748,30 +744,218 @@ fn support_geoms(list: &[Value], support_idx: &[usize], mesh: &Mesh, centre: [f6
             let face = &list[i];
             let flat = face["surface_type"] == "plane" || face.get("plane_normal").is_some_and(|n| !n.is_null());
             if !flat {
-                return Ok(SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2] });
+                return Ok(SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], outline: Vec::new() });
             }
             let fp = face_plane(face, centre)?;
             let area = face["area"].as_f64().unwrap_or(1.0).max(1.0);
             let (lo, hi) = plane_footprint(mesh, &fp, area);
-            Ok(SupportGeom { fp: Some(fp), lo, hi })
+            let seed = host::triple(&face["point"]).or_else(|| host::triple(&face["centroid"])).unwrap_or(fp.c);
+            let outline = face_outline(mesh, &fp, seed).unwrap_or_default();
+            Ok(SupportGeom { fp: Some(fp), lo, hi, outline })
         })
         .collect()
 }
 
-/// The world box of the backing-insert slab over a supported face (with the slop that clears its
-/// pocket and its rim).
-fn support_slab_box(o: &Options, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], extent_uv: f64, wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
-    let margin = extent_uv + o.door_gap;
-    slab_bounds(
-        fp,
-        lo[0] - margin,
-        hi[0] + margin,
-        lo[1] - margin,
-        hi[1] + margin,
-        support_layer(o),
-        wmin,
-        wmax,
-    )
+fn poly_area(p: &[(f64, f64)]) -> f64 {
+    let n = p.len();
+    (0..n).map(|k| p[k].0 * p[(k + 1) % n].1 - p[(k + 1) % n].0 * p[k].1).sum::<f64>() / 2.0
+}
+
+/// Whether (u, v) lies inside a face outline: in its largest loop, and not in a hole loop.
+fn inside_outline(outline: &[Vec<(f64, f64)>], u: f64, v: f64) -> bool {
+    fn in_loop(loop_: &[(f64, f64)], u: f64, v: f64) -> bool {
+        let n = loop_.len();
+        let mut inside = false;
+        let mut j = n - 1;
+        for i in 0..n {
+            let (xi, yi) = loop_[i];
+            let (xj, yj) = loop_[j];
+            if (yi > v) != (yj > v) && u < (xj - xi) * (v - yi) / (yj - yi) + xi {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+    let Some((outer, rest)) = outline.split_first() else { return true };
+    in_loop(outer, u, v) && !rest.iter().any(|h| in_loop(h, u, v))
+}
+
+/// The boundary loops of the flat face of the part lying in `fp`'s plane, taken from the part's
+/// mesh triangles on that plane (the connected patch at `seed`). Returns plane coordinates (u, v)
+/// from the face centroid, the largest loop first and counter-clockwise, any holes after it.
+/// `None` when the mesh has no usable patch there (the caller falls back to a rectangle).
+fn face_outline(mesh: &Mesh, fp: &FacePlane, seed: [f64; 3]) -> Option<Vec<Vec<(f64, f64)>>> {
+    // Undo host::part_mesh's bbox-alignment shift: on a tessellated face it moves the outline's
+    // centre and sets one side flush with the true face edge, where it can stick to a cavity wall.
+    let pts: Vec<[f64; 3]> = mesh
+        .points
+        .iter()
+        .map(|p| [0, 1, 2].map(|i| p[i] - mesh.shift[i]))
+        .collect();
+    let (bmin, bmax) = mesh.bounds();
+    let size = (0..3).map(|i| bmax[i] - bmin[i]).fold(0.0f64, f64::max).max(1.0);
+    let plane_tol = (2e-3 * size).max(0.02);
+    let on_plane: Vec<usize> = (0..mesh.triangles.len())
+        .filter(|&k| {
+            mesh.triangles[k].iter().all(|&vi| {
+                let p = pts[vi];
+                dot([0, 1, 2].map(|i| p[i] - fp.c[i]), fp.n).abs() <= plane_tol
+            })
+        })
+        .collect();
+    if on_plane.is_empty() {
+        return None;
+    }
+    let centroid_of = |k: usize| {
+        let ps = mesh.triangles[k].map(|vi| pts[vi]);
+        [0, 1, 2].map(|i| (ps[0][i] + ps[1][i] + ps[2][i]) / 3.0)
+    };
+    let seed_tri = *on_plane.iter().min_by(|&&a, &&b| {
+        let ca = centroid_of(a);
+        let cb = centroid_of(b);
+        let da: f64 = (0..3).map(|i| (ca[i] - seed[i]).powi(2)).sum();
+        let db: f64 = (0..3).map(|i| (cb[i] - seed[i]).powi(2)).sum();
+        da.total_cmp(&db)
+    })?;
+    // Connected patch through shared edges.
+    let mut edge_tris: std::collections::HashMap<(usize, usize), Vec<usize>> = std::collections::HashMap::new();
+    for &k in &on_plane {
+        let [a, b, c] = mesh.triangles[k];
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            edge_tris.entry((p.min(q), p.max(q))).or_default().push(k);
+        }
+    }
+    let mut in_patch: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut stack = vec![seed_tri];
+    in_patch.insert(seed_tri);
+    while let Some(k) = stack.pop() {
+        let [a, b, c] = mesh.triangles[k];
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            if let Some(adj) = edge_tris.get(&(p.min(q), p.max(q))) {
+                for &t in adj {
+                    if in_patch.insert(t) {
+                        stack.push(t);
+                    }
+                }
+            }
+        }
+    }
+    // Count edges in the patch to find the boundary, keeping each boundary edge's direction.
+    let mut edge_count: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+    for &k in &in_patch {
+        let [a, b, c] = mesh.triangles[k];
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            *edge_count.entry((p.min(q), p.max(q))).or_default() += 1;
+        }
+    }
+    let mut next: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    let mut edge_total = 0usize;
+    for &k in &in_patch {
+        let [a, b, c] = mesh.triangles[k];
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            if edge_count.get(&(p.min(q), p.max(q))) == Some(&1) {
+                next.entry(p).or_default().push(q);
+                edge_total += 1;
+            }
+        }
+    }
+    let mut visited = 0usize;
+    let mut loops: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut starts: Vec<usize> = next.keys().copied().collect();
+    starts.sort_unstable();
+    while visited < edge_total {
+        let Some((&start, _)) = starts.iter().find_map(|s| next.get(s).filter(|v| !v.is_empty()).map(|v| (s, v))) else { break };
+        let mut ring: Vec<usize> = Vec::new();
+        let mut cur = start;
+        loop {
+            let Some(list) = next.get_mut(&cur) else { break };
+            let Some(nx) = list.pop() else { break };
+            visited += 1;
+            ring.push(cur);
+            cur = nx;
+            if cur == start || visited > edge_total {
+                break;
+            }
+        }
+        if ring.len() < 3 {
+            continue;
+        }
+        // Simplify: drop repeated and collinear points.
+        let mut simp: Vec<usize> = Vec::with_capacity(ring.len());
+        for &vi in &ring {
+            while simp.len() >= 2 {
+                let a = pts[simp[simp.len() - 2]];
+                let b = pts[simp[simp.len() - 1]];
+                let c = pts[vi];
+                let ab = [0, 1, 2].map(|i| b[i] - a[i]);
+                let bc = [0, 1, 2].map(|i| c[i] - b[i]);
+                let cr = cross(ab, bc);
+                if dot(cr, cr).sqrt() < 1e-9 * size {
+                    simp.pop();
+                } else {
+                    break;
+                }
+            }
+            if simp.last() != Some(&vi) {
+                simp.push(vi);
+            }
+        }
+        while simp.len() >= 2 && simp.first() == simp.last() {
+            simp.pop();
+        }
+        if simp.len() >= 3 {
+            let pts: Vec<(f64, f64)> = simp
+                .iter()
+                .map(|&vi| {
+                    let d = [0, 1, 2].map(|i| pts[vi][i] - fp.c[i]);
+                    (dot(d, fp.e1), dot(d, fp.e2))
+                })
+                .collect();
+            if pts.iter().map(|p| p.0 * p.0 + p.1 * p.1).sum::<f64>() > 1e-12 {
+                loops.push(pts);
+            }
+        }
+    }
+    if loops.is_empty() {
+        return None;
+    }
+    // Counter-clockwise orientation relative to the face normal; the largest loop is the outer one.
+    loops.sort_by(|a, b| poly_area(b).abs().total_cmp(&poly_area(a).abs()));
+    if poly_area(&loops[0]) < 0.0 {
+        for l in &mut loops {
+            l.reverse();
+        }
+    }
+    Some(loops)
+}
+
+/// A prism over a flat face's outline: its sketch on the plane at `start` outside the face, extruded
+/// `height` along the face normal. Its sketch and feature are removed from the history so the tool
+/// leaves nothing behind in the design.
+fn outline_prism(f: Frame, fp: &FacePlane, outline: &[Vec<(f64, f64)>], start: f64, height: f64, name: &str) -> Result<String, PluginError> {
+    let _ = f;
+    let reply = run("sketch.create", json!({
+        "plane": {"origin": fp.along(fp.c, start), "x_dir": fp.e1, "y_dir": fp.e2},
+        "name": format!("{name} outline")
+    }))?;
+    let id = reply["sketch"].clone();
+    for ring in outline {
+        let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
+        run("sketch.line", json!({"points": points, "closed": true}))?;
+    }
+    run("sketch.finish", json!({}))?;
+    let made = run("solid.extrude", json!({"sketch": id, "distance": height, "operation": "new", "body_name": name}))?;
+    let body = host::created(&made, "solid.extrude")?;
+    run("body.remove_history", json!({"body": body}))?;
+    Ok(body)
+}
+
+/// The world box of the backing insert over a supported face, for keeping automatic ports clear.
+fn support_slab_box(o: &Options, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], wmin: [f64; 3], wmax: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let t = support_layer(o);
+    let h = if o.support_style == SupportStyle::Plate { o.support_depth } else { slab_height(fp, t, wmin, wmax) };
+    slab_bounds_span(fp, lo[0], hi[0], lo[1], hi[1], t, h)
 }
 
 /// The world box of a placed (hand-directed) insert over a face, along world axis `axis` on
@@ -877,7 +1061,20 @@ fn footprint(mesh: &Mesh, face: &Value, centre: [f64; 3], axis: usize) -> ([f64;
 /// its pocket. The piece's (working) name; the tool is used up by the cut.
 fn cut_piece_with(mold: &str, tool: &str, gap: f64, name: &str) -> Result<String, PluginError> {
     let piece = host::copy(mold, name)?;
-    run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
+    let reply = run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
+    // A tool that cuts the piece into separate lumps (a pour hole through a narrow support block,
+    // say) comes back with those lumps as extra bodies: join them back so the insert stays one
+    // body the run names, colours and reports, as a support insert must be.
+    let created: Vec<String> = reply["created_bodies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    if !created.is_empty() {
+        let tools: Vec<&str> = created.iter().map(String::as_str).collect();
+        run("solid.combine", json!({"target": piece, "tools": tools, "operation": "join", "touching": "one_body"}))?;
+    }
     run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut", "offset": gap}))?;
     Ok(piece)
 }
@@ -925,12 +1122,17 @@ fn peg_points(lo: [f64; 2], hi: [f64; 2], d: f64, most: usize) -> Vec<(f64, f64)
     out
 }
 
-/// Where retention pegs go and how big they are: the grid points, their length into the silicone
-/// and their diameter.
-fn peg_layout(lo: [f64; 2], hi: [f64; 2], t: f64, fraction: f64, most: usize) -> (Vec<(f64, f64)>, f64, f64) {
+/// Where retention pegs go and how big they are: the grid points (kept inside the real face outline
+/// when it is known, so a peg is never placed off a non-rectangular face), their length into the
+/// silicone and their diameter.
+fn peg_layout(lo: [f64; 2], hi: [f64; 2], outline: &[Vec<(f64, f64)>], t: f64, fraction: f64, most: usize) -> (Vec<(f64, f64)>, f64, f64) {
     let length = fraction * t;
     let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
-    (peg_points(lo, hi, d, most), length, d)
+    let mut points = peg_points(lo, hi, d, most);
+    if !outline.is_empty() {
+        points.retain(|&(u, v)| inside_outline(outline, u, v));
+    }
+    (points, length, d)
 }
 
 /// How a peg's root ends: clamped inside the insert, or staked through it into the mold body.
@@ -1012,14 +1214,39 @@ fn stepped_surface_inners(mold: &str, fp: &FacePlane, points: &[(f64, f64)], t: 
 /// holds the real insert inner distance per peg for a stepped layer, empty for nominal `t`. How
 /// many pegs.
 #[allow(clippy::too_many_arguments)]
-fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], t: f64, lock: PegLock, fraction: f64, most: usize, inners: &[f64], root: &PegRootSpec) -> Result<usize, PluginError> {
-    let (points, length, d) = peg_layout(lo, hi, t, fraction, most);
+fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], outline: &[Vec<(f64, f64)>], t: f64, lock: PegLock, fraction: f64, most: usize, inners: &[f64], root: &PegRootSpec) -> Result<usize, PluginError> {
+    let (points, length, d) = peg_layout(lo, hi, outline, t, fraction, most);
+    // Only keep pegs whose root really lands in the insert: where a port or a projecting
+    // neighbour's cavity has left the insert with no material behind the face, a peg there
+    // would float loose in the silicone.
+    let mut cands: Vec<((f64, f64), f64)> = Vec::new();
+    let mut probes: Vec<[f64; 3]> = Vec::new();
     for (k, &(u, v)) in points.iter().enumerate() {
         let inner = inners.get(k).copied().unwrap_or(t).max(t);
         let base_w = peg_root_base(root, inner);
-        add_peg_at(insert, fp.at(u, v), fp.n, t, lock, length, d, base_w, root)?;
+        if base_w > inner + 0.05 {
+            probes.push(fp.along(fp.at(u, v), (inner + base_w) / 2.0));
+            cands.push(((u, v), base_w));
+        }
     }
-    Ok(points.len())
+    let keep = if probes.is_empty() {
+        Vec::new()
+    } else {
+        let reply = run("inspect.classify_points", json!({"body": insert, "points": probes}))?;
+        let results = reply["results"].as_array().cloned().unwrap_or_default();
+        cands
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| results.get(*i).is_some_and(|r| r["class"] == "inside"))
+            .map(|(_, c)| c)
+            .collect::<Vec<_>>()
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for (n, &((u, v), base_w)) in keep.iter().enumerate() {
+        parts.extend(add_peg_at(insert, &format!("peg {n}"), fp.at(u, v), fp.n, t, lock, length, d, base_w, root)?);
+    }
+    merge_parts(insert, &parts)?;
+    Ok(keep.len())
 }
 
 /// Retention pegs at exact points on a face, each along the face's outward normal there. The
@@ -1028,18 +1255,46 @@ fn add_pegs_on(insert: &str, anchors: &[PegAnchor], t: f64, lock: PegLock, fract
     let length = fraction * t;
     let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
     let base_w = peg_root_base(root, t);
-    for &(p, n) in anchors {
-        add_peg_at(insert, p, n, t, lock, length, d, base_w, root)?;
+    let probes: Vec<[f64; 3]> = anchors.iter().map(|&(p, n)| [0, 1, 2].map(|i| p[i] + n[i] * (t + base_w) / 2.0)).collect();
+    let keep: Vec<PegAnchor> = if probes.is_empty() || base_w <= t + 0.05 {
+        Vec::new()
+    } else {
+        let reply = run("inspect.classify_points", json!({"body": insert, "points": probes}))?;
+        let results = reply["results"].as_array().cloned().unwrap_or_default();
+        anchors
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| results.get(*i).is_some_and(|r| r["class"] == "inside"))
+            .map(|(_, &a)| a)
+            .collect()
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for (k, &(p, dir)) in keep.iter().enumerate() {
+        parts.extend(add_peg_at(insert, &format!("peg {k}"), p, dir, t, lock, length, d, base_w, root)?);
     }
-    Ok(anchors.len())
+    merge_parts(insert, &parts)?;
+    Ok(keep.len())
+}
+
+/// Joins the peg cylinders standing on an insert (their roots bite into it) into the insert body,
+/// keeping every piece in the one body even if a port has left the insert in separate lumps, so
+/// the insert stays one body instead of SolidCraft's join splitting it into new ones.
+fn merge_parts(insert: &str, parts: &[String]) -> Result<(), PluginError> {
+    if parts.is_empty() {
+        return Ok(());
+    }
+    let tools: Vec<&str> = parts.iter().map(String::as_str).collect();
+    run("solid.combine", json!({"target": insert, "tools": tools, "operation": "join", "touching": "one_body"}))?;
+    Ok(())
 }
 
 /// One peg and its locking features, standing from `p` on the supported face along `n`. The tip
 /// is `length` short of the nominal silicone outer surface (`t`), so `t - length` of silicone
 /// stays over the face; the root reaches `base_w` along the normal into the insert (and, staked,
-/// on into the mold body through a matching clearance hole).
+/// on into the mold body through a matching clearance hole). Masses the peg pieces as new bodies
+/// and gives back their names for merging into the insert.
 #[allow(clippy::too_many_arguments)]
-fn add_peg_at(insert: &str, p: [f64; 3], n: [f64; 3], t: f64, lock: PegLock, length: f64, d: f64, base_w: f64, root: &PegRootSpec) -> Result<(), PluginError> {
+fn add_peg_at(insert: &str, tag: &str, p: [f64; 3], n: [f64; 3], t: f64, lock: PegLock, length: f64, d: f64, base_w: f64, root: &PegRootSpec) -> Result<Vec<String>, PluginError> {
     let along = |s: f64| [0, 1, 2].map(|i| p[i] + n[i] * s);
     let toward_insert = n;
     let toward_face = n.map(|x| -x);
@@ -1048,22 +1303,30 @@ fn add_peg_at(insert: &str, p: [f64; 3], n: [f64; 3], t: f64, lock: PegLock, len
     let base = along(base_w);
     let tip = along(t - length);
     let height = (base_w - t + length).max(0.05);
-    run("solid.cylinder", json!({
-        "diameter": d, "height": height, "base": base, "axis": toward_face, "operation": "join", "targets": [insert]
+    let mut made: Vec<String> = Vec::new();
+    let mut add = |name: String, args: Value| -> Result<(), PluginError> {
+        let mut args = args;
+        args["operation"] = json!("new");
+        args["body_name"] = json!(name);
+        let reply = run("solid.cylinder", args)?;
+        made.push(host::created(&reply, "solid.cylinder")?);
+        Ok(())
+    };
+    add(format!("{insert} {tag}"), json!({
+        "diameter": d, "height": height, "base": base, "axis": toward_face
     }))?;
     if matches!(lock, PegLock::Ribs | PegLock::Both) {
-        for frac in [0.35, 0.7] {
+        for (r, frac) in [0.35, 0.7].into_iter().enumerate() {
             let centre = along(t - length + frac * length);
             let rb = [0, 1, 2].map(|i| centre[i] - n[i] * rib_t / 2.0);
-            run("solid.cylinder", json!({
-                "diameter": d + 2.0 * rib_h, "height": rib_t, "base": rb, "axis": toward_insert,
-                "operation": "join", "targets": [insert]
+            add(format!("{insert} {tag} rib {r}"), json!({
+                "diameter": d + 2.0 * rib_h, "height": rib_t, "base": rb, "axis": toward_insert
             }))?;
         }
     }
     if matches!(lock, PegLock::Head | PegLock::Both) {
-        run("solid.cylinder", json!({
-            "diameter": 1.8 * d, "height": 0.2 * length, "base": tip, "axis": toward_insert, "operation": "join", "targets": [insert]
+        add(format!("{insert} {tag} head"), json!({
+            "diameter": 1.8 * d, "height": 0.2 * length, "base": tip, "axis": toward_insert
         }))?;
     }
     if root.anchor == PegRootMode::Stake
@@ -1079,17 +1342,51 @@ fn add_peg_at(insert: &str, p: [f64; 3], n: [f64; 3], t: f64, lock: PegLock, len
             "operation": "cut", "targets": [mold]
         }))?;
     }
+    Ok(made)
+}
+
+/// Clears any mold material in front of a plate insert (between it and the cavity/part) within the
+/// plate's footprint, from the plate's inner plane `t` back by `front` mm. A plate footprint covers
+/// just the supported face; without this, rounded cavity corners or a thinner stepped layer can
+/// leave mold lips over the plate's mating face and finger notch. The relief stays close to the
+/// plate's inner plane; it runs through both halves where the supported face spans the parting
+/// plane, so the whole mating face is open.
+#[allow(clippy::too_many_arguments)]
+fn clear_in_front_plate(f: Frame, mold: &str, fp: &FacePlane, outline: &[Vec<(f64, f64)>], lo: [f64; 2], hi: [f64; 2], t: f64, front: f64) -> Result<(), PluginError> {
+    if front <= 0.0 {
+        return Ok(());
+    }
+    let prism = if outline.is_empty() {
+        oriented_slab_span(fp, lo[0], hi[0], lo[1], hi[1], t - front, front)?.0
+    } else {
+        outline_prism(f, fp, outline, t - front, front, "Plate relief")?
+    };
+    run("solid.combine", json!({"target": mold, "tools": [prism], "operation": "cut"}))?;
     Ok(())
 }
 
 /// A finger notch through the edge of a flat-face plate insert: a round bite at the middle of its
-/// +e1 edge, so a nail or tool can lift the plate out of its pocket.
-fn cut_finger_notch(piece: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], margin: f64, t: f64, depth: f64) -> Result<(), PluginError> {
-    let (u0, u1) = (lo[0] - margin, hi[0] + margin);
-    let (v0, v1) = (lo[1] - margin, hi[1] + margin);
-    let r = ((v1 - v0).min(u1 - u0) * 0.25).clamp(1.2, 3.0);
-    let vm = (v0 + v1) / 2.0;
-    let centre = fp.at(u1, vm);
+/// rightmost (+e1) edge, so a nail or tool can lift the plate out of its pocket.
+fn cut_finger_notch(piece: &str, fp: &FacePlane, outline: &[Vec<(f64, f64)>], lo: [f64; 2], hi: [f64; 2], t: f64, depth: f64) -> Result<(), PluginError> {
+    let r = (((hi[1] - lo[1]).min(hi[0] - lo[0])) * 0.25).clamp(1.2, 3.0);
+    // On a real face outline put the bite at the middle of the edge furthest along +e1; on a
+    // rectangle that is simply the middle of the right edge.
+    let centre_uv = if let Some(outer) = outline.first() {
+        let n = outer.len();
+        let mut best: Option<((f64, f64), f64)> = None;
+        for k in 0..n {
+            let a = outer[k];
+            let b = outer[(k + 1) % n];
+            let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            if best.is_none_or(|(_, u)| mid.0 > u) {
+                best = Some((mid, mid.0));
+            }
+        }
+        best.map(|(m, _)| m).unwrap_or((hi[0], (lo[1] + hi[1]) / 2.0))
+    } else {
+        (hi[0], (lo[1] + hi[1]) / 2.0)
+    };
+    let centre = fp.at(centre_uv.0, centre_uv.1);
     let base = fp.along(centre, t - 1.0);
     run("solid.cylinder", json!({
         "diameter": 2.0 * r, "height": depth + 2.0, "base": base, "axis": fp.n,
@@ -1443,14 +1740,17 @@ fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize
             + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 }
             + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 };
         for g in support_geom {
-            if let Some(fp) = &g.fp {
+            if g.fp.is_some() {
                 let pegs = if o.pegs { peg_points(g.lo, g.hi, d, MAX_PEGS).len() } else { 0 };
                 let notch = if o.finger_notch && o.support_style == SupportStyle::Plate { 1 } else { 0 };
-                let probe = if o.pegs { 1 } else { 0 };
-                tail += 9 + notch + probe + if fp.axis_aligned() { 0 } else { 1 } + pegs * per_peg;
+                let probe = if o.pegs { 2 } else { 0 };
+                let relief = if o.support_style == SupportStyle::Plate { 3 } else { 0 };
+                let prism = 5;
+                let merge = if o.pegs && pegs > 0 { 1 } else { 0 };
+                tail += 9 + notch + probe + relief + prism + merge + pegs * per_peg;
             } else {
                 // A curved (conformal) insert: face surface tools plus up to the peg cap.
-                tail += 20 + if o.pegs { MAX_PEGS * per_peg } else { 0 };
+                tail += 20 + if o.pegs { MAX_PEGS * per_peg + 2 } else { 0 };
             }
         }
     }
@@ -1912,7 +2212,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if o.support_insert {
             for g in &support_geom {
                 if let Some(fp) = g.fp.as_ref() {
-                    let (lo, hi) = support_slab_box(o, fp, g.lo, g.hi, extent_uv, wmin, wmax);
+                    let (lo, hi) = support_slab_box(o, fp, g.lo, g.hi, wmin, wmax);
                     insert_rects.push(uv_rect(dir, lo, hi));
                 }
             }
@@ -2190,7 +2490,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     && o.finger_notch
                     && let Some(fp) = g.fp.as_ref()
                 {
-                    cut_finger_notch(&piece, fp, g.lo, g.hi, extent_uv + o.door_gap, thickness, back_w - thickness)?;
+                    // The conformal piece covers the face itself (no rim margin).
+                    cut_finger_notch(&piece, fp, &g.outline, g.lo, g.hi, thickness, back_w - thickness)?;
                 }
                 let root = PegRootSpec {
                     anchor: o.peg_anchor,
@@ -2243,22 +2544,38 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 return Err(PluginError::Trap("lost the supported face of an insert".into()));
             };
             let fp = g.fp.as_ref().ok_or_else(|| PluginError::Trap("curved support reached the flat insert path".into()))?;
-            let margin = extent_uv + o.door_gap;
+            // Both styles take just the real face footprint (the face's outline on the part mesh,
+            // not a rectangle round it), so an insert never reaches into neighbouring geometry or
+            // overlaps the mold/silicone beyond its face.
             let available = MAX_PEGS.min(peg_budget);
             // On a stepped outline layer the insert's real inner surface can sit outside the
             // nominal plane `thickness`; find it per peg before the mold is cut for this insert.
             let (inners, _layout) = if o.pegs && available > 0 && stepped_layer {
-                let (points, length, d) = peg_layout(g.lo, g.hi, thickness, o.peg_length.fraction(), available);
+                let (points, length, d) = peg_layout(g.lo, g.hi, &g.outline, thickness, o.peg_length.fraction(), available);
                 let inners = stepped_surface_inners(&mold, fp, &points, thickness, outline_cell)?;
                 (inners, Some((length, d)))
             } else {
                 (Vec::new(), None)
             };
             let height = if plate_style { o.support_depth } else { slab_height(fp, thickness, wmin, wmax) };
-            let (slab, lo, hi) = oriented_slab_span(fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, thickness, height)?;
+            let slab = if g.outline.is_empty() {
+                let margin = if plate_style { 0.0 } else { extent_uv + o.door_gap };
+                oriented_slab_span(fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, thickness, height)?.0
+            } else {
+                outline_prism(f, fp, &g.outline, thickness, height, "Support slab")?
+            };
+            let (lo, hi) = slab_bounds_span(fp, g.lo[0], g.hi[0], g.lo[1], g.hi[1], thickness, height);
             let piece = cut_piece_with(&mold, &slab, o.door_gap, kind)?;
-            if plate_style && o.finger_notch {
-                cut_finger_notch(&piece, fp, g.lo, g.hi, margin, thickness, height)?;
+            if plate_style {
+                // Exact offset needs no relief: its face is flat at the nominal plane, clear of the
+                // cavity. A stacked/smooth outline can sit a little in front of the plate.
+                if !by_offset {
+                    let front = if stepped_layer { 3.0 * outline_cell + 0.5 } else { 1.5 * outline_cell + 0.5 };
+                    clear_in_front_plate(f, &mold, fp, &g.outline, g.lo, g.hi, thickness, front)?;
+                }
+                if o.finger_notch {
+                    cut_finger_notch(&piece, fp, &g.outline, g.lo, g.hi, thickness, height)?;
+                }
             }
             let root = PegRootSpec {
                 anchor: o.peg_anchor,
@@ -2269,7 +2586,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 mold: Some(mold.as_str()),
             };
             let pegs = if o.pegs && available > 0 {
-                add_pegs(&piece, fp, g.lo, g.hi, thickness, o.peg_lock, o.peg_length.fraction(), available, &inners, &root)?
+                add_pegs(&piece, fp, g.lo, g.hi, &g.outline, thickness, o.peg_lock, o.peg_length.fraction(), available, &inners, &root)?
             } else {
                 0
             };
@@ -2312,15 +2629,74 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // is the piece beyond the parting (a base plate when the parting is at the face).
     let at_face = o.floor.is_none()
         && o.exposed.is_some_and(|(ea, es)| ea == f.w && if es < 0.0 { parting <= bounds.min[2] + 0.5 } else { parting >= bounds.max[2] - 0.5 });
+    let mut extra_top: Vec<String> = Vec::new();
+    let mut extra_bottom: Vec<String> = Vec::new();
     let (top, bottom): (String, Option<String>) = if at_face {
         notes.push("the parting is at the exposed face, so the mold is one piece".into());
         (host::rename(&mold, "Mold")?, None)
     } else {
         let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, parting), "normal": f.normal()}}))?;
-        let other = host::created(&reply, "solid.split_body")?;
-        let boxes = host::boxes(&[&mold, &other])?;
-        let (top, bottom) = if f.local(boxes[0].0)[2] > f.local(boxes[1].0)[2] { (mold, other) } else { (other, mold) };
-        (host::rename(&top, "Mold top")?, Some(host::rename(&bottom, "Mold bottom")?))
+        let created: Vec<String> = reply["created_bodies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if created.is_empty() {
+            return Err(PluginError::Trap("solid.split_body made no new body".into()));
+        }
+        // A split may leave more than two bodies when a cut has left a detached piece in a half
+        // (a non-convex support insert through the wall, say): keep every piece with its half,
+        // the largest piece on each side taking the half's name.
+        let mut pieces: Vec<String> = vec![mold.clone()];
+        pieces.extend(created);
+        let refs: Vec<&str> = pieces.iter().map(String::as_str).collect();
+        let boxes = host::boxes(&refs)?;
+        let mut top_side: Vec<(String, f64)> = Vec::new();
+        let mut bottom_side: Vec<(String, f64)> = Vec::new();
+        for (name, (lo, hi)) in pieces.into_iter().zip(boxes.into_iter()) {
+            let mid_w = f.local([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0))[2];
+            let size: f64 = (0..3).map(|i| (hi[i] - lo[i]).max(0.0)).product();
+            if mid_w >= parting {
+                top_side.push((name, size));
+            } else {
+                bottom_side.push((name, size));
+            }
+        }
+        let pick = |side: &mut Vec<(String, f64)>| -> Option<String> {
+            if side.is_empty() {
+                return None;
+            }
+            let best = side.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i).unwrap_or(0);
+            Some(side.remove(best).0)
+        };
+        let Some(top_main) = pick(&mut top_side) else {
+            return Err(PluginError::Trap("solid.split_body left nothing on the top side".into()));
+        };
+        let bottom_main = pick(&mut bottom_side);
+        let mut extra_i = 0usize;
+        for (name, _) in top_side.into_iter().chain(bottom_side.into_iter()) {
+            extra_i += 1;
+            let (lo, hi) = host::boxes(&[name.as_str()])?[0];
+            let mid = f.local([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0))[2];
+            let is_top_piece = mid >= parting;
+            let role = if is_top_piece { "Mold top extra" } else { "Mold bottom extra" };
+            let named = host::rename(&name, &format!("{role} {extra_i}"))?;
+            if is_top_piece {
+                extra_top.push(named);
+            } else {
+                extra_bottom.push(named);
+            }
+        }
+        let top = host::rename(&top_main, "Mold top")?;
+        let bottom = match bottom_main {
+            Some(b) => Some(host::rename(&b, "Mold bottom")?),
+            None => None,
+        };
+        if extra_i > 0 {
+            notes.push(format!("the parting left {extra_i} detached mold piece{} beside the halves", if extra_i == 1 { "" } else { "s" }));
+        }
+        (top, bottom)
     };
 
     // Doors: where the mother mold would lock on the part, a piece that pulls out sideways.
@@ -2498,18 +2874,27 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if let Some(b) = &bottom {
         host::colour(b, BOTTOM_COLOUR)?;
     }
+    for b in &extra_top {
+        host::colour(b, TOP_COLOUR)?;
+    }
+    for b in &extra_bottom {
+        host::colour(b, BOTTOM_COLOUR)?;
+    }
     run("appearance.assign", json!({"bodies": [silicone], "color": SILICONE_COLOUR, "opacity": 0.55}))?;
     if o.hide_part {
         host::hide(&[part])?;
     }
     let mut made: Vec<&str> = vec![&top, &silicone];
     made.extend(bottom.as_deref());
+    made.extend(extra_top.iter().map(String::as_str));
+    made.extend(extra_bottom.iter().map(String::as_str));
     made.extend(door_list.iter().filter_map(|d| d["body"].as_str()));
     made.extend(insert_bodies.iter().map(String::as_str));
     made.extend(lid.as_deref());
     made.extend(extra_pieces.iter().map(String::as_str));
     if o.lay_out && bottom.is_some() {
         let mut moving: Vec<&str> = vec![&top];
+        moving.extend(extra_top.iter().map(String::as_str));
         moving.extend(top_doors.iter().map(String::as_str));
         moving.extend(top_extra.iter().map(String::as_str));
         features::lay_out_bodies(&moving, f, &blk, parting)?;
@@ -2537,6 +2922,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         ),
         "part": part,
         "halves": {"top": top, "bottom": bottom},
+        "extra_mold_pieces": extra_top.iter().chain(extra_bottom.iter()).collect::<Vec<_>>(),
         "exposed_face": o.exposed.map(side_name),
         "floor": o.floor.map(|e| json!({"side": side_name(e), "thickness": r(o.floor_thickness), "fused": true})),
         "shell_method": if by_offset { "offset" } else { "outline" },
@@ -2669,6 +3055,33 @@ mod tests {
         let s = 17.0f64.sqrt();
         assert!((q[0] - (10.0 + 12.0 / s)).abs() < 1e-12 && q[1].abs() < 1e-12 && (q[2] - 3.0 / s).abs() < 1e-12);
         assert!(torus.near(q, 1e-12) && !torus.near([14.0, 0.0, 1.0], 0.5));
+    }
+
+    #[test]
+    fn a_face_outline_is_the_real_face_polygon_not_its_bounding_box() {
+        let mesh = crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [30.0, 20.0, 10.0]);
+        let fp = FacePlane { c: [15.0, 10.0, 10.0], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] };
+        let loops = face_outline(&mesh, &fp, [15.0, 10.0, 10.0]).unwrap();
+        assert_eq!(loops.len(), 1);
+        assert!((poly_area(&loops[0]) - 600.0).abs() < 1e-6);
+        assert!(inside_outline(&loops, 10.0, 5.0));
+        assert!(!inside_outline(&loops, 16.0, 0.0));
+        // A hole loop excludes its interior.
+        let ring = vec![
+            vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
+            vec![(3.0, 3.0), (3.0, 7.0), (7.0, 7.0), (7.0, 3.0)],
+        ];
+        assert!(inside_outline(&ring, 1.0, 1.0));
+        assert!(!inside_outline(&ring, 5.0, 5.0));
+        // A mesh shifted by host::part_mesh to touch the body's exact box still gives the true
+        // face outline (shift undone), not one moved off centre onto the face edge.
+        let mut shifted = mesh.clone();
+        shifted.translate([0.5, -0.25, 0.1]);
+        let loops = face_outline(&shifted, &fp, [15.5, 9.75, 10.1]).unwrap();
+        assert_eq!(loops.len(), 1);
+        let min_u = loops[0].iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let max_u = loops[0].iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        assert!((min_u + 15.0).abs() < 1e-9 && (max_u - 15.0).abs() < 1e-9);
     }
 
     #[test]

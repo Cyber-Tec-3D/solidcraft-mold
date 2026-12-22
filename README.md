@@ -139,20 +139,24 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
 - **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
   curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
-  under the mold wall). A **backing insert** stays with the cured silicone: flat faces keep a
-  square-cut slab, while curved faces use a conformal insert that follows the face (a finite backing
-  behind the real cavity for more silicone, or the filled cavity out to the wall for less). Mixed flat
-  and curved faces work in one run.
+  under the mold wall). A **backing insert** stays with the cured silicone: flat faces take the real
+  outline of the face on the part mesh (not its bounding rectangle), so the insert never reaches into
+  a neighbouring cavity or the silicone around it; curved faces use a conformal insert that follows
+  the face (a finite backing behind the real cavity for more silicone, or the filled cavity out to
+  the wall for less). Mixed flat and curved faces work in one run.
 - **Support insert style**: **Block** (default) is the monolithic insert through the mold wall on a
   flat face. **Plate** is a thin face-depth insert behind the silicone (**Support plate depth**, 3 mm
   default, 1.5 to 5 mm), sitting outside the silicone boundary and pocketed into the mold body, so
-  the wall stays solid behind it and the plate lifts out and can be reused. The same depth sets the
+  the wall stays solid behind it and the plate lifts out and can be reused; on a stacked outline
+  layer any mold material left in front of its mating face is cleared so the plate keeps a flat
+  exposed face and its finger notch stays usable. The same depth sets the
   conformal backing on curved faces. A plate must leave mold wall behind it; a depth that does not
   fit is refused with the largest depth that does.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
-  peg follows its own point's normal). Their tips keep the rule: **normal** (2/3 of the silicone's
-  thickness) or **short** (1/2), leaving cover over the part, with **ribs**, a flared **head**, or
-  both. The **root** reaches 1 mm into the insert; on a stepped stacked-outline layer the real insert
+  peg follows its own point's normal) where the insert has material behind the face (a peg in a
+  port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**
+  (2/3 of the silicone's thickness) or **short** (1/2), leaving cover over the part, with **ribs**, a
+  flared **head**, or both. The **root** reaches 1 mm into the insert; on a stepped stacked-outline layer the real insert
   surface is measured at each peg (it can sit a cell outside the nominal layer) so the root still
   reaches it. **Peg root** is **clamped** (inside the insert, kept short of a plate's back face) or
   **stake** (plate style: through the plate, across the pocket gap and 1.5 mm into a matching
