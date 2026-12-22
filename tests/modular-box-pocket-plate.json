@@ -6,7 +6,7 @@
     "reply": {
       "result": {
         "part": "Plate",
-        "host_calls": 19,
+        "host_calls": 21,
         "inside_mm": [
           126.7,
           126.7,
@@ -20,7 +20,8 @@
           "264.4 ml in the box (about 291 g); mix 291 ml, about 320 g (10 % extra), and pour it to 12.7 mm above the part",
           "the box holds 264.4 ml of silicone round a 71.3 ml part",
           "the box has no bottom: set it on tape, film or a board, sealed well, before you pour",
-          "the hollow under the part stays empty: silicone cannot flow into a hollow that opens only onto the base plate, so about 28.672 ml under the part stays empty: turn the part over, or plug the hollow with clay before you pour"
+          "the hollow under the part stays empty: silicone cannot flow into a hollow that opens only onto the base plate, so about 28.672 ml under the part stays empty: turn the part over, or plug the hollow with clay before you pour",
+          "about 11 ml of the silicone is in the box's corners and sides, more than 12.7 mm from the part: fillers there save silicone, if they stay at least that far from the part"
         ]
       }
     },

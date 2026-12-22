@@ -165,6 +165,50 @@ pub fn silicone_ml(inside_x: f64, inside_y: f64, fill: f64, part_volume: f64) ->
     (inside_x * inside_y * fill - part_volume).max(0.0) / 1000.0
 }
 
+/// The convex hull of points seen from above, counter-clockwise (Andrew's monotone chain).
+fn hull(points: &[[f64; 3]]) -> Vec<(f64, f64)> {
+    let mut p: Vec<(f64, f64)> = points.iter().map(|p| (p[0], p[1])).collect();
+    p.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    p.dedup();
+    if p.len() < 3 {
+        return p;
+    }
+    let half = |points: &mut dyn Iterator<Item = (f64, f64)>| {
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        for c in points {
+            while let [.., a, b] = out[..] {
+                if (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0) > 0.0 {
+                    break;
+                }
+                out.pop();
+            }
+            out.push(c);
+        }
+        out.pop(); // the other half starts with it
+        out
+    };
+    let mut out = half(&mut p.iter().copied());
+    out.extend(half(&mut p.iter().rev().copied()));
+    out
+}
+
+/// The silicone in the box's corners and sides that the part does not need, in ml: what lies
+/// farther than `gap` outside the part's outline from above, up to the fill height. The outline is
+/// the convex hull of the part's points, and a convex shape grown by `gap` has the area
+/// A + P gap + pi gap^2 exactly, so nothing is sampled. Notches in the outline are bridged over,
+/// so silicone in a notch is not counted.
+pub fn corner_ml(inside_x: f64, inside_y: f64, fill: f64, gap: f64, points: &[[f64; 3]]) -> f64 {
+    let h = hull(points);
+    let (mut area, mut around) = (0.0, 0.0);
+    for (i, a) in h.iter().enumerate() {
+        let b = h[(i + 1) % h.len()];
+        area += (a.0 * b.1 - b.0 * a.1) / 2.0;
+        around += (b.0 - a.0).hypot(b.1 - a.1);
+    }
+    let needed = area + around * gap + std::f64::consts::PI * gap * gap;
+    (inside_x * inside_y - needed).max(0.0) * fill / 1000.0
+}
+
 /// The layers a box needs to be twice the height of the silicone, for degassing it in the box.
 pub fn degas_layers(kit: &Kit, fill: f64) -> usize {
     (((2.0 * fill - EPS) / kit.layer_height).ceil() as usize).max(1)
@@ -204,6 +248,20 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let need = [max[0] - min[0] + 2.0 * o.gap, max[1] - min[1] + 2.0 * o.gap];
     let fill = max[2] - min[2] + o.gap;
     let lay = layout(kit, need[0], need[1], fill).map_err(PluginError::Unsupported)?;
+
+    // Only the corner estimate needs the part's triangles, so a part `part_mesh` refuses (one with
+    // too many faces) still gets its box, and a note instead of the number.
+    let corners_ml = match host::part_mesh(part, min, max) {
+        Ok(mesh) => Some(corner_ml(
+            lay.inside_x,
+            lay.inside_y,
+            fill,
+            o.gap,
+            &mesh.points,
+        )),
+        Err(PluginError::Unsupported(_)) => None,
+        Err(e) => return Err(e),
+    };
 
     let (cx, cy) = ((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0);
     let (hx, hy) = (lay.inside_x / 2.0, lay.inside_y / 2.0);
@@ -344,10 +402,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             r(2.0 * fill), count(degas, "layer"), count(lay.layers, "layer"), r(lay.box_height)
         ));
     }
-    // One plain hint when the box is more than an inch longer than the part and its gap need in
-    // a direction: the empty side can be filled with a block to save silicone.
-    if lay.inside_x - need[0] > kit.one_inch + EPS || lay.inside_y - need[1] > kit.one_inch + EPS {
-        notes.push("You can fill the empty side with a block to save silicone.".to_string());
+    // Under a millilitre is not worth a filler, so it is only in the reply's number.
+    match corners_ml {
+        Some(waste) if waste >= 1.0 => notes.push(format!(
+            "about {} ml of the silicone is in the box's corners and sides, more than {} mm from the part: fillers there save silicone, if they stay at least that far from the part",
+            waste.round(),
+            r(o.gap)
+        )),
+        Some(_) => {}
+        None => notes.push(
+            "how much silicone the box's corners take could not be worked out for this part, most likely because it has too many faces".to_string(),
+        ),
     }
     Ok(json!({
         "summary": format!(
@@ -369,6 +434,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         },
         "silicone_ml": in_box,
         "silicone_g": (ml * o.density).round(),
+        "corner_ml": corners_ml.map(|w| (w * 10.0).round() / 10.0),
         "notes": notes,
     }))
 }
@@ -436,6 +502,58 @@ mod tests {
         let ml = silicone_ml(lay.inside_x, lay.inside_y, 82.7, 93_800.0);
         close(ml, 754.841763);
         close(ml * 1.08, 815.229104);
+    }
+
+    /// The corner points of a plain block on the base plate.
+    fn slab(x: f64, y: f64) -> Vec<[f64; 3]> {
+        [0.0, 10.0]
+            .iter()
+            .flat_map(|&z| [[0.0, 0.0, z], [x, 0.0, z], [x, y, z], [0.0, y, z]])
+            .collect()
+    }
+
+    #[test]
+    fn the_silicone_in_the_corners() {
+        let pi = std::f64::consts::PI;
+        // A 25.4 mm cylinder in a 50.8 mm box, 12.7 mm all round: the box less a circle of 25.4 mm
+        // radius, 38.1 mm high, is 21.099 ml. As 720 flats it is a hair more.
+        let round: Vec<[f64; 3]> = (0..720)
+            .map(|i| (i as f64 / 2.0).to_radians())
+            .map(|a| [12.7 * a.cos(), 12.7 * a.sin(), 0.0])
+            .collect();
+        let ml = corner_ml(50.8, 50.8, 38.1, 12.7, &round);
+        let exact = (50.8 * 50.8 - pi * 25.4 * 25.4) * 0.0381;
+        assert!((ml - exact).abs() < 1e-3, "{ml} is not {exact}");
+        // A 25.4 mm cube fits the same box exactly: only the roundings of its corners are over.
+        let cube = corner_ml(50.8, 50.8, 38.1, 12.7, &slab(25.4, 25.4));
+        close(cube, 12.7 * 12.7 * (4.0 - pi) * 0.0381);
+        // A part that fills a big box to its gap leaves next to nothing.
+        let full = corner_ml(177.2, 177.2, 102.0, 2.0, &slab(173.2, 173.2));
+        close(full, 4.0 * (4.0 - pi) * 0.102);
+        // A plate 0.2 mm thin is not missed.
+        let thin = corner_ml(126.7, 177.2, 95.0, 55.0, &slab(0.2, 60.0));
+        let needed = 0.2 * 60.0 + 2.0 * 60.2 * 55.0 + pi * 55.0 * 55.0;
+        close(thin, (126.7 * 177.2 - needed) * 0.095);
+    }
+
+    #[test]
+    fn a_notch_in_the_outline_is_bridged_over() {
+        // An L: its hull is the 40 mm square less half of the 30 mm square notch.
+        let l = [
+            [0.0, 0.0, 0.0],
+            [40.0, 0.0, 0.0],
+            [40.0, 10.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [10.0, 40.0, 0.0],
+            [0.0, 40.0, 0.0],
+        ];
+        assert_eq!(hull(&l).len(), 5);
+        let around = 100.0 + 30.0 * 2f64.sqrt();
+        let needed = 1150.0 + around * 5.0 + std::f64::consts::PI * 25.0;
+        close(
+            corner_ml(50.8, 50.8, 20.0, 5.0, &l),
+            (50.8 * 50.8 - needed) * 0.02,
+        );
     }
 
     #[test]

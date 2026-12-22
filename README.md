@@ -139,9 +139,10 @@ can be added beside it).
   kits, and the silicone in ml and grams (**density** a setting, 1.1 by default).
 - It warns that the box has **no bottom** (seal tape, film or a board well), that degassing the
   silicone in the box needs a box **twice the height** of the silicone, and says how much
-  silicone the box holds round the part; when the box is more than an inch longer than the part
-  and its gap need in a direction, it hints to fill the empty side with a block to save
-  silicone.
+  silicone the box holds round the part.
+- It estimates how much of the silicone is in the box's **corners and sides**, farther from the
+  part than the thickness you chose: **fillers** there save silicone. Silicone in a notch of the
+  part's outline is not counted.
 - A **hollow under the part**, open only onto the base plate, and a **cavity sealed inside** the
   part stay empty: the tool says so and leaves both out of the amount to mix.
 
