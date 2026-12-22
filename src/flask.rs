@@ -14,6 +14,7 @@ use crate::craft::plugin::types::PluginError;
 use crate::host::{self, run, step};
 use crate::invalid;
 use crate::plan::{self, Bounds, Frame, Parting};
+use crate::ports::{self, Direction};
 use crate::survey::Survey;
 use serde_json::{Value, json};
 use std::f64::consts::PI;
@@ -434,11 +435,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }))?;
     }
     if let Some(d) = o.sizes.screw {
-        for [x, y, z] in lay.screw_holes() {
-            run("solid.cylinder", json!({
-                "diameter": d, "height": THICKNESS + 2.0, "base": [x - THICKNESS / 2.0 - 1.0, y, z], "axis": "X",
-                "operation": "cut", "targets": [cope]
-            }))?;
+        let along_x = Direction { axis: 0, sign: 1.0 };
+        for at in lay.screw_holes() {
+            // From 1 mm before the tongue to 1 mm past it, which the cut adds itself.
+            let [y, z, x] = along_x.local(at);
+            ports::cut_port(&[&cope], along_x, (y, z), x - THICKNESS / 2.0 - 1.0, x + THICKNESS / 2.0, d, false)?;
         }
     }
 
@@ -716,7 +717,8 @@ mod tests {
     #[test]
     fn a_run_stays_far_under_the_host_call_limit() {
         let l = plaque(Sizes { grooves: MAX_GROOVES as usize, groove_width: 2.0, screw: Some(4.5), ..sizes() }).unwrap();
-        // The boxes and screw holes, and about 15 calls to read, check, colour and show.
-        assert!(l.boxes().len() + l.screw_holes().len() + 15 < 64);
+        // The boxes and screw holes, and at most 20 calls more: 4 progress steps, 8 to read the part
+        // (2 of them for a part in a component) and name the frames, 4 to check, 4 to colour and show.
+        assert!(l.boxes().len() + l.screw_holes().len() + 20 < 64);
     }
 }
