@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "taper-tilted-base.sc",
+  "params": {"keys": false, "vents": 0, "bolts": false, "parting": "height", "parting_height": 0},
+  "expect": {"error": "invalid_input", "message": "only touches it"}
+}
