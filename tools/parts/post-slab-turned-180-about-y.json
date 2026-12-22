@@ -1,0 +1,7 @@
+{"commands":[
+ {"command":"component.create","params":{"name":"Holder","grounded":false}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":10,"corner":[0,0,0],"body_name":"Part","operation":"new"}},
+ {"command":"solid.box","params":{"length":8,"width":8,"height":30,"corner":[2,2,5],"operation":"join","targets":["Part"]}},
+ {"command":"component.activate.parent","params":{}},
+ {"command":"occurrence.move","params":{"occurrence":"Holder:1","axis":[0,1,0],"angle":"180 deg","origin":[0,0,0]}}
+]}

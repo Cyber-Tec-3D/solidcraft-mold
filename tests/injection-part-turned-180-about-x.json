@@ -1,0 +1,36 @@
+{
+  "entry": "injection-mold",
+  "design": "post-slab-turned-180-about-x.sc",
+  "params": {
+    "parting": "widest"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": {
+          "cavity": "Cavity insert",
+          "core": "Core insert"
+        },
+        "parting": {
+          "kind": "flat",
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin": [
+            20.0,
+            -20.0,
+            0.088
+          ]
+        }
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 358706.539524
+      }
+    }
+  }
+}
