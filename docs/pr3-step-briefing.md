@@ -2,9 +2,9 @@
 
 Status: **draft plan to claim the PR3 worklane.** No implementation yet.
 
-Base: `main` at `f59d83c` (MoldCraft 0.8.0, including PR #2 silicone mold and PR #26 component placement).
+Base: `main` at `f48209d` (MoldCraft 0.8.1, including PR #2 silicone mold, PR #26 component placement and the #27 tilted/crowned base fix for the casting mold).
 Host target: SolidCraft **0.68.0** (`min_host_version` stays `0.68.0`).
-Related: PR #2 follow-up review items; issue #20 (split `silicone_mold.rs` after this work).
+Related: PR #2 follow-up review items; issue #20 (split `silicone_mold.rs` after this work); maintainer worklane in PR #28 (own modules, casting-only mesh #7).
 
 ## Goal
 
@@ -32,7 +32,7 @@ On SolidCraft 0.68.0, make MoldCraft reliable on complex and heavy parts:
 2. **Floor-capped exposed pour side still ends on the part (SM-12).**
    `silicone-mold-block-exposed-top-floor-wall5` at (15, 10), Z 10: only vent edges touch the silicone (~3 mm²); a disc and plate behave the same; pouring from the other side works on the disc. Put the spout over the silicone ring beside the part (or require another pour side) and verify the fill path, not just hole position.
 3. **Hollow cup reports disconnected silicone (SM-14 minimum).**
-   `silicone-mold-cup-exposed-floor` leaves 15.5 ml inside the cup with no opening and the reply is silent. Capture the split reply/created bodies from the silicone cut and report disconnected silicone in the reply. A general loose-core detector or fill/vent path is a stretch follow-up after a spike.
+   `silicone-mold-cup-exposed-floor` leaves 15.5 ml inside the cup with no opening and the reply is silent. Capture the split reply/created bodies from the silicone cut and report disconnected silicone in the reply. Also check the cheap sealed-mold signal from the maintainer: after the split, `inspect.measure` reports the closed shells of each half, and a half with a closed hollow cannot release the part (fold into the same report where 0.68.0 supports it). A general loose-core detector or fill/vent path is a stretch follow-up after a spike.
 4. **Key-aware support-offset suggestion (SM-15).**
    An 8 mm offset in a 10 mm wall suggested 7 mm, which overlaps a key on block face 2. Compute a conservative analytic bound including key positions (parse keys before validating the support offset); verify the suggested value builds without interference.
 5. **`lid.sc` default refusal hint (SM-19): only if an up-front pre-check is proven.**
@@ -45,7 +45,7 @@ On SolidCraft 0.68.0, make MoldCraft reliable on complex and heavy parts:
 ### WL1 - Intake and mesh-body honesty
 
 - Update `wit/plugin.wit` from host 0.68.0 for `control.usage()` (`run-usage`: fuel, host calls, guest elapsed/deadline).
-- Detect mesh bodies from `inspect.measure` (`measured_by:"mesh"`, `face_types["mesh"]`, `faces` = triangle count) and refuse before `model.mesh`, `model.faces` or any edit. Validate all parts/targets before the first edit in every entry.
+- Detect mesh bodies from `inspect.measure` (`measured_by:"mesh"`, `face_types["mesh"]`, `faces` = triangle count) and refuse before `model.mesh`, `model.faces` or any edit. Validate all parts/targets before the first edit in every entry. **Exception (maintainer PR #28 comment):** leave the casting mold's intake out of this mesh-body refusal so casting-only mesh support #7 can convert a copy in `src/mesh_part.rs` (one call in `src/casting.rs`); apply the refusal to silicone-mold, injection-mold, silicone-box and mold-ports.
 - Remove the old "make a reduced mesh copy and pick that" advice.
 - Gate and cache `model.faces` on `kernel.faces`; avoid oversized face lists on heavy B-rep.
 - Remove ignored MCP-only `summary: true` from in-plugin `inspect.measure` calls and fold double `names_only` reads into one.
@@ -77,7 +77,7 @@ On SolidCraft 0.68.0, make MoldCraft reliable on complex and heavy parts:
 - Add an MCP invariant script (`tools/budget_check.py` or similar): checks `result.host_calls == usage.host_calls`, `planned_calls` bounds, `<= 256`, guest time/fuel within limits, fill/interference, undo/redo and untouched design on error; runs generated 70k/140k mesh checks.
 - Keep native test seam/bench and mesh test helpers from the Mould Maker ports; real guest usage comes from `plugin.run`/`plugin test` (`expect.reply.usage`).
 - Update the 12 exact `host_calls` pins on curved-support fixtures and the support-refused fixture (the 4-face/stake/8-piece case should become a success case; add a genuinely over-budget fixture).
-- Docs: fix "30 to 60 seconds" vs 30 s guest deadline, "20 slabs ... at most 16,384 triangles", mesh-body refusal/Convert Mesh, 32 slabs, tiers/call-lean rules. Preview is supported; do not list it as broken. Bump `plugin.json` and `solidcraft-workshop.json` versions together from 0.8.0.
+- Docs: fix "30 to 60 seconds" vs 30 s guest deadline, "20 slabs ... at most 16,384 triangles", mesh-body refusal/Convert Mesh (casting mold excluded for #7), 32 slabs, tiers/call-lean rules. Preview is supported; do not list it as broken. Bump `plugin.json` and `solidcraft-workshop.json` versions together from 0.8.1.
 
 ## Deferred / not in PR3
 
