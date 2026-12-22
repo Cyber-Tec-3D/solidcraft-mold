@@ -32,6 +32,9 @@ const FLAT: f64 = 0.7;
 const COLLAR: f64 = 0.25;
 /// How far cutters run past what they cut, so no two faces lie on each other.
 const OVER: f64 = 1.0;
+/// A taper that takes less than this off the radius (mm) is left out. SolidCraft 0.68.0 fails on a step
+/// of 0.00001 mm and takes 0.00003 mm; this is well clear of both, and nothing in sand.
+const LEAST_STEP: f64 = 0.001;
 /// The least overlap of core and part that counts (mm³): less is rounding along the hole's wall.
 const TOUCH_MM3: f64 = 0.01;
 /// The least share of the hole's wall missing that counts as an opening: less is rounding.
@@ -201,10 +204,19 @@ impl Hole {
     }
     /// How much of the way from `from` to `to` along the axis is clear of the part within `radius`:
     /// `None` when all of it is, else the length up to the first thing met. Outside the hole both
-    /// ways: `far` looks past its far end, else before its start.
-    fn clear_length(&self, mesh: &Mesh, far: bool, from: f64, to: f64, radius: f64) -> Option<f64> {
+    /// ways: `far` looks past its far end, else before its start. `flat` is the seat's flat: how far
+    /// it is from the axis, and the clearance; past the print's round collar nothing beyond it counts.
+    fn clear_length(&self, mesh: &Mesh, far: bool, from: f64, to: f64, radius: f64, flat: Option<(f64, f64)>) -> Option<f64> {
         let (origin, axis) = if far { (self.at(self.depth), self.axis) } else { (self.start, self.axis.map(|x| -x)) };
-        let hit = |end: f64| mesh.triangles.iter().any(|t| meets(t.map(|i| sub(mesh.points[i], origin)), axis, from, end, radius));
+        let [_, _, w] = self.directions();
+        let hit = |end: f64| {
+            // The flat starts a share of the print along, so a shorter print has it sooner.
+            let round = flat.map_or(end, |(_, clearance)| COLLAR * (end - clearance) + clearance);
+            mesh.triangles.iter().any(|t| {
+                let t = t.map(|i| sub(mesh.points[i], origin));
+                meets(t, axis, from, round, radius, None) || flat.is_some_and(|(depth, _)| meets(t, axis, round.max(from), end, radius, Some((w, depth))))
+            })
+        };
         if !hit(to) {
             return None;
         }
@@ -218,12 +230,14 @@ impl Hole {
 }
 
 /// Whether a triangle comes within `radius` of the axis line through the origin, somewhere from
-/// `from` to `to` along it.
-fn meets(tri: [V3; 3], axis: V3, from: f64, to: f64, radius: f64) -> bool {
-    // The part of the triangle between the two planes across the axis.
+/// `from` to `to` along it. With a `flat`, only what is above it counts: which way is up, and how far
+/// under the axis it is.
+fn meets(tri: [V3; 3], axis: V3, from: f64, to: f64, radius: f64, flat: Option<(V3, f64)>) -> bool {
+    // The part of the triangle between the two planes across the axis, and above the flat.
     let mut poly = tri.to_vec();
-    for (sign, limit) in [(1.0, from), (-1.0, -to)] {
-        let inside = |p: V3| sign * dot(p, axis) - limit;
+    let planes = [(axis, from), (axis.map(|x| -x), -to)].into_iter().chain(flat.map(|(up, depth)| (up, -depth)));
+    for (way, limit) in planes {
+        let inside = |p: V3| dot(p, way) - limit;
         let mut out = Vec::with_capacity(poly.len() + 1);
         for i in 0..poly.len() {
             let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
@@ -279,7 +293,8 @@ impl Plan {
     pub fn new(diameter: f64, depth: f64, o: &Options) -> Result<Plan, PluginError> {
         let r = diameter / 2.0;
         let round = plan::round;
-        let narrow = r - depth * o.taper.to_radians().tan();
+        let step = depth * o.taper.to_radians().tan();
+        let narrow = if step < LEAST_STEP { r } else { r - step };
         if narrow < r / 2.0 {
             // Rounded down, so the taper named is one that works.
             let most = ((r / 2.0 / depth).atan().to_degrees() * 100.0).floor() / 100.0;
@@ -473,7 +488,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mesh = host::part_mesh(part, min, max)?;
     for far in [false, true] {
         // The part's own end face lies at 0: look from just past it.
-        if let Some(clear) = hole.clear_length(&mesh, far, 0.02, p.print + p.clearance, p.r + p.clearance) {
+        let flat = far.then_some((p.flat() + p.clearance, p.clearance));
+        if let Some(clear) = hole.clear_length(&mesh, far, 0.02, p.print + p.clearance, p.r + p.clearance, flat) {
             let at = hole.at(if far { hole.depth } else { 0.0 }).map(r);
             let room = ((clear - p.clearance) * 10.0).floor() / 10.0;
             return Err(if room < 1.0 {
@@ -601,6 +617,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     if p.narrow < p.r {
         notes.push(format!("the taper leaves the hole {} mm across at its narrow end: machine it to size", r(2.0 * p.narrow)));
+    } else if o.taper > 0.0 {
+        notes.push(format!("a taper of {}° takes less than {LEAST_STEP} mm off this core's radius, so the core is made straight", o.taper));
     }
     notes.push("no shrink allowance is added: the core has the hole's size as drawn".into());
     let size = [0, 1, 2].map(|i| r(blk.size(i)));
@@ -919,17 +937,45 @@ mod tests {
     fn the_part_in_front_of_a_hole_stops_the_print() {
         // A plate 10 to 14 mm past the hole's far end, over the axis but with no corner near it.
         let plate = cuboid([-40.0, -40.0, 70.0], [40.0, 40.0, 74.0]);
-        near(bore().clear_length(&plate, true, 0.02, 50.0, 8.2).unwrap(), 10.0, 0.05);
-        assert_eq!(bore().clear_length(&plate, true, 0.02, 9.0, 8.2), None);
-        assert_eq!(bore().clear_length(&plate, false, 0.02, 50.0, 8.2), None);
+        near(bore().clear_length(&plate, true, 0.02, 50.0, 8.2, None).unwrap(), 10.0, 0.05);
+        assert_eq!(bore().clear_length(&plate, true, 0.02, 9.0, 8.2, None), None);
+        assert_eq!(bore().clear_length(&plate, false, 0.02, 50.0, 8.2, None), None);
         // Beside the print: 8.5 mm off the axis is clear, 8.1 mm is not.
         for (x, hit) in [(8.5, false), (8.1, true)] {
             let post = cuboid([x, -30.0, 61.0], [40.0, 30.0, 200.0]);
-            assert_eq!(bore().clear_length(&post, true, 0.02, 50.0, 8.2).is_some(), hit);
+            assert_eq!(bore().clear_length(&post, true, 0.02, 50.0, 8.2, None).is_some(), hit);
         }
         // The hole's own end face, at 0, is not in the way.
         let face = cuboid([-40.0, -40.0, 50.0], [40.0, 40.0, 60.0]);
-        assert_eq!(bore().clear_length(&face, true, 0.02, 50.0, 8.2), None);
+        assert_eq!(bore().clear_length(&face, true, 0.02, 50.0, 8.2, None), None);
+    }
+
+    /// The 16 mm bore's seat has its flat 5.8 mm from the axis, towards -X on an upright hole. With
+    /// 50.8 mm prints it starts 12.7 + 0.2 mm past the hole's far end.
+    #[test]
+    fn a_part_beside_the_flat_does_not_stop_the_print() {
+        let clear = |far, x: [f64; 2], z: [f64; 2]| {
+            let m = cuboid([x[0], -2.0, z[0]], [x[1], 2.0, z[1]]);
+            bore().clear_length(&m, far, 0.02, 51.0, 8.2, far.then_some((5.8, 0.2)))
+        };
+        // A ledge 20 mm past the end: 1.2 mm off the flat it is clear, 0.1 mm over it it is not.
+        assert_eq!(clear(true, [-21.0, -7.0], [80.0, 85.0]), None);
+        near(clear(true, [-21.0, -5.7], [80.0, 85.0]).unwrap(), 20.0, 0.05);
+        // On the round side, and at the end without a flat, the same ledge is in the way.
+        near(clear(true, [7.0, 21.0], [80.0, 85.0]).unwrap(), 20.0, 0.05);
+        near(clear(false, [-21.0, -7.0], [-25.0, -20.0]).unwrap(), 20.0, 0.05);
+        // 10 to 11 mm past the end it meets the round collar. The collar of a 39.2 mm print, 9.8 mm
+        // and the clearance, ends just before it: that print is the longest that fits.
+        near(clear(true, [-21.0, -7.0], [70.0, 71.0]).unwrap(), 39.4, 0.05);
+    }
+
+    #[test]
+    fn a_taper_too_small_to_make_is_left_out() {
+        let narrow = |taper: f64| Plan::new(16.0, 60.0, &options(json!({"taper": taper}))).unwrap().narrow;
+        // 0.00001° over 60 mm is 0.00001 mm; 0.0009° is 0.00094 mm; 0.001° is 0.00105 mm.
+        assert_eq!(narrow(0.00001), 8.0);
+        assert_eq!(narrow(0.0009), 8.0);
+        near(narrow(0.001), 8.0 - 0.001047, 1e-6);
     }
 
     #[test]
