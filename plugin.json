@@ -160,7 +160,7 @@
             "keys": {
               "type": "boolean",
               "title": "Registration keys",
-              "description": "Round bumps on the bottom half and matching sockets in the top, on three sides, so the halves go together only one way.",
+              "description": "The first key is a tetragonal (square) block and the rest are round bumps on the bottom half, with matching sockets in the top, on three sides, so the halves go together only one way.",
               "default": true,
               "x-solidcraft-section": "Keys"
             },
@@ -682,7 +682,7 @@
             "keys": {
               "type": "boolean",
               "title": "Alignment keys",
-              "description": "Round bumps on the core insert and sockets in the cavity insert, on three sides, so the inserts line up one way only.",
+              "description": "The first key is a tetragonal (square) block and the rest are round bumps on the core insert, with matching sockets in the cavity insert, on three sides, so the inserts line up one way only.",
               "x-solidcraft-section": "Alignment",
               "default": true
             },
@@ -1882,7 +1882,7 @@
             "keys": {
               "type": "boolean",
               "title": "Registration keys",
-              "description": "Round bumps on the bottom half and matching sockets in the top, so the halves go together only one way.",
+              "description": "The first key is a tetragonal (square) block and the rest are round bumps on the bottom half, with matching sockets in the top, so the halves go together only one way.",
               "default": true,
               "x-solidcraft-section": "Alignment"
             },

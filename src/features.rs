@@ -42,13 +42,20 @@ pub fn bolts(target: &str, f: Frame, cavity: &Bounds, blk: &Bounds, wall: f64, d
     Ok(at.len())
 }
 
-/// Registration keys: a ball on the parting surface at each place, joined to the bottom half
-/// (half of it stands proud) and cut from the top with the clearance.
+/// Registration keys: the first key is a tetragonal (square) block, so the halves can go together
+/// in one orientation only, and the rest are round balls. Each sits on the parting surface, joined
+/// to the bottom half (half stands proud) and cut from the top with the clearance.
 pub fn keys(top: &str, bottom: &str, f: Frame, at: &[(f64, f64)], height: impl Fn(f64, f64) -> f64, d: f64, clearance: f64) -> Result<(), PluginError> {
-    for &(u, v) in at {
+    for (k, &(u, v)) in at.iter().enumerate() {
         let c = f.world(u, v, height(u, v));
-        run("solid.sphere", json!({"diameter": d, "center": c, "operation": "join", "targets": [bottom]}))?;
-        run("solid.sphere", json!({"diameter": d + 2.0 * clearance, "center": c, "operation": "cut", "targets": [top]}))?;
+        if k == 0 {
+            let across = d + 2.0 * clearance;
+            run("solid.box", json!({"length": d, "width": d, "height": d, "center": c, "operation": "join", "targets": [bottom]}))?;
+            run("solid.box", json!({"length": across, "width": across, "height": across, "center": c, "operation": "cut", "targets": [top]}))?;
+        } else {
+            run("solid.sphere", json!({"diameter": d, "center": c, "operation": "join", "targets": [bottom]}))?;
+            run("solid.sphere", json!({"diameter": d + 2.0 * clearance, "center": c, "operation": "cut", "targets": [top]}))?;
+        }
     }
     Ok(())
 }

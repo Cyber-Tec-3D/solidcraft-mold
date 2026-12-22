@@ -28,8 +28,11 @@ step, and never changes the part itself (it's copied, and hidden if you like).
 - **Pouring is by gravity**, from the top (Z), whichever way the mold opens: a **spout** with a
   funnel down to each part's highest point, or **one sprue and runners** along the parting plane
   to every part. **Air vents** go up from the other high points.
-- **Registration keys** (bumps on the bottom half, sockets in the top, on three sides so the
-  halves fit one way only) and **clamp bolt holes** at the corners.
+- **Registration keys** (the first key is a tetragonal square block and the rest are round bumps on
+  the bottom half, with matching sockets in the top, on three of the four wall centres so the halves
+  fit one way only; spots cut away by an exposed face, door, insert, hole or secondary parting are
+  skipped) and **clamp bolt holes** at the corners. Silicone mold runs keep the automatic pour hole
+  and vents clear of the key places too.
 - **Checks**: where the halves would lock on the casting (**undercuts**, with which half and
   where), and how much of the part has too little **draft**. *Show draft* colours the part.
 - **Lay out for printing** turns the top half over beside the bottom one.
@@ -153,11 +156,12 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   conformal backing on curved faces. A plate must leave mold wall behind it; a depth that does not
   fit is refused with the largest depth that does.
 - **Reinforcement footprint**: **Tight** (default) makes the insert follow the real outline of the
-  supported face on the part (for example a symbol-shaped face), taking the front contact section
-  of the stacked outline so it makes full contact with the silicone and clears deeper stack cavities.
-  **Plate** makes a rectangular insert whose face is the bounding rectangle around the supported
-  face, trimmed against the mold and silicone so it can never overlap them. Curved faces always
-  follow the face tightly.
+  supported face on the part (for example a symbol-shaped face). **Plate** makes a rectangular
+  insert whose face is the bounding rectangle around the supported face. On the stacked outline
+  method the silicone over each supported flat face is flattened to the requested support thickness,
+  so the insert is a clean prism in full contact with the silicone instead of a stair-notched plate;
+  it stays outside the silicone boundary and trimmed against the mold. Curved faces always follow
+  the face tightly.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
   port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**

@@ -41,6 +41,10 @@ impl Frame {
     pub fn u_axis(self) -> [f64; 3] {
         self.world(1.0, 0.0, 0.0)
     }
+    /// The world unit vector along v.
+    pub fn v_axis(self) -> [f64; 3] {
+        self.world(0.0, 1.0, 0.0)
+    }
     pub fn axis_name(self) -> &'static str {
         ["X", "Y", "Z"][self.w]
     }
@@ -247,6 +251,20 @@ pub fn key_positions(cavity: &Bounds, wall: f64, free: Side) -> Vec<(f64, f64)> 
     vec![end, (uc, cavity.min[1] - h), (uc, cavity.max[1] + h)]
 }
 
+/// The four wall-midpoint places a registration key can sit on the parting plane, in the order
+/// (-u, -v, +v, +u): any three of them key the halves one way only, so a wall cut away by an
+/// exposed face or a hole can drop out without leaving only a symmetric pair opposite each other.
+pub fn key_candidates(cavity: &Bounds, wall: f64) -> Vec<(f64, f64)> {
+    let (uc, vc) = (cavity.mid(0), cavity.mid(1));
+    let h = wall / 2.0;
+    vec![
+        (cavity.min[0] - h, vc),
+        (uc, cavity.min[1] - h),
+        (uc, cavity.max[1] + h),
+        (cavity.max[0] + h, vc),
+    ]
+}
+
 /// (u, v) of the clamp bolt holes: one at each corner, in the middle of the wall.
 pub fn bolt_positions(cavity: &Bounds, wall: f64) -> Vec<(f64, f64)> {
     let h = wall / 2.0;
@@ -396,6 +414,11 @@ mod tests {
         }
         // Three keys, so the halves go together one way only.
         assert_eq!(key_positions(&c, w, Side::Low).len(), 3);
+        // All four wall centres are offered, and any three are asymmetric.
+        let all = key_candidates(&c, w);
+        assert_eq!(all.len(), 4);
+        assert_eq!(&all[..3], &key_positions(&c, w, Side::High)[..]);
+        assert!(all.iter().all(|&(u, v)| (u < c.min[0] || u > c.max[0]) != (v < c.min[1] || v > c.max[1])));
         // The free side has no key.
         assert!(key_positions(&c, w, Side::Low).iter().all(|k| k.0 > c.min[0]));
         assert!(key_positions(&c, w, Side::High).iter().all(|k| k.0 < c.max[0]));

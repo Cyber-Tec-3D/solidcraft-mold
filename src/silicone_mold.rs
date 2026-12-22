@@ -24,7 +24,7 @@ use crate::invalid;
 use crate::layout::{self, Way};
 use crate::mesh::{Columns, Mesh};
 use crate::outline;
-use crate::plan::{self, Bounds, Frame, Parting, Side};
+use crate::plan::{self, Bounds, Frame, Parting};
 use crate::ports::{self, Direction, End};
 use crate::survey::Survey;
 use serde_json::{Value, json};
@@ -1001,73 +1001,64 @@ fn combine_merge(target: &str, args: Value) -> Result<Value, PluginError> {
     Ok(reply)
 }
 
-/// The front contact section of a flat face on the outline method: the nearest planar outer face
-/// of the silicone behind the supported face, parallel to it (the stacked outline's front step).
-/// Its plane distance from the face and the face entries to project are returned, or `None` when
-/// there is no planar parallel face there (then the caller keeps the plain slab).
-fn front_section_faces(body: &str, fp: &FacePlane, outline: &[Vec<(f64, f64)>], lo: [f64; 2], hi: [f64; 2], t: f64, cell: f64) -> Result<Option<(f64, Vec<Value>)>, PluginError> {
-    let reply = run("model.faces", json!({"body": body}))?;
-    let faces = reply["faces"].as_array().cloned().unwrap_or_default();
-    let base_area = outline.first().map(|l| poly_area(l).abs()).unwrap_or(1.0).max(1.0);
-    let margin = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1.0) * 0.25;
-    let mut found: Vec<(f64, Value)> = Vec::new();
-    for face in faces {
-        if face["surface_type"] != "plane" && face["plane_normal"].is_null() {
-            continue;
+/// The outline a flat supported face's insert is cut to: the real face outline for the tight
+/// footprint, or its exact bounding rectangle in the face plane for the plate footprint.
+fn support_insert_footprint(g: &SupportGeom, footprint: SupportFootprint) -> (Vec<Vec<(f64, f64)>>, [f64; 2], [f64; 2]) {
+    if footprint == SupportFootprint::Plate && !g.outline.is_empty() {
+        let mut u0 = f64::INFINITY;
+        let mut u1 = f64::NEG_INFINITY;
+        let mut v0 = f64::INFINITY;
+        let mut v1 = f64::NEG_INFINITY;
+        for &(u, v) in g.outline.iter().flatten() {
+            u0 = u0.min(u);
+            u1 = u1.max(u);
+            v0 = v0.min(v);
+            v1 = v1.max(v);
         }
-        let Some(n) = host::triple(&face["plane_normal"]).and_then(unit) else { continue };
-        if dot(n, fp.n) < 0.999 {
-            continue;
-        }
-        if face["area"].as_f64().unwrap_or(0.0) < (base_area * 0.005).max(0.5) {
-            continue;
-        }
-        let Some(point) = host::triple(&face["point"]) else { continue };
-        let centroid = host::triple(&face["centroid"]).unwrap_or(point);
-        let d = dot([0, 1, 2].map(|i| point[i] - fp.c[i]), fp.n);
-        if d <= 0.02 || d > t + 8.0 * cell + 1.0 {
-            continue;
-        }
-        let inside = |p: [f64; 3]| -> bool {
-            let rel = [0, 1, 2].map(|i| p[i] - fp.c[i]);
-            let u = dot(rel, fp.e1);
-            let v = dot(rel, fp.e2);
-            u >= lo[0] - margin && u <= hi[0] + margin && v >= lo[1] - margin && v <= hi[1] + margin && inside_outline(outline, u, v)
-        };
-        if !inside(point) && !inside(centroid) {
-            continue;
-        }
-        found.push((d, face));
+        (vec![vec![(u0, v0), (u1, v0), (u1, v1), (u0, v1)]], [u0, v0], [u1, v1])
+    } else {
+        (g.outline.clone(), g.lo, g.hi)
     }
-    if found.is_empty() {
-        return Ok(None);
+}
+
+/// Flattens the stacked-outline layer over each flat supported face to the nominal support plane
+/// `support_layer`: trims the staircase peaks beyond it and fills the valleys up to it, within the
+/// insert's footprint. The silicone then has the exact requested thickness over the face and its
+/// front is one plane, so the backing insert is a clean prism touching the silicone over its whole
+/// face instead of a stair-notched plate that the silicone appears to penetrate.
+fn flatten_support_faces(o: &Options, f: Frame, support_geom: &[SupportGeom], wmin: [f64; 3], wmax: [f64; 3], grown: &str) -> Result<bool, PluginError> {
+    let t = support_layer(o);
+    let mut any = false;
+    for (k, g) in support_geom.iter().enumerate() {
+        let Some(fp) = g.fp.as_ref() else { continue };
+        if g.outline.is_empty() {
+            continue;
+        }
+        let (mut footprint, _, _) = support_insert_footprint(g, o.support_footprint);
+        // On the rectangular plate footprint, flatten a thin halo round the plate too, so the
+        // pocket's clearance offset never meets a stair step just outside the plate corner.
+        if o.support_footprint == SupportFootprint::Plate && footprint.len() == 1 && footprint[0].len() == 4 {
+            let margin = o.door_gap + 0.2;
+            let mut u0 = f64::INFINITY;
+            let mut u1 = f64::NEG_INFINITY;
+            let mut v0 = f64::INFINITY;
+            let mut v1 = f64::NEG_INFINITY;
+            for &(u, v) in &footprint[0] {
+                u0 = u0.min(u);
+                u1 = u1.max(u);
+                v0 = v0.min(v);
+                v1 = v1.max(v);
+            }
+            footprint = vec![vec![(u0 - margin, v0 - margin), (u1 + margin, v0 - margin), (u1 + margin, v1 + margin), (u0 - margin, v1 + margin)]];
+        }
+        let reach = slab_height(fp, t, wmin, wmax);
+        let trim = outline_prism(f, fp, &footprint, t, reach, &format!("Support trim {}", k + 1))?;
+        combine_merge(grown, json!({"target": grown, "tools": [trim], "operation": "cut"}))?;
+        let fill = outline_prism(f, fp, &footprint, 0.0, t, &format!("Support fill {}", k + 1))?;
+        combine_merge(grown, json!({"target": grown, "tools": [fill], "operation": "join"}))?;
+        any = true;
     }
-    // The front contact step is the largest parallel face over the face; a shoulder ring or step
-    // wall at a nearer distance can have its area centroid over the face while its own surface
-    // misses it (or only touches it along its hole edge), so choose by area, not nearest plan.
-    let Some(best) = found
-        .iter()
-        .max_by(|a, b| {
-            let aa = a.1["area"].as_f64().unwrap_or(0.0);
-            let ab = b.1["area"].as_f64().unwrap_or(0.0);
-            aa.total_cmp(&ab)
-        })
-        .cloned()
-    else {
-        return Ok(None);
-    };
-    let d0 = best.0;
-    let best_area = best.1["area"].as_f64().unwrap_or(0.0);
-    let bank: Vec<Value> = found
-        .into_iter()
-        .filter(|(d, _)| (*d - d0).abs() <= 1e-3)
-        .map(|(_, f)| f)
-        .filter(|f| f["area"].as_f64().unwrap_or(0.0) >= (best_area * 0.1).max(0.5))
-        .collect();
-    if bank.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some((d0, bank)))
+    Ok(any)
 }
 
 /// The world box of the backing insert over a supported face, for keeping automatic ports clear.
@@ -1825,7 +1816,8 @@ fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize
     if o.floor.is_some() {
         tail += 2;
     }
-    if o.support_insert {
+    let changing = o.support_offset.abs() > 0.05;
+    if o.support_insert || changing {
         let t = support_layer(o);
         let length = o.peg_length.fraction() * t;
         let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
@@ -1834,25 +1826,32 @@ fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize
             + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 }
             + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 };
         for g in support_geom {
-            if g.fp.is_some() {
-                let pegs = if o.pegs { peg_points(g.lo, g.hi, d, MAX_PEGS).len() } else { 0 };
-                let notch = if o.finger_notch && o.support_style == SupportStyle::Plate { 1 } else { 0 };
-                let probe = if o.pegs { 2 } else { 0 };
-                // Front-section projection (model.faces, sketch, project, extrude, history, trim
-                // and intersect) replaces the plain slab on the outline method.
-                let section = if o.support_style == SupportStyle::Plate { 13 } else { 7 };
-                let prism = 5;
-                let merge = if o.pegs && pegs > 0 { 1 } else { 0 };
-                tail += 9 + notch + probe + section + prism + merge + pegs * per_peg;
-            } else {
+            let loops = g.outline.len();
+            if !g.is_flat() {
                 // A curved (conformal) insert: face surface tools plus up to the peg cap.
-                tail += 20 + if o.pegs { MAX_PEGS * per_peg + 2 } else { 0 };
+                if o.support_insert {
+                    tail += 20 + if o.pegs { MAX_PEGS * per_peg + 2 } else { 0 };
+                }
+                continue;
             }
+            // Flattening the outline layer over the face: trim and fill prisms (two outlines, two
+            // combines) plus the part re-cut on the mold.
+            let flatten = if loops > 0 { 11 + 2 * loops } else { 0 };
+            if !o.support_insert {
+                tail += flatten;
+                continue;
+            }
+            let pegs = if o.pegs { peg_points(g.lo, g.hi, d, MAX_PEGS).len() } else { 0 };
+            let notch = if o.finger_notch && o.support_style == SupportStyle::Plate { 1 } else { 0 };
+            let probe = if o.pegs { if loops > 0 { 1 } else { 2 } } else { 0 };
+            let prism = 5;
+            let merge = if o.pegs && pegs > 0 { 1 } else { 0 };
+            tail += 9 + notch + probe + flatten + prism + merge + pegs * per_peg;
         }
     }
     tail += 7 * placed;
     if o.keys.is_some() {
-        tail += 8;
+        tail += 10;
     }
     if o.doors {
         tail += 25;
@@ -2005,7 +2004,8 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
         };
         est += cost;
     }
-    if o.support_insert && !support_idx.is_empty() {
+    let changing = o.support_offset.abs() > 0.05;
+    if (o.support_insert || changing) && !support_idx.is_empty() {
         let t = support_layer(o);
         let per_peg = 1
             + if matches!(o.peg_lock, PegLock::Ribs | PegLock::Both) { 2 } else { 0 }
@@ -2013,12 +2013,18 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
             + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 };
         let mut peg_budget = MAX_PEGS_RUN;
         for g in support_geom {
+            if !by_offset && g.fp.is_some() && !g.outline.is_empty() {
+                est += 11 + 2 * g.outline.len();
+            }
+            if !o.support_insert {
+                continue;
+            }
             let base = if g.fp.is_none() {
                 24
             } else if by_offset {
                 6
-            } else if o.support_footprint == SupportFootprint::Tight && !g.outline.is_empty() {
-                18
+            } else if !g.outline.is_empty() {
+                15
             } else {
                 10
             };
@@ -2347,7 +2353,20 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if o.outline_smooth && !outline_smoothed {
             notes.push("the outline layer could not be lofted smooth (a slab has several loops, or a loop is not star-shaped around the part's middle): built as steps instead".into());
         }
+        // Supported flat faces: make the layer over each face a true flat contact plane at the
+        // requested support thickness, so the backing insert is a clean prism in full contact with
+        // the silicone over its footprint instead of a stair-notched piece cut by the slab steps.
+        let flattened = if thickness_changes || (o.support_insert && !support_idx.is_empty()) {
+            flatten_support_faces(o, f, &support_geom, wmin, wmax, &grown)?
+        } else {
+            false
+        };
         combine_merge(&mold, json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
+        if flattened {
+            // Trimming the layer to the contact plane can shave part of the part volume from the
+            // grown body; cut that from the mold again so the cavity still clears the whole part.
+            combine_merge(&mold, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+        }
         step(0.5, "Working out the silicone")?;
         if o.exposed.is_some() {
             // The grown part reaches past the exposed face: keep what is inside the block.
@@ -2379,7 +2398,24 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     }
 
-    // Insert areas, when automatic ports must keep clear of them.
+    // The mold block and the silicone's inner box in the pull frame, used for port keep-out and
+    // the key wall checks.
+    let (ba, bb) = (f.local(wmin), f.local(wmax));
+    let blk = Bounds {
+        min: [0, 1, 2].map(|i| ba[i].min(bb[i])),
+        max: [0, 1, 2].map(|i| ba[i].max(bb[i])),
+    };
+    let inner = Bounds {
+        min: [bounds.min[0] - extent_uv, bounds.min[1] - extent_uv, bounds.min[2] - o.silicone],
+        max: [bounds.max[0] + extent_uv, bounds.max[1] + extent_uv, bounds.max[2] + o.silicone],
+    };
+    // With a face exposed along the pull, no floor, and the parting at (or past) that face, one
+    // half would be empty: the mold is a single piece, open on that side. With a floor the floor
+    // itself is the piece beyond the parting (a base plate when the parting is at the face).
+    let at_face = o.floor.is_none()
+        && o.exposed.is_some_and(|(ea, es)| ea == f.w && if es < 0.0 { parting <= bounds.min[2] + 0.5 } else { parting >= bounds.max[2] - 0.5 });
+
+    // Insert areas and registration-key places, when automatic ports must keep clear of them.
     let mut insert_rects: Vec<([f64; 2], [f64; 2])> = Vec::new();
     if o.ports_clear_inserts {
         if o.support_insert {
@@ -2398,6 +2434,22 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             };
             let (lo, hi) = placed_insert_box(&mesh, face, centre, ia, is, o.silicone, extent_uv, o.door_gap, wmin, wmax);
             insert_rects.push(uv_rect(dir, lo, hi));
+        }
+    }
+    let mut key_rects: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    if let Some((d, clearance)) = o.keys
+        && !at_face
+    {
+        let key_margin = d / 2.0 + clearance + 0.3;
+        for (u, v) in plan::key_candidates(&inner, o.shell) {
+            if u < blk.min[0] + key_margin || u > blk.max[0] - key_margin || v < blk.min[1] + key_margin || v > blk.max[1] - key_margin {
+                continue;
+            }
+            let c = f.world(u, v, parting);
+            let reach = d / 2.0 + clearance + 0.5;
+            let lo = [0, 1, 2].map(|i| c[i] - reach);
+            let hi = [0, 1, 2].map(|i| c[i] + reach);
+            key_rects.push(uv_rect(dir, lo, hi));
         }
     }
 
@@ -2444,7 +2496,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let sv = Survey::new(&part_port, part_port_bounds, POUR_GRID);
         let tops = sv.tops();
         let middle = (sv.grid.bounds.mid(0), sv.grid.bounds.mid(1));
-        let clear = |at: (f64, f64), d: f64| clear_of(&insert_rects, at, d / 2.0 + 1.5);
+        let clear = |at: (f64, f64), d: f64| clear_of(&insert_rects, at, d / 2.0 + 1.5) && clear_of(&key_rects, at, d / 2.0 + 1.5);
         let top_at = |(x, y): (f64, f64)| Columns::new(&part_port).runs(x, y).last().map(|r| r.1);
         let manual_spout = manual_pours.first().copied();
         // Automatic spout: over the allowed columns, centred when the middle is free too.
@@ -2457,7 +2509,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 (u, v, top.unwrap_or(part_port_bounds.max[2]))
             });
             if placed.is_none() {
-                notes.push(if insert_rects.is_empty() { "no pour hole: no high point was found".into() } else { "no pour hole: every high point is under an insert".into() });
+                notes.push(if insert_rects.is_empty() {
+                    if key_rects.is_empty() {
+                        "no pour hole: no high point was found".into()
+                    } else {
+                        "no pour hole: every high point is under a key".into()
+                    }
+                } else if key_rects.is_empty() {
+                    "no pour hole: every high point is under an insert".into()
+                } else {
+                    "no pour hole: every high point is under an insert or a key".into()
+                });
             }
             placed
         };
@@ -2721,91 +2783,43 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             // not a rectangle round it), so an insert never reaches into neighbouring geometry or
             // overlaps the mold/silicone beyond its face.
             let available = MAX_PEGS.min(peg_budget);
-            // On a stepped outline layer the insert's real inner surface can sit outside the
-            // nominal plane `thickness`; find it per peg before the mold is cut for this insert.
-            let (inners, _layout) = if o.pegs && available > 0 && !by_offset {
-                let (points, length, d) = peg_layout(g.lo, g.hi, &g.outline, thickness, o.peg_length.fraction(), available);
-                let inners = stepped_surface_inners(&mold, fp, &points, thickness, outline_cell)?;
-                (inners, Some((length, d)))
-            } else {
-                (Vec::new(), None)
-            };
             // Tight follows the real face outline; Plate uses its bounding rectangle.
-            let (footprint, fb_lo, fb_hi) = if o.support_footprint == SupportFootprint::Plate && !g.outline.is_empty() {
-                let mut u0 = f64::INFINITY;
-                let mut u1 = f64::NEG_INFINITY;
-                let mut v0 = f64::INFINITY;
-                let mut v1 = f64::NEG_INFINITY;
-                for &(u, v) in g.outline.iter().flatten() {
-                    u0 = u0.min(u);
-                    u1 = u1.max(u);
-                    v0 = v0.min(v);
-                    v1 = v1.max(v);
-                }
-                (vec![vec![(u0, v0), (u1, v0), (u1, v1), (u0, v1)]], [u0, v0], [u1, v1])
+            let (footprint, fb_lo, fb_hi) = support_insert_footprint(g, o.support_footprint);
+            let outline_flat = !by_offset && !g.outline.is_empty();
+            // The exact offset layer meets the face's offset plane cleanly, and the outline layer
+            // over a supported flat face was flattened to that same nominal plane `thickness`;
+            // both put the slab's front there. Only a face with no mesh outline keeps the old
+            // face-plane slab through the stepped layer.
+            let start = if by_offset || outline_flat { thickness } else { 0.0 };
+            let height = if plate_style { o.support_depth } else { slab_height(fp, thickness, wmin, wmax) };
+            let h = if start == thickness { height.max(0.1) } else { (thickness + height).max(0.1) };
+            let slab = if footprint.is_empty() {
+                let margin = if plate_style { 0.0 } else { extent_uv + o.door_gap };
+                oriented_slab_span(fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, start, h)?.0
             } else {
-                (g.outline.clone(), g.lo, g.hi)
+                outline_prism(f, fp, &footprint, start, h, "Support slab")?
             };
-            let section = if o.support_footprint == SupportFootprint::Tight && !by_offset && !footprint.is_empty() {
-                front_section_faces(&silicone, fp, &footprint, fb_lo, fb_hi, thickness, outline_cell)?
-            } else {
-                None
-            };
-            let use_section = section.is_some();
-            let back_mold = thickness + slab_height(fp, thickness, wmin, wmax);
-            let (front, back_abs, piece, lo, hi) = if let Some((front, faces)) = section {
-                // Outline method: take the front contact section of the silicone (its nearest
-                // planar face parallel to the supported face) and extrude that section through
-                // the mold. It makes full contact with the stacked silicone at the front and
-                // keeps the insert a clean prism, clear of the deeper stacked cavities.
-                let back_abs = if plate_style { front + o.support_depth } else { back_mold };
-                let height = (back_abs - front).max(0.1);
-                let reply = run("sketch.create", json!({
-                    "plane": {"origin": fp.along(fp.c, front), "x_dir": fp.e1, "y_dir": fp.e2},
-                    "name": "Support section"
-                }))?;
-                let id = reply["sketch"].clone();
-                let refs: Vec<Value> = faces.iter().map(|f| json!({"face": f["point"], "body": silicone})).collect();
-                run("sketch.project", json!({"refs": refs, "projection_link": false, "sketch": id}))?;
-                run("sketch.finish", json!({}))?;
-                let made = run("solid.extrude", json!({"sketch": id, "distance": height, "operation": "new", "body_name": "Support section prism"}))?;
-                let prism = host::created(&made, "solid.extrude")?;
-                run("body.remove_history", json!({"body": prism}))?;
-                let trim = outline_prism(f, fp, &footprint, front, height, "Support section trim")?;
-                let reply = run("solid.combine", json!({"target": prism, "tools": [trim], "operation": "intersect"}))?;
-                merge_created(&prism, &reply)?;
-                let (lo, hi) = slab_bounds_span(fp, fb_lo[0], fb_hi[0], fb_lo[1], fb_hi[1], front, height);
-                let piece = cut_piece_with(&mold, &prism, o.door_gap, kind)?;
-                (front, back_abs, piece, lo, hi)
-            } else {
-                // Exact offset starts at the nominal plane; the outline method starts at the face
-                // plane (front clearance) so the section covers any stack surface in front of
-                // nominal and the pocket clears the mating face.
-                let start = if by_offset { thickness } else { 0.0 };
-                let height = if plate_style { o.support_depth } else { slab_height(fp, thickness, wmin, wmax) };
-                let h = (thickness + height - start).max(0.1);
-                let slab = if footprint.is_empty() {
-                    let margin = if plate_style { 0.0 } else { extent_uv + o.door_gap };
-                    oriented_slab_span(fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, start, h)?.0
-                } else {
-                    outline_prism(f, fp, &footprint, start, h, "Support slab")?
-                };
-                let (lo, hi) = slab_bounds_span(fp, fb_lo[0], fb_hi[0], fb_lo[1], fb_hi[1], start, h);
-                let piece = cut_piece_with(&mold, &slab, o.door_gap, kind)?;
-                (thickness, thickness + height, piece, lo, hi)
-            };
+            let (lo, hi) = slab_bounds_span(fp, fb_lo[0], fb_hi[0], fb_lo[1], fb_hi[1], start, h);
+            let piece = cut_piece_with(&mold, &slab, o.door_gap, kind)?;
             if plate_style && o.finger_notch {
-                let (from, to) = if use_section { (front - 1.0, back_abs + 1.0) } else { (thickness - 1.0, thickness + o.support_depth + 1.0) };
-                cut_finger_notch(&piece, fp, &footprint, fb_lo, fb_hi, from, to)?;
+                cut_finger_notch(&piece, fp, &footprint, fb_lo, fb_hi, thickness - 1.0, thickness + o.support_depth + 1.0)?;
             }
             let root = PegRootSpec {
                 anchor: o.peg_anchor,
                 t: thickness,
-                back: if plate_style && !use_section { Some(thickness + o.support_depth) } else { None },
-                follow_back: if plate_style && use_section { Some(o.support_depth) } else { None },
+                back: if plate_style { Some(thickness + o.support_depth) } else { None },
+                follow_back: None,
                 gap: o.door_gap,
                 door_gap: o.door_gap,
                 mold: Some(mold.as_str()),
+            };
+            let inners = if o.pegs && available > 0 && !by_offset && !outline_flat {
+                // A face with no mesh outline still ends at the stepped layer: find each peg's
+                // real root plane in the mold before placing it.
+                let (points, _, _) = peg_layout(g.lo, g.hi, &g.outline, thickness, o.peg_length.fraction(), available);
+                stepped_surface_inners(&mold, fp, &points, thickness, outline_cell)?
+            } else {
+                Vec::new()
             };
             let pegs = if o.pegs && available > 0 {
                 add_pegs(&piece, fp, g.lo, g.hi, &g.outline, thickness, o.peg_lock, o.peg_length.fraction(), available, &inners, &root)?
@@ -2837,21 +2851,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let silicone_mm3 = volume(&silicone)?;
 
     step(0.75, "Splitting the mold")?;
-    let (ba, bb) = (f.local(wmin), f.local(wmax));
-    let blk = Bounds {
-        min: [0, 1, 2].map(|i| ba[i].min(bb[i])),
-        max: [0, 1, 2].map(|i| ba[i].max(bb[i])),
-    };
-    let inner = Bounds {
-        min: [bounds.min[0] - extent_uv, bounds.min[1] - extent_uv, bounds.min[2] - o.silicone],
-        max: [bounds.max[0] + extent_uv, bounds.max[1] + extent_uv, bounds.max[2] + o.silicone],
-    };
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));
-    // With a face exposed along the pull, no floor, and the parting at (or past) that face, one half
-    // would be empty: the mold is a single piece, open on that side. With a floor the floor itself
-    // is the piece beyond the parting (a base plate when the parting is at the face).
-    let at_face = o.floor.is_none()
-        && o.exposed.is_some_and(|(ea, es)| ea == f.w && if es < 0.0 { parting <= bounds.min[2] + 0.5 } else { parting >= bounds.max[2] - 0.5 });
     let mut extra_top: Vec<String> = Vec::new();
     let mut extra_bottom: Vec<String> = Vec::new();
     let (top, bottom): (String, Option<String>) = if at_face {
@@ -3018,8 +3018,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if let (Some((d, clearance)), Some(bottom)) = (o.keys, bottom.as_ref()) {
         step(0.9, "Adding the registration keys")?;
         let reach_key = d / 2.0 + clearance + 1.0;
-        let before_keys = plan::key_positions(&inner, o.shell, Side::High);
         let key_margin = d / 2.0 + clearance + 0.3;
+        let before_keys = plan::key_candidates(&inner, o.shell);
         let keys_in_wall: Vec<(f64, f64)> = before_keys
             .iter()
             .copied()
@@ -3031,14 +3031,106 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if keys_in_wall.len() < before_keys.len() {
             notes.push("a key left out where the wall is cut away".into());
         }
-        let key_at: Vec<(f64, f64)> = keys_in_wall
+        let mut key_candidates: Vec<(f64, f64)> = keys_in_wall
             .iter()
             .copied()
             .filter(|&(u, v)| !door_boxes.iter().any(|x| u > x.min[0] - reach_key && u < x.max[0] + reach_key && v > x.min[1] - reach_key && v < x.max[1] + reach_key))
             .collect();
-        if key_at.len() < keys_in_wall.len() {
+        if key_candidates.len() < keys_in_wall.len() {
             notes.push("a key left out where a door is".into());
         }
+        // A key sphere must lie wholly on one side of the secondary parting, or that cut would
+        // slice the bump or its socket in two.
+        if let Some((origin, normal)) = second_plane {
+            let before = key_candidates.len();
+            let key_r = d / 2.0 + clearance + 0.4;
+            key_candidates.retain(|&(u, v)| {
+                let c = f.world(u, v, parting);
+                let dist = (0..3).map(|i| (c[i] - origin[i]) * normal[i]).sum::<f64>().abs();
+                dist >= key_r
+            });
+            if key_candidates.len() < before {
+                notes.push("a key left out where the secondary parting splits it".into());
+            }
+        }
+        // Probe real material round both the bump and its socket: a key in a pour hole, vent, door
+        // pocket or other void would float loose or make a socket open to nothing.
+        let before_probe = key_candidates.len();
+        let up = f.normal();
+        let e1 = f.u_axis();
+        let e2 = f.v_axis();
+        // Sphere probes for the round keys, plus a tetragonal (square block) envelope for the first
+        // key of the set: all its faces, edges and corners must have solid material beyond the
+        // socket clearance in the top half and around the bump in the bottom half.
+        let sample = |c: [f64; 3], r: f64, sign: f64| -> Vec<[f64; 3]> {
+            let mut pts = Vec::with_capacity(30);
+            for (angle, azimuths) in [(0.0_f64, 0usize), (45.0, 4), (75.0, 4)] {
+                let (s, co) = angle.to_radians().sin_cos();
+                if azimuths == 0 {
+                    pts.push([0, 1, 2].map(|i| c[i] + up[i] * sign * r * co));
+                } else {
+                    for a in 0..azimuths {
+                        let (sa, ca) = (std::f64::consts::FRAC_PI_2 * a as f64).sin_cos();
+                        pts.push([0, 1, 2].map(|i| c[i] + up[i] * sign * r * co + (e1[i] * ca + e2[i] * sa) * r * s));
+                    }
+                }
+            }
+            for i in -1..=1 {
+                for j in -1..=1 {
+                    let (fi, fj) = (i as f64, j as f64);
+                    pts.push([0, 1, 2].map(|k| c[k] + up[k] * sign * r + e1[k] * fi * r + e2[k] * fj * r));
+                }
+            }
+            for t in [-1.0, 0.0, 1.0] {
+                for side in [-1.0, 1.0] {
+                    let base = [0, 1, 2].map(|k| c[k] + up[k] * sign * 0.5 * r);
+                    pts.push([0, 1, 2].map(|k| base[k] + e1[k] * side * r + e2[k] * t * r));
+                    pts.push([0, 1, 2].map(|k| base[k] + e2[k] * side * r + e1[k] * t * r));
+                }
+            }
+            pts
+        };
+        let probe_margin = 0.1;
+        let rb = d / 2.0 + probe_margin;
+        let rt = d / 2.0 + clearance + probe_margin;
+        let per = 30usize;
+        let mut top_pts: Vec<[f64; 3]> = Vec::with_capacity(per * key_candidates.len());
+        let mut bot_pts: Vec<[f64; 3]> = Vec::with_capacity(per * key_candidates.len());
+        for &(u, v) in &key_candidates {
+            let c = f.world(u, v, parting);
+            top_pts.extend(sample(c, rt, 1.0));
+            bot_pts.extend(sample(c, rb, -1.0));
+        }
+        let mut probed_ok = vec![false; key_candidates.len()];
+        if !key_candidates.is_empty() {
+            let tr = run("inspect.classify_points", json!({"body": top, "points": top_pts}))?;
+            let br = run("inspect.classify_points", json!({"body": bottom, "points": bot_pts}))?;
+            let tres = tr["results"].as_array().cloned().unwrap_or_default();
+            let bres = br["results"].as_array().cloned().unwrap_or_default();
+            for (i, ok) in probed_ok.iter_mut().enumerate() {
+                let top_ok = (0..per).all(|j| tres.get(i * per + j).is_some_and(|r| r["class"] == "inside"));
+                let bot_ok = (0..per).all(|j| bres.get(i * per + j).is_some_and(|r| r["class"] == "inside"));
+                *ok = top_ok && bot_ok;
+            }
+        }
+        if probed_ok.iter().filter(|&&ok| ok).count() < before_probe {
+            notes.push("a key left out where a hole or thin wall leaves no material for it".into());
+        }
+        // Any three of the four walls key the halves one way only. With all four clear, leave out
+        // the wall facing the pour side when there is one, so the pour hole and vent need not move
+        // off the middle of the part for a wall key.
+        let mut valid: Vec<usize> = (0..key_candidates.len()).filter(|&i| probed_ok[i]).collect();
+        if valid.len() > 3 {
+            let ua = f.u_axis();
+            let va = f.v_axis();
+            let outward = [ua.map(|x| -x), va.map(|x| -x), va, ua];
+            let pv = dir.world(0.0, 0.0, 1.0);
+            if let Some(pos) = valid.iter().position(|&i| (0..3).map(|k| outward[i][k] * pv[k]).sum::<f64>() > 0.9) {
+                valid.remove(pos);
+            }
+        }
+        valid.truncate(3);
+        let key_at: Vec<(f64, f64)> = valid.into_iter().map(|i| key_candidates[i]).collect();
         features::keys(&top, bottom, f, &key_at, |_, _| parting, d, clearance)?;
     }
 
@@ -3230,6 +3322,17 @@ mod tests {
         assert!(!few.is_empty() && few.len() <= 4);
         // A face too small for even one peg gets none.
         assert!(peg_points([0.0, 0.0], [3.0, 3.0], 2.0, 12).is_empty());
+    }
+
+    #[test]
+    fn plate_footprint_is_the_bounding_rectangle_of_the_face_outline() {
+        let outline = vec![vec![(-1.0, -2.0), (3.0, -2.0), (2.0, 4.0), (-1.0, 3.5)]];
+        let g = SupportGeom { fp: None, lo: [-1.0, -2.0], hi: [3.0, 4.0], outline: outline.clone() };
+        let (plate, lo, hi) = support_insert_footprint(&g, SupportFootprint::Plate);
+        assert_eq!((lo, hi), ([-1.0, -2.0], [3.0, 4.0]));
+        assert_eq!(plate, vec![vec![(-1.0, -2.0), (3.0, -2.0), (3.0, 4.0), (-1.0, 4.0)]]);
+        let (tight, _, _) = support_insert_footprint(&g, SupportFootprint::Tight);
+        assert_eq!(tight, outline);
     }
 
     #[test]

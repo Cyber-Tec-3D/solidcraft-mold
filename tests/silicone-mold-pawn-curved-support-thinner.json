@@ -15,7 +15,7 @@
     "reply": {
       "result": {
         "shell_method": "offset",
-        "host_calls": 99,
+        "host_calls": 101,
         "inserts": [
           {
             "body": "Support insert 1",
@@ -31,7 +31,7 @@
     "model": {
       "body_count": 5,
       "total": {
-        "volume_mm3": 236993.34328938648
+        "volume_mm3": 236985.61034471198
       }
     }
   }
