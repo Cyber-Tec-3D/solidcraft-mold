@@ -1977,7 +1977,7 @@ fn hole_start(o: &Options, top: f64, supported: bool) -> f64 {
 /// A preflight estimate of the host calls a run will need, made before any edit so an over-budget
 /// combination is refused with suggestions instead of hitting SolidCraft's 256-call limit halfway.
 fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[usize], placed: usize, by_offset: bool, local: &Mesh, bounds: &Bounds) -> Result<usize, PluginError> {
-    let mut est = 45usize;
+    let mut est = 45 + host::placing_calls();
     est += 6 * o.max_pieces.saturating_sub(2);
     if o.keys.is_some() {
         est += 10;

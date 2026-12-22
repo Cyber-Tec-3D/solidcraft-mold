@@ -1,0 +1,42 @@
+{
+  "entry": "casting-mold",
+  "design": "post-slab-turned-in-a-turned-component.sc",
+  "params": {
+    "keys": false,
+    "vents": 0,
+    "bolts": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parting_plane": {
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin": [
+            40.0,
+            0.0,
+            5.0
+          ]
+        },
+        "spout": {
+          "at": [
+            40.0,
+            0.0,
+            17.0
+          ],
+          "diameter": 8.0,
+          "part": "Part"
+        }
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 240570.223102
+      }
+    }
+  }
+}

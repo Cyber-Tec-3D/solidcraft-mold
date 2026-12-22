@@ -56,6 +56,14 @@ impl Mesh {
         }
     }
 
+    /// Turns and moves the mesh by a placement: three rows of four, the move last. The points are
+    /// then the true ones, so this is no `shift`.
+    pub fn place(&mut self, by: &[[f64; 4]; 3]) {
+        for p in &mut self.points {
+            *p = by.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+        }
+    }
+
     /// The mesh grown by `factor` about `centre` (the shrink allowance).
     pub fn scaled(&self, centre: [f64; 3], factor: f64) -> Mesh {
         Mesh {
@@ -247,6 +255,15 @@ pub mod tests {
         // Two boxes stacked with a gap: two runs.
         let two = Mesh::merged(&[m.clone(), cuboid([0.0, 0.0, 9.0], [10.0, 4.0, 10.0])]);
         assert_eq!(Columns::new(&two).runs(1.0, 1.0), vec![(2.0, 7.0), (9.0, 10.0)]);
+    }
+
+    #[test]
+    fn placing_turns_a_mesh_then_moves_it() {
+        let mut m = cuboid([0.0, 0.0, 0.0], [10.0, 4.0, 7.0]);
+        // A quarter turn about Z (x to y), then 100 along x.
+        m.place(&[[0.0, -1.0, 0.0, 100.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]);
+        assert_eq!(m.bounds(), ([96.0, 0.0, 0.0], [100.0, 10.0, 7.0]));
+        assert_eq!(m.shift, [0.0; 3]);
     }
 
     #[test]
