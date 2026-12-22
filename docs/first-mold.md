@@ -11,7 +11,8 @@
 
 ## Silicone and resin
 6. **Fresh silicone sticks to cured silicone.** Put release on the first half before you pour the second ([#14](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/14)).
-7. **Weigh, do not guess**, and mix a little more than the calculated amount.
+7. **Measure the way the maker says.** Some products are mixed by volume, others by weight, and the two ratios can
+   differ: one silicone is 1 to 1 by volume but 100 to 130 by weight. Mix a little more than the calculated amount.
 8. **Color goes a long way.** One gram of mica can color 6 to 10 fl oz of epoxy. For a real metal look you need metal powder, and a lot of it ([#14](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/14)).
 
 ## Sand casting
