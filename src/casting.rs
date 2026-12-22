@@ -176,8 +176,7 @@ pub fn local_bounds(prepared: &[Prepared], f: Frame) -> Bounds {
 }
 
 /// Copies each part as its cavity, grown by the shrink allowance about the part's middle, with
-/// its mesh grown the same. A mesh's copy is made into a solid first, and measured then: a mesh
-/// with pieces facing opposite ways has no volume of its own to go by until it is repaired.
+/// its mesh grown the same. A mesh's copy is made into a solid first, and measured then.
 pub fn prepare(parts: &[String], shrink: f64, meshes: &[MeshPart]) -> Result<Vec<Prepared>, PluginError> {
     let factor = 1.0 + shrink / 100.0;
     parts
@@ -186,6 +185,9 @@ pub fn prepare(parts: &[String], shrink: f64, meshes: &[MeshPart]) -> Result<Vec
             let solid = if mesh_part::is_mesh(meshes, part) { Some(mesh_part::solid_copy(part, "Mold cavity")?) } else { None };
             let (min, max, volume) = host::solid_box(solid.as_deref().unwrap_or(part))?;
             let mesh = host::part_mesh(part, min, max)?;
+            if solid.is_some() {
+                mesh_part::one_piece(part, &mesh).map_err(PluginError::Unsupported)?;
+            }
             let cavity = match solid {
                 Some(copy) => copy,
                 None => host::copy(part, "Mold cavity")?,
@@ -312,7 +314,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // The cavities after the holes: each hole cut later would work through all of a detailed
     // part's faces again (measured with a mesh of 5,000 triangles: 22 s that way, 6 s this way).
     step(0.65, "Cutting the cavity")?;
-    mesh_part::cut(&mold, &prepared, &meshes)?;
+    let cavities: Vec<&str> = prepared.iter().map(|p| p.cavity.as_str()).collect();
+    host::cut(&mold, &cavities)?;
 
     step(0.75, "Splitting the mold")?;
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));

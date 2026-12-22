@@ -58,8 +58,10 @@ ready:
    reduced one over: fine detail can go.
 2. **Convert Mesh** (`mesh.convert`) on `<name> Reduced`, which makes it a solid. Pick that.
 
-Also refused: a mesh that is not closed (Convert Mesh with Repair on closes its holes), and one with
-a closed shell inside another. A figure nearly always has undercuts, and two rigid halves lock on
+Also refused: a mesh that is not closed (Convert Mesh with Repair on closes its holes), and one of
+several separate surfaces, apart or one inside another: the mold has one spout a part, so the other
+pieces would be sealed in. Join them in a mesh editor, or insert each as its own file and pick them
+all. A figure nearly always has undercuts, and two rigid halves lock on
 them: read the undercut note.
 
 ## Injection mold

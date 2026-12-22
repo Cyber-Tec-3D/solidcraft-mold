@@ -2,26 +2,11 @@
   "entry": "casting-mold",
   "design": "mesh-opposite-cubes.sc",
   "params": {
-    "spout": false,
-    "vents": 0,
-    "bolts": false,
-    "keys": false,
-    "parting": "height",
-    "parting_height": 10
+    "parting": "middle",
+    "vents": 0
   },
   "expect": {
-    "reply": {
-      "result": {
-        "block_mm": [84.0, 44.0, 44.0]
-      }
-    },
-    "model": {
-      "body_count": 3,
-      "bodies": [
-        {"name": "Mold top", "closed": true, "volume_mm3": 73312.0},
-        {"name": "Mold bottom", "closed": true, "volume_mm3": 73312.0},
-        {"name": "Figure", "closed": true, "measured_by": "mesh", "faces": 24}
-      ]
-    }
+    "error": "unsupported",
+    "message": "`Figure` is a mesh of 2 separate closed surfaces"
   }
 }

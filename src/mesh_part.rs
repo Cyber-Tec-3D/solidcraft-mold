@@ -1,11 +1,10 @@
 //! Parts that are mesh bodies (an STL, OBJ or 3MF inserted in the design). SolidCraft's booleans
 //! need a solid, so the casting mold makes its *copy* of such a part into one (Convert Mesh);
-//! the picked mesh stays as it is. A mesh that can't go through is refused before anything is
-//! made, with the two commands that get it ready.
+//! the picked mesh stays as it is. A mesh that can't go through is refused, with what gets it ready.
 
-use crate::casting::Prepared;
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, MESH_LIMIT, run};
+use crate::mesh::Mesh;
 use crate::plan;
 use serde_json::{Value, json};
 
@@ -71,36 +70,16 @@ pub fn solid_copy(part: &str, name: &str) -> Result<String, PluginError> {
     host::created(&reply, "mesh.convert")
 }
 
-/// Cuts the cavities out of the mold: the solids' first, then the meshes' on their own. A mesh can
-/// hold a closed shell inside another, which nothing measured before the cut shows: the mold inside
-/// it comes loose as a body of its own, so that is refused (and the run undone). What a hollow
-/// solid leaves loose is not the meshes' doing.
-pub fn cut(mold: &str, prepared: &[Prepared], meshes: &[MeshPart]) -> Result<(), PluginError> {
-    let (of_meshes, of_solids): (Vec<&Prepared>, Vec<&Prepared>) = prepared.iter().partition(|p| is_mesh(meshes, &p.part));
-    let cavities = |parts: &[&Prepared]| parts.iter().map(|p| p.cavity.clone()).collect::<Vec<_>>();
-    if !of_solids.is_empty() {
-        run("solid.combine", json!({"target": mold, "tools": cavities(&of_solids), "operation": "cut"}))?;
+/// Refuses a mesh of several closed surfaces: the mold is fed one spout (or runner) a part, so a
+/// piece apart would be a sealed cavity, and one inside another a loose lump of mold. SolidCraft
+/// measures any mesh as one shell, so its triangles tell.
+pub fn one_piece(part: &str, mesh: &Mesh) -> Result<(), String> {
+    match mesh.pieces() {
+        0 | 1 => Ok(()),
+        n => Err(format!(
+            "`{part}` is a mesh of {n} separate closed surfaces, and this tool molds and feeds a mesh as one piece. In a mesh editor, delete a surface hidden inside another, and join pieces that belong together into one; save pieces that stay apart as a file each, insert them all and pick each as a part"
+        )),
     }
-    if !of_meshes.is_empty() {
-        let reply = run("solid.combine", json!({"target": mold, "tools": cavities(&of_meshes), "operation": "cut"}))?;
-        if let Some(reason) = loose(&reply, meshes) {
-            return Err(PluginError::Unsupported(reason));
-        }
-    }
-    Ok(())
-}
-
-/// Why the meshes' cut is refused when it left loose pieces; `None` when it left none.
-fn loose(reply: &Value, meshes: &[MeshPart]) -> Option<String> {
-    if reply["created_bodies"].as_array().is_none_or(Vec::is_empty) {
-        return None;
-    }
-    let names: Vec<String> = meshes.iter().map(|m| format!("`{}`", m.part)).collect();
-    let which = if names.len() == 1 { "the mesh" } else { "one of the meshes" };
-    Some(format!(
-        "{which} ({}) has a closed shell inside another (a hollow, or a piece hidden inside), which would leave a loose lump of mold in the cavity: delete the inner shell in a mesh editor, keep the outside one, and insert it again",
-        names.join(", ")
-    ))
 }
 
 /// The meshes as the reply gives them, and a note for each.
@@ -123,6 +102,7 @@ pub fn report(meshes: &[MeshPart]) -> (Vec<Value>, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mesh::tests::cuboid;
 
     /// A measured mesh body: a closed one of one shell has `triangles / 2 + 2` corners (Euler).
     fn measured(triangles: u64, points: u64, closed: bool) -> Value {
@@ -158,14 +138,11 @@ mod tests {
     }
 
     #[test]
-    fn a_loose_piece_in_a_meshs_cavity_is_refused() {
-        let mesh = read(&measured(5000, 2502, true)).unwrap().unwrap();
-        let (whole, split) = (json!({"created_bodies": []}), json!({"created_bodies": ["Mold (1)"]}));
-        assert_eq!(loose(&whole, std::slice::from_ref(&mesh)), None);
-        assert!(loose(&split, std::slice::from_ref(&mesh)).unwrap().starts_with("the mesh (`Figure`) has a closed shell inside another"));
-        // With several meshes the cut does not tell which.
-        let other = MeshPart { part: "Other".into(), ..mesh.clone() };
-        assert!(loose(&split, &[mesh, other]).unwrap().starts_with("one of the meshes (`Figure`, `Other`) has"));
+    fn a_mesh_in_several_pieces_is_refused() {
+        let cube = cuboid([0.0; 3], [20.0; 3]);
+        assert_eq!(one_piece("Figure", &cube), Ok(()));
+        let two = Mesh::merged(&[cube, cuboid([40.0, 0.0, 0.0], [60.0, 20.0, 20.0])]);
+        assert!(one_piece("Figure", &two).unwrap_err().starts_with("`Figure` is a mesh of 2 separate closed surfaces"));
     }
 
     #[test]

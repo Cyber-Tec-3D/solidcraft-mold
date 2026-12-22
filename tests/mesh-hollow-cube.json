@@ -4,6 +4,6 @@
   "params": {},
   "expect": {
     "error": "unsupported",
-    "message": "has a closed shell inside another"
+    "message": "`Figure` is a mesh of 2 separate closed surfaces"
   }
 }

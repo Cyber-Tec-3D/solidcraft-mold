@@ -5,6 +5,7 @@
 
 use crate::plan::Frame;
 use serde_json::Value;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct Mesh {
@@ -67,6 +68,45 @@ impl Mesh {
             out.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
         }
         out
+    }
+
+    /// How many separate surfaces it has: triangles belong together across an edge that just two of
+    /// them share, so surfaces that only touch at a corner or along an edge count apart.
+    pub fn pieces(&self) -> usize {
+        let whole: Vec<[usize; 3]> = self.triangles.iter().copied().filter(|&[a, b, c]| a != b && b != c && c != a).collect();
+        let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (k, t) in whole.iter().enumerate() {
+            for i in 0..3 {
+                let (a, b) = (t[i], t[(i + 1) % 3]);
+                edges.entry((a.min(b), a.max(b))).or_default().push(k);
+            }
+        }
+        let mut next: Vec<Vec<usize>> = vec![Vec::new(); whole.len()];
+        for sharing in edges.values() {
+            if let [a, b] = sharing[..] {
+                next[a].push(b);
+                next[b].push(a);
+            }
+        }
+        let mut seen = vec![false; whole.len()];
+        let mut pieces = 0;
+        for first in 0..whole.len() {
+            if seen[first] {
+                continue;
+            }
+            pieces += 1;
+            seen[first] = true;
+            let mut todo = vec![first];
+            while let Some(k) = todo.pop() {
+                for &n in &next[k] {
+                    if !seen[n] {
+                        seen[n] = true;
+                        todo.push(n);
+                    }
+                }
+            }
+        }
+        pieces
     }
 
     /// The mesh seen in a frame: (u, v, w) points.
@@ -240,6 +280,31 @@ pub mod tests {
         // Two boxes stacked with a gap: two runs.
         let two = Mesh::merged(&[m.clone(), cuboid([0.0, 0.0, 9.0], [10.0, 4.0, 10.0])]);
         assert_eq!(Columns::new(&two).runs(1.0, 1.0), vec![(2.0, 7.0), (9.0, 10.0)]);
+    }
+
+    #[test]
+    fn pieces_counts_surfaces_apart_inside_or_only_touching() {
+        let first = cuboid([0.0; 3], [20.0; 3]);
+        assert_eq!(first.pieces(), 1);
+        let with = |a: [f64; 3], b: [f64; 3]| Mesh::merged(&[first.clone(), cuboid(a, b)]);
+        assert_eq!(with([40.0, 0.0, 0.0], [60.0, 20.0, 20.0]).pieces(), 2);
+        assert_eq!(with([5.0; 3], [15.0; 3]).pieces(), 2);
+        // Touching at a corner, then along an edge, the corners there shared as `model.mesh` does.
+        for (b, shared) in [([40.0, 40.0, 40.0], vec![(8, 7)]), ([40.0, 40.0, 20.0], vec![(8, 3), (12, 7)])] {
+            let mut two = with([20.0, 20.0, b[2] - 20.0], b);
+            for (from, to) in shared {
+                assert_eq!(two.points[from], two.points[to]);
+                two.triangles.iter_mut().flatten().filter(|i| **i == from).for_each(|i| *i = to);
+            }
+            assert_eq!(two.pieces(), 2);
+        }
+    }
+
+    #[test]
+    fn a_triangle_with_no_width_does_not_part_a_surface() {
+        let mut m = cuboid([0.0; 3], [20.0; 3]);
+        m.triangles.push([0, 1, 1]);
+        assert_eq!(m.pieces(), 1);
     }
 
     #[test]
