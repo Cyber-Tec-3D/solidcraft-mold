@@ -1,4 +1,43 @@
-{"commands":[
- {"command":"solid.cylinder","params":{"radius":25,"height":80,"base":[0,0,0],"operation":"new","name":"Body","body_name":"Cup"}},
- {"command":"solid.cylinder","params":{"radius":22,"height":77,"base":[0,0,3],"operation":"cut","targets":["Cup"],"name":"Open inside"}}
-]}
+{
+  "commands": [
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "diameter": 40,
+        "height": 30,
+        "base": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "body_name": "Cup"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "diameter": 34,
+        "height": 30,
+        "base": [
+          0,
+          0,
+          -1
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "operation": "cut",
+        "targets": [
+          "Cup"
+        ]
+      }
+    }
+  ]
+}

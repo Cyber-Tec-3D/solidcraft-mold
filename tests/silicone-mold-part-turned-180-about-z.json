@@ -1,0 +1,28 @@
+{
+  "entry": "silicone-mold",
+  "design": "post-slab-turned-180-about-z.sc",
+  "params": {
+    "keys": false,
+    "vents": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "pour_hole": {
+          "at": [
+            -9.0,
+            -9.0,
+            50.0
+          ],
+          "diameter": 10.0
+        }
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 317001.379225
+      }
+    }
+  }
+}

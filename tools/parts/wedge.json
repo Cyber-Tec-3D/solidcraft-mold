@@ -1,0 +1,6 @@
+{"commands":[
+ {"command":"sketch.create","params":{"plane":"XZ","name":"Profile"}},
+ {"command":"sketch.line","params":{"points":[[0,0],[30,0],[30,10]],"closed":true}},
+ {"command":"sketch.finish","params":{}},
+ {"command":"solid.extrude","params":{"distance":20,"body_name":"Wedge"}}
+]}

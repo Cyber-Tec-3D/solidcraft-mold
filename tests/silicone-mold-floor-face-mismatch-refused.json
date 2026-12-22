@@ -1,0 +1,13 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "floor": true,
+    "floor_face": "-Z",
+    "exposed_face": "+X"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "set Floor side to +X"
+  }
+}

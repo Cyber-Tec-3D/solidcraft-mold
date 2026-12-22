@@ -1,0 +1,21 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "silicone_wall": 4,
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      }
+    ],
+    "peg_anchor": "stake"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "stake pegs need the plate insert style"
+  }
+}

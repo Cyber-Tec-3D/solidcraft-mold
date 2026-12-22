@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Silicone mold</title>
+  <path d="M4.00 42.82L32.00 58.98L32.00 39.09L4.00 22.92Z" fill="#b8c3cf"/>
+  <path d="M60.00 42.82L32.00 58.98L32.00 39.09L60.00 22.92Z" fill="#8e9faf"/>
+  <path d="M32.00 6.76L60.00 22.92L60.00 42.82L32.00 58.98L4.00 42.82L4.00 22.92Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M4.00 22.92L32.00 39.09L60.00 22.92" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.00 39.09L32.00 58.98" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.00 6.76L60.00 22.92L32.00 39.09L4.00 22.92Z" fill="#e2e8ef"/>
+  <path d="M32.00 10.24L53.97 22.92L32.00 35.61L10.03 22.92Z" fill="#8e9faf"/>
+  <path d="M32.00 10.24L32.00 14.22L53.97 26.90L53.97 22.92Z" fill="#b8c3cf"/>
+  <path d="M32.00 10.24L32.00 14.22L10.03 26.90L10.03 22.92Z" fill="#8e9faf"/>
+  <path d="M32.00 14.22L53.97 26.90L32.00 39.59L10.03 26.90Z" fill="#b9ddf8"/>
+  <path d="M32.00 6.76L60.00 22.92L32.00 39.09L4.00 22.92Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.00 10.24L53.97 22.92L32.00 35.61L10.03 22.92Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.25 26.90L32.00 31.38L32.00 13.97L24.25 9.49Z" fill="#b8c3cf"/>
+  <path d="M39.75 26.90L32.00 31.38L32.00 13.97L39.75 9.49Z" fill="#8e9faf"/>
+  <path d="M32.00 5.02L39.75 9.49L32.00 13.97L24.25 9.49Z" fill="#e2e8ef"/>
+  <path d="M32.00 5.02L39.75 9.49L39.75 26.90L32.00 31.38L24.25 26.90L24.25 9.49Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.25 9.49L32.00 13.97L39.75 9.49" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.00 13.97L32.00 31.38" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

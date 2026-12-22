@@ -1,0 +1,42 @@
+{
+  "entry": "casting-mold",
+  "design": "post-slab-turned-270-about-z.sc",
+  "params": {
+    "keys": false,
+    "vents": 0,
+    "bolts": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "parting_plane": {
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin": [
+            20.0,
+            -20.0,
+            0.0
+          ]
+        },
+        "spout": {
+          "at": [
+            9.0,
+            -9.0,
+            47.0
+          ],
+          "diameter": 8.0,
+          "part": "Part"
+        }
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 240564.466453
+      }
+    }
+  }
+}

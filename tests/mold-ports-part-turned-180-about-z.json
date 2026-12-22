@@ -1,0 +1,51 @@
+{
+  "entry": "mold-ports",
+  "design": "post-slab-under-a-lid-turned-180-about-z.sc",
+  "params": {
+    "bodies": [
+      "Lid"
+    ],
+    "part": [
+      "Part"
+    ],
+    "pour_at": [
+      {
+        "type": "sketch_point",
+        "sketch": 6,
+        "id": "pour"
+      }
+    ],
+    "vents_at": [
+      {
+        "type": "sketch_point",
+        "sketch": 6,
+        "id": "vent"
+      }
+    ],
+    "pour_diameter": 4,
+    "vent_diameter": 2
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "pour_holes": [
+          {
+            "at": [
+              -6.0,
+              -6.0,
+              45.0
+            ],
+            "diameter": 4.0
+          }
+        ],
+        "summary": "Cut 1 pour hole and 1 vent in Lid, stopping 0.5 mm above `Part`."
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 129805.213889
+      }
+    }
+  }
+}

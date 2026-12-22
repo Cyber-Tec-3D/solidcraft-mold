@@ -709,7 +709,7 @@ mod tests {
                 }
             }
         }
-        Mesh { points, triangles }
+        Mesh { points, triangles, shift: [0.0; 3] }
     }
 
     #[test]
@@ -758,7 +758,7 @@ mod tests {
                 triangles.extend([[p, q, q + 4], [p, q + 4, p + 4]]);
             }
         }
-        Mesh { points, triangles }
+        Mesh { points, triangles, shift: [0.0; 3] }
     }
 
     /// A round rod of radius `r` along Z, closed, with `n` flat sides.
@@ -773,7 +773,7 @@ mod tests {
             let (p, q) = (2 + 2 * i, 2 + 2 * ((i + 1) % n));
             triangles.extend([[0, q, p], [1, p + 1, q + 1], [p, q, q + 1], [p, q + 1, p + 1]]);
         }
-        Mesh { points, triangles }
+        Mesh { points, triangles, shift: [0.0; 3] }
     }
 
     /// The solid less its hollow, by hand, for the default 2 mm wall and one more, within the
@@ -868,7 +868,7 @@ mod tests {
             let j = (i + 1) % 6;
             triangles.extend([[i, j, j + 6], [i, j + 6, i + 6]]);
         }
-        let (area, curvature) = area_and_curvature(&Mesh { points, triangles });
+        let (area, curvature) = area_and_curvature(&Mesh { points, triangles, shift: [0.0; 3] });
         // 2 x 300 + 80 x 10; edges out: 2 x 80 + 5 x 10 mm, in: 10 mm.
         near(area, 1400.0, 1e-9);
         near(curvature, (210.0 - 10.0) * PI / 4.0, 1e-9);
@@ -901,6 +901,7 @@ mod tests {
                 .iter()
                 .map(|t| t.map(|i| i - 8))
                 .collect(),
+            shift: [0.0; 3],
         };
         assert!(share(&tube) > 0.7);
         assert_eq!(share(&cuboid([0.0; 3], [40.0, 40.0, 30.0])), 0.0);

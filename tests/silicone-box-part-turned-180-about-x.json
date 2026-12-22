@@ -1,0 +1,40 @@
+{
+  "entry": "silicone-box",
+  "design": "post-slab-turned-180-about-x.sc",
+  "params": {
+    "stand": "stalk",
+    "halves": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inside_mm": [
+          60.0,
+          60.0,
+          55.0
+        ],
+        "silicone_ml": 180.1
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 66196.880506
+      },
+      "bodies": [
+        {
+          "name": "Pour box",
+          "volume_mm3": 24150.0
+        },
+        {
+          "name": "Pour box (1)",
+          "volume_mm3": 24446.880506
+        },
+        {
+          "name": "Part",
+          "volume_mm3": 17600.0
+        }
+      ]
+    }
+  }
+}
