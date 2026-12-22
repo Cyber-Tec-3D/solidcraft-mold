@@ -127,6 +127,9 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold` and `solidcraft-mold.silicone-box`; their fields are in
 `plugin.json`.
 
+**Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
+sand casting and small injection molds.
+
 ## Limits
 
 - Several cavities are copies of one part (or one each of up to 4 parts), gated on their -v sides
