@@ -206,7 +206,32 @@ pub fn flat_height(o_parting: Parting, face: &Option<(String, [f64; 3])>, f: Fra
     }
     let bounds = &survey.grid.bounds;
     let heights = plan::sample_heights(bounds, HEIGHTS);
-    plan::parting_height(o_parting, bounds, &heights, &survey.counts(&heights)).map_err(|e| invalid("parting_height", e))
+    plan::parting_height(o_parting, bounds, &heights, &survey.counts(&heights), |h| survey.base_under(h), |h| survey.top_over(h)).map_err(|e| invalid("parting_height", e))
+}
+
+/// Refuses a casting mold's parting plane that only touches the part, at a spot or an edge (the
+/// lowest point of a tilted base, say): the cavity would be closed inside one half, and the
+/// casting could never come out (#27). The plane has to cut through the part somewhere (a narrow
+/// neck will do), or lie on a flat face of it: one that a good share of the outline stands on.
+fn check_parting_opens(survey: &Survey, h: f64) -> Result<(), PluginError> {
+    let tol = plan::LEVEL;
+    let through = survey.runs.iter().flatten().any(|&(a, b)| a < h - tol && b > h + tol);
+    let on_face = survey.runs.iter().filter(|r| r.iter().any(|&(a, b)| (a - h).abs() <= tol || (b - h).abs() <= tol)).count();
+    let outline = survey.runs.iter().filter(|r| !r.is_empty()).count();
+    if through || on_face * 20 >= outline {
+        return Ok(());
+    }
+    let bounds = &survey.grid.bounds;
+    let heights = plan::sample_heights(bounds, HEIGHTS);
+    let fit = plan::parting_height(Parting::Widest, bounds, &heights, &survey.counts(&heights), |x| survey.base_under(x), |x| survey.top_over(x)).unwrap_or(bounds.mid(2));
+    Err(invalid(
+        "parting_height",
+        format!(
+            "a parting {} mm above the part's base only touches it, so the cavity would be closed inside one half: give a height that cuts through the part, such as {} mm (its widest section)",
+            plan::round(h - bounds.min[2]),
+            plan::round(fit - bounds.min[2])
+        ),
+    ))
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
@@ -225,6 +250,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.2, "Finding the parting plane")?;
     let survey = Survey::new(&local, bounds, GRID);
     let parting = flat_height(o.parting, &o.parting_face, f, &survey)?;
+    check_parting_opens(&survey, parting)?;
     let undercuts = survey.undercuts(|_, _| parting);
 
     step(0.4, "Cutting the cavity")?;

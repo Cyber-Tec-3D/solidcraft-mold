@@ -30,6 +30,18 @@ impl Survey {
         heights.iter().map(|&h| self.runs.iter().filter(|r| r.iter().any(|&(a, b)| a <= h && h <= b)).count()).collect()
     }
 
+    /// The highest of the bottoms of the runs of material that reach height `h` (`h` itself when
+    /// none do): where all of the part standing at `h` has started.
+    pub fn base_under(&self, h: f64) -> f64 {
+        self.runs.iter().flatten().filter(|&&(a, b)| a <= h && h <= b).map(|r| r.0).reduce(f64::max).map_or(h, |a| a.min(h))
+    }
+
+    /// The lowest of the tops of the runs of material that reach height `h` (`h` itself when none
+    /// do): where all of the part standing at `h` has not yet ended.
+    pub fn top_over(&self, h: f64) -> f64 {
+        self.runs.iter().flatten().filter(|&&(a, b)| a <= h && h <= b).map(|r| r.1).reduce(f64::min).map_or(h, |b| b.max(h))
+    }
+
     /// Each column's highest point of material.
     pub fn tops(&self) -> Vec<Option<f64>> {
         self.runs.iter().map(|r| r.last().map(|x| x.1)).collect()
