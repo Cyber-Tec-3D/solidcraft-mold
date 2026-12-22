@@ -1,12 +1,14 @@
 {
   "entry": "modular-box",
   "design": "pocket-plate.sc",
-  "params": {},
+  "params": {
+    "estimate_filler": true
+  },
   "expect": {
     "reply": {
       "result": {
         "part": "Plate",
-        "host_calls": 23,
+        "host_calls": 21,
         "inside_mm": [
           126.7,
           126.7,

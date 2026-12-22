@@ -140,11 +140,10 @@ can be added beside it).
 - It warns that the box has **no bottom** (seal tape, film or a board well), that degassing the
   silicone in the box needs a box **twice the height** of the silicone, and says how much
   silicone the box holds round the part.
-- It estimates how much of the silicone is in the box's **corners and sides**, farther from the
-  part than the thickness you chose: **fillers** there save silicone. Silicone in a notch of the
-  part's outline is not counted. The estimate is only made for a part with flat faces and straight
-  edges (not too many: a plate with 400 square pockets still gets it) and for a plain cylinder,
-  cone or ball. Any other part gets its box and the amount to mix, with a note instead.
+- **Estimate the filler** (off by default) says how much of the silicone is in the box's corners
+  and sides, farther from the part than the thickness you chose: **fillers** there save silicone.
+  Silicone in a notch of the part's outline is not counted. The estimate reads the part's
+  triangles, and more than 16,384 of them stop the run: on a very detailed part, turn this off.
 - A **hollow under the part**, open only onto the base plate, and a **cavity sealed inside** the
   part stay empty: the tool says so and leaves both out of the amount to mix.
 

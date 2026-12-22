@@ -2,7 +2,8 @@
   "entry": "modular-box",
   "design": "cone.sc",
   "params": {
-    "gap": 10.4
+    "gap": 10.4,
+    "estimate_filler": true
   },
   "expect": {
     "reply": {

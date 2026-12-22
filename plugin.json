@@ -21,7 +21,6 @@
       "inspect.classify_points",
       "inspect.draft",
       "inspect.measure",
-      "model.edges",
       "model.faces",
       "model.mesh",
       "occurrence.properties",
@@ -1174,6 +1173,13 @@
               "default": 1.1,
               "minimum": 0.5,
               "maximum": 3,
+              "x-solidcraft-section": "Result"
+            },
+            "estimate_filler": {
+              "type": "boolean",
+              "title": "Estimate the filler",
+              "description": "Says how much silicone fillers in the box's corners and sides could save. It reads the part's triangles, and too many of them stop the run: on a very detailed part, turn this off.",
+              "default": false,
               "x-solidcraft-section": "Result"
             }
           }

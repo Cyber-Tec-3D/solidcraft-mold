@@ -1,7 +1,9 @@
 {
   "entry": "modular-box",
   "design": "turned-plate.sc",
-  "params": {},
+  "params": {
+    "estimate_filler": true
+  },
   "expect": {
     "reply": {
       "result": {

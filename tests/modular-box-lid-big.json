@@ -2,7 +2,8 @@
   "entry": "modular-box",
   "design": "lid-big.sc",
   "params": {
-    "gap": 2
+    "gap": 2,
+    "estimate_filler": true
   },
   "expect": {
     "reply": {
