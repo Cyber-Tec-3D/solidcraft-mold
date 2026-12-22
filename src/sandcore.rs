@@ -41,6 +41,8 @@ const TOUCH_MM3: f64 = 0.01;
 const GAP: f64 = 1e-5;
 /// Points round the hole on each ring that is checked for material.
 const RING: usize = 24;
+/// How far outside the hole's wall it is checked for material (mm).
+const BEHIND: f64 = 0.05;
 const CORE_COLOUR: &str = "#d9b36c";
 const SEAT_COLOUR: &str = "#c0504d";
 const TOP_COLOUR: &str = "#5b8def";
@@ -202,6 +204,16 @@ impl Hole {
             })
             .collect()
     }
+    /// Whether the hole's wall is open anywhere from `from` to `to` along it: some surface of the part
+    /// goes from the wall out through the cylinder just behind it. The wall's own triangles stay
+    /// inside that cylinder, so however small the opening is against the hole, it shows.
+    fn opens(&self, mesh: &Mesh, from: f64, to: f64) -> bool {
+        let radius = self.diameter / 2.0 + BEHIND;
+        mesh.triangles.iter().any(|t| {
+            let seen = seen_along(t.map(|i| sub(mesh.points[i], self.start)), self.axis, from, to, None);
+            seen.iter().any(|&p| dot(p, p) > radius * radius) && comes_within(&seen, self.axis, radius)
+        })
+    }
     /// How much of the way from `from` to `to` along the axis is clear of the part within `radius`:
     /// `None` when all of it is, else the length up to the first thing met. Outside the hole both
     /// ways: `far` looks past its far end, else before its start. `flat` is the seat's flat: how far
@@ -233,7 +245,12 @@ impl Hole {
 /// `from` to `to` along it. With a `flat`, only what is above it counts: which way is up, and how far
 /// under the axis it is.
 fn meets(tri: [V3; 3], axis: V3, from: f64, to: f64, radius: f64, flat: Option<(V3, f64)>) -> bool {
-    // The part of the triangle between the two planes across the axis, and above the flat.
+    comes_within(&seen_along(tri, axis, from, to, flat), axis, radius)
+}
+
+/// The part of a triangle between the two planes across the axis, and above the flat, as it looks
+/// along the axis: empty when none of it is there.
+fn seen_along(tri: [V3; 3], axis: V3, from: f64, to: f64, flat: Option<(V3, f64)>) -> Vec<V3> {
     let mut poly = tri.to_vec();
     let planes = [(axis, from), (axis.map(|x| -x), -to)].into_iter().chain(flat.map(|(up, depth)| (up, -depth)));
     for (way, limit) in planes {
@@ -251,12 +268,13 @@ fn meets(tri: [V3; 3], axis: V3, from: f64, to: f64, radius: f64, flat: Option<(
             }
         }
         poly = out;
-        if poly.is_empty() {
-            return false;
-        }
     }
-    // Seen along the axis: the axis goes through it, or an edge comes close enough.
-    let flat: Vec<V3> = poly.iter().map(|&p| sub(p, axis.map(|x| x * dot(p, axis)))).collect();
+    poly.iter().map(|&p| sub(p, axis.map(|x| x * dot(p, axis)))).collect()
+}
+
+/// Whether a flat shape seen along the axis comes within `radius` of it: the axis goes through it,
+/// or an edge comes close enough.
+fn comes_within(flat: &[V3], axis: V3, radius: f64) -> bool {
     let (mut left, mut right) = (false, false);
     for i in 0..flat.len() {
         let (a, b) = (flat[i], flat[(i + 1) % flat.len()]);
@@ -484,8 +502,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     let hole = hole.exact(wall);
     let p = Plan::new(hole.diameter, hole.depth, o)?;
-    check_ends(&hole, part)?;
     let mesh = host::part_mesh(part, min, max)?;
+    check_ends(&hole, part, &mesh)?;
     for far in [false, true] {
         // The part's own end face lies at 0: look from just past it.
         let flat = far.then_some((p.flat() + p.clearance, p.clearance));
@@ -548,7 +566,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if into > TOUCH_MM3 {
         return Err(invalid("hole_face", format!("`{part}` sticks into the hole or in front of it, where the core goes ({} mm³ of it): this tool makes a plain round core, so leave that detail out of the casting's part", r(into).max(0.01))));
     }
-    let wall_open = overlap(&reply, &seat)? < (1.0 - GAP) * p.wall_volume();
+    // The volume also tells of a wall thinner than the clearance, but a small hole in a large bore
+    // is lost in its rounding.
+    let inset = end_inset(&hole);
+    let wall_open = hole.opens(&mesh, inset, hole.depth - inset) || overlap(&reply, &seat)? < (1.0 - GAP) * p.wall_volume();
 
     step(0.6, "Making the core box")?;
     let f = Frame::new(2);
@@ -658,16 +679,23 @@ fn overlap(reply: &Value, body: &str) -> Result<f64, PluginError> {
     Ok(pairs.iter().filter(|p| p["a"] == body || p["b"] == body).filter_map(|p| p["volume_mm3"].as_f64()).sum())
 }
 
-/// Refuses a hole that is not round and square right up to both ends.
-fn check_ends(hole: &Hole, part: &str) -> Result<(), PluginError> {
-    let inset = (hole.depth / 10.0).min(0.1);
-    let points: Vec<V3> = [inset, hole.depth - inset].iter().flat_map(|&t| hole.ring(t, 0.05)).collect();
+/// How far in from each end of the hole its wall is checked.
+fn end_inset(hole: &Hole) -> f64 {
+    (hole.depth / 10.0).min(0.1)
+}
+
+/// Refuses a hole that is not round and square right up to both ends: there is material at points
+/// all round just behind the wall, and no surface of the part crosses that ring between them.
+fn check_ends(hole: &Hole, part: &str, mesh: &Mesh) -> Result<(), PluginError> {
+    let inset = end_inset(hole);
+    let points: Vec<V3> = [inset, hole.depth - inset].iter().flat_map(|&t| hole.ring(t, BEHIND)).collect();
     let reply = run("inspect.classify_points", json!({"body": part, "points": points}))?;
     let solid: Vec<bool> = reply["results"].as_array().into_iter().flatten().map(|x| x["class"] == "inside").collect();
     if solid.len() != points.len() {
         return Err(PluginError::Trap("inspect.classify_points did not answer for every point".into()));
     }
-    if !solid.iter().all(|&s| s) {
+    let cut = [inset, hole.depth - inset - 1e-3].iter().any(|&t| hole.opens(mesh, t, t + 1e-3));
+    if cut || !solid.iter().all(|&s| s) {
         return Err(invalid("hole_face", "the hole is not round and square to its faces right up to both ends (a slanted face, a rounded edge, or a keyway), and this tool makes a straight round core: leave that detail out of the casting's part and machine it after"));
     }
     Ok(())
@@ -967,6 +995,39 @@ mod tests {
         // 10 to 11 mm past the end it meets the round collar. The collar of a 39.2 mm print, 9.8 mm
         // and the clearance, ends just before it: that print is the longest that fits.
         near(clear(true, [-21.0, -7.0], [70.0, 71.0]).unwrap(), 39.4, 0.05);
+    }
+
+    /// The wall of a hole as SolidCraft gives it: flat strips whose corners are on the circle.
+    fn wall(hole: &Hole, sides: usize) -> Mesh {
+        let r = hole.diameter / 2.0;
+        let points = (0..2 * sides)
+            .map(|i| {
+                let (s, c) = (TAU * (i % sides) as f64 / sides as f64).sin_cos();
+                [r * c, r * s, if i < sides { 0.0 } else { hole.depth }]
+            })
+            .collect();
+        let triangles = (0..sides).flat_map(|i| { let j = (i + 1) % sides; [[i, j, sides + j], [i, sides + j, sides + i]] }).collect();
+        Mesh { points, triangles }
+    }
+
+    /// Openings that lie between the points looked at, or are tiny against the hole.
+    #[test]
+    fn an_opening_in_the_wall_is_found_whatever_its_size() {
+        let whole = wall(&bore(), 12);
+        assert!(!bore().opens(&whole, 0.1, 59.9));
+        // A keyway 1 mm wide, 4 to 11 degrees round the 16 mm bore: the points are every 15.
+        let keyway = Mesh::merged(&[whole.clone(), cuboid([7.9, 0.6, -1.0], [12.0, 1.6, 61.0])]);
+        assert!(bore().opens(&keyway, 0.1, 0.101) && bore().opens(&keyway, 59.899, 59.9));
+        // One that stops 10 mm short of the far end is not at that end, and is on the way there.
+        let short = Mesh::merged(&[whole.clone(), cuboid([7.9, 0.6, -1.0], [12.0, 1.6, 50.0])]);
+        assert!(!bore().opens(&short, 59.899, 59.9) && bore().opens(&short, 0.1, 59.9));
+        // A 1 mm hole through the wall of a bore 100 mm across and 300 mm long.
+        let big = Hole { diameter: 100.0, depth: 300.0, ..bore() };
+        let pin = Mesh::merged(&[wall(&big, 60), cuboid([-0.5, 49.9, 149.5], [0.5, 70.0, 150.5])]);
+        assert!(!big.opens(&wall(&big, 60), 0.1, 299.9) && big.opens(&pin, 0.1, 299.9));
+        // The part's outside, beyond the wall, is no opening.
+        let outside = Mesh::merged(&[whole, cuboid([-20.0, -20.0, 0.0], [20.0, 20.0, 60.0])]);
+        assert!(!bore().opens(&outside, 0.1, 59.9));
     }
 
     #[test]
