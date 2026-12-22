@@ -22,6 +22,8 @@ No host calls, unit tested natively:
 - `src/base.rs`: the mold base's plates and pins.
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification).
+- `src/keepout.rs`: where the layer over a flat supported face may be made flat: the face's
+  footprint less the silicone's reach round what rises from it.
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
