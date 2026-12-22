@@ -2,7 +2,7 @@
   "id": "solidcraft-mold",
   "name": "MoldCraft",
   "version": "0.7.0",
-  "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, or a silicone pour box.",
+  "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, a silicone pour box, or a sand core with its core box.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -19,6 +19,7 @@
       "browser.visibility",
       "inspect.classify_points",
       "inspect.draft",
+      "inspect.holes",
       "inspect.measure",
       "model.mesh",
       "plugin.preview",
@@ -990,6 +991,138 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Silicone Box"
+          }
+        ]
+      },
+      {
+        "name": "sand-core",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/sand-core.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Core",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to cast. Left empty, the part the hole's wall is on.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {"version": 1, "accept": ["body"]},
+              "x-solidcraft-section": "Part"
+            },
+            "hole_face": {
+              "type": "array",
+              "title": "Hole's wall",
+              "description": "The round wall inside a straight through hole: the core forms that hole.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {"version": 1, "accept": ["face"]},
+              "x-solidcraft-section": "Part"
+            },
+            "taper": {
+              "type": "number",
+              "title": "Taper",
+              "description": "How much each side of the core slopes. The wide end keeps the hole's diameter and the other end is thinner, so a taper leaves metal in the hole to machine away.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10,
+              "unit": "deg",
+              "x-solidcraft-section": "Core"
+            },
+            "print_length": {
+              "type": "number",
+              "title": "Core print length",
+              "description": "How far the core goes on past the part at each end, to sit in the mold. 0 works it out from the hole's diameter (US Navy Foundry Manual, table 3): 2 in up to 2 in across, the diameter up to 5 in, 6 in above that.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm"
+            },
+            "print_clearance": {
+              "type": "number",
+              "title": "Core print clearance",
+              "description": "The gap round the core in its seat in the mold, and at its ends.",
+              "default": 0.2,
+              "minimum": 0.05,
+              "maximum": 5,
+              "unit": "mm"
+            },
+            "vent": {
+              "type": "boolean",
+              "title": "Vent channel",
+              "description": "A channel right through the core along its axis, for the gas from the hot core. The core box gets a hole in its closed end for the rod that forms it.",
+              "default": false
+            },
+            "vent_diameter": {
+              "type": "number",
+              "title": "Vent diameter",
+              "default": 3,
+              "minimum": 0.5,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "vent", "eq": true}
+            },
+            "wall": {
+              "type": "number",
+              "title": "Wall",
+              "description": "How much core box surrounds the core. The keys and bolt holes sit in this wall. One end has none: the sand is packed in there.",
+              "default": 12,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-section": "Core box"
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Alignment keys",
+              "description": "Round bumps on the bottom half and matching sockets in the top, so the halves go together only one way.",
+              "default": true
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key diameter",
+              "default": 6,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "description": "Gap between a bump and its socket, so 3D-printed halves still close.",
+              "default": 0.2,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+            },
+            "bolts": {
+              "type": "boolean",
+              "title": "Clamp bolt holes",
+              "description": "A hole through both halves at each corner, to bolt the core box shut.",
+              "default": true
+            },
+            "bolt_diameter": {
+              "type": "number",
+              "title": "Bolt hole diameter",
+              "description": "3.4 mm takes M3 bolts, 4.5 mm M4, 5.5 mm M5.",
+              "default": 3.4,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "bolts", "eq": true}
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "The part stays in the design, hidden, so you can see the core.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Sand Core"
           }
         ]
       }

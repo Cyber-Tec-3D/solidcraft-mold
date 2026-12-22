@@ -1,0 +1,21 @@
+{
+  "entry": "sand-core",
+  "design": "odd-holes.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Blind",
+        "point": [
+          292,
+          0,
+          20
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "the hole is blind"
+  }
+}

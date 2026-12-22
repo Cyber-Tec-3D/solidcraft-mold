@@ -1,0 +1,53 @@
+{
+  "entry": "sand-core",
+  "design": "pipe-spool.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Casting"
+      }
+    ],
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Casting",
+        "point": [
+          0,
+          31.75,
+          0
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Casting",
+        "core": "Core",
+        "seat": "Core seat",
+        "core_box": {
+          "top": "Core box top",
+          "bottom": "Core box bottom"
+        },
+        "core_volume_cm3": 920.926,
+        "length_to_diameter": 2.65,
+        "print_length_mm": 63.5,
+        "core_length_mm": 295.275,
+        "box_mm": [
+          307.275,
+          87.5,
+          87.5
+        ],
+        "keys": 3,
+        "bolt_holes": 4
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 4266961.7
+      }
+    }
+  }
+}

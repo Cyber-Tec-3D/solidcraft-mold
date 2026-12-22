@@ -1,0 +1,789 @@
+//! A sand core for one straight round through hole, and the box to make it in.
+//!
+//! 1. find the hole whose wall was picked, and check it is straight, open and square at both ends
+//!    and that nothing of the part stands where the core's prints go;
+//! 2. make the core lying along X beside the part: the hole's cylinder (tapered if asked) with a
+//!    print at each end, a flat on one print, and the vent channel, then move it into the hole;
+//! 3. the seat: the core grown by the clearance, to cut out of the mold halves, moved the same way;
+//! 4. the core box, beside the part: a block with the core's shape cut out, open at the flat's end
+//!    to pack the sand, split through the core's axis, with the casting mold's keys and bolt holes;
+//! 5. compare each body's volume with the one worked out from the numbers.
+//!
+//! The core's own frame: `u` runs along it from its closed end in the box (0) to the open end,
+//! `w` is up as the box opens. The flat faces -w, so neither the box nor a mold parted through the
+//! axis square to `w` locks on it.
+
+use crate::casting::{self, flag, num, positive};
+use crate::craft::plugin::types::PluginError;
+use crate::features;
+use crate::host::{self, run, step};
+use crate::invalid;
+use crate::mesh::Mesh;
+use crate::plan::{self, Bounds, Frame, MIN_MATERIAL, Side};
+use serde_json::{Value, json};
+use std::f64::consts::{PI, TAU};
+
+const INCH: f64 = 25.4;
+/// How far the flat is from the core's axis, as a share of the radius. Our own choice.
+const FLAT: f64 = 0.7;
+/// The share of the print next to the part that stays round, so the flat never meets the metal.
+const COLLAR: f64 = 0.25;
+/// How far cutters run past what they cut, so no two faces lie on each other.
+const OVER: f64 = 1.0;
+/// Points round the hole on each ring that is checked for material.
+const RING: usize = 24;
+const CORE_COLOUR: &str = "#d9b36c";
+const SEAT_COLOUR: &str = "#c0504d";
+const TOP_COLOUR: &str = "#5b8def";
+const BOTTOM_COLOUR: &str = "#e8a33d";
+
+type V3 = [f64; 3];
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub part: Option<String>,
+    /// The body and point picked on the hole's wall.
+    pub face: Option<(String, V3)>,
+    pub taper: f64,
+    /// `None`: from the hole's diameter ([`default_print`]).
+    pub print: Option<f64>,
+    pub clearance: f64,
+    pub vent: Option<f64>,
+    pub wall: f64,
+    pub keys: Option<(f64, f64)>,
+    pub bolts: Option<f64>,
+    pub hide_part: bool,
+}
+
+impl Options {
+    pub fn read(p: &Value) -> Result<Self, PluginError> {
+        let bodies = host::picked_bodies(p, "body")?;
+        if bodies.len() > 1 {
+            return Err(invalid("body", "pick one part"));
+        }
+        let within = |k: &str, d: f64, lo: f64, hi: f64, unit: &str| {
+            let x = num(p, k, d);
+            if (lo..=hi).contains(&x) { Ok(x) } else { Err(invalid(k, format!("must be between {lo} and {hi} {unit}"))) }
+        };
+        let print = num(p, "print_length", 0.0);
+        if !print.is_finite() || print < 0.0 {
+            return Err(invalid("print_length", "must be 0 (worked out from the hole's diameter) or more"));
+        }
+        Ok(Options {
+            part: bodies.into_iter().next(),
+            face: picked_wall(p)?,
+            taper: within("taper", 0.0, 0.0, 10.0, "degrees")?,
+            print: (print > 0.0).then_some(print),
+            clearance: within("print_clearance", 0.2, 0.05, 5.0, "mm")?,
+            vent: if flag(p, "vent", false) { Some(positive(p, "vent_diameter", 3.0)?) } else { None },
+            wall: positive(p, "wall", 12.0)?,
+            keys: casting::keys(p, true, 6.0, 0.2)?,
+            bolts: if flag(p, "bolts", true) { Some(positive(p, "bolt_diameter", 3.4)?) } else { None },
+            hide_part: flag(p, "hide_part", true),
+        })
+    }
+}
+
+/// The body and point of the face picked in `hole_face`.
+fn picked_wall(p: &Value) -> Result<Option<(String, V3)>, PluginError> {
+    let Some(item) = p.get("hole_face").and_then(|f| f.get(0)) else { return Ok(None) };
+    match (item["body"].as_str(), host::triple(&item["point"])) {
+        (Some(body), Some(point)) => Ok(Some((body.to_string(), point))),
+        _ => Err(invalid("hole_face", "pick the round wall inside the hole")),
+    }
+}
+
+/// The least core print length for a core this thick (mm): US Navy, Foundry Manual, NAVSHIPS
+/// 250-0334 (1958), table 3. 2 in up to 1 1/2 in, the diameter from 2 to 5 in, 6 in above 5 in.
+/// The table leaves out 1 1/2 to 2 in: 2 in there.
+pub fn default_print(diameter: f64) -> f64 {
+    // A measured 5 in can be a hair over.
+    let inches = diameter / INCH - 1e-6;
+    if inches <= 2.0 {
+        2.0 * INCH
+    } else if inches <= 5.0 {
+        diameter
+    } else {
+        6.0 * INCH
+    }
+}
+
+/// A straight round through hole: `start` is the middle of one end, `axis` points to the other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hole {
+    pub start: V3,
+    pub axis: V3,
+    pub diameter: f64,
+    pub depth: f64,
+}
+
+/// The hole whose wall the point is on, from `inspect.holes`' reply.
+fn find_hole(reply: &Value, part: &str, point: V3) -> Result<Hole, String> {
+    if let Some(reason) = reply["unchecked"].as_array().and_then(|u| u.first()).and_then(|u| u["reason"].as_str()) {
+        return Err(format!("the holes of `{part}` can't be read ({reason}): use a solid body, not a mesh"));
+    }
+    // The axis comes rounded, and a move takes only a turn that is exact: make it a unit again.
+    let read = |h: &Value| Some((host::triple(&h["center"])?, unit(host::triple(&h["axis"])?), h["diameter"].as_f64()?, h["depth"].as_f64()?));
+    let mut best: Option<(f64, &Value, Hole)> = None;
+    for h in reply["holes"].as_array().into_iter().flatten() {
+        let Some((start, axis, diameter, depth)) = read(h) else { continue };
+        let (t, off) = along(sub(point, start), axis);
+        let miss = (off - diameter / 2.0).abs();
+        if t < -0.01 || t > depth + 0.01 || miss > (0.01 * diameter).max(0.05) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|b| miss < b.0) {
+            best = Some((miss, h, Hole { start, axis, diameter, depth }));
+        }
+    }
+    let Some((_, h, hole)) = best else {
+        return Err(format!("that face is not the wall of a round hole in `{part}`: pick the round wall inside the hole"));
+    };
+    if h["through"] != true {
+        return Err("the hole is blind (closed at one end), so the core would have a print at one end only and nothing to hold the other: this tool makes cores for through holes".into());
+    }
+    for (key, what) in [("counterbore", "counterbore"), ("countersink", "countersink or chamfer")] {
+        if h[key].is_object() {
+            return Err(format!("the hole has a {what}, and this tool makes a straight core: leave the {what} out of the casting's part and machine it after"));
+        }
+    }
+    Ok(hole.pointed())
+}
+
+impl Hole {
+    /// The same hole with its axis along the positive side of the world axis it is nearest to, so
+    /// the core comes out the same whichever end SolidCraft calls the hole's entry.
+    fn pointed(self) -> Hole {
+        let lead = (0..3).fold(0, |m, i| if self.axis[i].abs() > self.axis[m].abs() + 1e-9 { i } else { m });
+        if self.axis[lead] >= 0.0 {
+            return self;
+        }
+        Hole { start: self.at(self.depth), axis: self.axis.map(|x| 0.0 - x), ..self }
+    }
+    /// The hole on the axis measured from its wall: `inspect.holes` rounds to six places, which on a
+    /// slanted hole puts the core a hair into the part.
+    fn exact(self, wall: &Value) -> Hole {
+        let (Some(axis), Some(centre), Some(diameter)) = (host::triple(&wall["axis"]), host::triple(&wall["center"]), wall["diameter"].as_f64()) else {
+            return self;
+        };
+        let axis = unit(axis);
+        let axis = if dot(axis, self.axis) < 0.0 { axis.map(|x| 0.0 - x) } else { axis };
+        let t = dot(sub(self.start, centre), axis);
+        Hole { start: [0, 1, 2].map(|i| centre[i] + t * axis[i]), axis, diameter, ..self }
+    }
+    fn at(&self, t: f64) -> V3 {
+        [0, 1, 2].map(|i| self.start[i] + t * self.axis[i])
+    }
+    /// The core's frame in the hole, as world directions: u along the axis, w as near to up as it
+    /// goes (+X for an upright hole).
+    fn directions(&self) -> [V3; 3] {
+        let a = self.axis;
+        let up = if a[2].abs() > 1.0 - 1e-9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+        let w = unit(sub(up, a.map(|x| x * dot(up, a))));
+        [a, cross(w, a), w]
+    }
+    /// Points on a ring just outside the wall, `t` along the hole.
+    fn ring(&self, t: f64, off: f64) -> Vec<V3> {
+        let [_, v, w] = self.directions();
+        let (c, r) = (self.at(t), self.diameter / 2.0 + off);
+        (0..RING)
+            .map(|k| {
+                let (s, q) = (TAU * k as f64 / RING as f64).sin_cos();
+                [0, 1, 2].map(|i| c[i] + r * (q * v[i] + s * w[i]))
+            })
+            .collect()
+    }
+    /// How much of the way from `from` to `to` along the axis is clear of the part within `radius`:
+    /// `None` when all of it is, else the length up to the first thing met. Outside the hole both
+    /// ways: `far` looks past its far end, else before its start.
+    fn clear_length(&self, mesh: &Mesh, far: bool, from: f64, to: f64, radius: f64) -> Option<f64> {
+        let (origin, axis) = if far { (self.at(self.depth), self.axis) } else { (self.start, self.axis.map(|x| -x)) };
+        let hit = |end: f64| mesh.triangles.iter().any(|t| meets(t.map(|i| sub(mesh.points[i], origin)), axis, from, end, radius));
+        if !hit(to) {
+            return None;
+        }
+        let (mut lo, mut hi) = (from, to);
+        for _ in 0..12 {
+            let mid = (lo + hi) / 2.0;
+            if hit(mid) { hi = mid } else { lo = mid }
+        }
+        Some(lo)
+    }
+}
+
+/// Whether a triangle comes within `radius` of the axis line through the origin, somewhere from
+/// `from` to `to` along it.
+fn meets(tri: [V3; 3], axis: V3, from: f64, to: f64, radius: f64) -> bool {
+    // The part of the triangle between the two planes across the axis.
+    let mut poly = tri.to_vec();
+    for (sign, limit) in [(1.0, from), (-1.0, -to)] {
+        let inside = |p: V3| sign * dot(p, axis) - limit;
+        let mut out = Vec::with_capacity(poly.len() + 1);
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            let (da, db) = (inside(a), inside(b));
+            if da >= 0.0 {
+                out.push(a);
+            }
+            if (da >= 0.0) != (db >= 0.0) {
+                let f = da / (da - db);
+                out.push([0, 1, 2].map(|k| a[k] + f * (b[k] - a[k])));
+            }
+        }
+        poly = out;
+        if poly.is_empty() {
+            return false;
+        }
+    }
+    // Seen along the axis: the axis goes through it, or an edge comes close enough.
+    let flat: Vec<V3> = poly.iter().map(|&p| sub(p, axis.map(|x| x * dot(p, axis)))).collect();
+    let (mut left, mut right) = (false, false);
+    for i in 0..flat.len() {
+        let (a, b) = (flat[i], flat[(i + 1) % flat.len()]);
+        let ab = sub(b, a);
+        let len2 = dot(ab, ab);
+        let f = if len2 > 0.0 { (-dot(a, ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let near = [0, 1, 2].map(|k| a[k] + f * ab[k]);
+        if dot(near, near) < radius * radius {
+            return true;
+        }
+        let side = dot(cross(a, b), axis);
+        left |= side > 0.0;
+        right |= side < 0.0;
+    }
+    left != right
+}
+
+/// The core and its box, as numbers (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plan {
+    /// The hole's radius: the core's at its wide end, and both prints'.
+    pub r: f64,
+    /// The core's radius at its narrow end.
+    pub narrow: f64,
+    /// The hole's length: the core between its prints.
+    pub hole: f64,
+    pub print: f64,
+    pub clearance: f64,
+    pub vent: Option<f64>,
+    pub wall: f64,
+}
+
+impl Plan {
+    pub fn new(diameter: f64, depth: f64, o: &Options) -> Result<Plan, PluginError> {
+        let r = diameter / 2.0;
+        let round = plan::round;
+        let narrow = r - depth * o.taper.to_radians().tan();
+        if narrow < r / 2.0 {
+            // Rounded down, so the taper named is one that works.
+            let most = ((r / 2.0 / depth).atan().to_degrees() * 100.0).floor() / 100.0;
+            return Err(invalid("taper", format!("a taper of {}° over {} mm leaves less than half the hole's diameter at the core's narrow end: use at most {most}°", o.taper, round(depth))));
+        }
+        let p = Plan { r, narrow, hole: depth, print: o.print.unwrap_or_else(|| default_print(diameter)), clearance: o.clearance, vent: o.vent, wall: o.wall };
+        // Turned round, the full print must not go into the seat with the flat.
+        let loose = (r - p.flat()) / 2.0;
+        if o.clearance > loose {
+            return Err(invalid("print_clearance", format!("{} mm is too loose for a {} mm core: the flat would no longer stop it going in the wrong way. Use at most {} mm", o.clearance, round(diameter), (loose * 100.0).floor() / 100.0)));
+        }
+        if let Some(d) = o.vent {
+            let room = 2.0 * (narrow.min(p.flat()) - MIN_MATERIAL);
+            if d > room {
+                let fix = if room >= 0.5 { format!("use at most {} mm", (room * 100.0).floor() / 100.0) } else { "the core is too thin for one: turn the vent channel off".to_string() };
+                return Err(invalid("vent_diameter", format!("a {d} mm vent leaves less than {MIN_MATERIAL} mm of sand round it: {fix}")));
+            }
+        }
+        plan::check_wall(o.wall, o.keys, o.bolts).map_err(|e| invalid("wall", e))?;
+        p.check_spacing(o.keys, o.bolts)?;
+        Ok(p)
+    }
+    pub fn length(&self) -> f64 {
+        self.hole + 2.0 * self.print
+    }
+    /// The flat's distance from the axis.
+    pub fn flat(&self) -> f64 {
+        FLAT * self.r
+    }
+    /// Where the flat starts, along u.
+    fn flat_from(&self) -> f64 {
+        self.print + self.hole + COLLAR * self.print
+    }
+    /// What the wall goes round, for the casting mold's layout: it stops a wall short of the open
+    /// end, so that the block grown from it ends level with the core.
+    fn bounds(&self) -> Bounds {
+        Bounds { min: [0.0, -self.r, -self.r], max: [self.length() - self.wall, self.r, self.r] }
+    }
+    fn block(&self) -> Bounds {
+        plan::block(&self.bounds(), self.wall)
+    }
+    /// The keys: the casting mold's three, none at the open end. A vent's rod comes out where the
+    /// closed end's key would be, so then only the two along the sides, off the middle: turned
+    /// round, the top half still does not fit.
+    fn keys(&self) -> Vec<(f64, f64)> {
+        let b = self.bounds();
+        let all = plan::key_positions(&b, self.wall, Side::High);
+        if self.vent.is_none() {
+            return all;
+        }
+        all.into_iter().filter(|k| k.0 > b.min[0]).map(|(u, v)| (u - self.length() / 4.0, v)).collect()
+    }
+    fn check_spacing(&self, keys: Option<(f64, f64)>, bolts: Option<f64>) -> Result<(), PluginError> {
+        let Some(bolt) = bolts else { return Ok(()) };
+        let at = plan::bolt_positions(&self.bounds(), self.wall);
+        let gap = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+        if self.length() < bolt + MIN_MATERIAL {
+            return Err(invalid("bolt_diameter", "the core is too short for a bolt hole at each corner of its box: turn the bolt holes off, or make the core prints longer"));
+        }
+        if let Some((d, clearance)) = keys {
+            let need = d / 2.0 + clearance + bolt / 2.0 + MIN_MATERIAL;
+            if self.keys().iter().any(|&k| at.iter().any(|&b| gap(k, b) < need)) {
+                return Err(invalid("key_diameter", "the core is too short for the keys to sit beside the bolt holes: make the core prints longer, the keys smaller, or turn the bolt holes off"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The core's volume.
+    pub fn core_volume(&self) -> f64 {
+        self.solid_volume() - self.vent.map_or(0.0, |d| disc(d / 2.0) * self.length())
+    }
+    /// The core's volume with no vent: the box's cavity.
+    fn solid_volume(&self) -> f64 {
+        let (r, n) = (self.r, self.narrow);
+        2.0 * disc(r) * self.print + PI * self.hole / 3.0 * (r * r + r * n + n * n) - segment(r, self.flat()) * (1.0 - COLLAR) * self.print
+    }
+    pub fn seat_volume(&self) -> f64 {
+        let (r, c) = (self.r + self.clearance, self.clearance);
+        disc(r) * (self.length() + 2.0 * c) - segment(r, self.flat() + c) * (1.0 - COLLAR) * self.print
+    }
+    /// Both halves of the box.
+    pub fn box_volume(&self, keys: Option<(f64, f64)>, bolts: Option<f64>) -> f64 {
+        let b = self.block();
+        let ball = |d: f64| PI * d.powi(3) / 12.0; // half a ball
+        b.size(0) * b.size(1) * b.size(2)
+            - self.solid_volume()
+            - self.vent.map_or(0.0, |d| disc(d / 2.0) * self.wall)
+            - bolts.map_or(0.0, |d| 4.0 * disc(d / 2.0) * b.size(2))
+            + keys.map_or(0.0, |(d, c)| self.keys().len() as f64 * (ball(d) - ball(d + 2.0 * c)))
+    }
+}
+
+fn disc(r: f64) -> f64 {
+    PI * r * r
+}
+/// The area a straight cut `d` from the middle takes off a disc.
+fn segment(r: f64, d: f64) -> f64 {
+    r * r * (d / r).acos() - d * (r * r - d * d).sqrt()
+}
+
+/// The core's shape along X from `at`: `over` longer at the open end, without the vent.
+fn bar(p: &Plan, at: V3, over: f64, name: &str) -> Result<String, PluginError> {
+    let x = |u: f64| [at[0] + u, at[1], at[2]];
+    let first = if p.narrow < p.r { p.print } else { p.length() + over };
+    let reply = run("solid.cylinder", json!({"diameter": 2.0 * p.r, "height": first, "base": at, "axis": "X", "body_name": name}))?;
+    let body = host::created(&reply, "solid.cylinder")?;
+    if p.narrow < p.r {
+        run("solid.cone", json!({
+            "radius": p.narrow, "top_radius": p.r, "height": p.hole, "base": x(p.print), "axis": "X", "operation": "join", "targets": [body]
+        }))?;
+        run("solid.cylinder", json!({
+            "diameter": 2.0 * p.r, "height": p.print + over, "base": x(p.print + p.hole), "axis": "X", "operation": "join", "targets": [body]
+        }))?;
+    }
+    cut_flat(&body, at, p.flat_from(), p.length() + over, p.flat(), p.r)?;
+    Ok(body)
+}
+
+/// Cuts the flat: everything lower than `depth` under the axis, from `from` to past `to`.
+fn cut_flat(body: &str, at: V3, from: f64, to: f64, depth: f64, r: f64) -> Result<(), PluginError> {
+    run("solid.box", json!({
+        "length": to + OVER - from, "width": 2.0 * (r + OVER), "height": r + OVER - depth,
+        "corner": [at[0] + from, at[1] - r - OVER, at[2] - r - OVER], "operation": "cut", "targets": [body]
+    }))?;
+    Ok(())
+}
+
+/// The rigid move, as rows, that takes the core lying along X from `at` into the hole.
+fn into_hole(p: &Plan, hole: &Hole, at: V3) -> [[f64; 4]; 3] {
+    let d = hole.directions();
+    let start = hole.at(-p.print);
+    [0, 1, 2].map(|i| {
+        let row = [d[0][i], d[1][i], d[2][i]];
+        [row[0], row[1], row[2], start[i] - dot(row, at)]
+    })
+}
+
+pub fn make(o: &Options) -> Result<Value, PluginError> {
+    let r = plan::round;
+    let (picked, point) = o.face.as_ref().ok_or_else(|| invalid("hole_face", "pick the round wall inside the hole the core is for"))?;
+    let part = o.part.as_ref().unwrap_or(picked);
+    if part != picked {
+        return Err(invalid("hole_face", format!("that face is on `{picked}`, not on the part `{part}`: pick the hole's wall on the part")));
+    }
+
+    step(0.0, "Reading the hole")?;
+    let (min, max, _) = host::solid_box(part)?;
+    let hole = find_hole(&run("inspect.holes", json!({"body": part}))?, part, *point).map_err(|e| invalid("hole_face", e))?;
+    let hole = hole.exact(&run("inspect.measure", json!({"items": [{"type": "face", "body": part, "point": point}]}))?["items"][0]);
+    let p = Plan::new(hole.diameter, hole.depth, o)?;
+    let wall_open = check_hole(&hole, part)?;
+    let mesh = host::part_mesh(part, min, max)?;
+    for far in [false, true] {
+        // The part's own end face lies at 0: look from just past it.
+        if let Some(clear) = hole.clear_length(&mesh, far, 0.02, p.print + p.clearance, p.r + p.clearance) {
+            let at = hole.at(if far { hole.depth } else { 0.0 }).map(r);
+            let room = ((clear - p.clearance) * 10.0).floor() / 10.0;
+            return Err(if room < 1.0 {
+                invalid("hole_face", format!("`{part}` goes on past the hole's end near {at:?}, where the core's print has to sit: the hole must end on a flat face square to it, with no rounded edge and nothing in front"))
+            } else {
+                invalid("print_length", format!("a {} mm core print would run into `{part}` in front of the hole's end near {at:?}: use at most {room} mm", r(p.print)))
+            });
+        }
+    }
+
+    // The box lies beside everything in the design, and clear of the core in the hole; its bottom
+    // is level with the part's.
+    let all = run("inspect.measure", json!({}))?;
+    let far = all["bodies"].as_array().into_iter().flatten().filter_map(|b| host::triple(&b["bbox"]["max"])).fold(max[0], |m, b| m.max(b[0]));
+    let ends = [hole.at(-p.print - p.clearance), hole.at(p.hole + p.print + p.clearance)];
+    let right = far.max(ends[0][0].max(ends[1][0]) + p.r + p.clearance);
+    let at = [right + 10.0 + p.wall, (min[1] + max[1]) / 2.0, min[2] + p.r + p.wall];
+    let put = into_hole(&p, &hole, at);
+
+    step(0.2, "Making the core")?;
+    let core = bar(&p, at, 0.0, "Core")?;
+    if let Some(d) = p.vent {
+        run("solid.cylinder", json!({
+            "diameter": d, "height": p.length() + 2.0 * OVER, "base": [at[0] - OVER, at[1], at[2]], "axis": "X", "operation": "cut", "targets": [core]
+        }))?;
+    }
+    run("solid.move", json!({"bodies": [core], "matrix": put}))?;
+
+    step(0.4, "Making the seat")?;
+    let c = p.clearance;
+    let reply = run("solid.cylinder", json!({
+        "diameter": 2.0 * (p.r + c), "height": p.length() + 2.0 * c, "base": [at[0] - c, at[1], at[2]], "axis": "X", "body_name": "Core seat"
+    }))?;
+    let seat = host::created(&reply, "solid.cylinder")?;
+    cut_flat(&seat, at, p.flat_from() + c, p.length() + c, p.flat() + c, p.r + c)?;
+    run("solid.move", json!({"bodies": [seat], "matrix": put}))?;
+
+    step(0.6, "Making the core box")?;
+    let f = Frame::new(2);
+    let shift = |b: Bounds| Bounds { min: [0, 1, 2].map(|i| b.min[i] + at[i]), max: [0, 1, 2].map(|i| b.max[i] + at[i]) };
+    let (bounds, blk) = (shift(p.bounds()), shift(p.block()));
+    let core_box = host::block(blk.min, blk.max, "Core box block")?;
+    let cavity = bar(&p, at, OVER, "Core box cavity")?;
+    host::cut(&core_box, &[&cavity])?;
+    if let Some(d) = p.vent {
+        // For the rod that keeps the vent open: through the closed end, into the cavity.
+        run("solid.cylinder", json!({
+            "diameter": d, "height": p.wall + 2.0 * OVER, "base": [blk.min[0] - OVER, at[1], at[2]], "axis": "X", "operation": "cut", "targets": [core_box]
+        }))?;
+    }
+    let bolt_holes = match o.bolts {
+        Some(d) => features::bolts(&core_box, f, &bounds, &blk, p.wall, d)?,
+        None => 0,
+    };
+    let reply = run("solid.split_body", json!({"body": core_box, "plane": {"origin": at, "normal": f.normal()}}))?;
+    let other = host::created(&reply, "solid.split_body")?;
+    let b = host::boxes(&[&core_box, &other])?;
+    let (top, bottom) = if b[0].0[2] > b[1].0[2] { (core_box, other) } else { (other, core_box) };
+    let top = host::rename(&top, "Core box top")?;
+    let bottom = host::rename(&bottom, "Core box bottom")?;
+    let key_at: Vec<(f64, f64)> = if o.keys.is_some() { p.keys().iter().map(|k| (k.0 + at[0], k.1 + at[1])).collect() } else { Vec::new() };
+    if let Some((d, clearance)) = o.keys {
+        features::keys(&top, &bottom, f, &key_at, |_, _| at[2], d, clearance)?;
+    }
+
+    step(0.9, "Checking the result")?;
+    let volumes = volumes(&[&core, &seat, &top, &bottom])?;
+    for (what, made, want) in [
+        ("core", volumes[0], p.core_volume()),
+        ("seat", volumes[1], p.seat_volume()),
+        ("core box", volumes[2] + volumes[3], p.box_volume(o.keys, o.bolts)),
+    ] {
+        if (made - want).abs() > 1e-3 * want {
+            return Err(PluginError::Trap(format!("the {what} came out at {} mm³ and should be {} mm³", r(made), r(want))));
+        }
+    }
+
+    host::colour(&core, CORE_COLOUR)?;
+    // See-through, so the core shows inside it.
+    run("appearance.assign", json!({"bodies": [seat], "color": SEAT_COLOUR, "opacity": 0.3}))?;
+    host::colour(&top, TOP_COLOUR)?;
+    host::colour(&bottom, BOTTOM_COLOUR)?;
+    if o.hide_part {
+        host::hide(&[part])?;
+    }
+    step(1.0, "Done")?;
+    host::reveal(&[&core, &seat, &top, &bottom])?;
+
+    let slender = p.hole / (2.0 * p.r);
+    let mut notes: Vec<String> = Vec::new();
+    if wall_open {
+        notes.push("the hole's wall is open part of the way (a side hole or a groove): the core is a plain bar there, so it does not form that opening".into());
+    }
+    notes.push(format!("the core is {} times as long as it is thick between its prints: a long thin core can bend or break. This is not a check, and no limit is known to this tool", r(slender)));
+    notes.push(format!("the mold halves are not cut: use Combine, Cut with `{seat}` as the tool on each half (keep the tool for the second). It takes the prints' seats and the mold's own material in the hole. The mold must split through the core's axis and reach more than {} mm past the part at both ends of the hole", r(p.print + p.clearance)));
+    let least = default_print(hole.diameter);
+    if p.print < least - 1e-6 {
+        notes.push(format!("the core prints are {} mm long; the US Navy Foundry Manual (NAVSHIPS 250-0334, 1958, table 3) gives {} mm for this diameter", r(p.print), r(least)));
+    }
+    if p.vent.is_none() {
+        notes.push("no vent channel: gas from a hot core needs a way out".into());
+    }
+    if p.narrow < p.r {
+        notes.push(format!("the taper leaves the hole {} mm across at its narrow end: machine it to size", r(2.0 * p.narrow)));
+    }
+    notes.push("no shrink allowance is added: the core has the hole's size as drawn".into());
+    let size = [0, 1, 2].map(|i| r(blk.size(i)));
+    Ok(json!({
+        "summary": format!(
+            "Made {core} for the {} mm hole in {part}, {} mm long with its prints, {seat} to cut its place in the mold, and its box, {top} and {bottom}.",
+            r(hole.diameter), r(p.length())
+        ),
+        "part": part,
+        "core": core,
+        "core_volume_cm3": r(volumes[0] / 1000.0),
+        "length_to_diameter": r(slender),
+        "hole_mm": {"diameter": r(hole.diameter), "length": r(p.hole)},
+        "hole_wall_open": wall_open,
+        "core_length_mm": r(p.length()),
+        "narrow_diameter_mm": r(2.0 * p.narrow),
+        "print_length_mm": r(p.print),
+        "flat_at": hole.at(p.hole + p.print).map(r),
+        "seat": seat,
+        "core_box": {"top": top, "bottom": bottom},
+        "box_mm": size,
+        "keys": key_at.len(),
+        "bolt_holes": bolt_holes,
+        "vent_diameter_mm": p.vent,
+        "host_calls": host::calls(),
+        "notes": notes,
+    }))
+}
+
+/// Refuses a hole that is not round and square right up to both ends; true when its wall is open
+/// somewhere between them.
+fn check_hole(hole: &Hole, part: &str) -> Result<bool, PluginError> {
+    let inset = (hole.depth / 10.0).min(0.1);
+    let at: Vec<f64> = [inset, hole.depth - inset].into_iter().chain((1..=6).map(|k| hole.depth * k as f64 / 7.0)).collect();
+    let points: Vec<V3> = at.iter().flat_map(|&t| hole.ring(t, 0.05)).collect();
+    let reply = run("inspect.classify_points", json!({"body": part, "points": points}))?;
+    let solid: Vec<bool> = reply["results"].as_array().into_iter().flatten().map(|x| x["class"] == "inside").collect();
+    if solid.len() != points.len() {
+        return Err(PluginError::Trap("inspect.classify_points did not answer for every point".into()));
+    }
+    if !solid[..2 * RING].iter().all(|&s| s) {
+        return Err(invalid("hole_face", "the hole is not round and square to its faces right up to both ends (a slanted face, a rounded edge, or a keyway), and this tool makes a straight round core: leave that detail out of the casting's part and machine it after"));
+    }
+    Ok(solid[2 * RING..].iter().any(|&s| !s))
+}
+
+/// The volume of each body, refusing one that is not closed.
+fn volumes(bodies: &[&str]) -> Result<Vec<f64>, PluginError> {
+    let m = run("inspect.measure", json!({"bodies": bodies}))?;
+    bodies
+        .iter()
+        .map(|name| {
+            let b = m["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == *name);
+            b.and_then(|b| b["volume_mm3"].as_f64()).ok_or_else(|| PluginError::Trap(format!("`{name}` did not come out as a closed solid")))
+        })
+        .collect()
+}
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn unit(a: V3) -> V3 {
+    let len = dot(a, a).sqrt();
+    a.map(|x| x / len)
+}
+/// How far `d` goes along the axis, and how far off it.
+fn along(d: V3, axis: V3) -> (f64, f64) {
+    let t = dot(d, axis);
+    let off = sub(d, axis.map(|x| x * t));
+    (t, dot(off, off).sqrt())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::tests::cuboid;
+
+    fn options(extra: Value) -> Options {
+        Options::read(&extra).unwrap()
+    }
+    fn near(a: f64, b: f64, by: f64) {
+        assert!((a - b).abs() <= by, "{a} is not {b}");
+    }
+    fn refusal(r: Result<Plan, PluginError>) -> String {
+        match r {
+            Err(PluginError::InvalidInput(f)) => format!("{}: {}", f.field, f.reason),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+    fn bore() -> Hole {
+        Hole { start: [0.0, 0.0, 0.0], axis: [0.0, 0.0, 1.0], diameter: 16.0, depth: 60.0 }
+    }
+
+    #[test]
+    fn the_print_length_follows_the_foundry_manuals_table() {
+        for (inches, print) in [(0.5, 2.0), (1.5, 2.0), (1.75, 2.0), (2.0, 2.0), (2.5, 2.5), (5.0, 5.0), (5.0 + 1e-12, 5.0), (5.1, 6.0), (9.0, 6.0)] {
+            near(default_print(inches * INCH), print * INCH, 1e-9);
+        }
+    }
+
+    /// The flanged pipe's 16 x 60 mm bore with 20 mm prints, by hand. A 16 mm disc is 64π =
+    /// 201.0619 mm². The flat, 5.6 mm from the middle, takes off 64·acos(0.7) - 5.6·√(64 - 31.36) =
+    /// 50.9055 - 31.9936 = 18.9119 mm² over 15 of the 20 mm.
+    #[test]
+    fn the_volumes_are_the_ones_worked_out_by_hand() {
+        let p = Plan::new(16.0, 60.0, &options(json!({"print_length": 20}))).unwrap();
+        // 201.0619 · 100 - 18.9119 · 15 = 20106.19 - 283.68.
+        near(p.core_volume(), 19822.51, 0.01);
+        // 8.2 mm round, 100.4 long: 211.2407 · 100.4 = 21208.57; the flat 5.8 from the middle takes
+        // 67.24·acos(5.8/8.2) - 5.8·√(67.24 - 33.64) = 52.7912 - 33.6202 = 19.1710 over 15 mm.
+        near(p.seat_volume(), 20921.0, 0.1);
+        // The bare box: 112 x 40 x 40 = 179200 less the core.
+        near(p.box_volume(None, None), 159377.49, 0.01);
+        // Four 3.4 mm holes 40 mm deep: 4 · 9.0792 · 40 = 1452.67.
+        near(p.box_volume(None, Some(3.4)), 157924.82, 0.01);
+        // Three keys: half a 6 mm ball is 56.5487, half a 6.4 mm socket 68.6291.
+        near(p.box_volume(Some((6.0, 0.2)), None), 159377.49 - 3.0 * 12.0804, 0.01);
+    }
+
+    #[test]
+    fn a_vent_and_a_taper_take_their_volume_off() {
+        let plain = Plan::new(16.0, 60.0, &options(json!({"print_length": 20}))).unwrap();
+        let vented = Plan::new(16.0, 60.0, &options(json!({"print_length": 20, "vent": true}))).unwrap();
+        // 3 mm across, 100 long in the core and 12 through the box's closed end: 7.0686 mm².
+        near(plain.core_volume() - vented.core_volume(), 706.86, 0.01);
+        near(plain.box_volume(None, None) - vented.box_volume(None, None), 84.82, 0.01);
+        // 1° over 60 mm: 1.0473 mm off the radius. A frustum 6.9527 to 8: 20π(64 + 55.6215 +
+        // 48.3399) = 10553.32 in place of 12063.72.
+        let tapered = Plan::new(16.0, 60.0, &options(json!({"print_length": 20, "taper": 1}))).unwrap();
+        near(tapered.narrow, 6.9527, 1e-4);
+        near(plain.core_volume() - tapered.core_volume(), 1510.4, 0.1);
+        near(plain.seat_volume(), tapered.seat_volume(), 1e-9);
+    }
+
+    #[test]
+    fn the_box_is_open_at_one_end_and_closes_one_way_only() {
+        for vent in [false, true] {
+            let p = Plan::new(16.0, 60.0, &options(json!({"vent": vent}))).unwrap();
+            let b = p.block();
+            near(b.max[0], p.length(), 1e-9);
+            near(b.min[0], -12.0, 1e-9);
+            let keys = p.keys();
+            assert_eq!(keys.len(), if vent { 2 } else { 3 });
+            // Turned half round about its middle, at least one key has no socket.
+            let turned = |k: &(f64, f64)| (b.min[0] + b.max[0] - k.0, -k.1);
+            assert!(keys.iter().any(|k| keys.iter().all(|q| (turned(k).0 - q.0).hypot(turned(k).1 - q.1) > 6.0)));
+            // No key over the vent's rod, which leaves along the axis.
+            assert!(!vent || keys.iter().all(|k| k.1.abs() > 8.0));
+        }
+    }
+
+    #[test]
+    fn settings_that_cannot_work_are_refused_with_the_fix() {
+        let plan = |d: f64, h: f64, p: Value| Plan::new(d, h, &options(p));
+        assert!(refusal(plan(16.0, 60.0, json!({"taper": 5}))).contains("use at most 3.81°"));
+        assert!(plan(16.0, 60.0, json!({"taper": 3.81})).is_ok());
+        assert!(refusal(plan(16.0, 60.0, json!({"vent": true, "vent_diameter": 9}))).contains("use at most 8.19 mm"));
+        assert!(refusal(plan(3.0, 60.0, json!({"vent": true}))).contains("turn the vent channel off"));
+        assert!(refusal(plan(16.0, 60.0, json!({"print_clearance": 1.5}))).contains("Use at most 1.2 mm"));
+        assert!(refusal(plan(16.0, 60.0, json!({"wall": 5}))).contains("at least 9.4 mm"));
+        assert!(refusal(plan(16.0, 5.0, json!({"print_length": 2}))).starts_with("key_diameter"));
+        assert!(refusal(plan(16.0, 1.0, json!({"print_length": 1}))).starts_with("bolt_diameter"));
+        for bad in [json!({"taper": 11}), json!({"print_length": -1}), json!({"print_clearance": 0}), json!({"hole_face": [{"body": "Pipe"}]})] {
+            assert!(Options::read(&bad).is_err(), "{bad}");
+        }
+    }
+
+    fn reply(extra: Value) -> Value {
+        let mut hole = json!({"center": [0, 0, 60], "axis": [0, 0, -1], "diameter": 16, "depth": 60, "through": true});
+        hole.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        json!({"holes": [{"center": [15, 0, 8], "axis": [0, 0, -1], "diameter": 5, "depth": 8, "through": true}, hole], "unchecked": []})
+    }
+
+    #[test]
+    fn the_picked_hole_is_found_and_pointed_up() {
+        assert_eq!(find_hole(&reply(json!({})), "Pipe", [0.0, 8.0, 30.0]).unwrap(), bore());
+        assert_eq!(find_hole(&reply(json!({})), "Pipe", [12.5, 0.0, 3.0]).unwrap().diameter, 5.0);
+        // An axis rounded to six places still comes out a unit.
+        let slant = find_hole(&reply(json!({"center": [0, 0, 0], "axis": [0.513030, -0.256515, 0.819152]})), "Pipe", [3.577709, 7.155418, 0.0]).unwrap();
+        near(dot(slant.axis, slant.axis), 1.0, 1e-12);
+        // The outside of the pipe, and past the hole's end.
+        assert!(find_hole(&reply(json!({})), "Pipe", [15.0, 0.0, 30.0]).unwrap_err().contains("inside the hole"));
+        assert!(find_hole(&reply(json!({})), "Pipe", [8.0, 0.0, 70.0]).is_err());
+    }
+
+    #[test]
+    fn a_slanted_holes_axis_is_the_one_measured_on_its_wall() {
+        let axis = unit([1.0, -0.5, 1.6]);
+        let real = Hole { start: [3.0, 4.0, 5.0], axis, ..bore() };
+        let six = |v: V3| v.map(|x| (x * 1e6).round() / 1e6);
+        let rounded = Hole { start: six(real.start), axis: unit(six(axis)), ..real };
+        // Measured the other way round, from the middle of the wall.
+        let wall = json!({"axis": axis.map(|x| -x), "center": real.at(30.0), "diameter": 16.0});
+        let got = rounded.exact(&wall);
+        for i in 0..3 {
+            near(got.start[i], real.start[i], 1e-9);
+            near(got.at(60.0)[i], real.at(60.0)[i], 1e-9);
+        }
+        assert_eq!(rounded.exact(&Value::Null), rounded);
+    }
+
+    #[test]
+    fn blind_and_stepped_holes_are_refused() {
+        let ask = |extra: Value| find_hole(&reply(extra), "Pipe", [8.0, 0.0, 30.0]).unwrap_err();
+        assert!(ask(json!({"through": false})).contains("blind"));
+        assert!(ask(json!({"counterbore": {"diameter": 20, "depth": 5}})).contains("counterbore"));
+        assert!(ask(json!({"countersink": {"diameter": 20, "angle_deg": 90}})).contains("chamfer"));
+        assert!(find_hole(&json!({"holes": [], "unchecked": [{"body": "Scan", "reason": "a mesh body"}]}), "Scan", [0.0; 3]).unwrap_err().contains("a mesh body"));
+    }
+
+    #[test]
+    fn the_part_in_front_of_a_hole_stops_the_print() {
+        // A plate 10 to 14 mm past the hole's far end, over the axis but with no corner near it.
+        let plate = cuboid([-40.0, -40.0, 70.0], [40.0, 40.0, 74.0]);
+        near(bore().clear_length(&plate, true, 0.02, 50.0, 8.2).unwrap(), 10.0, 0.05);
+        assert_eq!(bore().clear_length(&plate, true, 0.02, 9.0, 8.2), None);
+        assert_eq!(bore().clear_length(&plate, false, 0.02, 50.0, 8.2), None);
+        // Beside the print: 8.5 mm off the axis is clear, 8.1 mm is not.
+        for (x, hit) in [(8.5, false), (8.1, true)] {
+            let post = cuboid([x, -30.0, 61.0], [40.0, 30.0, 200.0]);
+            assert_eq!(bore().clear_length(&post, true, 0.02, 50.0, 8.2).is_some(), hit);
+        }
+        // The hole's own end face, at 0, is not in the way.
+        let face = cuboid([-40.0, -40.0, 50.0], [40.0, 40.0, 60.0]);
+        assert_eq!(bore().clear_length(&face, true, 0.02, 50.0, 8.2), None);
+    }
+
+    #[test]
+    fn the_core_lands_in_the_hole_whichever_way_it_runs() {
+        let p = Plan::new(16.0, 60.0, &options(json!({}))).unwrap();
+        let at = [70.0, -3.0, 25.0];
+        for axis in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], unit([1.0, 2.0, 0.5]), unit([-0.2, 0.1, 1.0])] {
+            let hole = Hole { start: [5.0, 6.0, 7.0], axis, ..bore() };
+            let m = into_hole(&p, &hole, at);
+            let go = |q: V3| [0, 1, 2].map(|i| dot([m[i][0], m[i][1], m[i][2]], q) + m[i][3]);
+            let (start, end) = (go([at[0] + p.print, at[1], at[2]]), go([at[0] + p.print + 60.0, at[1], at[2]]));
+            for i in 0..3 {
+                near(start[i], hole.start[i], 1e-9);
+                near(end[i], hole.at(60.0)[i], 1e-9);
+            }
+            // A turn, not a mirror; and the flat never faces up.
+            let [u, v, w] = hole.directions();
+            near(dot(cross(u, v), w), 1.0, 1e-9);
+            assert!(w[2] >= -1e-12);
+        }
+    }
+}

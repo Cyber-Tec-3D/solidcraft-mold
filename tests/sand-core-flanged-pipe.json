@@ -1,0 +1,47 @@
+{
+  "entry": "sand-core",
+  "design": "flanged-pipe.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Pipe",
+        "point": [
+          8,
+          0,
+          30
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Pipe",
+        "core": "Core",
+        "seat": "Core seat",
+        "core_box": {
+          "top": "Core box top",
+          "bottom": "Core box bottom"
+        },
+        "core_volume_cm3": 31.771,
+        "length_to_diameter": 3.75,
+        "print_length_mm": 50.8,
+        "core_length_mm": 161.6,
+        "box_mm": [
+          173.6,
+          40,
+          40
+        ],
+        "keys": 3,
+        "bolt_holes": 4
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 363922.8
+      }
+    }
+  }
+}

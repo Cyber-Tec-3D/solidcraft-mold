@@ -123,10 +123,33 @@ def silicone():
     return i
 
 
+def sand_core():
+    # The bottom half of the core box, its groove open at the near end, and the core (blue) lifted
+    # out over it.
+    i = Icon("Sand core and its box", 2.6, 32, 26)
+    w, d, r, y = 15, 11, 2.6, 5.5
+    arc = lambda x, z, a, b, n=12: [(x, y + r * math.cos(math.radians(a + (b - a) * k / n)),
+                                     z + r * math.sin(math.radians(a + (b - a) * k / n))) for k in range(n + 1)]
+    i.box(0, 0, -5, w, d, 5)
+    groove = [(1.8, y - r, 0), (w, y - r, 0)] + arc(w, 0, 180, 360) + [(1.8, y + r, 0)]
+    i.poly(groove, P3)
+    i.outline(groove)
+    # The core: its side, seen from above, and its near end.
+    z, x0, x1 = 7.5, 0.5, w + 1
+    side = arc(x0, z, 135, -45) + arc(x1, z, -45, -225)
+    i.poly(side, A1)
+    i.outline(side)
+    end = arc(x1, z, 0, 360, 24)[:-1]
+    i.poly(end, A2)
+    i.outline(end)
+    return i
+
+
 def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
-    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone)):
+    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone),
+                       ("sand-core", sand_core)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 

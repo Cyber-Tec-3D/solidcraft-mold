@@ -1,0 +1,9 @@
+{
+  "entry": "sand-core",
+  "design": "flanged-pipe.sc",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "pick the round wall inside the hole"
+  }
+}

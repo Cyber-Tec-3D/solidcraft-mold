@@ -1,6 +1,6 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of three tools on the
+A SolidCraft plugin that makes molds around a part. Pick the part and one of four tools on the
 **Mold** ribbon tab:
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
@@ -8,6 +8,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of thr
   follows the part's outline (the SolidWorks Mold Tools kind), several cavities, side actions,
   sprue, runners, gates, ejector pins, cooling, a press frame, and the shot and clamp force.
 - **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
+- **Sand core**: the loose sand core that forms a hole in a metal casting, and the two-half box to
+  make it in.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -116,6 +118,39 @@ design; the inserts keep their own steps.
   two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
+## Sand core
+
+For one straight round hole right through a part to be cast in metal. Pick the round wall inside
+the hole.
+
+- **The core**: the hole's cylinder, in place in the part, with a **core print** at each end: the
+  part of the core that sits in the mold. **Taper** (0 by default) makes one end thinner. The wide
+  end keeps the hole's diameter, so the metal a taper leaves in the hole can be machined away.
+- **Core print length**: by default from the US Navy *Foundry Manual*, NAVSHIPS 250-0334 (1958),
+  table 3. The manual says there are no fixed rules for core prints, so change it if you know better.
+
+  | Core diameter | Print at each end |
+  |---|---|
+  | up to 1 1/2 in | 2 in |
+  | 1 1/2 to 2 in (not in the table, our choice) | 2 in |
+  | 2 to 5 in | the core's diameter |
+  | above 5 in | 6 in |
+
+- **A flat on one print**, so the core goes into the mold one way only. It faces down (-X for an
+  upright hole).
+- **The core seat**: a see-through body, the core grown by the **core print clearance** (0.2 mm, our
+  choice). The tool does not cut the mold. Use Combine, Cut with the seat on each mold half, and
+  keep the tool for the second half. The seat also takes out the mold's own material in the hole.
+  Split the mold through the core's axis, and make it reach past the part by more than the print
+  and its clearance.
+- **The core box**: two halves split along the core's axis, beside the design, with the casting
+  mold's keys and bolt holes. **One end is open**: pack the sand in there and strike it off level.
+- **Vent channel** (off by default): a channel through the whole core for the gas from the hot core.
+  The box gets a hole in its closed end for a rod: put it in before you pack the sand, pull it out
+  before you open the box.
+- The result gives the core's volume and its **length to diameter** between the prints. A long thin
+  core can bend or break. The tool has no limit to check this against.
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
@@ -124,8 +159,8 @@ Install the latest release from **Preferences › Plugins › Install from URL�
 tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
-`solidcraft-mold.injection-mold` and `solidcraft-mold.silicone-box`; their fields are in
-`plugin.json`.
+`solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box` and `solidcraft-mold.sand-core`;
+their fields are in `plugin.json`.
 
 ## Limits
 
@@ -133,6 +168,11 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
   (-Y opening along Z). Side actions leave by the layout's outer sides only.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed
   roughly. Check the undercut report.
+- A sand core is for one straight round through hole a run, ending on flat faces square to it.
+  Blind, stepped, chamfered or slanted holes are refused, and so are core prints that would run
+  into the part. A side hole or groove inside the hole is not formed by the core; the reply says so.
+- The sand core adds no shrink allowance: scale the part first if the metal needs one. It makes no
+  sprue, gates or risers, and does not check the core's strength.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
