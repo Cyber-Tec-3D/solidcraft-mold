@@ -2147,7 +2147,7 @@
             "parting": {
               "type": "string",
               "title": "Frames meet",
-              "description": "The height where the drag (below) and the cope (on top) meet. Widest: where the part is widest seen from above; a flat base parts at the base.",
+              "description": "The height where the drag (below) and the cope (on top) meet. Widest: where the part is widest seen from above; a flat base parts at the base. It reads the part's triangles, and SolidCraft gives at most 16,384 triangles: for a more detailed part choose Halfway up the part or At a height, which work without this limit.",
               "default": "widest",
               "oneOf": [
                 {

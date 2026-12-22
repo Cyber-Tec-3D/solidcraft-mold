@@ -227,7 +227,9 @@ top and bottom, sized round the pattern or part. Up is +Z.
 - **Sand** round, above and below the part (2 in each by default, our choice). The inside goes up
   to the next 1/4 in, and each frame to the next standard board, 1 x 4 to 1 x 12 (dressed dry
   sizes from the USDA *Wood Handbook*, Agriculture Handbook 72, 1974, table 5-5, page 5-12).
-- The frames **meet** where the part is widest, halfway up it, or at a height.
+- The frames **meet** where the part is widest, halfway up it, or at a height. Finding the widest
+  place reads the part's triangles, at most 16,384; for a more detailed part choose one of the
+  other two, which work without this limit.
 - **Sand grooves** round the inside of each frame, so the rammed sand has something to grip.
 - **Locks** on the two ends: a long block on the cope drops between two blocks on the drag. One
   lock is off center and narrower than the other, so the cope does not close turned end for end.

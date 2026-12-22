@@ -443,14 +443,40 @@ fn length(mm: f64) -> String {
     format!("{} mm ({} in)", plan::round(mm), plan::round(mm / INCH))
 }
 
+/// Where the frames meet when the part's box alone tells: halfway or at a height. `None` for the
+/// widest section, the one choice that needs the part's triangles. SolidCraft refuses to give those
+/// of a very detailed part, and that ends the run, so they are read for nothing else.
+fn parting_from_box(parting: Parting, bounds: &Bounds) -> Option<Result<f64, PluginError>> {
+    match parting {
+        Parting::Widest => None,
+        Parting::Middle | Parting::Height(_) => Some(plan::parting_height(parting, bounds, &[], &[], |h| h, |h| h).map_err(|e| invalid("parting_height", e))),
+    }
+}
+
+/// A refusal to read the part's triangles, with the way round it that this tool has.
+fn or_meet_elsewhere(e: PluginError) -> PluginError {
+    match e {
+        PluginError::Unsupported(why) => PluginError::Unsupported(format!(
+            "{why}. Or set Frames meet to \"Halfway up the part\" or \"At a height\": those do not read the triangles, so they work without this limit"
+        )),
+        other => other,
+    }
+}
+
 pub fn make(o: &Options) -> Result<Value, PluginError> {
     let r = plan::round;
     let parts = host::parts(&o.body, false)?;
     let part = &parts[0];
     step(0.0, "Reading the part")?;
     let (min, max, part_volume) = host::solid_box(part)?;
-    let survey = Survey::new(&host::part_mesh(part, min, max)?, Bounds { min, max }, GRID);
-    let parting = casting::flat_height(o.parting, &None, Frame::new(2), &survey)?;
+    let bounds = Bounds { min, max };
+    let parting = match parting_from_box(o.parting, &bounds) {
+        Some(height) => height?,
+        None => {
+            let survey = Survey::new(&host::part_mesh(part, min, max).map_err(or_meet_elsewhere)?, bounds, GRID);
+            casting::flat_height(o.parting, &None, Frame::new(2), &survey)?
+        }
+    };
     let lay = layout(o.sizes, min, max, parting).map_err(|(field, why)| invalid(field, why))?;
 
     step(0.2, "Making the frames")?;
@@ -779,6 +805,35 @@ mod tests {
             // Outside the drag's boards, which end where the tongue starts.
             let outer = l.inside[0] / 2.0 + THICKNESS;
             assert!(t.max[0] <= l.centre[0] - outer + 1e-9 || t.min[0] >= l.centre[0] + outer - 1e-9);
+        }
+    }
+
+    /// Only the widest section needs the triangles; the other two come from the part's box.
+    #[test]
+    fn halfway_and_at_a_height_need_only_the_box() {
+        let bounds = Bounds { min: [0.0, 0.0, -4.5], max: [150.0, 150.0, 24.5] };
+        let at = |parting| parting_from_box(parting, &bounds).map(|h| h.ok());
+        assert_eq!(at(Parting::Widest), None);
+        assert_eq!(at(Parting::Middle), Some(Some(10.0)));
+        assert_eq!(at(Parting::Height(10.0)), Some(Some(5.5)));
+        assert_eq!(at(Parting::Height(29.1)), Some(None));
+    }
+
+    /// The choices that work without the triangles are named as the dialog names them, in this
+    /// tool's refusal and in the field's own text: SolidCraft's own refusal can't be reworded.
+    #[test]
+    fn a_part_with_too_many_triangles_is_told_what_works_without_them() {
+        let PluginError::Unsupported(why) = or_meet_elsewhere(PluginError::Unsupported("too detailed".into())) else { panic!("another error") };
+        assert!(why.starts_with("too detailed. "), "{why}");
+        let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let entry = manifest["runtime"]["entries"].as_array().unwrap().iter().find(|e| e["name"] == "sand-frames").unwrap();
+        let field = &entry["input_schema"]["properties"]["parting"];
+        let hint = field["description"].as_str().unwrap();
+        assert!(hint.contains("16,384 triangles"), "{hint}");
+        assert!(why.contains(field["title"].as_str().unwrap()), "{why}");
+        for choice in field["oneOf"].as_array().unwrap().iter().filter(|c| c["const"] != "widest") {
+            let title = choice["title"].as_str().unwrap();
+            assert!(why.contains(title) && hint.contains(title), "{title}");
         }
     }
 
