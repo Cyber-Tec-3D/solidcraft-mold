@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-flat.sc",
+  "params": {},
+  "expect": {"error": "unsupported", "message": "no thickness"}
+}

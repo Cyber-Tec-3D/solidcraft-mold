@@ -4,7 +4,7 @@
 
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, MESH_LIMIT, run};
-use crate::mesh::Mesh;
+use crate::mesh::{Columns, Mesh};
 use crate::plan;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -18,12 +18,27 @@ const POINT_LIMIT: u64 = 8192;
 /// more triangles than the mesh had, measured), and a run takes about 10 s.
 const REDUCE_TO: u64 = 8000;
 
+/// How far Convert Mesh may move a face off the triangles (mm): the least it takes. At its own
+/// 0.05 mm a run of facets near enough to an arc becomes a cylinder, and the cavity is not the mesh
+/// any more (a 32-sided prism 20 mm across gained 40 mm³).
+const FACET_TOLERANCE: f64 = 0.000001;
+
+/// A mesh thinner than this (mm) all over has no inside. Our choice, far below what can be cast.
+const THIN: f64 = 0.001;
+
 /// A picked part that is a mesh.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshPart {
     pub part: String,
     pub triangles: u64,
-    pub size: [f64; 3],
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl MeshPart {
+    fn size(&self) -> [f64; 3] {
+        [0, 1, 2].map(|i| self.max[i] - self.min[i])
+    }
 }
 
 /// A measured body as a mesh part; `None` for a solid. Refuses a mesh this tool can't use.
@@ -44,8 +59,7 @@ fn read(body: &Value) -> Result<Option<MeshPart>, String> {
         ));
     }
     let corner = |k: &str| host::triple(&body["bbox"][k]).ok_or_else(|| format!("`{part}` has no size"));
-    let (min, max) = (corner("min")?, corner("max")?);
-    Ok(Some(MeshPart { triangles, size: [0, 1, 2].map(|i| max[i] - min[i]), part }))
+    Ok(Some(MeshPart { triangles, min: corner("min")?, max: corner("max")?, part }))
 }
 
 /// Whether a measured body is a mesh that [`read`] refuses only because it is not closed, so its
@@ -105,17 +119,45 @@ pub fn find(parts: &[String]) -> Result<Vec<MeshPart>, PluginError> {
     Ok(found)
 }
 
-/// Whether a part is one of the meshes.
-pub fn is_mesh(meshes: &[MeshPart], part: &str) -> bool {
-    meshes.iter().any(|m| m.part == part)
+/// If the part is one of the meshes, its copy made into a solid, and its triangles. The triangles
+/// are checked first: a conversion that fails ends the run with SolidCraft's own message.
+pub fn solid_copy(meshes: &[MeshPart], part: &str, name: &str) -> Result<Option<(String, Mesh)>, PluginError> {
+    let Some(m) = meshes.iter().find(|m| m.part == part) else { return Ok(None) };
+    let mesh = host::part_mesh(part, m.min, m.max)?;
+    one_piece(part, &mesh).and_then(|()| some_inside(part, &mesh)).map_err(PluginError::Unsupported)?;
+    let copy = host::copy(part, name)?;
+    // `repair` turns inside-out sheets outward and joins corners a hair apart; it moves nothing.
+    let reply = run("mesh.convert", json!({"body": copy, "repair": true, "tolerance": FACET_TOLERANCE}))?;
+    Ok(Some((host::created(&reply, "mesh.convert")?, mesh)))
 }
 
-/// Copies a mesh part and makes the copy a solid. `repair` turns inside-out sheets outward and
-/// joins corners a hair apart; it moves nothing.
-pub fn solid_copy(part: &str, name: &str) -> Result<String, PluginError> {
-    let copy = host::copy(part, name)?;
-    let reply = run("mesh.convert", json!({"body": copy, "repair": true}))?;
-    host::created(&reply, "mesh.convert")
+/// Refuses a closed mesh with no thickness, such as a sheet with two sides in one place. Its volume
+/// against its area tells; where that is nothing, so do lines through it, as triangles that face
+/// both ways can cancel in the volume of a mesh that has an inside.
+fn some_inside(part: &str, mesh: &Mesh) -> Result<(), String> {
+    let from = mesh.points[mesh.triangles[0][0]];
+    let (mut volume, mut area) = (0.0, 0.0);
+    for t in &mesh.triangles {
+        let [a, b, c] = t.map(|i| [0, 1, 2].map(|k| mesh.points[i][k] - from[k]));
+        let cross = |p: [f64; 3], q: [f64; 3]| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+        let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+        let n = cross([0, 1, 2].map(|k| b[k] - a[k]), [0, 1, 2].map(|k| c[k] - a[k]));
+        volume += dot(a, cross(b, c)) / 6.0;
+        area += dot(n, n).sqrt() / 2.0;
+    }
+    if 2.0 * volume.abs() > THIN * area {
+        return Ok(());
+    }
+    let (min, max) = mesh.bounds();
+    let columns = Columns::new(mesh);
+    let at = |axis: usize, k: usize| min[axis] + (k as f64 + 0.5) / 32.0 * (max[axis] - min[axis]);
+    let thick = (0..32 * 32).any(|k| columns.runs(at(0, k / 32), at(1, k % 32)).iter().any(|r| r.1 - r.0 > THIN));
+    if thick {
+        return Ok(());
+    }
+    Err(format!(
+        "`{part}` is a mesh with no thickness: its triangles close up, but its two sides lie on each other, so it has no inside to cast. Thicken it in a mesh editor, insert it again and pick that"
+    ))
 }
 
 /// Refuses a mesh of several closed surfaces: the mold is fed one spout (or runner) a part, so a
@@ -135,7 +177,7 @@ pub fn report(meshes: &[MeshPart]) -> (Vec<Value>, Vec<String>) {
     meshes
         .iter()
         .map(|m| {
-            let size = m.size.map(plan::round);
+            let size = m.size().map(plan::round);
             (
                 json!({"part": m.part, "triangles": m.triangles, "size_mm": size}),
                 format!(
@@ -168,7 +210,7 @@ mod tests {
     #[test]
     fn a_closed_mesh_gives_its_triangles_and_size() {
         let m = read(&measured(5000, 2502, true)).unwrap().unwrap();
-        assert_eq!(m, MeshPart { part: "Figure".into(), triangles: 5000, size: [30.0, 28.0, 37.0] });
+        assert_eq!(m, MeshPart { part: "Figure".into(), triangles: 5000, min: [-15.0, -14.0, 0.0], max: [15.0, 14.0, 37.0] });
         let (reply, notes) = report(&[m]);
         assert_eq!(reply, vec![json!({"part": "Figure", "triangles": 5000, "size_mm": [30.0, 28.0, 37.0]})]);
         assert!(notes[0].contains("is a mesh (5000 triangles, 30 x 28 x 37 mm)"), "{}", notes[0]);
@@ -212,6 +254,30 @@ mod tests {
         let [a, b, c] = open.triangles[0];
         open.triangles.extend([[b, c, a], [a, b, b]]);
         assert_eq!(no_touching_edges("Figure", &open), Ok(()));
+    }
+
+    #[test]
+    fn a_closed_mesh_with_no_thickness_is_refused() {
+        // A tetrahedron with its corners on one plane: level, upright, and slanted.
+        for lift in [[0.0, 0.0, 0.0], [0.0, 0.0, 10.0]] {
+            let points = vec![[0.0; 3], [20.0, 0.0, lift[2]], [0.0, 20.0, 0.0], [20.0, 20.0, lift[2]]];
+            let mut flat = Mesh { points, triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] };
+            assert!(some_inside("Figure", &flat).unwrap_err().contains("no thickness"));
+            flat.points.iter_mut().for_each(|p| p.rotate_left(1));
+            assert!(some_inside("Figure", &flat).is_err());
+        }
+        let box_of = |h: f64| cuboid([0.0; 3], [20.0, 20.0, h]);
+        assert!(some_inside("Figure", &box_of(0.0005)).is_err());
+        assert_eq!(some_inside("Figure", &box_of(0.01)), Ok(()));
+        // A cube with three sides inside out, so that its volume cancels, still has an inside.
+        let mut mixed = cuboid([0.0; 3], [20.0; 3]);
+        for t in 0..mixed.triangles.len() {
+            let [a, b, c] = mixed.triangles[t];
+            if [a, b, c].iter().all(|i| i & 1 == 1) || [a, b, c].iter().all(|i| i & 2 == 2) || [a, b, c].iter().all(|i| i & 4 == 4) {
+                mixed.triangles[t] = [a, c, b];
+            }
+        }
+        assert_eq!(some_inside("Figure", &mixed), Ok(()));
     }
 
     #[test]

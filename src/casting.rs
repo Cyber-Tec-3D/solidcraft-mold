@@ -176,21 +176,20 @@ pub fn local_bounds(prepared: &[Prepared], f: Frame) -> Bounds {
 }
 
 /// Copies each part as its cavity, grown by the shrink allowance about the part's middle, with
-/// its mesh grown the same. A mesh's copy is made into a solid first, and measured then.
+/// its mesh grown the same. A mesh is checked and its copy made into a solid first.
 pub fn prepare(parts: &[String], shrink: f64, meshes: &[MeshPart]) -> Result<Vec<Prepared>, PluginError> {
     let factor = 1.0 + shrink / 100.0;
     parts
         .iter()
         .map(|part| {
-            let solid = if mesh_part::is_mesh(meshes, part) { Some(mesh_part::solid_copy(part, "Mold cavity")?) } else { None };
-            let (min, max, volume) = host::solid_box(solid.as_deref().unwrap_or(part))?;
-            let mesh = host::part_mesh(part, min, max)?;
-            if solid.is_some() {
-                mesh_part::one_piece(part, &mesh).map_err(PluginError::Unsupported)?;
-            }
-            let cavity = match solid {
-                Some(copy) => copy,
-                None => host::copy(part, "Mold cavity")?,
+            let solid = mesh_part::solid_copy(meshes, part, "Mold cavity")?;
+            let (min, max, volume) = host::solid_box(solid.as_ref().map_or(part, |s| &s.0))?;
+            let (cavity, mesh) = match solid {
+                Some(made) => made,
+                None => {
+                    let mesh = host::part_mesh(part, min, max)?;
+                    (host::copy(part, "Mold cavity")?, mesh)
+                }
             };
             let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
             if shrink > 0.0 {

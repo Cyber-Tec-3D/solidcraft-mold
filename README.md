@@ -34,8 +34,8 @@ step, and never changes the part itself (it's copied, and hidden if you like).
 ### A mesh as the part
 
 A mesh body (an inserted STL, OBJ or 3MF) can be picked like any other part. The mold is cut with a
-copy of it made into a solid; the mesh stays as it is, and the result says it was a mesh, with its
-triangles and size: check the size if the file had no units.
+copy of it made into a solid with the same flat facets; the mesh stays as it is, and the result says
+it was a mesh, with its triangles and size: check the size if the file had no units.
 
 Measured with SolidCraft 0.68.0 on one computer busy with other work, with our own test mesh (a sphere
 on a foot, 30 x 30 x 37 mm) and the default settings. A preview takes as long as the run.
@@ -60,7 +60,7 @@ ready:
 
 Also refused: a mesh that is not closed (Convert Mesh with Repair on closes its holes), one whose
 parts only touch along an edge (repairing that one can lose volume: join the parts or move them apart
-in a mesh editor), and one of
+in a mesh editor), one with no thickness (thicken it in a mesh editor), and one of
 several separate surfaces, apart or one inside another: the mold has one spout a part, so the other
 pieces would be sealed in. Join them in a mesh editor, or insert each as its own file and pick them
 all. A figure nearly always has undercuts, and two rigid halves lock on

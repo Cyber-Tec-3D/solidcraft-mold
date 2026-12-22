@@ -84,6 +84,22 @@ def edge_cubes():
     return corners, faces + [tuple(corners.index(moved[i]) for i in t) for t in others]
 
 
+def prism():
+    """A 32-sided prism, 10 mm in radius and 20 mm high: its facets are 0.048 mm off a cylinder."""
+    n = 32
+    ring = [(10 * math.cos(2 * math.pi * i / n), 10 * math.sin(2 * math.pi * i / n)) for i in range(n)]
+    corners = [(x, y, z) for z in (0.0, 20.0) for x, y in ring]
+    ends = [t for i in range(1, n - 1) for t in ((0, i + 1, i), (n, n + i, n + i + 1))]
+    sides = [t for i in range(n) for j in [(i + 1) % n] for t in ((i, j, n + j), (i, n + j, n + i))]
+    return corners, ends + sides
+
+
+def flat_tetrahedron():
+    """A tetrahedron whose four corners lie on one slanted plane: closed, with nothing inside."""
+    corners = [(0.0, 0.0, 0.0), (20.0, 0.0, 10.0), (0.0, 20.0, 0.0), (20.0, 20.0, 10.0)]
+    return corners, [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
+
+
 def write(path, vertices, triangles):
     with open(path, "w") as f:
         f.write("o Figure\n")
@@ -118,6 +134,8 @@ def main():
         ("mesh-opposite-cubes", opposite_cubes()),
         ("mesh-edge-cubes", edge_cubes()),
         ("mesh-cube", cube(0.0, 20.0)),
+        ("mesh-prism", prism()),
+        ("mesh-flat", flat_tetrahedron()),
     ):
         write(os.path.join(out, name + ".obj"), *mesh)
 
