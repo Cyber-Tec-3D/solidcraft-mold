@@ -264,6 +264,47 @@ fn charge(area: f64, curvature: f64, volume: f64, t: f64) -> Option<f64> {
     (layer(t) > 0.0 && layer(most) < volume).then(|| layer(t))
 }
 
+/// Whether any of a mesh in the frame lies inside the upright cylinder round (u, v), between the
+/// heights `low` and `high`. Each triangle is cut to those heights, then measured from the axis.
+fn surface_in_cylinder(local: &Mesh, u: f64, v: f64, r: f64, low: f64, high: f64) -> bool {
+    local.triangles.iter().any(|t| {
+        let mut poly = t.map(|i| local.points[i]).to_vec();
+        for (sign, limit) in [(1.0, low), (-1.0, -high)] {
+            let mut kept = Vec::with_capacity(poly.len() + 1);
+            for (i, a) in poly.iter().enumerate() {
+                let b = &poly[(i + 1) % poly.len()];
+                let (da, db) = (sign * a[2] - limit, sign * b[2] - limit);
+                if da > 0.0 {
+                    kept.push(*a);
+                }
+                if (da > 0.0) != (db > 0.0) {
+                    let f = da / (da - db);
+                    kept.push([0, 1, 2].map(|k| a[k] + f * (b[k] - a[k])));
+                }
+            }
+            poly = kept;
+        }
+        // Seen from above: the axis goes through it, or an edge comes nearer than the radius.
+        let (mut left, mut right) = (false, false);
+        let near = poly.iter().enumerate().any(|(i, a)| {
+            let b = &poly[(i + 1) % poly.len()];
+            let (ax, ay) = (a[0] - u, a[1] - v);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dy * dy;
+            let f = if len2 > 0.0 {
+                (-(ax * dx + ay * dy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let side = ax * dy - ay * dx;
+            left |= side > 0.0;
+            right |= side < 0.0;
+            (ax + f * dx).hypot(ay + f * dy) < r - 1e-9
+        });
+        near || left != right
+    })
+}
+
 /// Where the vent starts: the farthest the whole width of it has to reach to open into the
 /// cavity. `local` is the part's outside in the frame, (u, v) the vent's middle.
 fn vent_start(local: &Mesh, u: f64, v: f64, vent: &Vent, parting: f64) -> Result<f64, String> {
@@ -316,9 +357,12 @@ fn vent_start(local: &Mesh, u: f64, v: f64, vent: &Vent, parting: f64) -> Result
         start - parting
     };
     let (low, high) = (start.min(parting), start.max(parting));
-    let in_cavity =
-        |runs: &Vec<(f64, f64)>| runs.iter().any(|r| r.0 <= low + 1e-6 && r.1 >= high - 1e-6);
-    if past > 1e-6 && !runs.iter().all(in_cavity) {
+    // It does when its middle is in the part all that way and none of the part's surface is in it.
+    let in_cavity = runs[0]
+        .iter()
+        .any(|r| r.0 <= low + 1e-6 && r.1 >= high - 1e-6)
+        && !surface_in_cylinder(local, u, v, r, low + 1e-6, high - 1e-6);
+    if past > 1e-6 && !in_cavity {
         return Err(format!(
             "the part is so shallow in the {half} half there that the vent would cut into the {other} half: move the vent toward the part's middle, or make it smaller"
         ));
@@ -911,6 +955,42 @@ mod tests {
         assert!(e.contains("cut into the top half"), "{e}");
         // Deep enough in its own half, it needs nothing in the other.
         near(start(&slab(0.0, 0.2), true).unwrap(), 0.0, 1e-9);
+    }
+
+    #[test]
+    fn a_vent_is_checked_all_round_and_not_only_at_points() {
+        // The 30 x 20 x 10 block turned 15 degrees about its middle, parted 0.1 mm under its top. A
+        // vent 2.25 mm off the middle along Y is 10 - 2.25 cos 15 = 7.827 mm from the long side, and
+        // that place, at 105 degrees, lies between two of the points looked at (90 and 120).
+        let (s, c) = 15f64.to_radians().sin_cos();
+        let mut m = cuboid([-15.0, -10.0, 0.0], [15.0, 10.0, 10.0]);
+        for p in &mut m.points {
+            *p = [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
+        }
+        let start = |diameter| {
+            let vent = Vent {
+                offset: [0.0; 3],
+                diameter,
+                top: true,
+            };
+            vent_start(&m, 0.0, 2.25, &vent, 9.9)
+        };
+        let e = start(16.0).unwrap_err();
+        assert!(e.contains("cut into the bottom half"), "{e}");
+        assert!(start(15.66).is_err());
+        near(start(15.65).unwrap(), 9.8, 1e-9);
+    }
+
+    #[test]
+    fn a_surface_is_in_a_cylinder_at_its_heights_only() {
+        let post = cuboid([3.0, -1.0, 0.0], [5.0, 1.0, 2.0]);
+        let hit = |r, low, high| surface_in_cylinder(&post, 0.0, 0.0, r, low, high);
+        assert!(hit(3.1, 0.5, 1.5) && !hit(2.9, 0.5, 1.5));
+        assert!(!hit(3.1, 2.1, 3.0) && !hit(3.1, -1.0, -0.1));
+        // Wide faces over the axis, no edge near it; and inside the box, clear of them all.
+        let slab = cuboid([-50.0, -50.0, 0.0], [50.0, 50.0, 2.0]);
+        assert!(surface_in_cylinder(&slab, 1.0, 2.0, 3.0, 1.0, 3.0));
+        assert!(!surface_in_cylinder(&slab, 1.0, 2.0, 3.0, 0.5, 1.5));
     }
 
     /// The bodies' whole volume a case in tests/ expects.
