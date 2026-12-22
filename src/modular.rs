@@ -166,6 +166,11 @@ pub fn degas_layers(kit: &Kit, fill: f64) -> usize {
     (((2.0 * fill - EPS) / kit.layer_height).ceil() as usize).max(1)
 }
 
+/// "1 layer", "2 layers".
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
 #[derive(Clone, Debug)]
 pub struct Options {
     pub body: Vec<String>,
@@ -178,7 +183,7 @@ impl Options {
         Ok(Options {
             body: host::picked_bodies(p, "body")?,
             gap: positive(p, "gap", 12.7)?,
-            density: num(p, "density", 1.08).clamp(0.5, 3.0),
+            density: num(p, "density", 1.1).clamp(0.5, 3.0),
         })
     }
 }
@@ -230,22 +235,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // pieces, and pick the body that is the pourable silicone by what it is (the one that
     // reaches the top of the fill), not by its name: delete the others, and use the survivor's
     // own name for everything after (colour, rename, report).
-    let names_before = run("inspect.measure", json!({"names_only": true}))?;
+    let before = host::names()?;
     run(
         "solid.combine",
         json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}),
     )?;
-    let names_after = run("inspect.measure", json!({"names_only": true}))?;
-    let listed = |m: &Value| -> Vec<String> {
-        m["bodies"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|b| b["name"].as_str().map(str::to_string))
-            .collect()
-    };
-    let before = listed(&names_before);
-    let after = listed(&names_after);
+    let after = host::names()?;
     let pieces: Vec<String> = after.iter().filter(|n| !before.contains(n)).cloned().collect();
     let mut removed_ml = 0.0;
     if !pieces.is_empty() {
@@ -324,8 +319,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let degas = degas_layers(kit, fill);
     if degas > lay.layers {
         notes.push(format!(
-            "if you degas the silicone in the box, the maker's leaflet asks for a box twice the height of the silicone: {} mm, so {} layers (this box is {} layers, {} mm high)",
-            r(2.0 * fill), degas, lay.layers, r(lay.box_height)
+            "if you degas the silicone in the box, the maker's leaflet asks for a box twice the height of the silicone: {} mm, so {} (this box is {}, {} mm high)",
+            r(2.0 * fill), count(degas, "layer"), count(lay.layers, "layer"), r(lay.box_height)
         ));
     }
     // One plain hint when the box is more than an inch longer than the part and its gap need in
@@ -335,8 +330,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     Ok(json!({
         "summary": format!(
-            "Made a {} x {} mm box, {} layers ({} mm high), round {part}: {} corners, {} two-inch blocks, {} one-inch blocks, {} kits; mix {} ml (10 % extra) of silicone",
-            r(lay.inside_x), r(lay.inside_y), lay.layers, r(lay.box_height), lay.corners, lay.two_inch_blocks, lay.one_inch_blocks, lay.kits, mixed
+            "Made a {} x {} mm box, {} ({} mm high), round {part}: {}, {}, {}, {}; mix {} ml (10 % extra) of silicone",
+            r(lay.inside_x), r(lay.inside_y), count(lay.layers, "layer"), r(lay.box_height), count(lay.corners, "corner"), count(lay.two_inch_blocks, "two-inch block"), count(lay.one_inch_blocks, "one-inch block"), count(lay.kits, "kit"), mixed
         ),
         "part": part,
         "kit": kit.name,

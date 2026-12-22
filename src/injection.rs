@@ -281,6 +281,7 @@ fn side_edge(local: &Mesh, axis: usize, across: f64, w: f64, high: bool) -> Opti
     let along = Mesh {
         points: local.points.iter().map(|p| if axis == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
         triangles: local.triangles.clone(),
+        shift: [0.0; 3],
     };
     let columns = Columns::new(&along);
     // At the height asked, or just inside it (a parting on the part's top or bottom face).
@@ -318,7 +319,7 @@ fn angle_of(w: Way) -> f64 {
 
 /// The ways a block from `b` (a box on the part) can pull out sideways with nothing of the part
 /// beyond it, on the part as it is (not turned).
-fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
+pub(crate) fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
     Way::ALL
         .into_iter()
         .filter(|way| {
@@ -327,6 +328,7 @@ fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
             let along = Mesh {
                 points: local.points.iter().map(|p| if a == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
                 triangles: local.triangles.clone(),
+                shift: [0.0; 3],
             };
             let cols = Columns::new(&along);
             let start = if way.sign > 0.0 { b.min[a] } else { b.max[a] };
@@ -1897,6 +1899,7 @@ fn lifter_way(local: &Mesh, b: &Bounds, tol: f64) -> Option<(Way, f64)> {
             let along = Mesh {
                 points: local.points.iter().map(|p| if a == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
                 triangles: local.triangles.clone(),
+                shift: [0.0; 3],
             };
             let cols = Columns::new(&along);
             // From the region's middle (its box, on the grid's columns, can graze the wall behind

@@ -1,0 +1,19 @@
+{
+  "entry": "silicone-mold",
+  "design": "pawn.sc",
+  "params": {
+    "shell_method": "outline",
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Pawn",
+        "index": 1
+      }
+    ],
+    "support_offset": -2
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "solid support for a curved face needs the exact offset layer"
+  }
+}

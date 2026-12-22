@@ -1,0 +1,54 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "silicone_wall": 4,
+    "keys": false,
+    "second_parting": "face",
+    "second_face": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 4
+      }
+    ],
+    "second_splits": "top"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "secondary_parting": {
+          "pieces": [
+            {
+              "body": "Mold top 2",
+              "from": "Mold top",
+              "slides": [
+                -1.0,
+                0.0,
+                0.0
+              ]
+            }
+          ],
+          "plane": {
+            "normal": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "origin": [
+              30.0,
+              3.82,
+              3.82
+            ]
+          }
+        }
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 104173.97077636872
+      }
+    }
+  }
+}

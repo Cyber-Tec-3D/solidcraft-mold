@@ -1,0 +1,21 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "shell_wall": 3,
+    "silicone_wall": 3,
+    "keys": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      }
+    ],
+    "support_style": "plate"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "do not fit in the wall behind the supported face"
+  }
+}

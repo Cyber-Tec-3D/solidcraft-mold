@@ -1,0 +1,19 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      }
+    ],
+    "support_offset": 8,
+    "shell_wall": 10
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "would leave only 2 mm of wall"
+  }
+}

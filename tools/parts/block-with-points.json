@@ -1,0 +1,8 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":30,"width":20,"height":10,"corner":[0,0,0],"body_name":"Block"}},
+ {"command":"sketch.create","params":{"plane":{"origin":[0,0,20],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Points"}},
+ {"command":"sketch.point","params":{"point":[10,10],"id":"pour"}},
+ {"command":"sketch.point","params":{"point":[22,5],"id":"vent1"}},
+ {"command":"sketch.point","params":{"point":[5,16],"id":"vent2"}},
+ {"command":"sketch.finish","params":{}}
+]}

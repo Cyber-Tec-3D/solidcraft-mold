@@ -1,8 +1,9 @@
 {
   "entry": "modular-box",
-  "design": "cup.sc",
+  "design": "fluted-cup.sc",
   "params": {
-    "gap": 57
+    "gap": 57,
+    "density": 1.08
   },
   "expect": {
     "reply": {

@@ -1,0 +1,18 @@
+{
+  "entry": "silicone-mold",
+  "design": "pawn.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Pawn",
+        "index": 3
+      }
+    ],
+    "support_offset": -5
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "offset must be between -4 and 9 mm"
+  }
+}
