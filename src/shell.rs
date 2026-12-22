@@ -121,6 +121,40 @@ fn flange_thickness(wall: f64, keys: Option<(f64, f64)>) -> f64 {
     wall.max(keys.map_or(0.0, |(d, clearance)| d / 2.0 + clearance + MIN_MATERIAL))
 }
 
+/// Checks the keys' sockets stay clear of the bolt holes at the corners; the error says how wide
+/// the flange must be. Along each side of `shell` the two are half that side and half the flange
+/// apart.
+fn check_keys_clear_bolts(
+    shell: &Bounds,
+    flange: f64,
+    keys: Option<(f64, f64)>,
+    bolts: Option<f64>,
+) -> Result<(), String> {
+    let (Some((d, clearance)), Some(bolt)) = (keys, bolts) else {
+        return Ok(());
+    };
+    let apart = d / 2.0 + clearance + bolt / 2.0 + MIN_MATERIAL;
+    let need = 2.0 * apart - shell.size(0).min(shell.size(1));
+    if flange + 1e-9 < need {
+        return Err(format!(
+            "on a {} mm flange the alignment keys run into the bolt holes: make the flange at least {} mm, or make them smaller",
+            plan::round(flange),
+            plan::round(need)
+        ));
+    }
+    Ok(())
+}
+
+/// An amount of resin as people read it: to a tenth, and a small one to two figures, so it does
+/// not read 0.
+fn amount(x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let scale = 10f64.powi((1 - x.log10().floor() as i32).max(1));
+    (x * scale).round() / scale
+}
+
 /// The widest height, or the part's middle when it is within half a slice of it: on a round part
 /// facets can make the slice next to the middle one read a column wider.
 fn near_middle(height: f64, bounds: &Bounds) -> f64 {
@@ -359,6 +393,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             ),
         ));
     }
+    let bounds = Bounds {
+        min: f.local(min),
+        max: f.local(max),
+    };
+    let shell = bounds.grown(o.wall);
+    check_keys_clear_bolts(&shell, o.flange, o.keys, o.bolts).map_err(|e| invalid("flange", e))?;
     let hollow = surfaces(part)? > 1;
     let cavity = if hollow {
         solid_of(part, part, 0.0, min, max, "Shell cavity")?
@@ -375,10 +415,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     step(0.2, "Finding the parting plane")?;
     let local = mesh.local(f);
-    let bounds = Bounds {
-        min: f.local(min),
-        max: f.local(max),
-    };
     let survey = Survey::new(&local, bounds, GRID);
     let parting = match o.parting {
         Parting::Widest => {
@@ -405,7 +441,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mold = solid_of(part, &cavity, o.wall, min, max, "Shell mold")?;
 
     step(0.5, "Adding the flange")?;
-    let shell = bounds.grown(o.wall);
     let thick = flange_thickness(o.wall, o.keys);
     let plate = Bounds {
         min: [
@@ -498,13 +533,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     let (area, curvature) = area_and_curvature(&mesh);
     let resin = charge(area, curvature, volume, o.part_wall) / 1000.0;
-    let tenth = |x: f64| (x * 10.0).round() / 10.0;
+    let (volume_cm3, weight_g) = (amount(resin), amount(resin * o.density));
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
     let (draft_reply, draft_note) = features::draft_report(&mesh, f, o.draft);
     let mut notes = vec![format!(
         "the charge is an estimate, about {} cm³ ({} g) for a {} mm wall: it does not count what stays in the cup or leaks at the flange, and the wall comes out uneven. Try one part and weigh it",
-        tenth(resin),
-        tenth(resin * o.density),
+        volume_cm3,
+        weight_g,
         r(o.part_wall)
     )];
     notes.extend(undercut_note);
@@ -515,7 +550,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     Ok(json!({
         "summary": format!(
             "Made {top} and {bottom}, a {} mm shell round {part}, {} x {} x {} mm with its flange, opening along {}. Charge about {} cm³ ({} g) of resin (an estimate).",
-            r(o.wall), size[0], size[1], size[2], f.axis_name(), tenth(resin), tenth(resin * o.density)
+            r(o.wall), size[0], size[1], size[2], f.axis_name(), volume_cm3, weight_g
         ),
         "part": part,
         "halves": {"top": top, "bottom": bottom},
@@ -530,7 +565,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "vent": vent_reply,
         "charge": {
             "estimate": true, "wall_mm": r(o.part_wall), "density_g_cm3": o.density,
-            "volume_cm3": tenth(resin), "weight_g": tenth(resin * o.density)
+            "volume_cm3": volume_cm3, "weight_g": weight_g
         },
         "undercuts": undercut_reply,
         "draft": draft_reply,
@@ -701,6 +736,43 @@ mod tests {
         assert_eq!(flange_thickness(4.0, None), 4.0);
         near(flange_thickness(4.0, Some((6.0, 0.2))), 4.7, 1e-9);
         assert_eq!(flange_thickness(8.0, Some((6.0, 0.2))), 8.0);
+    }
+
+    #[test]
+    fn keys_that_would_run_into_the_bolt_holes_are_refused() {
+        // The 30 x 20 x 10 block along X with a 1 mm wall: 22 x 12 mm across.
+        let shell = Bounds {
+            min: [-1.0; 3],
+            max: [21.0, 11.0, 31.0],
+        };
+        let check = |flange, keys, bolts| check_keys_clear_bolts(&shell, flange, keys, bolts);
+        // A 9.5 mm socket, a 9.5 mm hole and 1.5 mm between: 20.5 mm apart, so (12 + 29) / 2.
+        let (keys, bolts) = (Some((18.6, 0.2)), Some(19.0));
+        let e = check(22.0, keys, bolts).unwrap_err();
+        assert!(e.contains("make the flange at least 29 mm"), "{e}");
+        assert!(check(28.9, keys, bolts).is_err());
+        assert!(check(29.0, keys, bolts).is_ok());
+        assert!(check(22.0, None, bolts).is_ok() && check(22.0, keys, None).is_ok());
+        // The layout agrees: at that width the nearest key and hole are 20.5 mm apart.
+        let nearest = plan::key_positions(&shell, 29.0, Side::High)
+            .iter()
+            .flat_map(|k| {
+                plan::bolt_positions(&shell, 29.0)
+                    .into_iter()
+                    .map(move |b| (k.0 - b.0).hypot(k.1 - b.1))
+            })
+            .fold(f64::INFINITY, f64::min);
+        near(nearest, 20.5, 1e-9);
+    }
+
+    #[test]
+    fn a_small_charge_does_not_read_zero() {
+        assert_eq!(amount(0.02815), 0.028);
+        assert_eq!(amount(0.0296), 0.03);
+        assert_eq!(amount(0.449), 0.45);
+        assert_eq!(amount(1.26), 1.3);
+        assert_eq!(amount(123.44), 123.4);
+        assert_eq!(amount(0.0), 0.0);
     }
 
     #[test]
