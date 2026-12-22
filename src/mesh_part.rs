@@ -7,6 +7,7 @@ use crate::host::{self, MESH_LIMIT, run};
 use crate::mesh::Mesh;
 use crate::plan;
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
 /// The most corners SolidCraft's `model.mesh` gives a plugin (its documentation; [`MESH_LIMIT`]
 /// is the same for triangles).
@@ -47,11 +48,58 @@ fn read(body: &Value) -> Result<Option<MeshPart>, String> {
     Ok(Some(MeshPart { triangles, size: [0, 1, 2].map(|i| max[i] - min[i]), part }))
 }
 
+/// Whether a measured body is a mesh that [`read`] refuses only because it is not closed, so its
+/// triangles can be read to say why.
+fn open_mesh(body: &Value) -> bool {
+    body["measured_by"] == "mesh"
+        && body["closed"] != true
+        && body["faces"].as_u64().unwrap_or(0) <= MESH_LIMIT
+        && body["vertices"].as_u64().unwrap_or(0) <= POINT_LIMIT
+}
+
+/// Refuses a mesh whose parts only touch along an edge. SolidCraft calls it not closed, but Convert
+/// Mesh with Repair is the wrong advice for it: that can lose part of its volume (two 20 mm cubes
+/// on one edge came out at 14,667 mm³, not 16,000).
+fn no_touching_edges(part: &str, mesh: &Mesh) -> Result<(), String> {
+    match crowded_edges(mesh) {
+        0 => Ok(()),
+        n => Err(format!(
+            "`{part}` is a mesh whose parts touch along an edge ({n} of its edges have more than two triangles), so it has no clear inside to cast. Don't use Convert Mesh with Repair on it: that can lose part of its volume. In a mesh editor, make parts that belong together overlap and join them into one; move the others apart, save each as its own file, insert them all and pick each as a part"
+        )),
+    }
+}
+
+/// How many edges have more than two triangles. A triangle with no width, or there twice, does not
+/// count: it is a flaw in the file, not a part that touches another.
+fn crowded_edges(mesh: &Mesh) -> usize {
+    let mut seen = HashSet::new();
+    let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
+    for t in &mesh.triangles {
+        let mut t = *t;
+        t.sort_unstable();
+        let [a, b, c] = t;
+        if a == b || b == c || !seen.insert(t) {
+            continue;
+        }
+        for edge in [(a, b), (b, c), (a, c)] {
+            *edges.entry(edge).or_default() += 1;
+        }
+    }
+    edges.values().filter(|&&n| n > 2).count()
+}
+
 /// Which of the parts are meshes, refusing one that can't be molded.
 pub fn find(parts: &[String]) -> Result<Vec<MeshPart>, PluginError> {
     let measured = run("inspect.measure", json!({"bodies": parts}))?;
     let mut found = Vec::new();
     for body in measured["bodies"].as_array().into_iter().flatten() {
+        if open_mesh(body) {
+            // Only which triangles share an edge counts here, not where the body's component is.
+            let reply = run("model.mesh", json!({"body": body["name"], "tolerance": 0.05}))?;
+            if let (Some(part), Some(mesh)) = (body["name"].as_str(), Mesh::from_reply(&reply)) {
+                no_touching_edges(part, &mesh).map_err(PluginError::Unsupported)?;
+            }
+        }
         found.extend(read(body).map_err(PluginError::Unsupported)?);
     }
     Ok(found)
@@ -143,6 +191,35 @@ mod tests {
         assert_eq!(one_piece("Figure", &cube), Ok(()));
         let two = Mesh::merged(&[cube, cuboid([40.0, 0.0, 0.0], [60.0, 20.0, 20.0])]);
         assert!(one_piece("Figure", &two).unwrap_err().starts_with("`Figure` is a mesh of 2 separate closed surfaces"));
+    }
+
+    #[test]
+    fn parts_that_touch_along_an_edge_are_not_sent_to_repair() {
+        let first = cuboid([0.0; 3], [20.0; 3]);
+        assert_eq!(crowded_edges(&first), 0);
+        // The second cube's edge at (20, 20) is the first one's, its corners shared.
+        let mut two = Mesh::merged(&[first.clone(), cuboid([20.0, 20.0, 0.0], [40.0, 40.0, 20.0])]);
+        for (from, to) in [(8, 3), (12, 7)] {
+            assert_eq!(two.points[from], two.points[to]);
+            two.triangles.iter_mut().flatten().filter(|i| **i == from).for_each(|i| *i = to);
+        }
+        assert_eq!(crowded_edges(&two), 1);
+        let refused = no_touching_edges("Figure", &two).unwrap_err();
+        assert!(refused.contains("touch along an edge (1 of its edges") && refused.contains("Don't use Convert Mesh"), "{refused}");
+        // A hole, a triangle there twice or one with no width is still one for Repair.
+        let mut open = first;
+        open.triangles.pop();
+        let [a, b, c] = open.triangles[0];
+        open.triangles.extend([[b, c, a], [a, b, b]]);
+        assert_eq!(no_touching_edges("Figure", &open), Ok(()));
+    }
+
+    #[test]
+    fn only_an_open_mesh_within_the_limits_has_its_edges_read() {
+        assert!(open_mesh(&measured(799, 402, false)));
+        assert!(!open_mesh(&measured(800, 402, true)));
+        assert!(!open_mesh(&measured(20000, 10002, false)));
+        assert!(!open_mesh(&json!({"name": "Block", "measured_by": "smlib", "faces": 6, "vertices": 8, "closed": false})));
     }
 
     #[test]

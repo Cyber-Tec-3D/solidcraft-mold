@@ -76,6 +76,14 @@ def opposite_cubes():
     return first + moved, faces + [tuple(i + len(first) for i in t) for t in inside_out]
 
 
+def edge_cubes():
+    """Two 20 mm cubes that touch along one edge and share its two corners: four faces meet there."""
+    (first, faces), (second, others) = cube(0.0, 20.0), cube(0.0, 20.0)
+    moved = [(x + 20.0, y + 20.0, z) for x, y, z in second]
+    corners = first + [p for p in moved if p not in first]
+    return corners, faces + [tuple(corners.index(moved[i]) for i in t) for t in others]
+
+
 def write(path, vertices, triangles):
     with open(path, "w") as f:
         f.write("o Figure\n")
@@ -108,6 +116,7 @@ def main():
         ("mesh-figure-open", without_base(figure(20, 20))),
         ("mesh-hollow-cube", hollow_cube()),
         ("mesh-opposite-cubes", opposite_cubes()),
+        ("mesh-edge-cubes", edge_cubes()),
         ("mesh-cube", cube(0.0, 20.0)),
     ):
         write(os.path.join(out, name + ".obj"), *mesh)
