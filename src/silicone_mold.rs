@@ -27,6 +27,7 @@ use crate::mesh::{Columns, Mesh};
 use crate::outline;
 use crate::plan::{self, Bounds, Frame, Parting};
 use crate::ports::{self, Direction, End};
+use crate::ring;
 use crate::survey::Survey;
 use serde_json::{Value, json};
 
@@ -1884,6 +1885,9 @@ fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize
     if !pour_open {
         tail += 5 + o.vents;
     }
+    if floor_caps_pour {
+        tail += capped_port_calls(o);
+    }
     if o.floor.is_some() {
         tail += 2;
     }
@@ -2029,17 +2033,37 @@ fn volume(body: &str) -> Result<f64, PluginError> {
     m["bodies"][0]["volume_mm3"].as_f64().ok_or_else(|| PluginError::Trap(format!("`{body}` could not be measured")))
 }
 
+/// Extra `inspect.classify_points` calls a floor-capped exposed pour side makes: two to probe the
+/// automatic spout's ring candidates and score the best bottom discs, one to probe automatic vent
+/// candidates, and one to verify manual pour/vent points.
+fn capped_port_calls(o: &Options) -> usize {
+    let manual = !o.pour_at.is_empty() || !o.vents_at.is_empty();
+    let mut n = 0;
+    if o.pour_at.is_empty() {
+        n += 2;
+    }
+    if o.vents_at.is_empty() && o.vents > 0 {
+        n += 1;
+    }
+    if manual {
+        n += 1;
+    }
+    n
+}
+
 /// Where a pour hole or vent starts: just inside the silicone layer over `top` (w toward the pour
 /// side). Over a supported face the layer is `silicone + support_offset` thick; the hole still
 /// reaches the cavity and stays above the part.
 fn hole_start(o: &Options, top: f64, supported: bool) -> f64 {
-    if o.exposed == Some(o.pour_from.as_side()) {
-        // The pour side is the exposed face, capped by a floor: there is no silicone layer above
-        // the part there, and the hole must open the whole floor down to the part's face.
-        return top - 0.5;
-    }
     let layer = if supported { support_layer(o) } else { o.silicone };
     top + layer - INTO_CAVITY.min(0.5 * layer)
+}
+
+/// Where a port starts under a floor-capped exposed pour side: 0.5 mm inside the exposed plane
+/// (the silicone top sits `EXPOSED_HAIR` short of it), so the hole cuts the floor and opens into
+/// the silicone ring beside the part.
+fn capped_hole_start(exposed_w: f64) -> f64 {
+    exposed_w - 0.5
 }
 
 /// A preflight estimate of the host calls a run will need, made before any edit so an over-budget
@@ -2055,6 +2079,9 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
     }
     if matches!(o.second, Second::Face(_) | Second::Axis(_, _)) {
         est += 12;
+    }
+    if o.floor == Some(o.pour_from.as_side()) {
+        est += capped_port_calls(o);
     }
     if placed > 0 {
         est += 6 * placed;
@@ -2571,8 +2598,150 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let tops = sv.tops();
         let middle = (sv.grid.bounds.mid(0), sv.grid.bounds.mid(1));
         let clear = |at: (f64, f64), d: f64| clear_of(&insert_rects, at, d / 2.0 + 1.5) && clear_of(&key_rects, at, d / 2.0 + 1.5);
-        let top_at = |(x, y): (f64, f64)| Columns::new(&part_port).runs(x, y).last().map(|r| r.1);
+        let columns = Columns::new(&part_port);
+        let top_at = |(x, y): (f64, f64)| columns.runs(x, y).last().map(|r| r.1);
         let manual_spout = manual_pours.first().copied();
+        let spacing = (o.pour / 2.0 + o.vent_diameter / 2.0 + 3.0).max(o.vent_diameter + 3.0);
+        if capped {
+            // The exposed pour side is capped by a floor: the part's face is exposed there, so the
+            // silicone touches that side only in a ring beside the part. Verify ring points against
+            // the silicone body just below the exposed plane and open the hole there.
+            let exposed_w = part_port_bounds.max[2];
+            let w_probe = exposed_w - 0.25;
+            let start_w = capped_hole_start(exposed_w);
+            let block_port = ports::port_bounds(dir, &[(wmin, wmax)]);
+            let ring_all = ring::ring_candidates(&sv, &tops, &columns, exposed_w, o.silicone);
+            let classify_inside = |points: &[(f64, f64)]| -> Result<Vec<bool>, PluginError> {
+                let mut out = vec![false; points.len()];
+                if !points.is_empty() {
+                    let probes: Vec<[f64; 3]> = points.iter().map(|&(u, v)| dir.world(u, v, w_probe)).collect();
+                    let r = run("inspect.classify_points", json!({"body": silicone, "points": probes}))?;
+                    let results = r["results"].as_array().cloned().unwrap_or_default();
+                    for (k, flag) in out.iter_mut().enumerate() {
+                        *flag = results.get(k).is_some_and(|x| x["class"] == "inside");
+                    }
+                }
+                Ok(out)
+            };
+            let refuse = |why: String| -> PluginError {
+                invalid(
+                    "pour_from",
+                    format!(
+                        "the floor on {} caps the pour side and {why}: pour from another side, pick a pour point on the silicone beside the part, or use a smaller pour diameter",
+                        dir.label()
+                    ),
+                )
+            };
+            let bad_manual = |field: &str, at: (f64, f64)| -> PluginError {
+                invalid(
+                    field,
+                    format!(
+                        "the floor on {} caps the pour side and the point ({:.2}, {:.2}) does not open into the silicone beside the part: pick a point on the silicone beside the part, or pour from another side",
+                        dir.label(),
+                        at.0,
+                        at.1
+                    ),
+                )
+            };
+
+            // Manual points under a capped pour side: accept only points that open into silicone,
+            // and use the same start just below the exposed plane so they cannot leave a blind pocket.
+            let mut spout_spec: Option<(f64, f64, f64, f64)> = None;
+            let mut vent_specs: Vec<(f64, f64, f64, f64)> = Vec::new();
+            if !manual_pours.is_empty() || !manual_vents.is_empty() {
+                let mut all: Vec<(f64, f64)> = Vec::new();
+                all.extend(manual_pours.iter().copied());
+                all.extend(manual_vents.iter().copied());
+                let inside = classify_inside(&all)?;
+                let mut k = 0;
+                if let Some(&(u, v)) = manual_pours.first() {
+                    if !inside[k] {
+                        return Err(bad_manual("pour_at", (u, v)));
+                    }
+                    spout_spec = Some((u, v, start_w, block_top_w));
+                    k += 1;
+                }
+                for &(u, v) in &manual_vents {
+                    if !inside[k] {
+                        return Err(bad_manual("vents_at", (u, v)));
+                    }
+                    vent_specs.push((u, v, start_w, block_top_w));
+                    k += 1;
+                }
+            }
+
+            // Automatic spout: probe ring centres on the silicone, then score the best bottom discs.
+            let mut spout_at = manual_spout;
+            if spout_spec.is_none() {
+                let candidates = ring::take_probes(&ring_all, |p| ring::inside_block(p, o.pour / 2.0, &block_port) && clear(p, o.pour));
+                if candidates.is_empty() {
+                    return Err(refuse(format!("no point on the silicone beside the part fits a {} mm pour hole clear of the walls", plan::round(o.pour))));
+                }
+                let inside = classify_inside(&candidates)?;
+                let survivors: Vec<(f64, f64)> = candidates.into_iter().zip(inside).filter_map(|(p, ok)| ok.then_some(p)).collect();
+                if survivors.is_empty() {
+                    return Err(refuse(format!("no point on the silicone beside the part is open for a {} mm pour hole", plan::round(o.pour))));
+                }
+                let scored_cands: Vec<(f64, f64)> = survivors.into_iter().take(ring::MAX_SCORED).collect();
+                let samples = ring::disc_samples(o.pour / 2.0);
+                let mut disc_probes = Vec::with_capacity(scored_cands.len() * samples.len());
+                for &(u, v) in &scored_cands {
+                    for &(du, dv) in &samples {
+                        disc_probes.push((u + du, v + dv));
+                    }
+                }
+                let open = classify_inside(&disc_probes)?;
+                let scored: Vec<((f64, f64), usize)> = scored_cands
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &p)| {
+                        let from = i * samples.len();
+                        let count = open[from..from + samples.len()].iter().filter(|&&x| x).count();
+                        (p, count)
+                    })
+                    .collect();
+                let Some((best, count)) = ring::pick_best(&scored, middle) else {
+                    return Err(refuse(format!("no point on the silicone beside the part is open for a {} mm pour hole", plan::round(o.pour))));
+                };
+                if !ring::open_enough(count, samples.len()) {
+                    let share = count * 100 / samples.len();
+                    return Err(refuse(format!(
+                        "the best point on the silicone beside the part leaves only {share}% of the {} mm pour hole opening into silicone (at least {}% is needed)",
+                        plan::round(o.pour),
+                        ring::MIN_OPEN_PERCENT
+                    )));
+                }
+                spout_spec = Some((best.0, best.1, start_w, block_top_w));
+                spout_at = Some(best);
+            }
+
+            // Automatic vents: ring candidates that open into silicone, spaced from the spout and
+            // from each other, clear of inserts/keys.
+            if manual_vents.is_empty() && o.vents > 0 {
+                let candidates = ring::take_probes(&ring_all, |p| ring::inside_block(p, o.vent_diameter / 2.0, &block_port) && clear(p, o.vent_diameter));
+                let inside = classify_inside(&candidates)?;
+                let survivors: Vec<(f64, f64)> = candidates.into_iter().zip(inside).filter_map(|(p, ok)| ok.then_some(p)).collect();
+                for (u, v) in ring::spaced(&survivors, spout_at, spacing, o.vents) {
+                    vent_specs.push((u, v, start_w, block_top_w));
+                }
+            }
+
+            if let Some((u, v, start, top)) = spout_spec {
+                ports::cut_port(&[&mold], dir, (u, v), start, top, o.pour, true)?;
+                spout = json!({"at": dir.world(u, v, block_top_w).map(plan::round), "diameter": o.pour});
+            }
+            for (u, v, start, top) in vent_specs {
+                ports::cut_port(&[&mold], dir, (u, v), start, top, o.vent_diameter, false)?;
+                vents += 1;
+            }
+            if manual_vents.is_empty() && vents < o.vents {
+                notes.push(if insert_rects.is_empty() {
+                    format!("{vents} of {} vents: the silicone beside the part has no more room far enough apart", o.vents)
+                } else {
+                    format!("{vents} of {} vents: the silicone beside the part has no more room far enough apart and clear of the inserts", o.vents)
+                });
+            }
+        } else {
         // Automatic spout: over the allowed columns, centred when the middle is free too.
         let auto_spout: Option<(f64, f64, f64)> = if manual_spout.is_some() {
             None
@@ -2598,7 +2767,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             placed
         };
         let spout_anchor = manual_spout.or(auto_spout.map(|(u, v, _)| (u, v)));
-        let spacing = (o.pour / 2.0 + o.vent_diameter / 2.0 + 3.0).max(o.vent_diameter + 3.0);
         // Automatic vents, clear of the spout (manual or automatic) and the inserts.
         let auto_vents: Vec<usize> = if manual_vents.is_empty() {
             plan::vent_columns_allowed(&sv.grid, &tops, spout_anchor, o.vents, spacing, |c| clear(sv.grid.column(c), o.vent_diameter))
@@ -2679,6 +2847,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             } else {
                 format!("{vents} of {} vents: the part has no more high points far enough apart and clear of the inserts", o.vents)
             });
+        }
         }
     }
 
@@ -3643,5 +3812,25 @@ mod tests {
         assert!(!clear_of(&rects, (10.5, 5.0), 1.0));
         assert!(clear_of(&rects, (12.0, 5.0), 1.5));
         assert!(clear_of(&rects, (14.0, 15.0), 2.5));
+    }
+
+    #[test]
+    fn a_capped_pour_hole_starts_just_below_the_exposed_plane() {
+        assert_eq!(capped_hole_start(10.0), 9.5);
+        assert_eq!(capped_hole_start(0.0), -0.5);
+    }
+
+    #[test]
+    fn a_capped_pour_side_reserves_its_extra_probe_calls() {
+        let mut o = Options::read(&json!({"floor": true, "floor_face": "+Z", "pour_from": "+Z"})).unwrap();
+        assert_eq!(capped_port_calls(&o), 3);
+        o.vents = 0;
+        assert_eq!(capped_port_calls(&o), 2);
+        o.pour_at = vec![json!([15.0, -2.5, 13.0])];
+        assert_eq!(capped_port_calls(&o), 1);
+        o.vents = 2;
+        assert_eq!(capped_port_calls(&o), 2);
+        o.vents_at = vec![json!([5.0, -2.5, 13.0])];
+        assert_eq!(capped_port_calls(&o), 1);
     }
 }

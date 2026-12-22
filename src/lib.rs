@@ -37,6 +37,7 @@ mod outline;
 mod parting;
 mod plan;
 mod ports;
+mod ring;
 mod silicone;
 mod silicone_mold;
 mod slots;

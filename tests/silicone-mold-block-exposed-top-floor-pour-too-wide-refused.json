@@ -1,0 +1,16 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "floor": true,
+    "floor_face": "+Z",
+    "floor_thickness": 3,
+    "silicone_wall": 4,
+    "keys": false,
+    "pour_diameter": 20
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "smaller pour diameter"
+  }
+}

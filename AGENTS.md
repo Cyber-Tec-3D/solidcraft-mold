@@ -24,6 +24,8 @@ No host calls, unit tested natively:
   outlines, simplification).
 - `src/keepout.rs`: where the layer over a flat supported face may be made flat: the face's
   footprint less the silicone's reach round what rises from it.
+- `src/ring.rs`: candidate points on the silicone ring beside the part when a floor caps an exposed
+  pour side, and deterministic scoring/choice of their hole bottom discs.
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
