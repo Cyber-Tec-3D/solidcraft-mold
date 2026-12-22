@@ -274,10 +274,17 @@ impl Options {
                 format!("with a {} mm silicone layer the offset must be between {} and {} mm, so the silicone over supported faces stays between 1 and 20 mm", plan::round(silicone), plan::round(lo), plan::round(hi)),
             ));
         }
-        if support_offset >= shell {
+        if support_offset >= shell - 3.0 + 1e-9 {
+            let most = (shell - 3.0).max(0.0);
             return Err(invalid(
                 "support_offset",
-                format!("the silicone over supported faces would reach as far as the {} mm mold wall: keep the offset under {} mm, or make the mold wall thicker", plan::round(shell), plan::round(shell)),
+                format!(
+                    "a {} mm support offset in a {} mm mold wall would leave only {} mm of wall: keep the offset to {} mm or less (at least 3 mm of wall is needed), or make the mold wall thicker",
+                    plan::round(support_offset),
+                    plan::round(shell),
+                    plan::round((shell - support_offset).max(0.0)),
+                    plan::round(most)
+                ),
             ));
         }
         let peg_lock = match p.get("peg_lock").and_then(Value::as_str).unwrap_or("ribs") {
@@ -576,7 +583,7 @@ fn cut_with_support(o: &Options, mold: &str, part: &str, list: &[Value], picked:
     let points = support_face_points(list, picked)?;
     let tool = host::copy(part, "Support tool")?;
     run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_offset}))?;
-    run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+    combine_merge(mold, json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
     run("solid.remove", json!({"bodies": [tool]}))?;
     Ok(())
 }
@@ -985,6 +992,15 @@ fn merge_created(target: &str, reply: &Value) -> Result<(), PluginError> {
     Ok(())
 }
 
+/// Runs a boolean combine and keeps every lump SolidCraft made from it in the target body (a cut
+/// can split a hollow mold or silicone into a second body); the run keeps one logical body per
+/// target instead of leaving unmentioned `Name (1)` bodies around.
+fn combine_merge(target: &str, args: Value) -> Result<Value, PluginError> {
+    let reply = run("solid.combine", args)?;
+    merge_created(target, &reply)?;
+    Ok(reply)
+}
+
 /// The front contact section of a flat face on the outline method: the nearest planar outer face
 /// of the silicone behind the supported face, parallel to it (the stacked outline's front step).
 /// Its plane distance from the face and the face entries to project are returned, or `None` when
@@ -1164,12 +1180,11 @@ fn footprint(mesh: &Mesh, face: &Value, centre: [f64; 3], axis: usize) -> ([f64;
 /// its pocket. The piece's (working) name; the tool is used up by the cut.
 fn cut_piece_with(mold: &str, tool: &str, gap: f64, name: &str) -> Result<String, PluginError> {
     let piece = host::copy(mold, name)?;
-    let reply = run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
     // A tool that cuts the piece into separate lumps (a pour hole through a narrow support block,
     // say) comes back with those lumps as extra bodies: join them back so the insert stays one
     // body the run names, colours and reports, as a support insert must be.
-    merge_created(&piece, &reply)?;
-    run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut", "offset": gap}))?;
+    combine_merge(&piece, json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
+    combine_merge(mold, json!({"target": mold, "tools": [tool], "operation": "cut", "offset": gap}))?;
     Ok(piece)
 }
 
@@ -1951,8 +1966,78 @@ fn volume(body: &str) -> Result<f64, PluginError> {
 /// side). Over a supported face the layer is `silicone + support_offset` thick; the hole still
 /// reaches the cavity and stays above the part.
 fn hole_start(o: &Options, top: f64, supported: bool) -> f64 {
+    if o.exposed == Some(o.pour_from.as_side()) {
+        // The pour side is the exposed face, capped by a floor: there is no silicone layer above
+        // the part there, and the hole must open the whole floor down to the part's face.
+        return top - 0.5;
+    }
     let layer = if supported { support_layer(o) } else { o.silicone };
     top + layer - INTO_CAVITY.min(0.5 * layer)
+}
+
+/// A preflight estimate of the host calls a run will need, made before any edit so an over-budget
+/// combination is refused with suggestions instead of hitting SolidCraft's 256-call limit halfway.
+fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[usize], placed: usize, by_offset: bool, local: &Mesh, bounds: &Bounds) -> Result<usize, PluginError> {
+    let mut est = 45usize;
+    est += 6 * o.max_pieces.saturating_sub(2);
+    if o.keys.is_some() {
+        est += 10;
+    }
+    if o.lid {
+        est += 5;
+    }
+    if matches!(o.second, Second::Face(_) | Second::Axis(_, _)) {
+        est += 12;
+    }
+    if placed > 0 {
+        est += 6 * placed;
+    }
+    if !by_offset {
+        let count = o.outline_density.slabs();
+        let slabs = outline::slabs(local, bounds, o.silicone, count);
+        let cost = if o.outline_smooth
+            && let Some(sections) = outline::smooth_sections(&slabs, bounds, 96)
+        {
+            4 * sections.len() + (sections.len() - 1) + 2
+        } else {
+            let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
+            4 * loops + count + 2
+        };
+        est += cost;
+    }
+    if o.support_insert && !support_idx.is_empty() {
+        let t = support_layer(o);
+        let per_peg = 1
+            + if matches!(o.peg_lock, PegLock::Ribs | PegLock::Both) { 2 } else { 0 }
+            + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 }
+            + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 };
+        let mut peg_budget = MAX_PEGS_RUN;
+        for g in support_geom {
+            let base = if g.fp.is_none() {
+                24
+            } else if by_offset {
+                6
+            } else if o.support_footprint == SupportFootprint::Tight && !g.outline.is_empty() {
+                18
+            } else {
+                10
+            };
+            est += base;
+            if o.pegs && peg_budget > 0 {
+                let available = MAX_PEGS.min(peg_budget);
+                let pegs = if let Some(fp) = g.fp.as_ref() {
+                    let (points, _, _) = peg_layout(g.lo, g.hi, &g.outline, t, o.peg_length.fraction(), available);
+                    let _ = fp;
+                    points.len()
+                } else {
+                    available
+                };
+                peg_budget = peg_budget.saturating_sub(pegs);
+                est += pegs * per_peg + 2;
+            }
+        }
+    }
+    Ok(est)
 }
 
 /// A world box in the pour direction's coordinates.
@@ -1994,8 +2079,8 @@ fn conformal_fill(silicone: &str, surface: &str, layer: f64, reach: f64) -> Resu
     let inner = thicken_face(surface, layer, "Support layer tool")?;
     let outer = thicken_face(surface, reach, "Support reach tool")?;
     let piece = host::copy(silicone, "Support fill")?;
-    run("solid.combine", json!({"target": piece, "tools": [outer], "operation": "intersect"}))?;
-    run("solid.combine", json!({"target": piece, "tools": [inner], "operation": "cut"}))?;
+    combine_merge(&piece, json!({"target": piece, "tools": [outer], "operation": "intersect"}))?;
+    combine_merge(&piece, json!({"target": piece, "tools": [inner], "operation": "cut"}))?;
     Ok(piece)
 }
 
@@ -2093,6 +2178,15 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // the original square-cut slab. Check the method and face count before any edit.
     let support_geom = support_geoms(&list, &support_idx, &mesh, centre)?;
     let thickness_changes = !support_idx.is_empty() && o.support_offset.abs() > 0.05;
+    let estimate = estimate_run_calls(o, &support_geom, &support_idx, insert_idx.len(), by_offset, &local, &bounds)?;
+    if estimate > 256 {
+        return Err(invalid(
+            "support_faces",
+            format!(
+                "this run needs about {estimate} host calls, more than the 256 it may make: pick fewer supported faces or pegs, use a simpler peg lock or clamped roots, set fewer pieces, turn off doors/keys/lid, or lower the outline density (or use the exact offset)"
+            ),
+        ));
+    }
     let curved_support = support_geom.iter().any(|g| !g.is_flat());
     let conformal = by_offset && curved_support && !support_idx.is_empty();
     if !by_offset && curved_support && (thickness_changes || o.support_insert) {
@@ -2202,7 +2296,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if thickness_changes && !conformal {
             cut_with_support(o, &mold, part, &list, &support_idx)?;
         } else {
-            run("solid.combine", json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+            combine_merge(&mold, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
             if conformal && thickness_changes && o.support_offset > 0.05 {
                 // Thicker silicone over picked faces: cut each face's cap out to the support layer.
                 for k in 0..support_idx.len() {
@@ -2212,7 +2306,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     support_temps.push(rest);
                     support_temps.push(surface.clone());
                     let cap = thicken_face(&surface, support_layer(o), "Support cap")?;
-                    run("solid.combine", json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
+                    combine_merge(&mold, json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
                     if o.support_insert {
                         let tool = thicken_face(&surface, support_layer(o) + o.support_depth, "Support insert tool")?;
                         conformal_tools[k] = Some(tool);
@@ -2223,8 +2317,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         // The silicone: what the cavity holds beside the part.
         step(0.5, "Working out the silicone")?;
         silicone = host::block(sil_min, sil_max, "Silicone")?;
-        run("solid.combine", json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
-        run("solid.combine", json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+        combine_merge(&silicone, json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
+        combine_merge(&silicone, json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
     } else {
         let tail = outline_tail_reserve(o, &support_geom, insert_idx.len());
         let grown = if thickness_changes {
@@ -2253,18 +2347,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if o.outline_smooth && !outline_smoothed {
             notes.push("the outline layer could not be lofted smooth (a slab has several loops, or a loop is not star-shaped around the part's middle): built as steps instead".into());
         }
-        run("solid.combine", json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
+        combine_merge(&mold, json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
         step(0.5, "Working out the silicone")?;
         if o.exposed.is_some() {
             // The grown part reaches past the exposed face: keep what is inside the block.
             let clip = host::block(sil_min, sil_max, "Silicone clip")?;
-            run("solid.combine", json!({"target": grown, "tools": [clip], "operation": "intersect"}))?;
+            combine_merge(&grown, json!({"target": grown, "tools": [clip], "operation": "intersect"}))?;
         }
-        run("solid.combine", json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+        combine_merge(&grown, json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}))?;
         silicone = host::rename(&grown, "Silicone")?;
     }
-    let silicone_mm3 = volume(&silicone)?;
-
     // A fused floor over the exposed face: a plain slab under the silicone's exposed surface, joined
     // to the mold (the parting cuts it along with the mold, so a parting at the face splits it off
     // as a base plate carrying the registration keys). The silicone is untouched: its exposed face
@@ -2280,7 +2372,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             fhi[fa] = max[fa] + o.floor_thickness;
         }
         let slab = host::block(flo, fhi, "Floor")?;
-        run("solid.combine", json!({"target": mold, "tools": [slab], "operation": "join"}))?;
+        combine_merge(&mold, json!({"target": mold, "tools": [slab], "operation": "join"}))?;
         for i in 0..3 {
             wmin[i] = wmin[i].min(flo[i]);
             wmax[i] = wmax[i].max(fhi[i]);
@@ -2335,7 +2427,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let v1 = max[v_idx] + extent(v_idx);
         let (lo, hi) = port_box(dir, u0, u1, v0, v1, fill_w, block_top_w + 1.0);
         let opening = host::block(lo, hi, "Opening")?;
-        host::cut(&mold, &[&opening])?;
+        combine_merge(&mold, json!({"target": mold, "tools": [opening], "operation": "cut"}))?;
     }
     let pour_world = ports::resolve_picks(&o.pour_at, "pour_at")?;
     let vent_world = ports::resolve_picks(&o.vents_at, "vents_at")?;
@@ -2496,7 +2588,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             support_temps.push(surface.clone());
             let piece = conformal_fill(&silicone, &surface, layer, reach)?;
             subtract_support(&silicone, &piece)?;
-            run("solid.combine", json!({"target": mold, "tools": [piece], "operation": "join"}))?;
+            combine_merge(&mold, json!({"target": mold, "tools": [piece], "operation": "join"}))?;
         }
     }
     let backing: Vec<usize> = if o.support_insert { support_idx.clone() } else { Vec::new() };
@@ -2549,8 +2641,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     // pocket, so the kernel does not offset the curved tool again).
                     let tool = conformal_tools[pos].clone().ok_or_else(|| PluginError::Trap("lost the support insert tool".into()))?;
                     let piece = host::copy(&mold, kind)?;
-                    run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
-                    run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
+                    combine_merge(&piece, json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
+                    combine_merge(&mold, json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
                     conformal_tools[pos] = None;
                     piece
                 } else {
@@ -2560,8 +2652,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     support_temps.push(surface.clone());
                     let tool = thicken_face(&surface, o.silicone + o.support_depth, kind)?;
                     let piece = host::copy(&mold, kind)?;
-                    run("solid.combine", json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
-                    run("solid.combine", json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
+                    combine_merge(&piece, json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
+                    combine_merge(&mold, json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
                     piece
                 };
                 let thinner_piece = thickness_changes && o.support_offset < -0.05;
@@ -2598,7 +2690,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 // outside the part, so only a face or pegs with the insert need this pass.
                 let thinner = thickness_changes && o.support_offset < -0.05;
                 if !thinner || pegs > 0 {
-                    run("solid.combine", json!({"target": piece, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+                    combine_merge(&piece, json!({"target": piece, "tools": [part], "operation": "cut", "keep_tools": true}))?;
                 }
                 let piece = host::rename(&piece, &format!("{kind} {}", k + 1))?;
                 host::colour(&piece, SUPPORT_COLOUR)?;
@@ -2742,6 +2834,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         support_temps.push(tool);
     }
     remove_bodies(&support_temps)?;
+    let silicone_mm3 = volume(&silicone)?;
 
     step(0.75, "Splitting the mold")?;
     let (ba, bb) = (f.local(wmin), f.local(wmax));
@@ -2906,8 +2999,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let boxed = host::block([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])), "Door box")?;
             let half = if t.top { &top } else { bottom.as_ref().unwrap_or(&top) };
             let door = host::copy(half, "Door")?;
-            run("solid.combine", json!({"target": door, "tools": [boxed], "operation": "intersect", "keep_tools": true}))?;
-            run("solid.combine", json!({"target": half, "tools": [boxed], "operation": "cut", "offset": o.door_gap}))?;
+            combine_merge(&door, json!({"target": door, "tools": [boxed], "operation": "intersect", "keep_tools": true}))?;
+            combine_merge(half, json!({"target": half, "tools": [boxed], "operation": "cut", "offset": o.door_gap}))?;
             let door = host::rename(&door, &format!("Door {}", door_list.len() + 1))?;
             host::colour(&door, DOOR_COLOUR)?;
             let sign = if way.sign > 0.0 { "+" } else { "-" };
@@ -2917,18 +3010,33 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 top_doors.push(door);
             }
         }
+        if door_list.iter().any(|d| d["kind"] == "door") {
+            notes.push("a door that closes round an undercut may catch on the flexible silicone as it slides out: ease it free or flex the silicone".into());
+        }
     }
 
     if let (Some((d, clearance)), Some(bottom)) = (o.keys, bottom.as_ref()) {
         step(0.9, "Adding the registration keys")?;
         let reach_key = d / 2.0 + clearance + 1.0;
         let before_keys = plan::key_positions(&inner, o.shell, Side::High);
-        let key_at: Vec<(f64, f64)> = before_keys
+        let key_margin = d / 2.0 + clearance + 0.3;
+        let keys_in_wall: Vec<(f64, f64)> = before_keys
+            .iter()
+            .copied()
+            .filter(|&(u, v)| {
+                let l = f.local(f.world(u, v, parting));
+                l[0] >= blk.min[0] + key_margin && l[0] <= blk.max[0] - key_margin && l[1] >= blk.min[1] + key_margin && l[1] <= blk.max[1] - key_margin
+            })
+            .collect();
+        if keys_in_wall.len() < before_keys.len() {
+            notes.push("a key left out where the wall is cut away".into());
+        }
+        let key_at: Vec<(f64, f64)> = keys_in_wall
             .iter()
             .copied()
             .filter(|&(u, v)| !door_boxes.iter().any(|x| u > x.min[0] - reach_key && u < x.max[0] + reach_key && v > x.min[1] - reach_key && v < x.max[1] + reach_key))
             .collect();
-        if key_at.len() < before_keys.len() {
+        if key_at.len() < keys_in_wall.len() {
             notes.push("a key left out where a door is".into());
         }
         features::keys(&top, bottom, f, &key_at, |_, _| parting, d, clearance)?;
@@ -2941,14 +3049,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let gap = o.door_gap.max(0.2);
         let u_idx = dir.u_axis();
         let v_idx = dir.v_axis();
-        let (w0, w1) = if dir.sign > 0.0 { (block_top_w, block_top_w + LID_PLATE) } else { (-block_top_w - LID_PLATE, -block_top_w) };
+        let (w0, w1) = (block_top_w, block_top_w + LID_PLATE);
         let (plo, phi) = port_box(dir, wmin[u_idx], wmax[u_idx], wmin[v_idx], wmax[v_idx], w0, w1);
         let plate = host::block(plo, phi, "Lid")?;
         let lip_u0 = min[u_idx] - extent(u_idx) + gap;
         let lip_u1 = max[u_idx] + extent(u_idx) - gap;
         let lip_v0 = min[v_idx] - extent(v_idx) + gap;
         let lip_v1 = max[v_idx] + extent(v_idx) - gap;
-        let (l0, l1) = if dir.sign > 0.0 { (block_top_w - LID_LIP, block_top_w + 0.5) } else { (-block_top_w - 0.5, -block_top_w + LID_LIP) };
+        let (l0, l1) = (block_top_w - LID_LIP, block_top_w + 0.5);
         let (llo, lhi) = port_box(dir, lip_u0, lip_u1, lip_v0, lip_v1, l0, l1);
         run("solid.box", json!({
             "length": lhi[0] - llo[0], "width": lhi[1] - llo[1], "height": lhi[2] - llo[2], "corner": llo,
@@ -3038,7 +3146,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     host::reveal(&made)?;
 
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
-    notes.extend(undercut_note);
+    notes.extend(undercut_note.map(|n| n.replace(
+        "a rigid casting would lock in the mold there. Cast in a flexible material, try another Opens along or parting, or split the part",
+        "the flexible silicone can pull past them, but the rigid mother mold can lock there: try another Opens along or parting, turn on Doors, or split the part",
+    )));
     let r = plan::round;
     let ml = silicone_mm3 / 1000.0;
     let side_name = |(a, s): (usize, f64)| format!("{}{}", if s < 0.0 { "-" } else { "+" }, ["X", "Y", "Z"][a]);

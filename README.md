@@ -130,7 +130,7 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
   through the part are filled), which works on any part. **Automatic** uses the offset unless the part
   has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
-  **Stacked slabs density** is **standard** (20 slabs) or **high** (40 slabs, finer steps; it costs
+  **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
   more of the run's 256 host calls and is checked against them, refusing with the fix if too few would
   remain). **Smooth the stacked layer** lofts each band between slab sections resampled at equal
   angles round the part's middle (a simple two-section loft per band, joined), turning the steps into

@@ -1,0 +1,38 @@
+{
+  "entry": "silicone-mold",
+  "design": "stepped-block.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Stepped",
+        "index": 0
+      },
+      {
+        "type": "face",
+        "body": "Stepped",
+        "index": 1
+      },
+      {
+        "type": "face",
+        "body": "Stepped",
+        "index": 3
+      },
+      {
+        "type": "face",
+        "body": "Stepped",
+        "index": 5
+      }
+    ],
+    "support_style": "plate",
+    "peg_lock": "both",
+    "peg_anchor": "stake",
+    "max_pieces": 8,
+    "keys": false,
+    "doors": false
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "more than the 256 it may make"
+  }
+}
