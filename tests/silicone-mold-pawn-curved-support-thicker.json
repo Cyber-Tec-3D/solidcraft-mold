@@ -9,13 +9,14 @@
         "index": 6
       }
     ],
-    "support_offset": 2
+    "support_offset": 2,
+    "vents": 0
   },
   "expect": {
     "reply": {
       "result": {
         "shell_method": "offset",
-        "host_calls": 93,
+        "host_calls": 91,
         "inserts": [
           {
             "body": "Support insert 1",
@@ -30,7 +31,7 @@
     "model": {
       "body_count": 5,
       "total": {
-        "volume_mm3": 237459.9028815067
+        "volume_mm3": 237750.4601542224
       }
     }
   }
