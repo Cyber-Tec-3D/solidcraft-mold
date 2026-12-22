@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.7.0",
-  "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, a silicone pour box, or wooden frames for sand casting.",
+  "version": "0.8.0",
+  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, pour and vent holes cut after the fact, and wooden frames for sand casting.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -17,26 +17,35 @@
       "body.remove_history",
       "body.rename",
       "browser.visibility",
+      "component.list",
       "inspect.classify_points",
       "inspect.draft",
       "inspect.interference",
       "inspect.measure",
+      "model.faces",
       "model.mesh",
+      "occurrence.properties",
       "plugin.preview",
       "select.set",
       "sketch.create",
       "sketch.finish",
+      "sketch.inspect",
       "sketch.line",
+      "sketch.project",
       "solid.box",
       "solid.combine",
       "solid.cone",
       "solid.cylinder",
+      "solid.extrude",
       "solid.loft",
       "solid.move",
+      "solid.offset_face",
       "solid.remove",
       "solid.scale",
       "solid.sphere",
       "solid.split_body",
+      "surface.thicken",
+      "surface.unstitch",
       "view.fit"
     ],
     "entries": [
@@ -154,7 +163,7 @@
             "keys": {
               "type": "boolean",
               "title": "Registration keys",
-              "description": "Round bumps on the bottom half and matching sockets in the top, on three sides, so the halves go together only one way.",
+              "description": "The first key is a tetragonal (square) block and the rest are round bumps on the bottom half, with matching sockets in the top, on three sides, so the halves go together only one way.",
               "default": true,
               "x-solidcraft-section": "Keys"
             },
@@ -634,12 +643,15 @@
             "angle_pin_angle": {
               "type": "number",
               "title": "Angle pin angle",
-              "description": "Each side action is a slide driven by an angle pin from the cavity side: as the mold opens the pin pushes the slide out. Steeper drives it further for the same opening. Its heel, which wedges it shut, is 2° steeper.",
+              "description": "Each side action is a slide driven by an angle pin from the cavity side: as the mold opens the pin pushes the slide out. Steeper drives it further for the same opening. Its heel, which wedges it shut, is 2\u00b0 steeper.",
               "default": 15,
               "minimum": 5,
               "maximum": 25,
               "unit": "deg",
-              "x-solidcraft-enabled-when": {"field": "side_actions", "eq": true}
+              "x-solidcraft-enabled-when": {
+                "field": "side_actions",
+                "eq": true
+              }
             },
             "lifters": {
               "type": "boolean",
@@ -655,19 +667,25 @@
               "minimum": 3,
               "maximum": 20,
               "unit": "deg",
-              "x-solidcraft-enabled-when": {"field": "lifters", "eq": true}
+              "x-solidcraft-enabled-when": {
+                "field": "lifters",
+                "eq": true
+              }
             },
             "turn_cavities": {
               "type": "boolean",
               "title": "Turn cavities to free side actions",
               "description": "With several cavities, turns each a quarter turn at a time so its side actions can pull out through the mold's outer sides.",
               "default": true,
-              "x-solidcraft-enabled-when": {"field": "side_actions", "eq": true}
+              "x-solidcraft-enabled-when": {
+                "field": "side_actions",
+                "eq": true
+              }
             },
             "keys": {
               "type": "boolean",
               "title": "Alignment keys",
-              "description": "Round bumps on the core insert and sockets in the cavity insert, on three sides, so the inserts line up one way only.",
+              "description": "The first key is a tetragonal (square) block and the rest are round bumps on the core insert, with matching sockets in the cavity insert, on three sides, so the inserts line up one way only.",
               "x-solidcraft-section": "Alignment",
               "default": true
             },
@@ -796,18 +814,141 @@
               "default": false,
               "x-solidcraft-section": "Mold base"
             },
-            "base_margin": {"type": "number", "title": "Plate round the inserts", "default": 25, "minimum": 10, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "clamp_overhang": {"type": "number", "title": "Clamp plate overhang", "description": "How far the clamp plates stand out each side, for the press's clamps.", "default": 20, "minimum": 0, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "clamp_thickness": {"type": "number", "title": "Clamp plates", "default": 15, "minimum": 3, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "support_thickness": {"type": "number", "title": "Support plate", "default": 20, "minimum": 3, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "ejector_plate_thickness": {"type": "number", "title": "Ejector plate", "default": 15, "minimum": 3, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "retainer_thickness": {"type": "number", "title": "Retainer plate", "default": 12, "minimum": 3, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "ejector_stroke": {"type": "number", "title": "Ejector stroke", "description": "How far the ejector plates travel; 0 works it out from the parts' height and any lifters.", "default": 0, "minimum": 0, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "guide_pin_diameter": {"type": "number", "title": "Guide pins", "default": 12, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "return_pin_diameter": {"type": "number", "title": "Return pins", "default": 10, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "base_screws": {"type": "boolean", "title": "Screws", "description": "Socket head cap screws in counterbores: four from the top clamp plate into the A plate, four up through the bottom clamp plate and rails into the B plate (tap their holes there), and counterbores for the inserts' bolts.", "default": true, "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "base_screw_diameter": {"type": "number", "title": "Screw clearance hole", "description": "6.6 mm takes M6 screws, 9 mm M8.", "default": 6.6, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
-            "knockout_diameter": {"type": "number", "title": "Knock-out hole", "description": "In the bottom clamp plate, for the press's ejector rod.", "default": 25, "minimum": 2, "unit": "mm", "x-solidcraft-visible-when": {"field": "mold_base", "eq": true}},
+            "base_margin": {
+              "type": "number",
+              "title": "Plate round the inserts",
+              "default": 25,
+              "minimum": 10,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "clamp_overhang": {
+              "type": "number",
+              "title": "Clamp plate overhang",
+              "description": "How far the clamp plates stand out each side, for the press's clamps.",
+              "default": 20,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "clamp_thickness": {
+              "type": "number",
+              "title": "Clamp plates",
+              "default": 15,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "support_thickness": {
+              "type": "number",
+              "title": "Support plate",
+              "default": 20,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "ejector_plate_thickness": {
+              "type": "number",
+              "title": "Ejector plate",
+              "default": 15,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "retainer_thickness": {
+              "type": "number",
+              "title": "Retainer plate",
+              "default": 12,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "ejector_stroke": {
+              "type": "number",
+              "title": "Ejector stroke",
+              "description": "How far the ejector plates travel; 0 works it out from the parts' height and any lifters.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "guide_pin_diameter": {
+              "type": "number",
+              "title": "Guide pins",
+              "default": 12,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "return_pin_diameter": {
+              "type": "number",
+              "title": "Return pins",
+              "default": 10,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "base_screws": {
+              "type": "boolean",
+              "title": "Screws",
+              "description": "Socket head cap screws in counterbores: four from the top clamp plate into the A plate, four up through the bottom clamp plate and rails into the B plate (tap their holes there), and counterbores for the inserts' bolts.",
+              "default": true,
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "base_screw_diameter": {
+              "type": "number",
+              "title": "Screw clearance hole",
+              "description": "6.6 mm takes M6 screws, 9 mm M8.",
+              "default": 6.6,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
+            "knockout_diameter": {
+              "type": "number",
+              "title": "Knock-out hole",
+              "description": "In the bottom clamp plate, for the press's ejector rod.",
+              "default": 25,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "mold_base",
+                "eq": true
+              }
+            },
             "density": {
               "type": "number",
               "title": "Plastic density (g/cm\u00b3)",
@@ -991,6 +1132,992 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Silicone Box"
+          }
+        ]
+      },
+      {
+        "name": "silicone-mold",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/silicone-mold.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Silicone Mold",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to make a silicone mold of. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "silicone_wall": {
+              "type": "number",
+              "title": "Silicone thickness",
+              "description": "The silicone layer round the part: 3 to 10 mm, thinner for a soft detailed cast, thicker for a tougher mold. Uses a fraction of the silicone a pour box does.",
+              "default": 5,
+              "minimum": 3,
+              "maximum": 10,
+              "unit": "mm",
+              "x-solidcraft-section": "Silicone"
+            },
+            "shell_method": {
+              "type": "string",
+              "title": "Silicone layer built by",
+              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Automatic picks the offset when it will take the part. Curved faces needing solid support use the exact offset method; Outline mode supports flat supported faces.",
+              "default": "auto",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "title": "Automatic"
+                },
+                {
+                  "const": "offset",
+                  "title": "Exact offset"
+                },
+                {
+                  "const": "outline",
+                  "title": "Stacked outlines"
+                }
+              ],
+              "x-solidcraft-section": "Silicone"
+            },
+            "outline_density": {
+              "type": "string",
+              "title": "Stacked slabs density",
+              "description": "Standard: 20 slabs. High: 32 slabs, finer steps (uses more host calls; checked against the run's 256-call budget).",
+              "default": "standard",
+              "oneOf": [
+                {
+                  "const": "standard",
+                  "title": "Standard (20 slabs)"
+                },
+                {
+                  "const": "high",
+                  "title": "High density (32 slabs)"
+                }
+              ],
+              "x-solidcraft-section": "Silicone",
+              "x-solidcraft-visible-when": {
+                "field": "shell_method",
+                "in": [
+                  "auto",
+                  "outline"
+                ]
+              }
+            },
+            "outline_smooth": {
+              "type": "boolean",
+              "title": "Smooth the stacked layer",
+              "description": "Loft the outline layer through slab sections resampled at equal angles, so the steps become a smooth skin. Falls back to steps when a slab has several loops or is not star-shaped around the middle.",
+              "default": false,
+              "x-solidcraft-section": "Silicone",
+              "x-solidcraft-visible-when": {
+                "field": "shell_method",
+                "in": [
+                  "auto",
+                  "outline"
+                ]
+              }
+            },
+            "support_faces": {
+              "type": "array",
+              "title": "Faces needing solid support",
+              "description": "Faces of the part (flat, or curved with the exact offset layer) to back with a rigid insert that lifts out of the mold and stays on the cured silicone. The silicone over them changes by the offset below; for curved faces the insert and pegs follow the face (the outline method supports flat faces only). Flat, cylinder, cone, sphere and torus faces take pegs; curved faces of other types can be backed with pegs off.",
+              "maxItems": 12,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "face"
+                ]
+              },
+              "x-solidcraft-section": "Support"
+            },
+            "support_offset": {
+              "type": "number",
+              "title": "Change in silicone over supported faces",
+              "description": "Offset from the silicone thickness: positive adds silicone (a thicker layer, the insert further out), negative thins it. The result must stay between 1 and 20 mm and under the mold wall.",
+              "default": 0,
+              "minimum": -9,
+              "maximum": 9,
+              "unit": "mm",
+              "x-solidcraft-section": "Support"
+            },
+            "support_insert": {
+              "type": "boolean",
+              "title": "Backing insert",
+              "description": "A separate rigid piece over each supported face, cut from the mold with a gap, that lifts out and stays with the cured silicone. Block style is the monolithic insert through the mold wall on flat faces; Plate style is a face-depth plate (or conformal layer on a curved face) with the mold wall kept behind it.",
+              "default": true,
+              "x-solidcraft-section": "Support"
+            },
+            "support_style": {
+              "type": "string",
+              "title": "Support insert style",
+              "description": "Block: the monolithic insert through the mold wall (existing flat-face behaviour). Plate: a face-depth plate pocketed into the mold body, so the wall stays behind it and the plate lifts out and can be reused.",
+              "default": "block",
+              "oneOf": [
+                {
+                  "const": "block",
+                  "title": "Monolithic block"
+                },
+                {
+                  "const": "plate",
+                  "title": "Face-depth plate"
+                }
+              ],
+              "x-solidcraft-section": "Support",
+              "x-solidcraft-enabled-when": {
+                "field": "support_insert",
+                "eq": true
+              }
+            },
+            "support_footprint": {
+              "type": "string",
+              "title": "Reinforcement footprint",
+              "description": "Tight: the insert follows the real outline of the supported face (like a symbol shape), making full contact with the silicone. Plate: a rectangular insert whose face is the bounding rectangle around the face, giving a flat rectangular backing plate trimmed against the mold/silicone. Curved faces always follow the face tightly.",
+              "default": "tight",
+              "oneOf": [
+                {
+                  "const": "tight",
+                  "title": "Tight to the face"
+                },
+                {
+                  "const": "plate",
+                  "title": "Rectangular plate"
+                }
+              ],
+              "x-solidcraft-section": "Support",
+              "x-solidcraft-visible-when": {
+                "field": "support_insert",
+                "eq": true
+              }
+            },
+            "support_depth": {
+              "type": "number",
+              "title": "Support plate depth",
+              "description": "Thickness of a plate insert behind the silicone, and of the conformal backing on a curved face: 1.5 to 5 mm. The plate sits outside the silicone boundary and is pocketed into the mold body behind it.",
+              "default": 3,
+              "minimum": 1.5,
+              "maximum": 5,
+              "unit": "mm",
+              "x-solidcraft-section": "Support",
+              "x-solidcraft-visible-when": {
+                "field": "support_insert",
+                "eq": true
+              }
+            },
+            "pegs": {
+              "type": "boolean",
+              "title": "Retention pegs",
+              "description": "Pegs on the backing insert that stand on its insert surface and point straight at the supported face along its normal (on a curved face, each peg follows the face normal at its own point). Their tips reach 2/3 (normal) or 1/2 (short) of the silicone's thickness into it; their roots extend into the insert by 1 mm (clamped), or through a plate and into the mold body behind it (staked).",
+              "default": true,
+              "x-solidcraft-enabled-when": {
+                "field": "support_insert",
+                "eq": true
+              }
+            },
+            "peg_lock": {
+              "type": "string",
+              "title": "Peg locking",
+              "description": "Ribs: rings along each peg. Head: a flared tip. Both.",
+              "default": "ribs",
+              "oneOf": [
+                {
+                  "const": "ribs",
+                  "title": "Ribs"
+                },
+                {
+                  "const": "head",
+                  "title": "Flared head"
+                },
+                {
+                  "const": "both",
+                  "title": "Ribs and head"
+                }
+              ],
+              "x-solidcraft-enabled-when": {
+                "field": "pegs",
+                "eq": true
+              }
+            },
+            "peg_length": {
+              "type": "string",
+              "title": "Peg length",
+              "description": "How far a peg reaches into the silicone over the face: 2/3 of its thickness (normal) or 1/2 (short), always leaving cover over the part.",
+              "default": "normal",
+              "oneOf": [
+                {
+                  "const": "normal",
+                  "title": "Normal (2/3 of the silicone)"
+                },
+                {
+                  "const": "short",
+                  "title": "Short (1/2 of the silicone)"
+                }
+              ],
+              "x-solidcraft-enabled-when": {
+                "field": "pegs",
+                "eq": true
+              }
+            },
+            "peg_anchor": {
+              "type": "string",
+              "title": "Peg root",
+              "description": "Clamped: the peg root ends inside the insert, short of its back face. Stake: the root passes through the plate and into a matching hole in the mold body behind it, holding the plate in place before the pour (plate style only).",
+              "default": "clamped",
+              "oneOf": [
+                {
+                  "const": "clamped",
+                  "title": "Clamped inside the insert"
+                },
+                {
+                  "const": "stake",
+                  "title": "Stake through into the mold body"
+                }
+              ],
+              "x-solidcraft-enabled-when": {
+                "field": "pegs",
+                "eq": true
+              }
+            },
+            "finger_notch": {
+              "type": "boolean",
+              "title": "Finger notch",
+              "description": "Cut a round finger notch in the edge of a flat-face plate insert, to help lift the plate out of its pocket if it sticks.",
+              "default": false,
+              "x-solidcraft-visible-when": {
+                "all": [
+                  {
+                    "field": "support_insert",
+                    "eq": true
+                  },
+                  {
+                    "field": "support_style",
+                    "eq": "plate"
+                  }
+                ]
+              }
+            },
+            "second_parting": {
+              "type": "string",
+              "title": "Secondary parting",
+              "description": "A second flat plane that cuts the halves into more pieces, so a mold that cannot open with two halves can come apart in several. The reply says which way each new piece slides.",
+              "default": "none",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "None"
+                },
+                {
+                  "const": "face",
+                  "title": "Through a face I pick"
+                },
+                {
+                  "const": "axis",
+                  "title": "At an axis and position"
+                }
+              ],
+              "x-solidcraft-section": "Pieces"
+            },
+            "second_face": {
+              "type": "array",
+              "title": "Face for the secondary parting",
+              "description": "A flat face of the part: the plane runs through it.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "face"
+                ]
+              },
+              "x-solidcraft-visible-when": {
+                "field": "second_parting",
+                "eq": "face"
+              }
+            },
+            "second_axis": {
+              "type": "string",
+              "title": "Plane square to",
+              "default": "Y",
+              "oneOf": [
+                {
+                  "const": "X",
+                  "title": "X"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y"
+                },
+                {
+                  "const": "Z",
+                  "title": "Z"
+                }
+              ],
+              "x-solidcraft-visible-when": {
+                "field": "second_parting",
+                "eq": "axis"
+              }
+            },
+            "second_position": {
+              "type": "number",
+              "title": "Distance from the part's low side",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "second_parting",
+                "eq": "axis"
+              }
+            },
+            "second_splits": {
+              "type": "string",
+              "title": "Cuts",
+              "default": "both",
+              "oneOf": [
+                {
+                  "const": "both",
+                  "title": "Both halves"
+                },
+                {
+                  "const": "top",
+                  "title": "The top half"
+                },
+                {
+                  "const": "bottom",
+                  "title": "The bottom half"
+                }
+              ],
+              "x-solidcraft-visible-when": {
+                "field": "second_parting",
+                "in": [
+                  "face",
+                  "axis"
+                ]
+              }
+            },
+            "insert_faces": {
+              "type": "array",
+              "title": "Faces to free with an insert",
+              "description": "Faces of the part where the mold would lock and no door or loose insert was found: a separate piece over each, out along the direction below. The ones found automatically are listed in the reply.",
+              "maxItems": 12,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "face"
+                ]
+              },
+              "x-solidcraft-section": "Pieces"
+            },
+            "insert_direction": {
+              "type": "string",
+              "title": "Insert comes out",
+              "description": "Automatic: the way each picked face points.",
+              "default": "auto",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "title": "Automatic"
+                },
+                {
+                  "const": "-Z",
+                  "title": "Down (-Z)"
+                },
+                {
+                  "const": "+Z",
+                  "title": "Up (+Z)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                }
+              ]
+            },
+            "shell_wall": {
+              "type": "number",
+              "title": "Mold wall",
+              "description": "The rigid mother mold outside the silicone. The keys sit in it, so it must be thick enough for them.",
+              "default": 10,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "pull": {
+              "type": "string",
+              "title": "Opens along",
+              "description": "The direction the two halves pull apart. The parting plane is square to it.",
+              "default": "Z",
+              "oneOf": [
+                {
+                  "const": "Z",
+                  "title": "Z (top and bottom)"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y (front and back)"
+                },
+                {
+                  "const": "X",
+                  "title": "X (left and right)"
+                }
+              ]
+            },
+            "parting": {
+              "type": "string",
+              "title": "Parting plane",
+              "description": "Where the mother mold splits.",
+              "default": "widest",
+              "oneOf": [
+                {
+                  "const": "widest",
+                  "title": "At the widest section"
+                },
+                {
+                  "const": "middle",
+                  "title": "Halfway up the part"
+                },
+                {
+                  "const": "height",
+                  "title": "At a height I give"
+                },
+                {
+                  "const": "face",
+                  "title": "At a face I pick"
+                }
+              ]
+            },
+            "parting_height": {
+              "type": "number",
+              "title": "Height from the part's base",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "height"
+              }
+            },
+            "parting_face": {
+              "type": "array",
+              "title": "Parting face",
+              "description": "A flat face square to Opens along: the mold splits level with it.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "face"
+                ]
+              },
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "face"
+              }
+            },
+            "exposed_face": {
+              "type": "string",
+              "title": "Exposed face",
+              "description": "Leave one side of the part exposed: the mold stops at the part's face there, with no silicone or wall beyond it, so the part comes out that way. A floor can close that side while keeping the silicone's exposed surface flush with the part; if the exposed side is the pour side (and has no floor) there is no pour hole or vents.",
+              "default": "none",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "None: the part is closed in"
+                },
+                {
+                  "const": "-Z",
+                  "title": "Bottom (-Z)"
+                },
+                {
+                  "const": "+Z",
+                  "title": "Top (+Z)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                }
+              ],
+              "x-solidcraft-section": "Pour"
+            },
+            "floor": {
+              "type": "boolean",
+              "title": "Base / floor over the exposed face",
+              "description": "A rigid floor fused to the mold over the exposed face, so the mold is closed there and can stand on it. The silicone keeps its exposed surface flush with the part's face. Set the parting at the exposed face to split the floor off as a base plate; the floor then carries the alignment keys.",
+              "default": false,
+              "x-solidcraft-section": "Mold"
+            },
+            "floor_face": {
+              "type": "string",
+              "title": "Floor side",
+              "description": "Which side of the part the floor closes: the exposed side (default bottom, -Z).",
+              "default": "-Z",
+              "oneOf": [
+                {
+                  "const": "-Z",
+                  "title": "Bottom (-Z)"
+                },
+                {
+                  "const": "+Z",
+                  "title": "Top (+Z)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                }
+              ],
+              "x-solidcraft-visible-when": {
+                "field": "floor",
+                "eq": true
+              }
+            },
+            "floor_thickness": {
+              "type": "number",
+              "title": "Floor thickness",
+              "description": "Thickness of the fused floor. When it splits off as a base plate carrying the alignment keys it must be thick enough for them.",
+              "default": 3,
+              "minimum": 0.8,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "floor",
+                "eq": true
+              }
+            },
+            "top": {
+              "type": "string",
+              "title": "Top",
+              "description": "Closed: the silicone goes in through a pour hole and air vents on the pour side. Open: the mold stands open on the pour side, above the part (no pour hole or vents). Works with an exposed face on another side.",
+              "default": "closed",
+              "oneOf": [
+                {
+                  "const": "closed",
+                  "title": "Closed, with a pour hole"
+                },
+                {
+                  "const": "open",
+                  "title": "Open, to pour into"
+                }
+              ],
+              "x-solidcraft-section": "Pour"
+            },
+            "lid": {
+              "type": "boolean",
+              "title": "Lid over the open top",
+              "description": "A lid with a lip that fits the opening, to close the mold after the pour.",
+              "default": false,
+              "x-solidcraft-visible-when": {
+                "field": "top",
+                "eq": "open"
+              }
+            },
+            "pour_diameter": {
+              "type": "number",
+              "title": "Pour hole diameter",
+              "default": 10,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "top",
+                "eq": "closed"
+              }
+            },
+            "vents": {
+              "type": "integer",
+              "title": "Air vents",
+              "description": "Thin holes up from the part's other high points, where air would be trapped.",
+              "default": 2,
+              "minimum": 0,
+              "maximum": 8,
+              "x-solidcraft-visible-when": {
+                "field": "top",
+                "eq": "closed"
+              }
+            },
+            "vent_diameter": {
+              "type": "number",
+              "title": "Vent diameter",
+              "default": 3,
+              "minimum": 0.5,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "top",
+                "eq": "closed"
+              }
+            },
+            "pour_from": {
+              "type": "string",
+              "title": "Pour from",
+              "description": "The side the pour hole and vents are cut from, and the way the silicone is poured. World +Z by default.",
+              "default": "+Z",
+              "oneOf": [
+                {
+                  "const": "+Z",
+                  "title": "Top (+Z)"
+                },
+                {
+                  "const": "-Z",
+                  "title": "Bottom (-Z)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                }
+              ]
+            },
+            "ports_at_inserts": {
+              "type": "string",
+              "title": "Automatic ports at inserts",
+              "description": "Pass through: a spout or vent in line with an insert is cut through it too (the insert gets the same hole). Clear: automatic ports move to high points clear of the flat-face inserts' footprints (a curved conformal insert is cut after the ports, so a port in line passes through it).",
+              "default": "through",
+              "oneOf": [
+                {
+                  "const": "through",
+                  "title": "Pass through the insert"
+                },
+                {
+                  "const": "clear",
+                  "title": "Move clear of inserts"
+                }
+              ]
+            },
+            "pour_at": {
+              "type": "array",
+              "title": "Pour spout at (optional)",
+              "description": "Pick a sketch point or a face point to place the pour hole there instead of the automatic one.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "sketch_point",
+                  "face"
+                ]
+              }
+            },
+            "vents_at": {
+              "type": "array",
+              "title": "Vents at (optional)",
+              "description": "Pick sketch points or face points to place air vents there instead of the automatic ones (up to 8).",
+              "maxItems": 8,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "sketch_point",
+                  "face"
+                ]
+              }
+            },
+            "port_depth": {
+              "type": "string",
+              "title": "Manual hole depth",
+              "description": "How deep manual pour and vent holes go. Down to the part: stop the margin above the part surface, so the hole never cuts into the part. Through: through the mold's material on that line, plus 1 mm.",
+              "default": "part",
+              "oneOf": [
+                {
+                  "const": "part",
+                  "title": "Down to the part, stopping short of it"
+                },
+                {
+                  "const": "through",
+                  "title": "Through the mold + 1 mm"
+                }
+              ]
+            },
+            "port_margin": {
+              "type": "number",
+              "title": "Margin before the part",
+              "description": "For manual holes that go down to the part: how far above the part's surface the hole stops.",
+              "default": 0.5,
+              "minimum": 0.05,
+              "unit": "mm"
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Registration keys",
+              "description": "The first key is a tetragonal (square) block and the rest are round bumps on the bottom half, with matching sockets in the top, so the halves go together only one way.",
+              "default": true,
+              "x-solidcraft-section": "Alignment"
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key diameter",
+              "default": 5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "description": "Gap between a bump and its socket, so 3D-printed halves still close.",
+              "default": 0.2,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "doors": {
+              "type": "boolean",
+              "title": "Removable doors for undercuts",
+              "description": "Where the mother mold would lock on the part (a hole or a hook in its side), a separate piece that pulls out sideways, cut from the mold with a small gap so it still slides.",
+              "default": true,
+              "x-solidcraft-section": "Pieces"
+            },
+            "max_pieces": {
+              "type": "integer",
+              "title": "Most pieces",
+              "description": "The two halves and the doors in all: 2 to 8.",
+              "default": 6,
+              "minimum": 2,
+              "maximum": 8,
+              "x-solidcraft-visible-when": {
+                "field": "doors",
+                "eq": true
+              }
+            },
+            "door_gap": {
+              "type": "number",
+              "title": "Door gap",
+              "description": "Gap round a door in its pocket, so a printed door still slides.",
+              "default": 0.3,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "doors",
+                "eq": true
+              }
+            },
+            "density": {
+              "type": "number",
+              "title": "Silicone density (g/ml)",
+              "description": "For the weight to mix; about 1.1 for most mold silicones.",
+              "default": 1.1,
+              "minimum": 0.5,
+              "maximum": 3,
+              "x-solidcraft-section": "Result"
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "The part stays in the design, hidden, so you can see into the mold.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            },
+            "lay_out": {
+              "type": "boolean",
+              "title": "Lay out for printing",
+              "description": "Turns the top half over and sets it beside the bottom half, both with the parting face up.",
+              "default": false
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Silicone Mold"
+          }
+        ]
+      },
+      {
+        "name": "mold-ports",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/mold-ports.svg",
+          "type": "object",
+          "description": "Cut pour holes (with a funnel) and air vents at picked sketch points or face points, straight along Pour from, into any bodies: a mold made earlier by any tool. Uses the same hole cutter as the silicone mold's manual ports.",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Cut Holes",
+          "properties": {
+            "bodies": {
+              "type": "array",
+              "title": "Mold bodies to drill",
+              "description": "The bodies the holes are cut through: the mold pieces and the silicone body, as needed.",
+              "maxItems": 16,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Bodies"
+            },
+            "part": {
+              "type": "array",
+              "title": "Part under the holes",
+              "description": "For depth down to the part: the part whose surface stops the holes, with the margin left above it.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Bodies"
+            },
+            "pour_from": {
+              "type": "string",
+              "title": "Pour from",
+              "description": "The side the holes are cut from. World +Z by default.",
+              "default": "+Z",
+              "oneOf": [
+                {
+                  "const": "+Z",
+                  "title": "Top (+Z)"
+                },
+                {
+                  "const": "-Z",
+                  "title": "Bottom (-Z)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                }
+              ]
+            },
+            "port_depth": {
+              "type": "string",
+              "title": "Hole depth",
+              "description": "Down to the part: stop the margin above the picked part's surface, so the hole never cuts into it. Through: through the picked bodies' material on that line, plus 1 mm.",
+              "default": "part",
+              "oneOf": [
+                {
+                  "const": "part",
+                  "title": "Down to the part, stopping short of it"
+                },
+                {
+                  "const": "through",
+                  "title": "Through the bodies + 1 mm"
+                }
+              ]
+            },
+            "port_margin": {
+              "type": "number",
+              "title": "Margin before the part",
+              "description": "For holes that go down to the part: how far above the part's surface each hole stops.",
+              "default": 0.5,
+              "minimum": 0.05,
+              "unit": "mm"
+            },
+            "pour_at": {
+              "type": "array",
+              "title": "Pour holes at",
+              "description": "Sketch points or face points where pour holes are cut (with a funnel).",
+              "maxItems": 8,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "sketch_point",
+                  "face"
+                ]
+              },
+              "x-solidcraft-section": "Holes"
+            },
+            "pour_diameter": {
+              "type": "number",
+              "title": "Pour hole diameter",
+              "default": 10,
+              "minimum": 1,
+              "unit": "mm"
+            },
+            "vents_at": {
+              "type": "array",
+              "title": "Air vents at",
+              "description": "Sketch points or face points where air vents are cut.",
+              "maxItems": 16,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "sketch_point",
+                  "face"
+                ]
+              }
+            },
+            "vent_diameter": {
+              "type": "number",
+              "title": "Vent diameter",
+              "default": 3,
+              "minimum": 0.5,
+              "unit": "mm"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Pour & Vents"
           }
         ]
       },

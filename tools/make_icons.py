@@ -123,6 +123,35 @@ def silicone():
     return i
 
 
+def mold_ports():
+    # A mold block seen from above with a funnel pour hole in the middle and two air vents.
+    i = Icon("Pour and vent holes", 2.7, 32, 27)
+    i.box(0, 0, -9, 13, 13, 7)
+    z = -2.0
+    cx, cy = 6.5, 6.5
+    # Ring of the pour hole on the top face.
+    def ring(r, zz, n=10):
+        return [(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n), zz) for k in range(n)]
+    hole = ring(2.2, z)
+    i.poly(hole, A3)
+    i.outline(hole)
+    # The funnel above it: a wider ring at the top joined to the hole.
+    r0, r1, z1 = 2.2, 4.2, z + 9.0
+    lo, hi = ring(r0, z), ring(r1, z1)
+    for k in range(len(lo)):
+        a, b = k, (k + 1) % len(lo)
+        i.poly([lo[a], lo[b], hi[b], hi[a]], A2)
+        i.outline([lo[a], lo[b], hi[b], hi[a]])
+    i.poly(hi, A1)
+    i.outline(hi)
+    # Two thin vents at opposite corners of the top face.
+    for (vx, vy) in ((2.6, 3.0), (10.4, 10.0)):
+        vent = [(vx + 0.9 * math.cos(2 * math.pi * k / 8), vy + 0.9 * math.sin(2 * math.pi * k / 8), z) for k in range(8)]
+        i.poly(vent, A3)
+        i.outline(vent)
+    return i
+
+
 def sand_frames():
     # The cope lifted off the drag, both open frames, the drag full of sand with the part (blue)
     # in it, and a lock on the near side: two blocks on the drag, the tongue on the cope.
@@ -150,7 +179,7 @@ def sand_frames():
 def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
-    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone),
+    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("mold-ports", mold_ports),
                        ("sand-frames", sand_frames)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
