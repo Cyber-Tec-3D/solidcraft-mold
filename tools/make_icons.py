@@ -123,10 +123,35 @@ def silicone():
     return i
 
 
+def sand_frames():
+    # The cope lifted off the drag, both open frames, the drag full of sand with the part (blue)
+    # in it, and a lock on the near side: two blocks on the drag, the tongue on the cope.
+    i = Icon("Sand casting frames", 2.6, 32, 26)
+    w, t, h = 13, 1.5, 4.5
+
+    def frame(z, inside):
+        i.box(0, 0, z, w, w, h, top=False)
+        rim_o = [(0, 0, z + h), (w, 0, z + h), (w, w, z + h), (0, w, z + h)]
+        rim_i = [(t, t, z + h), (w - t, t, z + h), (w - t, w - t, z + h), (t, w - t, z + h)]
+        i.poly(rim_o, P1)
+        i.poly(rim_i, inside)
+        i.outline(rim_o)
+        i.outline(rim_i)
+
+    frame(-h, P2)
+    i.box(4.2, 4.2, 0, 4.6, 4.6, 1.6, faces=(A1, A2, A3))       # the part
+    i.box(w, 3.2, -3, 1.3, 2, 3)                                # the drag's blocks
+    i.box(w, 7.8, -3, 1.3, 2, 3)
+    frame(10, P3)
+    i.box(w, 5.5, 7, 1.3, 2, 6)                                 # the cope's tongue
+    return i
+
+
 def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
-    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone)):
+    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone),
+                       ("sand-frames", sand_frames)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 

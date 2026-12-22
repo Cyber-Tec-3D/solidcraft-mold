@@ -2,7 +2,7 @@
   "id": "solidcraft-mold",
   "name": "MoldCraft",
   "version": "0.7.0",
-  "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, or a silicone pour box.",
+  "description": "Molds round a part: injection mold inserts (curved parting, several or different parts, side actions, lifters, feed, ejectors, cooling, mold base, shot and clamp), a casting mold, a silicone pour box, or wooden frames for sand casting.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -19,6 +19,7 @@
       "browser.visibility",
       "inspect.classify_points",
       "inspect.draft",
+      "inspect.interference",
       "inspect.measure",
       "model.mesh",
       "plugin.preview",
@@ -990,6 +991,176 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Silicone Box"
+          }
+        ]
+      },
+      {
+        "name": "sand-frames",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/sand-frames.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Frames",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The pattern, or the part, to ram the sand round. Left empty, the design's only body. Up is +Z.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "parting": {
+              "type": "string",
+              "title": "Frames meet",
+              "description": "The height where the drag (below) and the cope (on top) meet. Widest: where the part is widest seen from above; a flat base parts at the base.",
+              "default": "widest",
+              "oneOf": [
+                {
+                  "const": "widest",
+                  "title": "Where the part is widest"
+                },
+                {
+                  "const": "middle",
+                  "title": "Halfway up the part"
+                },
+                {
+                  "const": "height",
+                  "title": "At a height"
+                }
+              ]
+            },
+            "parting_height": {
+              "type": "number",
+              "title": "Height above the part's base",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "height"
+              }
+            },
+            "sand_side": {
+              "type": "number",
+              "title": "Sand round the part",
+              "description": "At least this much on every side; the inside goes up to the next 1/4 in (6.35 mm). The default, 2 in, is our choice, not a checked rule: hot metal must never reach the wood.",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 1000,
+              "unit": "mm",
+              "x-solidcraft-section": "Sand"
+            },
+            "sand_above": {
+              "type": "number",
+              "title": "Sand above the part",
+              "description": "At least this much; the cope goes up to the next standard board. The default, 2 in, is our choice.",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 1000,
+              "unit": "mm"
+            },
+            "sand_below": {
+              "type": "number",
+              "title": "Sand below the part",
+              "description": "At least this much; the drag goes up to the next standard board. The default, 2 in, is our choice.",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 1000,
+              "unit": "mm"
+            },
+            "sand_density": {
+              "type": "number",
+              "title": "Rammed sand density (g/cm³)",
+              "description": "For the weight of sand to have ready. The default is our choice: weigh a rammed liter of your own sand.",
+              "default": 1.6,
+              "minimum": 0.5,
+              "maximum": 5
+            },
+            "grooves": {
+              "type": "integer",
+              "title": "Sand grooves in each frame",
+              "description": "Round the inside, so the rammed sand has something to grip. 0 for none.",
+              "default": 2,
+              "minimum": 0,
+              "maximum": 6,
+              "x-solidcraft-section": "Frames"
+            },
+            "groove_width": {
+              "type": "number",
+              "title": "Groove width",
+              "default": 6.35,
+              "minimum": 1,
+              "maximum": 50,
+              "unit": "mm"
+            },
+            "groove_depth": {
+              "type": "number",
+              "title": "Groove depth",
+              "description": "At most half the board's 19.05 mm.",
+              "default": 6.35,
+              "minimum": 0.5,
+              "maximum": 9.525,
+              "unit": "mm"
+            },
+            "block_width": {
+              "type": "number",
+              "title": "Lock block width",
+              "description": "Two blocks on each end of the drag, and one on each end of the cope that drops between them. One lock is off center, so the frames close one way only.",
+              "default": 38.1,
+              "minimum": 10,
+              "maximum": 200,
+              "unit": "mm"
+            },
+            "block_height": {
+              "type": "number",
+              "title": "Lock block height",
+              "description": "On each frame; the cope's block is twice as long.",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 300,
+              "unit": "mm"
+            },
+            "play": {
+              "type": "number",
+              "title": "Play each side of the lock",
+              "default": 0.508,
+              "minimum": 0.1,
+              "maximum": 3,
+              "unit": "mm"
+            },
+            "screw_holes": {
+              "type": "boolean",
+              "title": "Screw holes through the locks",
+              "description": "One through each of the cope's blocks, to screw the closed frames together.",
+              "default": false
+            },
+            "screw_hole_diameter": {
+              "type": "number",
+              "title": "Screw hole diameter",
+              "description": "The default is our choice: make it clear your own screws.",
+              "default": 4.5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "screw_holes",
+                "eq": true
+              }
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Sand Frames"
           }
         ]
       }

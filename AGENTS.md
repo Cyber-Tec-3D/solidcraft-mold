@@ -2,8 +2,8 @@
 
 This is a SolidCraft command plugin, written in Rust and built to WebAssembly. It builds molds
 around a part in the open design using SolidCraft's own commands: a casting mold, an injection
-mold's core and cavity inserts, and a silicone pour box. README.md says what they do; the module
-comments say how. Open issues are the work to pick up.
+mold's core and cavity inserts, a silicone pour box, and wooden frames for sand casting. README.md
+says what they do; the module comments say how. Open issues are the work to pick up.
 
 No host calls, unit tested natively:
 - `src/plan.rs`: layout from numbers (parting height, spout and vent columns, keys, bolt holes,
@@ -26,6 +26,8 @@ colour roles (`plugin check` warns about anything outside it). Each ribbon slot 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/casting.rs`,
   `src/injection.rs`, `src/silicone.rs`: one entry each.
+- `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
+  pure and unit tested; `make` builds the boxes and reads the bodies back.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not

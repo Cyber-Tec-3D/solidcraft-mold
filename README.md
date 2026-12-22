@@ -1,6 +1,6 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of three tools on the
+A SolidCraft plugin that makes molds around a part. Pick the part and one of four tools on the
 **Mold** ribbon tab:
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
@@ -8,6 +8,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of thr
   follows the part's outline (the SolidWorks Mold Tools kind), several cavities, side actions,
   sprue, runners, gates, ejector pins, cooling, a press frame, and the shot and clamp force.
 - **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
+- **Sand frames**: the two wooden frames (cope and drag) for casting in sand, with the cut list and
+  how much sand to have ready.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -116,6 +118,23 @@ design; the inserts keep their own steps.
   two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
+## Sand frames
+
+The two wooden frames for casting in sand: the **drag** below and the **cope** on top, open at the
+top and bottom, sized round the pattern or part. Up is +Z.
+
+- **Sand** round, above and below the part (2 in each by default, our choice). The inside goes up
+  to the next 1/4 in, and each frame to the next standard board, 1 x 4 to 1 x 12 (dressed dry
+  sizes from the USDA *Wood Handbook*, Agriculture Handbook 72, 1974, table 5-5, page 5-12).
+- The frames **meet** where the part is widest, halfway up it, or at a height.
+- **Sand grooves** round the inside of each frame, so the rammed sand has something to grip.
+- **Locks** on the two ends: a long block on the cope drops between two blocks on the drag. One
+  lock is off center, so the frames close one way only. **Screw holes** through them, if you like.
+- The frames are marked **C** and **D**. The result gives the **cut list** and how much **sand**
+  to have ready, 10% spare included.
+- The frames hold only the sand. **Metal must never touch wood**, so keep enough sand on every
+  side; the tool does not check how much a metal needs. Clamp or weight the frames before pouring.
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
@@ -124,8 +143,8 @@ Install the latest release from **Preferences › Plugins › Install from URL�
 tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
-`solidcraft-mold.injection-mold` and `solidcraft-mold.silicone-box`; their fields are in
-`plugin.json`.
+`solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box` and
+`solidcraft-mold.sand-frames`; their fields are in `plugin.json`.
 
 ## Limits
 
@@ -133,6 +152,8 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
   (-Y opening along Z). Side actions leave by the layout's outer sides only.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed
   roughly. Check the undercut report.
+- The sand frames are for wood: they are not checked against a 3D printer's size. The sprue, gates,
+  risers and vents are yours to make.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very

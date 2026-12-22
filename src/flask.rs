@@ -1,0 +1,652 @@
+//! Wooden frames for sand casting (a flask): the cope on top and the drag below, sized round a
+//! part. Each is a plain frame of boards, open at the top and the bottom, with grooves round the
+//! inside that the rammed sand grips, and locks on the two X ends: two blocks on the drag with a
+//! slot between them, and one long block (the tongue) on the cope that drops into the slot. One
+//! lock is off center, so the frames close one way only.
+//!
+//! The sizes are worked out from numbers alone ([`layout`]), and so are the boxes the frames are
+//! made of ([`Layout::boxes`]), their volumes and the cut list; [`make`] builds them, then reads
+//! the bodies back (volume, overlap, openings) before it reports anything.
+
+use crate::casting::{self, flag, num, positive};
+use crate::craft::plugin::types::PluginError;
+use crate::host::{self, run, step};
+use crate::invalid;
+use crate::plan::{self, Bounds, Frame, Parting};
+use crate::survey::Survey;
+use serde_json::{Value, json};
+use std::f64::consts::PI;
+
+const INCH: f64 = 25.4;
+
+/// Standard boards, by nominal name and dressed dry width: US Forest Products Laboratory, "Wood
+/// Handbook" (USDA Agriculture Handbook 72, 1974), table 5-5, page 5-12. The common even widths
+/// from 4 in up; the 1 x 4 is the board of the frames this tool is based on.
+const BOARDS: [(&str, f64); 5] =
+    [("1 x 4", 3.5 * INCH), ("1 x 6", 5.5 * INCH), ("1 x 8", 7.25 * INCH), ("1 x 10", 9.25 * INCH), ("1 x 12", 11.25 * INCH)];
+/// The dressed dry thickness of all of them (the same table).
+const THICKNESS: f64 = 0.75 * INCH;
+
+/// The one tolerance (mm) for rounding a size up: a need this little over a size still fits it,
+/// so noise in a measured part doesn't take the next size.
+const ROUND_UP_TOLERANCE: f64 = 1e-6;
+/// The inside length and width go up to a whole number of these, so the boards are cut to marks
+/// on a tape. Our choice.
+const LENGTH_STEP: f64 = 0.25 * INCH;
+/// How far off center the +X lock is. Our choice; it only has to be well over the play.
+const LOCK_OFFSET: f64 = INCH;
+/// Extra sand to have ready, in percent of what the frames hold: for what is spilled and struck
+/// off. Our choice.
+const SAND_ALLOWANCE: f64 = 10.0;
+
+/// The marks (C and D) on the front (-Y) board: height, width, stroke and depth. Our choice.
+const MARK_HEIGHT: f64 = INCH;
+const MARK_WIDTH: f64 = 0.7 * INCH;
+const MARK_STROKE: f64 = 0.2 * INCH;
+const MARK_DEPTH: f64 = 0.1 * THICKNESS;
+
+const GRID: usize = 32;
+const MAX_GROOVES: u64 = 6;
+const COPE_COLOUR: &str = "#d9b27c";
+const DRAG_COLOUR: &str = "#a9793f";
+
+/// A setting that can't work: its field, and the reason with the fix.
+type Refusal = (&'static str, String);
+
+#[derive(Clone, Copy, Debug)]
+pub struct Sizes {
+    pub side: f64,
+    pub above: f64,
+    pub below: f64,
+    pub grooves: usize,
+    pub groove_width: f64,
+    pub groove_depth: f64,
+    pub block_width: f64,
+    pub block_height: f64,
+    pub play: f64,
+    pub screw: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub body: Vec<String>,
+    pub parting: Parting,
+    pub sizes: Sizes,
+    pub density: f64,
+}
+
+/// A number that has to lie in a range.
+fn within(p: &Value, k: &str, d: f64, lo: f64, hi: f64) -> Result<f64, PluginError> {
+    let x = num(p, k, d);
+    if (lo..=hi).contains(&x) { Ok(x) } else { Err(invalid(k, format!("must be between {lo} and {hi}"))) }
+}
+
+impl Options {
+    pub fn read(p: &Value) -> Result<Self, PluginError> {
+        let parting = match p.get("parting").and_then(Value::as_str).unwrap_or("widest") {
+            "widest" => Parting::Widest,
+            "middle" => Parting::Middle,
+            "height" => Parting::Height(num(p, "parting_height", 10.0)),
+            other => return Err(invalid("parting", format!("`{other}` is not widest, middle or height"))),
+        };
+        let grooves = p.get("grooves").and_then(Value::as_u64).unwrap_or(2);
+        if grooves > MAX_GROOVES {
+            return Err(invalid("grooves", format!("at most {MAX_GROOVES}")));
+        }
+        Ok(Options {
+            body: host::picked_bodies(p, "body")?,
+            parting,
+            sizes: Sizes {
+                side: within(p, "sand_side", 50.8, 10.0, 1000.0)?,
+                above: within(p, "sand_above", 50.8, 10.0, 1000.0)?,
+                below: within(p, "sand_below", 50.8, 10.0, 1000.0)?,
+                grooves: grooves as usize,
+                groove_width: within(p, "groove_width", 6.35, 1.0, 50.0)?,
+                groove_depth: positive(p, "groove_depth", 6.35)?,
+                block_width: within(p, "block_width", 38.1, 10.0, 200.0)?,
+                block_height: within(p, "block_height", 50.8, 10.0, 300.0)?,
+                play: within(p, "play", 0.508, 0.1, 3.0)?,
+                screw: if flag(p, "screw_holes", false) { Some(positive(p, "screw_hole_diameter", 4.5)?) } else { None },
+            },
+            density: within(p, "sand_density", 1.6, 0.5, 5.0)?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Half {
+    Drag,
+    Cope,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+    New,
+    Join,
+    Cut,
+}
+
+/// One box of a frame, in world coordinates.
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    half: Half,
+    op: Op,
+    min: [f64; 3],
+    max: [f64; 3],
+}
+
+/// A place that must be open (or solid) in a frame as made.
+#[derive(Clone, Debug)]
+struct Probe {
+    half: Half,
+    what: String,
+    at: [f64; 3],
+    open: bool,
+}
+
+/// One line of the cut list: finished sizes, thickness x width x length.
+#[derive(Clone, Debug, PartialEq)]
+struct Cut {
+    piece: &'static str,
+    count: usize,
+    board: &'static str,
+    size: [f64; 3],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Layout {
+    s: Sizes,
+    /// The middle of the frames, in X and Y.
+    centre: [f64; 2],
+    /// The inside length (X) and width (Y).
+    inside: [f64; 2],
+    parting: f64,
+    drag: (&'static str, f64),
+    cope: (&'static str, f64),
+    /// The width was made bigger than the sand asks for, so the locks fit on the end boards.
+    widened: bool,
+}
+
+/// `x` up to a whole number of `size`s.
+fn round_up(x: f64, size: f64) -> f64 {
+    ((x - ROUND_UP_TOLERANCE) / size).ceil() * size
+}
+
+/// The lowest board at least `need` high.
+fn board(need: f64) -> Option<(&'static str, f64)> {
+    BOARDS.into_iter().find(|b| need <= b.1 + ROUND_UP_TOLERANCE)
+}
+
+/// The frames round a part's box, parted at the height `parting`.
+pub fn layout(s: Sizes, min: [f64; 3], max: [f64; 3], parting: f64) -> Result<Layout, Refusal> {
+    let r = plan::round;
+    let half = |field, name: &str, part: f64, sand: f64| {
+        board(part + sand).ok_or_else(|| {
+            let (tallest, height) = BOARDS[BOARDS.len() - 1];
+            (field, format!(
+                "the {name} needs {} mm of height ({} mm of the part and {} mm of sand), and the widest standard board, a {tallest}, gives {} mm: use less sand there, part at another height, or turn the part so it is less tall",
+                r(part + sand), r(part), r(sand), r(height)
+            ))
+        })
+    };
+    let drag = half("sand_below", "drag", parting - min[2], s.below)?;
+    let cope = half("sand_above", "cope", max[2] - parting, s.above)?;
+    let lowest = drag.1.min(cope.1);
+
+    if s.grooves > 0 {
+        // Our choice: at least a groove's width of wood beside each groove, and half the board
+        // behind it.
+        let most = lowest / (2.0 * (s.grooves + 1) as f64);
+        if s.groove_width > most + ROUND_UP_TOLERANCE {
+            return Err(("groove_width", format!(
+                "{} grooves of {} mm leave too little wood between them in a board {} mm high: make them at most {} mm wide, or use fewer",
+                s.grooves, r(s.groove_width), r(lowest), r(most)
+            )));
+        }
+        if s.groove_depth > THICKNESS / 2.0 + ROUND_UP_TOLERANCE {
+            return Err(("groove_depth", format!("the boards are {} mm thick: make the grooves at most half of that, {} mm, deep", r(THICKNESS), r(THICKNESS / 2.0))));
+        }
+    }
+    if s.block_height > lowest + ROUND_UP_TOLERANCE {
+        return Err(("block_height", format!("the lock blocks are higher than the lowest frame: make them at most {} mm high", r(lowest))));
+    }
+    if s.block_width > lowest + ROUND_UP_TOLERANCE {
+        return Err(("block_width", format!("the lock blocks are wider than the lowest frame's board, which they are cut from: make them at most {} mm wide", r(lowest))));
+    }
+    if let Some(d) = s.screw {
+        let most = s.block_width.min(s.block_height) / 3.0;
+        if d > most + ROUND_UP_TOLERANCE {
+            return Err(("screw_hole_diameter", format!("too big for the lock blocks: at most {} mm, a third of the block, or make the blocks bigger", r(most))));
+        }
+    }
+
+    // The off-center lock has to fit on the end board, which is as long as the inside is wide.
+    let wanted = round_up(max[1] - min[1] + 2.0 * s.side, LENGTH_STEP);
+    let locks = round_up(2.0 * (LOCK_OFFSET + 1.5 * s.block_width + s.play), LENGTH_STEP);
+    Ok(Layout {
+        s,
+        centre: [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0],
+        inside: [round_up(max[0] - min[0] + 2.0 * s.side, LENGTH_STEP), wanted.max(locks)],
+        parting,
+        drag,
+        cope,
+        widened: locks > wanted,
+    })
+}
+
+impl Layout {
+    fn height(&self, half: Half) -> f64 {
+        if half == Half::Drag { self.drag.1 } else { self.cope.1 }
+    }
+
+    fn bottom(&self, half: Half) -> f64 {
+        if half == Half::Drag { self.parting - self.drag.1 } else { self.parting }
+    }
+
+    /// The heights of the grooves' middles above a frame's bottom edge, evenly spaced.
+    fn groove_heights(&self, half: Half) -> Vec<f64> {
+        let n = self.s.grooves;
+        (1..=n).map(|i| self.height(half) * i as f64 / (n + 1) as f64).collect()
+    }
+
+    /// The two locks: where each block starts and ends along X, and its middle in Y.
+    fn locks(&self) -> [(f64, f64, f64); 2] {
+        let out = self.inside[0] / 2.0 + THICKNESS;
+        let [cx, cy] = self.centre;
+        [(cx - out - THICKNESS, cx - out, cy), (cx + out, cx + out + THICKNESS, cy + LOCK_OFFSET)]
+    }
+
+    /// A box centred on the frames, `grow` bigger than the inside on each side.
+    fn ring(&self, half: Half, op: Op, grow: f64, z: (f64, f64)) -> Piece {
+        let [cx, cy] = self.centre;
+        let (x, y) = (self.inside[0] / 2.0 + grow, self.inside[1] / 2.0 + grow);
+        Piece { half, op, min: [cx - x, cy - y, z.0], max: [cx + x, cy + y, z.1] }
+    }
+
+    /// Every box the frames are made of, in order.
+    fn boxes(&self) -> Vec<Piece> {
+        let s = &self.s;
+        let mut all = Vec::new();
+        for half in [Half::Drag, Half::Cope] {
+            let (z0, z1) = (self.bottom(half), self.bottom(half) + self.height(half));
+            all.push(self.ring(half, Op::New, THICKNESS, (z0, z1)));
+            all.push(self.ring(half, Op::Cut, 0.0, (z0 - 1.0, z1 + 1.0)));
+            for h in self.groove_heights(half) {
+                all.push(self.ring(half, Op::Cut, s.groove_depth, (z0 + h - s.groove_width / 2.0, z0 + h + s.groove_width / 2.0)));
+            }
+        }
+        for (x0, x1, y) in self.locks() {
+            let mut join = |half, y0: f64, z1: f64| {
+                all.push(Piece { half, op: Op::Join, min: [x0, y0, self.parting - s.block_height], max: [x1, y0 + s.block_width, z1] });
+            };
+            join(Half::Drag, y - 1.5 * s.block_width - s.play, self.parting);
+            join(Half::Drag, y + 0.5 * s.block_width + s.play, self.parting);
+            join(Half::Cope, y - 0.5 * s.block_width, self.parting + s.block_height);
+        }
+        let front = self.centre[1] - self.inside[1] / 2.0 - THICKNESS;
+        for half in [Half::Drag, Half::Cope] {
+            let (x, z) = (self.centre[0] - MARK_WIDTH / 2.0, self.bottom(half) + (self.height(half) - MARK_HEIGHT) / 2.0);
+            for (a, b) in mark(half) {
+                all.push(Piece { half, op: Op::Cut, min: [x + a[0], front - 1.0, z + a[1]], max: [x + b[0], front + MARK_DEPTH, z + b[1]] });
+            }
+        }
+        all
+    }
+
+    /// The screw holes' middles: through each tongue, half way down the part below the parting.
+    fn screw_holes(&self) -> Vec<[f64; 3]> {
+        if self.s.screw.is_none() {
+            return Vec::new();
+        }
+        self.locks().iter().map(|&(x0, x1, y)| [(x0 + x1) / 2.0, y, self.parting - self.s.block_height / 2.0]).collect()
+    }
+
+    /// What the grooves of a frame take out of its wood, mm³.
+    fn groove_volume(&self) -> f64 {
+        let ([x, y], d) = (self.inside, 2.0 * self.s.groove_depth);
+        self.s.grooves as f64 * self.s.groove_width * ((x + d) * (y + d) - x * y)
+    }
+
+    /// A finished frame's volume, mm³.
+    fn volume(&self, half: Half) -> f64 {
+        let [x, y] = self.inside;
+        let s = &self.s;
+        let boards = ((x + 2.0 * THICKNESS) * (y + 2.0 * THICKNESS) - x * y) * self.height(half);
+        // The same wood in both: four blocks, or two tongues twice as long.
+        let locks = 4.0 * THICKNESS * s.block_width * s.block_height;
+        let holes = if half == Half::Cope { self.screw_holes().len() as f64 * PI / 4.0 * s.screw.unwrap_or(0.0).powi(2) * THICKNESS } else { 0.0 };
+        boards - self.groove_volume() + locks - holes - mark_area(half) * MARK_DEPTH
+    }
+
+    /// The sand that fills both frames round a part of this volume, mm³.
+    fn sand(&self, part: f64) -> f64 {
+        self.inside[0] * self.inside[1] * (self.drag.1 + self.cope.1) + 2.0 * self.groove_volume() - part
+    }
+
+    fn cut_list(&self) -> Vec<Cut> {
+        let long = self.inside[0] + 2.0 * THICKNESS;
+        let (w, h) = (self.s.block_width, self.s.block_height);
+        let cut = |piece, count, (board, height): (&'static str, f64), length| Cut { piece, count, board, size: [THICKNESS, height, length] };
+        vec![
+            cut("drag side", 2, self.drag, long),
+            cut("drag end", 2, self.drag, self.inside[1]),
+            cut("cope side", 2, self.cope, long),
+            cut("cope end", 2, self.cope, self.inside[1]),
+            cut("drag lock block", 4, (self.drag.0, w), h),
+            cut("cope lock tongue", 2, (self.cope.0, w), 2.0 * h),
+        ]
+    }
+
+    /// The places to read back from the finished bodies.
+    fn probes(&self) -> Vec<Probe> {
+        let [cx, cy] = self.centre;
+        let mut all = Vec::new();
+        let mut probe = |half, what: String, at, open| all.push(Probe { half, what, at, open });
+        for half in [Half::Drag, Half::Cope] {
+            let (z, h) = (self.bottom(half), self.height(half));
+            probe(half, "top opening".into(), [cx, cy, z + h], true);
+            probe(half, "bottom opening".into(), [cx, cy, z], true);
+            for (i, g) in self.groove_heights(half).into_iter().enumerate() {
+                let x = cx + self.inside[0] / 2.0 + self.s.groove_depth / 2.0;
+                probe(half, format!("sand groove {}", i + 1), [x, cy, z + g], true);
+            }
+        }
+        for (i, (x0, x1, y)) in self.locks().into_iter().enumerate() {
+            let at = [(x0 + x1) / 2.0, y, self.parting - 0.25 * self.s.block_height];
+            probe(Half::Drag, format!("lock slot {}", i + 1), at, true);
+            probe(Half::Cope, format!("lock tongue {}", i + 1), at, false);
+        }
+        for (i, at) in self.screw_holes().into_iter().enumerate() {
+            probe(Half::Cope, format!("screw hole {}", i + 1), at, true);
+        }
+        all
+    }
+}
+
+/// The strokes of a frame's letter, as rectangles from its lower left corner. The D's right
+/// stroke stops half a stroke short at the top and bottom, which tells it from an O.
+fn mark(half: Half) -> Vec<([f64; 2], [f64; 2])> {
+    let (h, w, s) = (MARK_HEIGHT, MARK_WIDTH, MARK_STROKE);
+    let bar = if half == Half::Drag { w - s / 2.0 } else { w };
+    let mut strokes = vec![([0.0, 0.0], [s, h]), ([0.0, 0.0], [bar, s]), ([0.0, h - s], [bar, h])];
+    if half == Half::Drag {
+        strokes.push(([w - s, s / 2.0], [w, h - s / 2.0]));
+    }
+    strokes
+}
+
+/// The area of a frame's letter, its strokes' overlaps counted once.
+fn mark_area(half: Half) -> f64 {
+    let (h, w, s) = (MARK_HEIGHT, MARK_WIDTH, MARK_STROKE);
+    match half {
+        Half::Cope => s * h + 2.0 * s * (w - s),
+        Half::Drag => s * h + 2.0 * s * (w - 1.5 * s) + s * (h - s) - s * s / 2.0,
+    }
+}
+
+/// A length in mm and inches.
+fn length(mm: f64) -> String {
+    format!("{} mm ({} in)", plan::round(mm), plan::round(mm / INCH))
+}
+
+pub fn make(o: &Options) -> Result<Value, PluginError> {
+    let r = plan::round;
+    let parts = host::parts(&o.body, false)?;
+    let part = &parts[0];
+    step(0.0, "Reading the part")?;
+    let (min, max, part_volume) = host::solid_box(part)?;
+    let bounds = Bounds { min, max };
+    let parting = match o.parting {
+        // Only the widest section needs the part's triangles.
+        Parting::Widest => casting::flat_height(o.parting, &None, Frame::new(2), &Survey::new(&host::part_mesh(part, min, max)?, bounds, GRID))?,
+        _ => plan::parting_height(o.parting, &bounds, &[], &[]).map_err(|e| invalid("parting_height", e))?,
+    };
+    let lay = layout(o.sizes, min, max, parting).map_err(|(field, why)| invalid(field, why))?;
+
+    step(0.2, "Making the frames")?;
+    let (mut drag, mut cope) = (String::new(), String::new());
+    for b in lay.boxes() {
+        let (body, name) = if b.half == Half::Drag { (&mut drag, "Drag") } else { (&mut cope, "Cope") };
+        if b.op == Op::New {
+            // A box asked for a taken name comes out "Body1": the rename gives it "Drag (2)".
+            *body = host::rename(&host::block(b.min, b.max, name)?, name)?;
+            continue;
+        }
+        run("solid.box", json!({
+            "length": b.max[0] - b.min[0], "width": b.max[1] - b.min[1], "height": b.max[2] - b.min[2], "corner": b.min,
+            "operation": if b.op == Op::Join { "join" } else { "cut" }, "targets": [body]
+        }))?;
+    }
+    if let Some(d) = o.sizes.screw {
+        for [x, y, z] in lay.screw_holes() {
+            run("solid.cylinder", json!({
+                "diameter": d, "height": THICKNESS + 2.0, "base": [x - THICKNESS / 2.0 - 1.0, y, z], "axis": "X",
+                "operation": "cut", "targets": [cope]
+            }))?;
+        }
+    }
+
+    step(0.8, "Checking the frames")?;
+    let (volumes, open) = read_back(&lay, &drag, &cope)?;
+    host::colour(&drag, DRAG_COLOUR)?;
+    host::colour(&cope, COPE_COLOUR)?;
+    step(1.0, "Done")?;
+    host::reveal(&[&drag, &cope])?;
+
+    let cuts = lay.cut_list();
+    let ready = lay.sand(part_volume) * (1.0 + SAND_ALLOWANCE / 100.0) / 1e6;
+    let tenth_up = |x: f64| r(round_up(x, 0.1));
+    let grooves = |half| lay.groove_heights(half).into_iter().map(r).collect::<Vec<_>>();
+
+    let mut notes = vec![format!(
+        "cut list, finished sizes: {}. The ends fit between the sides. The boards are taken as {} thick and as wide as USDA Agriculture Handbook 72, table 5-5, gives them dressed and dry: measure yours",
+        cuts.iter()
+            .map(|c| format!("{} {}{} from {}, {} x {}", c.count, c.piece, if c.count > 1 { "s" } else { "" }, c.board, length(c.size[1]), length(c.size[2])))
+            .collect::<Vec<_>>()
+            .join("; "),
+        length(THICKNESS)
+    )];
+    if o.sizes.grooves > 0 {
+        let at = |half| lay.groove_heights(half).into_iter().map(length).collect::<Vec<_>>().join(", ");
+        notes.push(format!(
+            "sand grooves round the inside of each frame, {} wide and {} deep, so the rammed sand grips. Their middles above the bottom edge: drag {}; cope {}. In the side boards they run as far past the end boards' inner faces as they are deep",
+            length(o.sizes.groove_width), length(o.sizes.groove_depth), at(Half::Drag), at(Half::Cope)
+        ));
+    }
+    notes.push(format!("the lock on the +X end is {} off center, so the frames close one way only; keep the C and the D on the same side", length(LOCK_OFFSET)));
+    if lay.widened {
+        notes.push(format!("the frames are {} wide inside, more than the sand you asked for, so that the lock off center fits on the end boards", length(lay.inside[1])));
+    }
+    let screw_under = o.sizes.screw.map(|_| 2.0 * THICKNESS - if o.sizes.grooves > 0 { o.sizes.groove_depth } else { 0.0 });
+    if let Some(under) = screw_under {
+        notes.push(format!("the screws go through the cope's tongues into the drag's end boards: use screws shorter than {}, so they stay out of the sand", length(under)));
+    }
+    notes.push("the frames hold only the sand: metal must never touch wood, so keep enough sand on every side. The sand thicknesses are your settings, not a checked rule".into());
+    notes.push("clamp or weight the frames before pouring, because they can lift, and stand the mold on fire bricks, not on plywood (from a user's own castings)".into());
+
+    Ok(json!({
+        "summary": format!(
+            "Made {drag} and {cope} round {part}, {} x {} mm inside, the drag from {} and the cope from {} boards. Have about {} kg of sand ready ({} liters rammed; that includes {SAND_ALLOWANCE}% spare, our choice).",
+            r(lay.inside[0]), r(lay.inside[1]), lay.drag.0, lay.cope.0, tenth_up(ready * o.density), tenth_up(ready)
+        ),
+        "part": part,
+        "host_calls": host::calls(),
+        "drag": {"body": drag, "board": lay.drag.0, "height_mm": r(lay.drag.1), "groove_heights_mm": grooves(Half::Drag), "volume_mm3": r(volumes[0])},
+        "cope": {"body": cope, "board": lay.cope.0, "height_mm": r(lay.cope.1), "groove_heights_mm": grooves(Half::Cope), "volume_mm3": r(volumes[1])},
+        "inside_mm": lay.inside.map(r),
+        "parting_z": r(parting),
+        "cut_list": cuts.iter().map(|c| json!({"piece": c.piece, "count": c.count, "board": c.board, "size_mm": c.size.map(r), "size_in": c.size.map(|x| r(x / INCH))})).collect::<Vec<_>>(),
+        "screws_shorter_than_mm": screw_under.map(r),
+        "sand_ready": {"kg": tenth_up(ready * o.density), "liters_rammed": tenth_up(ready), "allowance_percent": SAND_ALLOWANCE},
+        "checked": {"overlap": false, "open": open},
+        "notes": notes,
+    }))
+}
+
+/// Reads the two frames back: each has the volume worked out for it, they share none, and every
+/// opening is open. Gives the volumes measured and the openings by name; anything else is an
+/// error, so a wrong frame is never reported as made.
+fn read_back(lay: &Layout, drag: &str, cope: &str) -> Result<([f64; 2], Vec<String>), PluginError> {
+    let wrong = |what: String| PluginError::Trap(format!("the frames did not come out right: {what}"));
+    let halves = [(Half::Drag, drag), (Half::Cope, cope)];
+    let m = run("inspect.measure", json!({"bodies": [drag, cope]}))?;
+    let mut volumes = [0.0; 2];
+    for (i, (half, name)) in halves.into_iter().enumerate() {
+        let body = m["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == name);
+        let made = body.and_then(|b| b["volume_mm3"].as_f64()).ok_or_else(|| wrong(format!("`{name}` has no volume")))?;
+        let meant = lay.volume(half);
+        if (made - meant).abs() > 1e-5 * meant {
+            return Err(wrong(format!("`{name}` is {made} mm³, not {meant}")));
+        }
+        volumes[i] = made;
+    }
+    let shared = run("inspect.interference", json!({"bodies": [drag, cope]}))?;
+    if shared["count"] != 0 || shared["unchecked"].as_array().is_none_or(|u| !u.is_empty()) {
+        return Err(wrong(format!("`{drag}` and `{cope}` overlap, or could not be checked")));
+    }
+    let probes = lay.probes();
+    let mut open = Vec::new();
+    for (half, name) in halves {
+        let here: Vec<&Probe> = probes.iter().filter(|p| p.half == half).collect();
+        let points: Vec<[f64; 3]> = here.iter().map(|p| p.at).collect();
+        let reply = run("inspect.classify_points", json!({"body": name, "points": points}))?;
+        for (i, p) in here.iter().enumerate() {
+            if reply["results"][i]["class"] != if p.open { "outside" } else { "inside" } {
+                return Err(wrong(format!("the {} of `{name}` is {}", p.what, if p.open { "not open" } else { "missing" })));
+            }
+            if p.open {
+                open.push(format!("{name} {}", p.what));
+            }
+        }
+    }
+    Ok((volumes, open))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IN3: f64 = INCH * INCH * INCH;
+
+    fn sizes() -> Sizes {
+        Options::read(&json!({})).unwrap().sizes
+    }
+
+    /// A 7 x 7 x 1 in plaque parted half way up: 2 in of sand round it gives the 11 in square
+    /// inside of the frames the tool is based on.
+    fn plaque(s: Sizes) -> Result<Layout, Refusal> {
+        layout(s, [0.0; 3], [7.0 * INCH, 7.0 * INCH, INCH], INCH / 2.0)
+    }
+
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-6 * b.abs().max(1.0), "{a} is not {b}");
+    }
+
+    #[test]
+    fn the_default_frames_have_the_volume_worked_out_by_hand() {
+        let l = plaque(sizes()).unwrap();
+        assert_eq!((l.drag.0, l.cope.0, l.widened), ("1 x 4", "1 x 4", false));
+        close(l.inside[0], 11.0 * INCH);
+        close(l.inside[1], 11.0 * INCH);
+        // Boards (12.5² - 11²) x 3.5 = 123.375, two grooves (11.5² - 11²) x 1/4 = 2.8125 each,
+        // locks 4 x 3/4 x 1.5 x 2 = 9: 126.75 in³ each. Then the marks, 0.075 in deep:
+        // C is 0.2 x 1 + 2 x 0.5 x 0.2 = 0.4 in², D is 0.2 + 2 x 0.4 x 0.2 + 0.2 x 0.8 - 0.02 = 0.5 in².
+        close(l.volume(Half::Cope), (126.75 - 0.4 * 0.075) * IN3);
+        close(l.volume(Half::Drag), (126.75 - 0.5 * 0.075) * IN3);
+        // Sand: 11 x 11 x 7 = 847, four grooves 11.25, less the plaque's 49 in³.
+        close(l.sand(49.0 * IN3), 809.25 * IN3);
+    }
+
+    #[test]
+    fn the_cut_list_adds_up_to_the_frames() {
+        let l = plaque(sizes()).unwrap();
+        let cuts = l.cut_list();
+        let inches: Vec<[f64; 3]> = cuts.iter().map(|c| c.size.map(|x| plan::round(x / INCH))).collect();
+        assert_eq!(inches, [[0.75, 3.5, 12.5], [0.75, 3.5, 11.0], [0.75, 3.5, 12.5], [0.75, 3.5, 11.0], [0.75, 1.5, 2.0], [0.75, 1.5, 4.0]]);
+        assert_eq!(cuts.iter().map(|c| c.count).collect::<Vec<_>>(), [2, 2, 2, 2, 4, 2]);
+        let wood: f64 = cuts.iter().map(|c| c.count as f64 * c.size.iter().product::<f64>()).sum();
+        let marks = (mark_area(Half::Cope) + mark_area(Half::Drag)) * MARK_DEPTH;
+        close(wood - 2.0 * l.groove_volume() - marks, l.volume(Half::Drag) + l.volume(Half::Cope));
+    }
+
+    #[test]
+    fn sizes_go_up_to_the_next_one_but_not_for_noise() {
+        assert_eq!(board(88.9).unwrap().0, "1 x 4");
+        assert_eq!(board(88.9 + 1e-9).unwrap().0, "1 x 4");
+        assert_eq!(board(88.91).unwrap().0, "1 x 6");
+        assert_eq!(board(285.75).unwrap().0, "1 x 12");
+        assert!(board(285.76).is_none());
+        close(round_up(279.4 + 1e-9, LENGTH_STEP), 279.4);
+        close(round_up(279.41, LENGTH_STEP), 285.75);
+    }
+
+    #[test]
+    fn each_frame_gets_its_own_board() {
+        // Parted 0.5 in up a 4 in tall part: 2.5 in in the drag (1 x 4), 5.5 in in the cope, which
+        // a 1 x 6 gives exactly.
+        let l = layout(sizes(), [0.0; 3], [180.0, 180.0, 4.0 * INCH], INCH / 2.0).unwrap();
+        assert_eq!((l.drag.0, l.cope.0), ("1 x 4", "1 x 6"));
+    }
+
+    #[test]
+    fn a_part_too_tall_for_the_boards_is_refused_with_the_fix() {
+        let (field, why) = layout(sizes(), [0.0; 3], [100.0, 100.0, 500.0], 250.0).unwrap_err();
+        assert_eq!(field, "sand_below");
+        assert!(why.contains("300.8 mm") && why.contains("285.75 mm") && why.contains("less sand"), "{why}");
+        assert_eq!(layout(sizes(), [0.0; 3], [100.0, 100.0, 500.0], 0.0).unwrap_err().0, "sand_above");
+    }
+
+    #[test]
+    fn grooves_blocks_and_holes_that_do_not_fit_are_refused() {
+        // Two grooves in 3.5 in: at most 88.9 / 6 = 14.817 mm wide.
+        assert!(plaque(Sizes { groove_width: 14.8, ..sizes() }).is_ok());
+        assert_eq!(plaque(Sizes { groove_width: 14.9, ..sizes() }).unwrap_err().0, "groove_width");
+        assert_eq!(plaque(Sizes { groove_depth: 9.6, ..sizes() }).unwrap_err().0, "groove_depth");
+        assert_eq!(plaque(Sizes { block_height: 89.0, ..sizes() }).unwrap_err().0, "block_height");
+        assert_eq!(plaque(Sizes { block_width: 89.0, ..sizes() }).unwrap_err().0, "block_width");
+        assert_eq!(plaque(Sizes { screw: Some(12.8), ..sizes() }).unwrap_err().0, "screw_hole_diameter");
+    }
+
+    #[test]
+    fn a_narrow_part_gets_room_for_the_locks_on_the_end_boards() {
+        let l = layout(sizes(), [0.0; 3], [40.0, 30.0, 20.0], 10.0).unwrap();
+        // 30 + 101.6 asks for 131.6; the locks need 2 x (25.4 + 57.15 + 0.508) = 166.116, so 171.45.
+        assert!(l.widened);
+        close(l.inside[1], 171.45);
+        let ends = (l.centre[1] - l.inside[1] / 2.0, l.centre[1] + l.inside[1] / 2.0);
+        assert!(l.boxes().iter().filter(|b| b.op == Op::Join).all(|b| b.min[1] >= ends.0 && b.max[1] <= ends.1));
+    }
+
+    /// Turned half a turn about Z, a tongue has to hit a block of the other lock.
+    #[test]
+    fn the_frames_close_one_way_only() {
+        for play in [0.1, 3.0] {
+            let l = plaque(Sizes { play, ..sizes() }).unwrap();
+            let [left, right] = l.locks();
+            let turned = 2.0 * l.centre[1] - left.2;
+            assert!((turned - right.2).abs() > play);
+        }
+    }
+
+    #[test]
+    fn the_locks_have_the_play_on_each_side_and_no_box_of_one_frame_is_in_the_other() {
+        let l = plaque(sizes()).unwrap();
+        let joins = |half| l.boxes().into_iter().filter(move |b| b.half == half && b.op == Op::Join).collect::<Vec<_>>();
+        let (blocks, tongues) = (joins(Half::Drag), joins(Half::Cope));
+        assert_eq!((blocks.len(), tongues.len()), (4, 2));
+        for (i, t) in tongues.iter().enumerate() {
+            close(t.min[1] - blocks[2 * i].max[1], 0.508);
+            close(blocks[2 * i + 1].min[1] - t.max[1], 0.508);
+            // Outside the drag's boards, which end where the tongue starts.
+            let outer = l.inside[0] / 2.0 + THICKNESS;
+            assert!(t.max[0] <= l.centre[0] - outer + 1e-9 || t.min[0] >= l.centre[0] + outer - 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_run_stays_far_under_the_host_call_limit() {
+        let l = plaque(Sizes { grooves: MAX_GROOVES as usize, groove_width: 2.0, screw: Some(4.5), ..sizes() }).unwrap();
+        // The boxes and screw holes, and about 15 calls to read, check, colour and show.
+        assert!(l.boxes().len() + l.screw_holes().len() + 15 < 64);
+    }
+}
