@@ -10,6 +10,9 @@ use serde_json::Value;
 pub struct Mesh {
     pub points: Vec<[f64; 3]>,
     pub triangles: Vec<[usize; 3]>,
+    /// Uniform shift `host::part_mesh` applied to bring the tessellation's bounding box in line
+    /// with the body's exact box; true model coordinates are `points - shift`.
+    pub shift: [f64; 3],
 }
 
 impl Mesh {
@@ -27,7 +30,7 @@ impl Mesh {
                 a.iter().all(|&i| i < points.len()).then_some(a)
             })
             .collect::<Option<_>>()?;
-        (!triangles.is_empty()).then_some(Mesh { points, triangles })
+        (!triangles.is_empty()).then_some(Mesh { points, triangles, shift: [0.0; 3] })
     }
 
     pub fn bounds(&self) -> ([f64; 3], [f64; 3]) {
@@ -48,6 +51,9 @@ impl Mesh {
                 p[i] += by[i];
             }
         }
+        for i in 0..3 {
+            self.shift[i] += by[i];
+        }
     }
 
     /// The mesh grown by `factor` about `centre` (the shrink allowance).
@@ -55,12 +61,13 @@ impl Mesh {
         Mesh {
             points: self.points.iter().map(|p| [0, 1, 2].map(|i| centre[i] + (p[i] - centre[i]) * factor)).collect(),
             triangles: self.triangles.clone(),
+            shift: [0.0; 3],
         }
     }
 
     /// Several meshes as one (several parts in one mold).
     pub fn merged(meshes: &[Mesh]) -> Mesh {
-        let mut out = Mesh { points: Vec::new(), triangles: Vec::new() };
+        let mut out = Mesh { points: Vec::new(), triangles: Vec::new(), shift: [0.0; 3] };
         for m in meshes {
             let base = out.points.len();
             out.points.extend_from_slice(&m.points);
@@ -71,7 +78,7 @@ impl Mesh {
 
     /// The mesh seen in a frame: (u, v, w) points.
     pub fn local(&self, frame: Frame) -> Mesh {
-        Mesh { points: self.points.iter().map(|&p| frame.local(p)).collect(), triangles: self.triangles.clone() }
+        Mesh { points: self.points.iter().map(|&p| frame.local(p)).collect(), triangles: self.triangles.clone(), shift: [0.0; 3] }
     }
 
     /// Area of the faces whose slope to the pull direction is less than `angle` degrees (walls
@@ -226,7 +233,7 @@ pub mod tests {
         let points = (0..8).map(p).collect();
         let quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
         let triangles = quads.iter().flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect();
-        Mesh { points, triangles }
+        Mesh { points, triangles, shift: [0.0; 3] }
     }
 
     #[test]

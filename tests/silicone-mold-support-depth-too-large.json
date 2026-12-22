@@ -1,0 +1,18 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      }
+    ],
+    "support_depth": 6
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "must be at most 5"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "floor": true,
+    "floor_thickness": 2,
+    "parting": "height",
+    "parting_height": 0,
+    "keys": true,
+    "silicone_wall": 4
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "at least 3 mm thick"
+  }
+}

@@ -41,6 +41,10 @@ impl Frame {
     pub fn u_axis(self) -> [f64; 3] {
         self.world(1.0, 0.0, 0.0)
     }
+    /// The world unit vector along v.
+    pub fn v_axis(self) -> [f64; 3] {
+        self.world(0.0, 1.0, 0.0)
+    }
     pub fn axis_name(self) -> &'static str {
         ["X", "Y", "Z"][self.w]
     }
@@ -166,15 +170,21 @@ pub struct Undercut {
 }
 
 /// The column to pour into: one of the highest (within a quarter of the part's height of the
-/// top), the nearest of them to the middle of the part's widest section.
+/// top), the nearest of them to the middle of the part's widest section. `allowed` leaves out
+/// columns a port must keep clear of (an insert, say).
 pub fn spout_column(grid: &Grid, tops: &[Option<f64>], centre: (f64, f64)) -> Option<usize> {
-    let highest = tops.iter().flatten().copied().fold(f64::NEG_INFINITY, f64::max);
+    spout_column_allowed(grid, tops, centre, |_| true)
+}
+
+/// [`spout_column`] over the allowed columns only.
+pub fn spout_column_allowed(grid: &Grid, tops: &[Option<f64>], centre: (f64, f64), allowed: impl Fn(usize) -> bool) -> Option<usize> {
+    let highest = (0..tops.len()).filter(|&c| allowed(c)).filter_map(|c| tops[c]).fold(f64::NEG_INFINITY, f64::max);
     if !highest.is_finite() {
         return None;
     }
     let near = highest - grid.bounds.size(2) / 4.0;
     (0..tops.len())
-        .filter(|&c| tops[c].is_some_and(|t| t >= near))
+        .filter(|&c| allowed(c) && tops[c].is_some_and(|t| t >= near))
         .min_by(|&a, &b| distance(grid.column(a), centre).total_cmp(&distance(grid.column(b), centre)))
 }
 
@@ -191,7 +201,12 @@ pub fn centred_spout(column: (f64, f64), top_at_column: Option<f64>, top_at_midd
 /// Columns for `count` air vents: the part's local high points first, highest first, then the
 /// highest of the rest; each at least `spacing` from the spout at `spout` and from the other vents.
 pub fn vent_columns(grid: &Grid, tops: &[Option<f64>], spout: Option<(f64, f64)>, count: usize, spacing: f64) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..tops.len()).filter(|&c| tops[c].is_some()).collect();
+    vent_columns_allowed(grid, tops, spout, count, spacing, |_| true)
+}
+
+/// [`vent_columns`] over the allowed columns only.
+pub fn vent_columns_allowed(grid: &Grid, tops: &[Option<f64>], spout: Option<(f64, f64)>, count: usize, spacing: f64, allowed: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tops.len()).filter(|&c| allowed(c) && tops[c].is_some()).collect();
     let peak = |c: usize| grid.neighbours(c).all(|d| tops[d].is_none_or(|t| t <= tops[c].unwrap_or(f64::NEG_INFINITY) + 1e-9));
     order.sort_by(|&a, &b| peak(b).cmp(&peak(a)).then(tops[b].unwrap_or(0.0).total_cmp(&tops[a].unwrap_or(0.0))).then(a.cmp(&b)));
     let mut taken: Vec<(f64, f64)> = spout.into_iter().collect();
@@ -234,6 +249,20 @@ pub fn key_positions(cavity: &Bounds, wall: f64, free: Side) -> Vec<(f64, f64)> 
         Side::High => (cavity.min[0] - h, vc),
     };
     vec![end, (uc, cavity.min[1] - h), (uc, cavity.max[1] + h)]
+}
+
+/// The four wall-midpoint places a registration key can sit on the parting plane, in the order
+/// (-u, -v, +v, +u): any three of them key the halves one way only, so a wall cut away by an
+/// exposed face or a hole can drop out without leaving only a symmetric pair opposite each other.
+pub fn key_candidates(cavity: &Bounds, wall: f64) -> Vec<(f64, f64)> {
+    let (uc, vc) = (cavity.mid(0), cavity.mid(1));
+    let h = wall / 2.0;
+    vec![
+        (cavity.min[0] - h, vc),
+        (uc, cavity.min[1] - h),
+        (uc, cavity.max[1] + h),
+        (cavity.max[0] + h, vc),
+    ]
 }
 
 /// (u, v) of the clamp bolt holes: one at each corner, in the middle of the wall.
@@ -364,6 +393,12 @@ mod tests {
         let shifted = vent_columns(&grid, &tops, Some((5.0, 5.0)), 2, 10.0);
         assert!(!shifted.contains(&0));
         assert!(shifted.iter().all(|&c| distance(grid.column(c), (5.0, 5.0)) >= 10.0));
+        // Allowed columns: a spout moves to the nearest kept high point, and none when all are out.
+        let blocked = spout_column_allowed(&grid, &tops, (25.0, 25.0), |c| c != 12);
+        assert!(blocked.is_some() && blocked != Some(12));
+        assert_eq!(spout_column_allowed(&grid, &tops, (25.0, 25.0), |_| false), None);
+        let kept_out = vent_columns_allowed(&grid, &tops, spout_at, 2, 10.0, |c| c != 0);
+        assert!(!kept_out.contains(&0) && kept_out.contains(&24));
     }
 
     #[test]
@@ -379,6 +414,11 @@ mod tests {
         }
         // Three keys, so the halves go together one way only.
         assert_eq!(key_positions(&c, w, Side::Low).len(), 3);
+        // All four wall centres are offered, and any three are asymmetric.
+        let all = key_candidates(&c, w);
+        assert_eq!(all.len(), 4);
+        assert_eq!(&all[..3], &key_positions(&c, w, Side::High)[..]);
+        assert!(all.iter().all(|&(u, v)| (u < c.min[0] || u > c.max[0]) != (v < c.min[1] || v > c.max[1])));
         // The free side has no key.
         assert!(key_positions(&c, w, Side::Low).iter().all(|k| k.0 > c.min[0]));
         assert!(key_positions(&c, w, Side::High).iter().all(|k| k.0 < c.max[0]));

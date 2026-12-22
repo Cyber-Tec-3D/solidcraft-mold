@@ -30,6 +30,8 @@ pub fn run(command: &str, args: Value) -> Result<Value, PluginError> {
 }
 
 pub fn step(fraction: f32, message: &str) -> Result<(), PluginError> {
+    // The host counts a progress call against the same budget as a command call.
+    CALLS.with(|c| c.set(c.get() + 1));
     if control::cancelled() {
         return Err(PluginError::Cancelled);
     }
@@ -181,6 +183,30 @@ pub fn reveal(bodies: &[&str]) -> Result<(), PluginError> {
     run("select.set", json!({"items": items}))?;
     run("view.fit", json!({}))?;
     Ok(())
+}
+
+/// The names of the design's bodies.
+pub fn names() -> Result<Vec<String>, PluginError> {
+    let m = run("inspect.measure", json!({"names_only": true}))?;
+    Ok(m["bodies"].as_array().into_iter().flatten().filter_map(|b| b["name"].as_str().or_else(|| b.as_str()).map(str::to_string)).collect())
+}
+
+/// Removes the bodies made since `before` whose volume is under `least` mm³ and which are not in
+/// `keep`, and gives their names.
+pub fn specks(before: &[String], least: f64, keep: &[&str]) -> Result<Vec<String>, PluginError> {
+    let m = run("inspect.measure", json!({"summary": true}))?;
+    let specks: Vec<String> = m["bodies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| Some((b["name"].as_str()?, b["volume_mm3"].as_f64()?)))
+        .filter(|(n, v)| *v < least && !before.iter().any(|x| x == n) && !keep.contains(n))
+        .map(|(n, _)| n.to_string())
+        .collect();
+    if !specks.is_empty() {
+        run("solid.remove", json!({"bodies": specks}))?;
+    }
+    Ok(specks)
 }
 
 /// Fails, naming the bodies there are, unless each of `bodies` exists: a guard before building
