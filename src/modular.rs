@@ -73,6 +73,10 @@ impl Side {
 /// not add a piece.
 const EPS: f64 = 1e-6;
 
+/// A piece of silicone whose lowest point is within this (mm) of the base plate opens onto it; one
+/// higher up is sealed inside the part.
+const BASE_TOUCH: f64 = 1e-3;
+
 /// Every side of the kit at least `need` long. Opposite sides use the same blocks, so the blocks
 /// go in pairs: a side is one of a pair.
 fn sides(kit: &Kit, need: f64) -> Vec<Side> {
@@ -228,13 +232,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         [cx + hx, cy + hy, z0 + fill],
         "Silicone",
     )?;
-    // The cut can leave pieces of silicone that open only onto the base plate (a hollow under the
-    // part): silicone cannot flow into them when the box is poured. The pieces' names are not
-    // fixed: the cut can leave the block's name on a piece that is not the one that can be
+    // The cut can leave pieces of silicone that cannot be poured: in a hollow under the part that
+    // opens only onto the base plate, or in a cavity sealed inside the part. The pieces' names are
+    // not fixed: the cut can leave the block's name on a piece that is not the one that can be
     // poured, and a body that is gone cannot be coloured. Read the names back, measure the
     // pieces, and pick the body that is the pourable silicone by what it is (the one that
-    // reaches the top of the fill), not by its name: delete the others, and use the survivor's
-    // own name for everything after (colour, rename, report).
+    // reaches the top of the fill), not by its name: delete the others, all in one call (a part
+    // can have hundreds of hollows, and a run has 256 calls), and use the survivor's own name for
+    // everything after (colour, rename, report).
     let before = host::names()?;
     run(
         "solid.combine",
@@ -242,7 +247,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     )?;
     let after = host::names()?;
     let pieces: Vec<String> = after.iter().filter(|n| !before.contains(n)).cloned().collect();
-    let mut removed_ml = 0.0;
+    // What stays empty, in ml: hollows open onto the base plate, and cavities sealed in the part.
+    let (mut hollow_ml, mut sealed_ml) = (0.0, 0.0);
     if !pieces.is_empty() {
         // The block's own name may now belong to a piece that is not the survivor, or to no
         // piece at all: measure the pieces that are there, whatever they are named.
@@ -251,27 +257,35 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         measured.retain(|n| after.contains(n));
         let m = run("inspect.measure", json!({"bodies": measured}))?;
         let mut kept: Option<String> = None;
+        let mut unpourable: Vec<&str> = Vec::new();
         for name in &measured {
             let b = m["bodies"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .find(|b| b["name"] == *name);
-            let top = b.and_then(|b| host::triple(&b["bbox"]["max"])).map(|t| t[2]);
-            match top {
-                Some(top) if top >= z0 + fill - 1e-6 => {
-                    if kept.is_none() {
-                        kept = Some(name.clone());
-                    }
+            let (bottom, top, ml) = b
+                .and_then(|b| {
+                    let low = host::triple(&b["bbox"]["min"])?[2];
+                    let high = host::triple(&b["bbox"]["max"])?[2];
+                    Some((low, high, b["volume_mm3"].as_f64()? / 1000.0))
+                })
+                .ok_or_else(|| PluginError::Trap(format!("`{name}` could not be measured")))?;
+            if top >= z0 + fill - 1e-6 {
+                if kept.is_none() {
+                    kept = Some(name.clone());
                 }
-                Some(_) => {
-                    removed_ml += b.and_then(|b| b["volume_mm3"].as_f64()).unwrap_or(0.0) / 1000.0;
-                    run("solid.remove", json!({"bodies": [name]}))?;
-                }
-                None => {
-                    return Err(PluginError::Trap(format!("`{name}` could not be measured")));
-                }
+                continue;
             }
+            if bottom <= z0 + BASE_TOUCH {
+                hollow_ml += ml;
+            } else {
+                sealed_ml += ml;
+            }
+            unpourable.push(name);
+        }
+        if !unpourable.is_empty() {
+            run("solid.remove", json!({"bodies": unpourable}))?;
         }
         // The pourable silicone is the piece that reaches the top of the fill: whatever name the
         // cut left on it, that body is the one the run keeps, and the others are gone.
@@ -291,7 +305,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     host::reveal(&[&walls, &silicone])?;
 
     let r = plan::round;
-    let ml = (silicone_ml(lay.inside_x, lay.inside_y, fill, part_volume) - removed_ml).max(0.0);
+    let around_ml = silicone_ml(lay.inside_x, lay.inside_y, fill, part_volume);
+    let ml = (around_ml - hollow_ml - sealed_ml).max(0.0);
     let in_box = (ml * 10.0).round() / 10.0;
     let grams = (ml * o.density).round();
     let mixed = (ml * 1.1).ceil() as usize;
@@ -310,10 +325,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "the box has no bottom: set it on tape, film or a board, sealed well, before you pour"
             .to_string(),
     ];
-    if removed_ml > 0.0 {
+    if hollow_ml > 0.0 {
         notes.push(format!(
             "the hollow under the part stays empty: silicone cannot flow into a hollow that opens only onto the base plate, so about {} ml under the part stays empty: turn the part over, or plug the hollow with clay before you pour",
-            r(removed_ml)
+            r(hollow_ml)
+        ));
+    }
+    if sealed_ml > 0.0 {
+        notes.push(format!(
+            "the part has a cavity sealed inside it, about {} ml: silicone cannot get in, so it stays empty and is not in the amount to mix",
+            r(sealed_ml)
         ));
     }
     let degas = degas_layers(kit, fill);

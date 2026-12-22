@@ -142,6 +142,8 @@ can be added beside it).
   silicone the box holds round the part; when the box is more than an inch longer than the part
   and its gap need in a direction, it hints to fill the empty side with a block to save
   silicone.
+- A **hollow under the part**, open only onto the base plate, and a **cavity sealed inside** the
+  part stay empty: the tool says so and leaves both out of the amount to mix.
 
 The kit is the BBDINO Adjustable & Stackable Mold Housing Kit Mold Box. MoldCraft is **not
 affiliated with BBDINO**; the maker's page:
