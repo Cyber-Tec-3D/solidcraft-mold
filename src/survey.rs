@@ -3,14 +3,12 @@
 
 use crate::mesh::{Columns, Mesh};
 use crate::parting;
-use crate::plan::{self, Bounds, Grid, LEVEL, Parting, Undercut};
+use crate::plan::{Bounds, Grid, Undercut};
 
 pub struct Survey {
     pub grid: Grid,
     /// Each column's runs of material, lowest first.
     pub runs: Vec<Vec<(f64, f64)>>,
-    /// The heights of the part's level faces (square to w), lowest first.
-    pub levels: Vec<f64>,
 }
 
 impl Survey {
@@ -24,38 +22,7 @@ impl Survey {
                 columns.runs(u, v)
             })
             .collect();
-        Survey { grid, runs, levels: levels(local) }
-    }
-
-    /// The heights to look for the widest section at: the middles of `m` slices. A thin plate can lie
-    /// between two of those, so when the part is wider at one of its own level faces, or [`LEVEL`]
-    /// above or below one, than in every slice, those heights are looked at too.
-    pub fn heights(&self, m: usize) -> Vec<f64> {
-        let bounds = &self.grid.bounds;
-        let mut heights = plan::sample_heights(bounds, m);
-        let faces: Vec<f64> = self
-            .levels
-            .iter()
-            .flat_map(|&z| [z - LEVEL, z, z + LEVEL])
-            .filter(|h| (bounds.min[2]..=bounds.max[2]).contains(h))
-            .collect();
-        let most = |heights: &[f64]| self.counts(heights).into_iter().max().unwrap_or(0);
-        if most(&faces) > most(&heights) {
-            heights.extend(faces);
-            heights.sort_by(f64::total_cmp);
-        }
-        heights
-    }
-
-    /// The part's widest height, looked for in `m` slices and at its level faces
-    /// ([`Survey::heights`], [`plan::parting_height`]); at a level face itself when it is within
-    /// [`LEVEL`] of one, so that no split runs a hair beside a face.
-    pub fn widest(&self, m: usize) -> f64 {
-        let bounds = &self.grid.bounds;
-        let heights = self.heights(m);
-        let h = plan::parting_height(Parting::Widest, bounds, &heights, &self.counts(&heights), |h| self.base_under(h), |h| self.top_over(h)).unwrap_or(bounds.mid(2));
-        let nearest = self.levels.iter().copied().min_by(|a, b| (a - h).abs().total_cmp(&(b - h).abs()));
-        nearest.filter(|z| (z - h).abs() <= 1.01 * LEVEL).unwrap_or(h)
+        Survey { grid, runs }
     }
 
     /// How many columns hold material at each height.
@@ -156,23 +123,6 @@ impl Survey {
     }
 }
 
-/// The heights of a mesh's level faces, lowest first, each once. A triangle is level when its corners
-/// are within a tenth of [`LEVEL`] of one height.
-fn levels(local: &Mesh) -> Vec<f64> {
-    let mut out: Vec<f64> = local
-        .triangles
-        .iter()
-        .filter_map(|t| {
-            let w = t.map(|i| local.points[i][2]);
-            let (lo, hi) = (w[0].min(w[1]).min(w[2]), w[0].max(w[1]).max(w[2]));
-            (hi - lo <= 0.1 * LEVEL).then_some((lo + hi) / 2.0)
-        })
-        .collect();
-    out.sort_by(f64::total_cmp);
-    out.dedup_by(|b, a| *b - *a <= 0.1 * LEVEL);
-    out
-}
-
 /// `count` columns spread as far apart as they go (each the farthest from those already taken,
 /// starting with the farthest from `centre`), from those `allowed`.
 pub fn spread(grid: &Grid, allowed: &[usize], count: usize, centre: (f64, f64)) -> Vec<usize> {
@@ -225,55 +175,6 @@ mod tests {
         assert!(s.undercuts(|_, _| 0.0).iter().any(|x| x.top));
         // Parted under the ledge where it is and at the bottom elsewhere: free.
         assert!(s.undercuts(|u, _| if u > 4.0 { 8.0 } else { 0.0 }).is_empty());
-    }
-
-    /// A 30 x 30 mm post from 0 to 221 with a 100 x 100 x 2 mm plate round it from `z`, in four
-    /// pieces beside the post.
-    fn plate_on_a_post(z: f64) -> Survey {
-        let piece = |a: [f64; 2], b: [f64; 2]| cuboid([a[0], a[1], z], [b[0], b[1], z + 2.0]);
-        let m = Mesh::merged(&[
-            cuboid([35.0, 35.0, 0.0], [65.0, 65.0, 221.0]),
-            piece([0.0, 0.0], [35.0, 100.0]),
-            piece([65.0, 0.0], [100.0, 100.0]),
-            piece([35.0, 0.0], [65.0, 35.0]),
-            piece([35.0, 65.0], [65.0, 100.0]),
-        ]);
-        let (min, max) = m.bounds();
-        Survey::new(&m, Bounds { min, max }, 32)
-    }
-
-    #[test]
-    fn a_thin_wide_plate_between_two_slices_is_the_widest() {
-        // At the base or the top, its own outer face.
-        let base = plate_on_a_post(0.0);
-        assert_eq!(base.levels, vec![0.0, 2.0, 221.0]);
-        assert_eq!(base.widest(48), 0.0);
-        assert!(base.undercuts(|_, _| 0.0).is_empty() && !base.undercuts(|_, _| 110.5).is_empty());
-        assert_eq!(plate_on_a_post(219.0).widest(48), 221.0);
-        // Round the post, the plate's middle when no slice meets it: also near the part's own, 110.5.
-        for z in [50.0, 109.0, 110.0] {
-            assert!((plate_on_a_post(z).widest(48) - (z + 1.0)).abs() < 1e-9, "{z}");
-        }
-        // Wherever it is, a height in the plate.
-        for k in 0..=219 {
-            let (s, z) = (plate_on_a_post(k as f64), k as f64);
-            let h = s.widest(48);
-            assert!((z..=z + 2.0).contains(&h), "{z}: {h}");
-            assert!(s.undercuts(|_, _| h).is_empty());
-        }
-    }
-
-    #[test]
-    fn level_faces_are_looked_at_only_where_they_are_wider_than_every_slice() {
-        let m = cuboid([0.0; 3], [10.0, 10.0, 6.0]);
-        let s = Survey::new(&m, Bounds { min: [0.0; 3], max: [10.0, 10.0, 6.0] }, 8);
-        assert_eq!(s.heights(4), vec![0.75, 2.25, 3.75, 5.25]);
-        assert_eq!(s.widest(4), 3.0);
-        // Two steps that meet at 4: all of both is there, and only there.
-        let m = Mesh::merged(&[cuboid([0.0; 3], [10.0, 10.0, 4.0]), cuboid([5.0, 0.0, 4.0], [15.0, 10.0, 20.0])]);
-        let s = Survey::new(&m, Bounds { min: [0.0; 3], max: [15.0, 10.0, 20.0] }, 32);
-        assert_eq!(s.widest(48), 4.0);
-        assert!(s.undercuts(|_, _| 4.0).is_empty());
     }
 
     #[test]

@@ -242,9 +242,11 @@ the resin has set on its walls and leaves a hollow part. Only the part's outside
   a 4 mm rod to a 300 mm cube, with walls of 0.5 to 5 mm, the most it was off is 1.2 %.) Places thinner
   than two finished walls come out solid, and that is counted. It leaves out what stays in the mixing
   cup. Cast one part, weigh it, and correct from there. A wall that leaves no hollow, or next to none
-  (under 5 % of the resin), is refused, and the message gives the thickest wall that does, or says that
-  the part is too thin for a hollow casting when that is under 0.2 mm, the least you can ask for. So is a wall
-  too thin to measure on a very large or detailed part: on a 300 mm cube, under 1.45 mm. The density starts at
+  (under 5 % of the resin), is refused. So is a wall too thin to measure on a very large or detailed
+  part: on a 300 mm cube, under 1.45 mm. The message names a wall only when the tool has measured that
+  it works; when a short search finds none, it says which way to go, without a number. It calls the part
+  too thin for a hollow casting only when 0.2 mm, the least you can ask for, was measured to leave no
+  hollow either. The density starts at
   1.05 g/cm³, the value for Smooth-Cast 65D in Smooth-On's *Technical Reference Chart, Urethane
   Plastic*: type in your own resin's.
 - **Checks**: undercuts and draft, as for the casting mold. **Lay out for printing** turns the top half
@@ -286,6 +288,10 @@ sand casting and small injection molds.
   with the holes the mold needs: screws, pins and bushings are bought parts.
 - The shell mold is for cold rotocasting only, not heated rotomolding. It takes one part, splits on a
   flat plane, and has no feet or frame mounts.
+- The shell mold's *widest* parting can miss a **thin, wide base or plate**: it looks at 48 heights, so
+  one thinner than about 1/48 of the part's height can lie between two of them. A 220 mm post on a
+  2 mm base parts halfway up the post, with undercuts. When the reply reports undercuts, choose *At a
+  height*: 0 for a base.
 - The shell mold calls a part open when over a third of the space it takes up is air closed in on
   most sides. A hollow with even a small opening is refused, and so is a thin ring; a shallow recess
   is molded as drawn.

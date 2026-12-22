@@ -20,13 +20,15 @@ use crate::host::{self, run, step};
 use crate::invalid;
 use crate::mesh::{Columns, Mesh};
 use crate::plan::{self, Bounds, Frame, MIN_MATERIAL, Parting, Side};
-use crate::shell_charge::{self, Refusal, TOLERANCE};
+use crate::shell_charge::{self, MIN_WALL, Refusal, TOLERANCE, Thicker};
 use crate::survey::Survey;
 use serde_json::{Value, json};
 use std::f64::consts::PI;
 
 /// Columns each way when looking for the widest section and undercuts.
 const GRID: usize = 32;
+/// Slices [`casting::flat_height`] looks for the widest section in.
+const SLICES: usize = 48;
 /// Points each way when looking for a hollow open to the outside.
 const OPEN_GRID: usize = 24;
 /// A part is open when its enclosed air is more than this share of itself and that air.
@@ -34,8 +36,6 @@ const OPEN_SHARE: f64 = 1.0 / 3.0;
 /// Smooth-Cast 65D's specific gravity (g/cc), from Smooth-On's Technical Reference Chart, Urethane
 /// Plastic. Smooth-On's Smooth-Cast 300 Series bulletin refers roto casting to that resin.
 const DENSITY: f64 = 1.05;
-/// The thinnest finished wall (mm) the dialog takes: `part_wall`'s minimum in plugin.json.
-const MIN_PART_WALL: f64 = 0.2;
 const TOP_COLOUR: &str = "#5b8def";
 const BOTTOM_COLOUR: &str = "#e8a33d";
 
@@ -288,22 +288,29 @@ fn opening(plate: &Bounds, holes: usize, hole: f64, before: f64, after: f64) -> 
         - (after - before) / 2.0
 }
 
-/// Why there is no charge for a finished wall, in the user's words. It never names a wall that the
-/// dialog would refuse.
+/// Why there is no charge for a finished wall, in the user's words. The only walls it names were
+/// measured in this run: one that works, or the dialog's thinnest when that does not.
 fn refusal(wall: f64, why: &Refusal) -> String {
-    let wall = plan::round(wall);
+    let asked = plan::round(wall);
+    let fills = format!("a {asked} mm finished wall leaves no hollow in this part, or next to none");
+    let coarse = format!(
+        "the resin for a {asked} mm finished wall is too thin a layer to measure on a part this large or this detailed"
+    );
     match why {
-        Refusal::Fills(Some(most)) if *most >= MIN_PART_WALL => format!(
-            "a {wall} mm finished wall leaves no hollow in this part, or next to none: make it {most} mm or less"
+        Refusal::Fills(Some(works)) => format!("{fills}: make it {works} mm, which leaves one"),
+        Refusal::Fills(None) => format!("{fills}: try a thinner wall"),
+        Refusal::TooThin if wall <= MIN_WALL => {
+            format!("{fills}, and it is the thinnest this tool takes: the part is too thin for a hollow casting")
+        }
+        Refusal::TooThin => format!(
+            "{fills}, and neither does {MIN_WALL} mm, the thinnest this tool takes: the part is too thin for a hollow casting"
         ),
-        Refusal::Fills(Some(_)) => format!(
-            "a {wall} mm finished wall leaves no hollow in this part, or next to none, and neither does {MIN_PART_WALL} mm, the thinnest this tool takes: the part is too thin for a hollow casting"
-        ),
-        Refusal::Fills(None) => format!(
-            "a {wall} mm finished wall leaves no hollow in this part, or next to none, and neither does any wall this tool can measure: the part is too thin for a hollow casting"
-        ),
-        Refusal::TooCoarse(least) => format!(
-            "the resin for a {wall} mm finished wall is too thin a layer to measure on a part this large or this detailed: make the wall at least {least} mm"
+        Refusal::TooCoarse(Thicker::Works(works)) => {
+            format!("{coarse}: make it {works} mm, which can be measured and leaves a hollow")
+        }
+        Refusal::TooCoarse(Thicker::Unknown) => format!("{coarse}: try a thicker wall"),
+        Refusal::TooCoarse(Thicker::Fills) => format!(
+            "{coarse}, and a thicker one that can be measured leaves no hollow, or next to none: make the part thicker, or simplify its smallest details"
         ),
     }
 }
@@ -354,7 +361,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // `plan::LEVEL` counts as flat, and can still leave the halves closed or nearly so.
     // The two limits, 90 % and 1 % of the widest section, are a judgement, not from a standard, and
     // are counted in columns of the grid, so they are coarse.
-    let heights = survey.heights(casting::HEIGHTS);
+    let heights = plan::sample_heights(&bounds, SLICES);
     let counts = survey.counts(&heights);
     let most = counts.iter().copied().max().unwrap_or(0);
     // The columns open just over the plane or just under it, whichever is more.
@@ -661,32 +668,29 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_wall_comes_with_one_that_works() {
+    fn a_refusal_names_only_what_was_measured() {
         let e = refusal(5.0, &Refusal::Fills(Some(4.4)));
-        assert!(e.contains("5 mm finished wall leaves no hollow") && e.contains("4.4 mm or less"), "{e}");
-        assert!(refusal(5.0, &Refusal::Fills(None)).contains("too thin for a hollow casting"));
-        assert!(refusal(0.5, &Refusal::TooCoarse(1.13)).contains("at least 1.13 mm"));
+        assert!(e.contains("5 mm finished wall leaves no hollow") && e.contains("make it 4.4 mm, which"), "{e}");
+        // Nothing found: no number but the wall asked for, and no claim that nothing works.
+        let e = refusal(5.0, &Refusal::Fills(None));
+        assert!(e.ends_with("or next to none: try a thinner wall") && !e.contains("too thin"), "{e}");
+        let e = refusal(0.5, &Refusal::TooCoarse(Thicker::Unknown));
+        assert!(e.ends_with("detailed: try a thicker wall"), "{e}");
+        assert!(refusal(0.5, &Refusal::TooCoarse(Thicker::Works(1.13))).contains("make it 1.13 mm, which"));
+        assert!(!refusal(0.5, &Refusal::TooCoarse(Thicker::Fills)).contains("make it"));
+        let e = refusal(5.0, &Refusal::TooThin);
+        assert!(e.contains("neither does 0.2 mm") && e.contains("too thin for a hollow casting"), "{e}");
+        let e = refusal(0.2, &Refusal::TooThin);
+        assert!(!e.contains("neither") && e.contains("too thin for a hollow casting"), "{e}");
     }
 
     #[test]
-    fn a_refusal_never_recommends_a_wall_the_dialog_refuses() {
+    fn a_refusal_never_recommends_a_size_the_dialog_refuses() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
         let shell = entries.iter().find(|e| e["name"] == "shell-mold").unwrap();
         let least = |field: &str| shell["input_schema"]["properties"][field]["minimum"].as_f64().unwrap();
-        assert_eq!(MIN_PART_WALL, least("part_wall"));
-        assert!(refusal(2.0, &Refusal::Fills(Some(0.2))).contains("make it 0.2 mm or less"));
-        for most in [0.19, 0.05] {
-            let e = refusal(2.0, &Refusal::Fills(Some(most)));
-            assert!(e.contains("too thin for a hollow casting") && !e.contains("make it"), "{e}");
-            assert!(!e.contains(&most.to_string()), "{e}");
-        }
-        // A 10 x 10 x 0.4 mm sheet, the whole way from its triangles.
-        let sheet = cuboid([0.0; 3], [10.0, 10.0, 0.4]);
-        for wall in [2.0, 0.2] {
-            let e = refusal(wall, &shell_charge::charge(&sheet, 40.0, wall).unwrap_err());
-            assert!(e.contains("too thin for a hollow casting"), "{e}");
-        }
+        assert_eq!(MIN_WALL, least("part_wall"));
         // The flange widths named are for keys and holes as small as the dialog takes, or bigger.
         let (key, bolt) = (least("key_diameter"), least("bolt_diameter"));
         for (keys, bolts) in [(Some((key, 0.0)), None), (None, Some(bolt))] {

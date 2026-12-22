@@ -418,7 +418,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         .iter()
         .map(|p| {
             let probe = Survey::new(&p.local, p.pb, 16);
-            let h = probe.widest(24);
+            let heights = plan::sample_heights(&p.pb, 24);
+            let h = plan::parting_height(Parting::Widest, &p.pb, &heights, &probe.counts(&heights), |h| probe.base_under(h), |h| probe.top_over(h)).unwrap_or(p.pb.mid(2));
             let trapped = |survey: &Survey, x: plan::Undercut, at: f64| {
                 let (w0, w1) = Survey::gap(&survey.runs[x.column], at, x.top);
                 (x, w0, w1)

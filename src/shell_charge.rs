@@ -19,6 +19,7 @@
 //! parabolas, one axis after the other. The code is written for this plugin, not copied.
 
 use crate::mesh::{Columns, Mesh};
+use std::cell::Cell;
 
 /// How far off (%) the charge is said to be, high or low. The unit tests compare it with volumes
 /// worked out by hand; the most they see is under this. It is measured, not proved.
@@ -43,66 +44,73 @@ const HALF_DIAGONAL: f64 = 0.8660254037844387;
 /// No point of a triangle is further than this from its samples in `mark`, in cells.
 const SAMPLED: f64 = 0.56;
 
+/// The thinnest finished wall (mm) the dialog takes: `part_wall`'s minimum in plugin.json.
+pub const MIN_WALL: f64 = 0.2;
+/// The most walls measured in one go when looking for one that works.
+const TRIES: usize = 4;
+/// The most work to spend in all when looking for one, with what the wall asked for took. SolidCraft
+/// stops a run that takes more than the `fuel` in plugin.json, so the search has to end before: the most
+/// a refusal was seen to need is 18 of those 20 billion.
+const SEARCH: usize = 5 * WORK;
+
 type P = [f64; 3];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refusal {
-    /// No hollow is left, or less than the measure can tell from none. The thickest wall that does
-    /// leave one, rounded down, if there is one.
+    /// No hollow is left, or less than the measure can tell from none. With a thinner wall that was
+    /// measured to leave one, if the search found it: not always the thickest.
     Fills(Option<f64>),
-    /// The part is too big, or its triangles are too coarse, for so thin a wall to be measured. The
-    /// thinnest that can be.
-    TooCoarse(f64),
+    /// The same, and [`MIN_WALL`] was measured to leave none either: so no wall does.
+    TooThin,
+    /// The part is too big, or its triangles are too coarse, for so thin a wall to be measured.
+    TooCoarse(Thicker),
 }
 
-/// How much resin (mm³) makes a wall `wall` thick inside `mesh`, whose exact volume is `volume`.
+/// What the walls thicker than one too thin to measure were found to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Thicker {
+    /// This one can be measured, and leaves a hollow.
+    Works(f64),
+    /// The first that could be measured leaves no hollow.
+    Fills,
+    /// None that can be measured was found in a few tries.
+    Unknown,
+}
+
+/// What one wall was measured to do.
+enum Measured {
+    /// It leaves a hollow, and takes this much resin.
+    Resin(f64),
+    Fills,
+    /// It is too thin to measure. One this thick may not be.
+    TooCoarse(f64),
+    /// The search has used up [`SEARCH`].
+    Stopped,
+}
+
+/// Up to a hundredth of a mm.
+fn up(x: f64) -> f64 {
+    (x * 100.0).ceil() / 100.0
+}
+
+/// Bigger cells than `fine`, which took all the work for the share `done` of the grid. The work goes
+/// with the number of the smallest cells on the surface.
+fn coarser(fine: f64, done: f64) -> f64 {
+    fine * (1.2 / done.max(0.01)).sqrt().max(1.2)
+}
+
+/// How much resin (mm³) makes a wall `wall` thick inside `mesh`, whose exact volume is `volume`. A
+/// refusal names a wall only when [`Part::measure`] has said that it works, as it will say again when
+/// that wall is asked for.
 pub fn charge(mesh: &Mesh, volume: f64, wall: f64) -> Result<f64, Refusal> {
     let part = Part::new(mesh, volume);
-    let up = |x: f64| (x * 100.0).ceil() / 100.0;
-    let least = part.gap.abs() / TOO_FAR;
-    if wall < least {
-        return Err(Refusal::TooCoarse(up(least)));
+    match part.measure(wall, usize::MAX) {
+        Measured::Resin(resin) => Ok(resin),
+        Measured::Stopped => Err(Refusal::Fills(None)),
+        Measured::Fills if wall <= MIN_WALL => Err(Refusal::TooThin),
+        Measured::Fills => Err(part.thinner(wall)),
+        Measured::TooCoarse(next) => Err(Refusal::TooCoarse(part.thicker(next.max(MIN_WALL)))),
     }
-    let (resin, fine) = part.resin(wall, WORK, 0.0);
-    if fine > TOO_COARSE * wall {
-        return Err(Refusal::TooCoarse(up(fine / TOO_COARSE)));
-    }
-    if let Some(resin) = resin {
-        return Ok(resin);
-    }
-    // Halve down to the thickest wall that leaves a hollow, on a coarser grid, then make sure of it.
-    let (mut low, mut high) = (0.0, part.size.iter().fold(wall, |a, x| a.min(x / 2.0)));
-    let mut fine = 0.0;
-    for _ in 0..8 {
-        let t = (low + high) / 2.0;
-        let (resin, used) = part.resin(t, WORK / 8, fine);
-        if resin.is_some() { low = t } else { high = t }
-        // What was too fine once is not tried again.
-        if used > FINE * t {
-            fine = used;
-        }
-    }
-    let down = |x: f64| {
-        let to = if x >= 1.0 { 10.0 } else { 100.0 };
-        (x * to).floor() / to
-    };
-    // An eighth of the work is about a third of the cells across.
-    let mut fine = fine / 3.0;
-    let mut most = down(low);
-    for _ in 0..3 {
-        let (resin, used) = part.resin(most.max(0.01), WORK, fine);
-        if most <= 0.0 || most < least || used > TOO_COARSE * most {
-            break;
-        }
-        if resin.is_some() {
-            return Err(Refusal::Fills(Some(most)));
-        }
-        if used > FINE * most {
-            fine = used;
-        }
-        most = down(0.97 * most);
-    }
-    Err(Refusal::Fills(None))
 }
 
 /// A triangle, and the ball round it: a far one is passed over by that alone.
@@ -122,6 +130,8 @@ struct Part<'a> {
     volume: f64,
     /// How far the part's surface lies outside the triangles, on the average.
     gap: f64,
+    /// The work done so far, in all the measures.
+    spent: Cell<usize>,
 }
 
 /// The grid's cubes, `h` wide, and which triangles pass through each.
@@ -165,23 +175,124 @@ impl<'a> Part<'a> {
             volume += dot(sub(*a, min), n) / 6.0;
         }
         let gap = (exact - volume.abs()) / area;
-        Part { columns: Columns::new(mesh), triangles, min, size: sub(max, min), area, volume: exact, gap }
+        Part { columns: Columns::new(mesh), triangles, min, size: sub(max, min), area, volume: exact, gap, spent: Cell::new(0) }
     }
 
-    /// The resin, or None when the hollow is less than [`TOLERANCE`] of it, or none; and how wide the
-    /// smallest cells were, `least` or more, for each measure to take no more than `work`.
-    fn resin(&self, wall: f64, work: usize, least: f64) -> (Option<f64>, f64) {
-        let cells = CELLS * work as f64 / WORK as f64;
-        let mut fine = (FINE * wall).max((self.area * LAYERS / cells).sqrt()).max(least);
-        let hollow = loop {
-            match self.hollow(wall - self.gap, fine, work) {
-                Ok(hollow) => break hollow,
-                // The work goes with the number of the smallest cells on the surface.
-                Err(done) => fine *= (1.2 / done.max(0.01)).sqrt().max(1.2),
+    /// What a wall does, measured with all of [`WORK`]: the same each time, unless that would take the
+    /// work done so far over `budget`.
+    fn measure(&self, wall: f64, budget: usize) -> Measured {
+        let least = self.gap.abs() / TOO_FAR;
+        if wall < least {
+            return Measured::TooCoarse(up(least));
+        }
+        let mut fine = self.finest(wall, WORK);
+        while fine <= TOO_COARSE * wall {
+            if self.spent.get().saturating_add(WORK) > budget {
+                return Measured::Stopped;
             }
+            match self.hollow(wall - self.gap, fine, WORK) {
+                Ok(hollow) => return self.resin(hollow).map_or(Measured::Fills, Measured::Resin),
+                Err(done) => fine = coarser(fine, done),
+            }
+        }
+        Measured::TooCoarse(up(fine / TOO_COARSE))
+    }
+
+    /// Looks for a wall that can be measured, from `wall` up.
+    fn thicker(&self, mut wall: f64) -> Thicker {
+        for _ in 0..TRIES {
+            match self.measure(wall, SEARCH) {
+                Measured::Resin(_) => return Thicker::Works(wall),
+                Measured::Fills => return Thicker::Fills,
+                Measured::TooCoarse(next) => wall = next.max(up(1.1 * wall)),
+                Measured::Stopped => break,
+            }
+        }
+        Thicker::Unknown
+    }
+
+    /// Looks for a wall that leaves a hollow, near the thickest, when `wall` leaves none.
+    fn thinner(&self, wall: f64) -> Refusal {
+        // Halve down to the thickest on a coarser grid, then make sure of it.
+        let half = self.size.iter().fold(wall, |a, x| a.min(x / 2.0));
+        let (mut low, mut high) = (0.0, half);
+        let mut fine = 0.0;
+        for _ in 0..8 {
+            let t = (low + high) / 2.0;
+            let mut used = self.finest(t, WORK / 8).max(fine);
+            let hollow = loop {
+                match self.hollow(t - self.gap, used, WORK / 8) {
+                    Ok(hollow) => break hollow,
+                    Err(done) => used = coarser(used, done),
+                }
+            };
+            if self.resin(hollow).is_some() { low = t } else { high = t }
+            // What was too fine once is not tried again.
+            if used > FINE * t {
+                fine = used;
+            }
+        }
+        let down = |x: f64| {
+            let to = if x >= 1.0 { 10.0 } else { 100.0 };
+            (x * to).floor() / to
         };
+        let mut most = down(low);
+        // The thinnest wall known to leave none: half the part's least size always does.
+        let mut fills = half;
+        for _ in 0..TRIES {
+            if most < MIN_WALL {
+                break;
+            }
+            match self.measure(most, SEARCH) {
+                Measured::Resin(_) => return Refusal::Fills(Some(most)),
+                Measured::Fills => fills = most,
+                Measured::TooCoarse(_) | Measured::Stopped => break,
+            }
+            most = down(0.97 * most);
+        }
+        // The coarser grid can miss a thin hollow altogether: start from the thinnest wall there is, or
+        // that can be measured.
+        let mut least = MIN_WALL;
+        for _ in 0..TRIES {
+            if least >= fills && least > MIN_WALL {
+                break;
+            }
+            match self.measure(least, SEARCH) {
+                Measured::Resin(_) => return Refusal::Fills(Some(self.thickest(least, fills))),
+                Measured::Fills if least <= MIN_WALL => return Refusal::TooThin,
+                Measured::Fills | Measured::Stopped => break,
+                Measured::TooCoarse(next) => least = next.max(up(1.1 * least)),
+            }
+        }
+        Refusal::Fills(None)
+    }
+
+    /// The thickest of a few walls measured between `works`, which leaves a hollow, and `fills`.
+    fn thickest(&self, mut works: f64, mut fills: f64) -> f64 {
+        for _ in 0..TRIES {
+            let t = ((works + fills) * 50.0).floor() / 100.0;
+            if t <= works {
+                break;
+            }
+            match self.measure(t, SEARCH) {
+                Measured::Resin(_) => works = t,
+                Measured::Stopped => break,
+                _ => fills = t,
+            }
+        }
+        works
+    }
+
+    /// The smallest cells to start with, for a measure that takes about `work` at the most.
+    fn finest(&self, wall: f64, work: usize) -> f64 {
+        let cells = CELLS * work as f64 / WORK as f64;
+        (FINE * wall).max((self.area * LAYERS / cells).sqrt())
+    }
+
+    /// The resin, or None when the hollow is less than [`TOLERANCE`] of it, or none.
+    fn resin(&self, hollow: f64) -> Option<f64> {
         let resin = self.volume - hollow;
-        ((hollow > f64::from(TOLERANCE) / 100.0 * resin).then_some(resin), fine)
+        (hollow > f64::from(TOLERANCE) / 100.0 * resin).then_some(resin)
     }
 
     /// The volume further than `wall` inside the triangles, with the smallest cells `fine` wide. When
@@ -234,11 +345,13 @@ impl<'a> Part<'a> {
                     let all = 0..edge.found.len();
                     edge.cell(c, h, inside, all);
                     if edge.work > work {
+                        self.spent.set(self.spent.get() + edge.work);
                         return Err((i as f64 + j as f64 / grid.n[1] as f64) / grid.n[0] as f64);
                     }
                 }
             }
         }
+        self.spent.set(self.spent.get() + edge.work);
         Ok(edge.hollow)
     }
 
@@ -771,12 +884,13 @@ pub mod tests {
                         assert!(left < 0.08 * by_hand, "{what}: refused with {left} left");
                         let best = best.unwrap_or_else(|| panic!("{what}: no wall given"));
                         assert!(best < wall && hollow(best) > 0.0, "{what}: {best}");
-                        refused = format!(", from {best} mm refused");
+                        refused = format!(", {best} mm given instead");
                     }
-                    Err(Refusal::TooCoarse(least)) => {
-                        assert!(least > wall && least < 2.0, "{what}: {least}");
-                        refused = format!(", under {least} mm too thin to measure");
+                    Err(Refusal::TooCoarse(Thicker::Works(works))) => {
+                        assert!(works > wall && works < 2.0, "{what}: {works}");
+                        refused = format!(", too thin to measure under {works} mm");
                     }
+                    Err(other) => panic!("{what}: {other:?}"),
                 }
             }
         }
@@ -796,5 +910,44 @@ pub mod tests {
         }
         println!("the most in {count}: {most:.2} %");
         assert!(count > 300 && most < f64::from(TOLERANCE), "{most} %");
+    }
+
+    /// The wall a refusal names, after asking for that wall too: it has to work.
+    fn named(mesh: &Mesh, volume: f64, wall: f64) -> f64 {
+        let works = match charge(mesh, volume, wall) {
+            Err(Refusal::Fills(Some(works))) if works < wall => works,
+            Err(Refusal::TooCoarse(Thicker::Works(works))) if works > wall => works,
+            other => panic!("{wall} mm: {other:?}"),
+        };
+        assert!(works >= MIN_WALL && (works * 100.0).round() / 100.0 == works, "{works}");
+        assert!(charge(mesh, volume, works).is_ok(), "{wall} mm: {works} mm was named, and does not work");
+        works
+    }
+
+    #[test]
+    fn a_wall_that_a_refusal_names_works() {
+        // Walls from 0.85 to 0.9 mm can be measured and leave a hollow; the coarser grid sees none.
+        let sheet = cuboid([0.0; 3], [300.0, 300.0, 1.9]);
+        let works = named(&sheet, 171_000.0, 2.0);
+        assert!((0.85..=0.9).contains(&works), "{works}");
+        named(&sheet, 171_000.0, 0.2);
+        named(&cuboid([0.0; 3], [300.0; 3]), 2.7e7, 0.2);
+        named(&ball(15.0, 0.2), 4500.0 * PI, 0.2);
+        for thick in [0.8, 1.5, 3.0, 10.0] {
+            named(&cuboid([0.0; 3], [40.0, 30.0, thick]), 1200.0 * thick, 20.0);
+        }
+    }
+
+    #[test]
+    fn a_part_is_called_too_thin_only_when_the_thinnest_wall_was_measured() {
+        // 10 x 10 x 0.4 mm: 0.2 mm fills it.
+        let small = cuboid([0.0; 3], [10.0, 10.0, 0.4]);
+        for wall in [2.0, 0.2] {
+            assert_eq!(charge(&small, 40.0, wall), Err(Refusal::TooThin));
+        }
+        // 300 x 300 x 0.6 mm: 0.2 mm would leave a hollow, and can't be measured.
+        let wide = cuboid([0.0; 3], [300.0, 300.0, 0.6]);
+        assert_eq!(charge(&wide, 54_000.0, 2.0), Err(Refusal::Fills(None)));
+        assert_eq!(charge(&wide, 54_000.0, 0.2), Err(Refusal::TooCoarse(Thicker::Fills)));
     }
 }

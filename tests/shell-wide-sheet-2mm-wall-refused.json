@@ -1,0 +1,8 @@
+{
+  "entry": "shell-mold",
+  "design": "sheet-300-x-1-9mm.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "a 2 mm finished wall leaves no hollow in this part, or next to none: make it 0.9 mm, which leaves one"
+  }
+}

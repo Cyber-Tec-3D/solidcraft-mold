@@ -6,6 +6,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "leaves no hollow in this part, or next to none: make it 0.63 mm or less"
+    "message": "leaves no hollow in this part, or next to none: make it 0.63 mm, which leaves one"
   }
 }
