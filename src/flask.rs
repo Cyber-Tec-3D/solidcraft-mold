@@ -246,8 +246,15 @@ pub fn layout(s: Sizes, min: [f64; 3], max: [f64; 3], parting: f64) -> Result<La
     if s.block_height > lowest + ROUND_UP_TOLERANCE {
         return Err(("block_height", format!("the lock blocks are higher than the lowest frame: make them at most {} mm high", r(lowest))));
     }
-    if s.wide_tongue() > lowest + ROUND_UP_TOLERANCE {
-        return Err(("block_width", format!("the cope's wide tongue, a third wider than the lock blocks, is wider than the lowest frame's board, which it is cut from: make the blocks at most {} mm wide", at_most(lowest / WIDE_TONGUE))));
+    // Each piece is cut from its own frame's board: the blocks from the drag's, the tongues from
+    // the cope's.
+    let (from_drag, from_cope) = (drag.1, cope.1 / WIDE_TONGUE);
+    if s.block_width > from_drag.min(from_cope) + ROUND_UP_TOLERANCE {
+        return Err(("block_width", if from_drag < from_cope {
+            format!("the lock blocks are wider than the drag's board, which they are cut from: make them at most {} mm wide", at_most(from_drag))
+        } else {
+            format!("the cope's wide tongue, a third wider than the lock blocks, is wider than the cope's board, which it is cut from: make the blocks at most {} mm wide", at_most(from_cope))
+        }));
     }
     if let Some(d) = s.screw {
         let most = s.narrow_tongue().min(s.block_height) / 3.0;
@@ -442,12 +449,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let part = &parts[0];
     step(0.0, "Reading the part")?;
     let (min, max, part_volume) = host::solid_box(part)?;
-    let bounds = Bounds { min, max };
-    let parting = match o.parting {
-        // Only the widest section needs the part's triangles.
-        Parting::Widest => casting::flat_height(o.parting, &None, Frame::new(2), &Survey::new(&host::part_mesh(part, min, max)?, bounds, GRID))?,
-        _ => plan::parting_height(o.parting, &bounds, &[], &[]).map_err(|e| invalid("parting_height", e))?,
-    };
+    let survey = Survey::new(&host::part_mesh(part, min, max)?, Bounds { min, max }, GRID);
+    let parting = casting::flat_height(o.parting, &None, Frame::new(2), &survey)?;
     let lay = layout(o.sizes, min, max, parting).map_err(|(field, why)| invalid(field, why))?;
 
     step(0.2, "Making the frames")?;
@@ -679,14 +682,36 @@ mod tests {
         assert!(l.boxes().iter().filter(|b| b.op == Op::Join).all(|b| b.min[1] >= ends.0 && b.max[1] <= ends.1));
     }
 
+    /// The blocks are cut from the drag's board and the tongues from the cope's, so each is checked
+    /// against its own, whichever of the two is the narrower.
+    #[test]
+    fn lock_pieces_are_checked_against_the_board_they_are_cut_from() {
+        // A 120 mm tall part parted at its base: 50.8 mm in the drag (1 x 4, 88.9), 170.8 in the
+        // cope (1 x 8, 184.15). Blocks up to 88.9 fit; their tongue, 118.533, is far under 184.15.
+        // Parted at its top the boards swap, and the tongue stops the blocks at 88.9 x 3/4 = 66.675.
+        for (parting, boards, most, piece) in [(0.0, ("1 x 4", "1 x 8"), 88.9, "the drag's board"), (120.0, ("1 x 8", "1 x 4"), 66.675, "the cope's board")] {
+            let post = |block_width| layout(Sizes { block_width, ..sizes() }, [0.0; 3], [40.0, 30.0, 120.0], parting);
+            let l = post(most).unwrap();
+            assert_eq!((l.drag.0, l.cope.0), boards);
+            for c in l.cut_list() {
+                let width = BOARDS.iter().find(|b| b.0 == c.board).unwrap().1;
+                assert!(c.size[1] <= width + ROUND_UP_TOLERANCE, "{c:?}");
+            }
+            let (field, why) = post(most + 0.01).unwrap_err();
+            assert_eq!(field, "block_width");
+            assert!(why.contains(piece) && why.contains(&format!("at most {most} mm")), "{why}");
+        }
+    }
+
     /// Turned half a turn about Z and slid along the end boards by anything up to a board's
     /// thickness (past that the frames are plainly not on each other), or by the lock's offset,
     /// where two equal tongues would swap slots, a tongue still hits a block.
     #[test]
     fn the_cope_does_not_close_turned_end_for_end() {
-        for block_width in [15.0, 16.0, 20.0, 25.4, 38.1, 66.675] {
+        for block_width in [15.0, 16.0, 20.0, 25.4, 38.1, 66.675, 88.9, 200.0] {
             for play in [0.1, 0.508, 3.0] {
-                let l = plaque(Sizes { block_width, play, ..sizes() }).unwrap();
+                // 18 in tall, so both frames are a 1 x 12, which has room for the widest blocks.
+                let l = layout(Sizes { block_width, play, ..sizes() }, [0.0; 3], [7.0 * INCH, 7.0 * INCH, 18.0 * INCH], 9.0 * INCH).unwrap();
                 let joins = |half| l.boxes().into_iter().filter(|b| b.half == half && b.op == Op::Join).collect::<Vec<_>>();
                 let (blocks, tongues) = (joins(Half::Drag), joins(Half::Cope));
                 let closes = |turned: bool, shift: f64| {
