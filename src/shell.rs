@@ -7,7 +7,8 @@
 //! 3. grow the part by the wall, join the flange plate at the parting plane, cut the part out;
 //! 4. cut the bolt holes, split on the parting plane, refuse a half with the cavity still closed
 //!    inside it, add the keys;
-//! 5. estimate the charge from the outside's area and curvature, and the wall asked for.
+//! 5. estimate the charge from the outside's area and curvature, how thick the part is at each
+//!    place, and the wall asked for.
 //!
 //! The growing is `solid.combine`'s own tool offset: the part, grown by the wall, is cut from a
 //! block, which leaves the outside of the shell as a hole; a second block, cut by the first, is
@@ -227,21 +228,79 @@ fn area_and_curvature(mesh: &Mesh) -> (f64, f64) {
     (area, curvature)
 }
 
-/// About how much resin makes a wall `t` thick inside an outside of this area, curvature and
-/// volume (mm³): the layer under a surface, A t - M t² + 4/3 pi t³. Exact on a ball; a few percent
-/// high on sharp corners. None when the wall is more than the part can hold: the layer comes to
-/// nothing, or it, or a thinner wall's, fills the whole part.
-fn charge(area: f64, curvature: f64, volume: f64, t: f64) -> Option<f64> {
-    let layer = |t: f64| (area * t - curvature * t * t + 4.0 / 3.0 * PI * t.powi(3)).min(area * t);
-    // The layer grows until the surface inside it has shrunk to nothing (its slope is 0), then
-    // falls, so a wall past that is judged by the most the layer came to.
+/// How far off (%) the charge is said to be, high or low: when it fills up to half of the part, and
+/// when it fills more. Against exact distances on 25 parts, with walls of 0.5 to 5 mm, the most was
+/// 8 % and 16 %. That is what was seen, not a bound that can be proved.
+fn tolerance(resin: f64, volume: f64) -> u32 {
+    if resin <= 0.5 * volume { 10 } else { 20 }
+}
+
+/// Points over the surface that [`charge`] measures the part's depth at.
+const DEPTHS: usize = 1000;
+
+/// About how much resin makes a wall `t` thick inside `mesh`, which holds `volume` (mm³): the layer
+/// under a surface, A t - M t² + 4/3 pi t³, exact on a ball and a few percent high on sharp corners.
+/// Each place's wall is no thicker than half the part there: a thin plate or rod fills from both
+/// sides, and its layer must not be counted twice. The depth is measured straight in from points
+/// spread evenly over the surface. None when no hollow is left, or next to none: the layer fills the
+/// part, or the wall is past the most the layer comes to and fills over 0.9 of it (a judgement).
+fn charge(mesh: &Mesh, volume: f64, t: f64) -> Option<f64> {
+    let (area, curvature) = area_and_curvature(mesh);
+    // The layer grows until the surface inside it has shrunk to nothing (its slope is 0), then falls.
     let root = curvature * curvature - 4.0 * PI * area;
-    let most = if curvature > 0.0 && root >= 0.0 {
-        t.min((curvature - root.sqrt()) / (4.0 * PI))
+    let first = if curvature > 0.0 && root >= 0.0 {
+        (curvature - root.sqrt()) / (4.0 * PI)
     } else {
-        t
+        f64::INFINITY
     };
-    (layer(t) > 0.0 && layer(most) < volume).then(|| layer(t))
+    let layer = |t: f64| (area * t - curvature * t * t + 4.0 / 3.0 * PI * t.powi(3)).min(area * t);
+    let (mut sum, mut seen, mut k) = (0.0, 0.0, 0);
+    for corners in &mesh.triangles {
+        let [a, b, c] = corners.map(|i| mesh.points[i]);
+        let n = cross(sub(b, a), sub(c, a));
+        let len = dot(n, n).sqrt();
+        seen += len / 2.0;
+        while k < DEPTHS && (k as f64 + 0.5) * area < seen * DEPTHS as f64 {
+            // The next point of an even spread (the R2 sequence), folded into the triangle.
+            let (mut u, mut v) = (
+                (k as f64 * 0.754877666).fract(),
+                (k as f64 * 0.569840291).fract(),
+            );
+            if u + v > 1.0 {
+                (u, v) = (1.0 - u, 1.0 - v);
+            }
+            k += 1;
+            let p = [0, 1, 2].map(|i| a[i] + u * (b[i] - a[i]) + v * (c[i] - a[i]));
+            let depth = way_out(mesh, p, n.map(|x| -x / len));
+            sum += layer(t.min(depth / 2.0).min(first));
+        }
+    }
+    let resin = sum / k.max(1) as f64;
+    // Within rounding of the whole part is the whole part.
+    let full = resin >= volume * (1.0 - 1e-6) || (t >= first && resin > 0.9 * volume);
+    (resin > 0.0 && !full).then_some(resin)
+}
+
+/// How far from `p`, a point on the surface, the ray along `way` leaves the part.
+fn way_out(mesh: &Mesh, p: [f64; 3], way: [f64; 3]) -> f64 {
+    let hit = |corners: &[usize; 3]| {
+        let [a, b, c] = corners.map(|i| mesh.points[i]);
+        let (e, g, s) = (sub(b, a), sub(c, a), sub(p, a));
+        let h = cross(way, g);
+        let det = dot(e, h);
+        // Only a face the ray leaves by.
+        if det >= -1e-12 {
+            return None;
+        }
+        let q = cross(s, e);
+        let (u, v) = (dot(s, h) / det, dot(way, q) / det);
+        let d = dot(g, q) / det;
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && d > 1e-6).then_some(d)
+    };
+    mesh.triangles
+        .iter()
+        .filter_map(hit)
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// A block round `min`..`max` less `tool` grown by `grow`: what is outside the tool. Pieces the
@@ -402,8 +461,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             "`{part}` is open: its inside reaches the outside, like a cup or a tube. Rotocasting forms only the outside of a closed part, so close the opening first, or fill the inside"
         )));
     }
-    let (area, curvature) = area_and_curvature(&mesh);
-    let resin = charge(area, curvature, volume, o.part_wall).ok_or_else(|| {
+    let resin = charge(&mesh, volume, o.part_wall).ok_or_else(|| {
         invalid(
             "part_wall",
             format!(
@@ -552,14 +610,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     let holds = volume / 1000.0;
     let volume_cm3 = amount(resin, holds);
+    let off = tolerance(resin, holds);
     let weight_g = amount(resin * o.density, holds * o.density);
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
     let (draft_reply, draft_note) = features::draft_report(&mesh, f, o.draft);
     let mut notes = vec![format!(
-        "the charge is an estimate, about {} cm³ ({} g) for a {} mm wall: it does not count what stays in the cup or leaks at the flange, and the wall comes out uneven. Try one part and weigh it",
+        "the charge is an estimate, not an exact amount: about {} cm³ ({} g) for an even {} mm wall, give or take about {} %. Places thinner than two walls come out solid, and that is counted. What stays in the cup or leaks at the flange is not, and the wall comes out uneven. Try one part and weigh it",
         volume_cm3,
         weight_g,
-        r(o.part_wall)
+        r(o.part_wall),
+        off
     )];
     notes.extend(undercut_note);
     notes.extend(draft_note);
@@ -568,8 +628,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let size = [0, 1, 2].map(|i| r(size[i] - base[i]));
     Ok(json!({
         "summary": format!(
-            "Made {top} and {bottom}, a {} mm shell round {part}, {} x {} x {} mm with its flange, opening along {}. Charge about {} cm³ ({} g) of resin (an estimate).",
-            r(o.wall), size[0], size[1], size[2], f.axis_name(), volume_cm3, weight_g
+            "Made {top} and {bottom}, a {} mm shell round {part}, {} x {} x {} mm with its flange, opening along {}. Charge about {} cm³ ({} g) of resin (an estimate, give or take about {} %).",
+            r(o.wall), size[0], size[1], size[2], f.axis_name(), volume_cm3, weight_g, off
         ),
         "part": part,
         "halves": {"top": top, "bottom": bottom},
@@ -582,7 +642,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "keys": keys,
         "bolt_holes": bolt_holes,
         "charge": {
-            "estimate": true, "wall_mm": r(o.part_wall), "density_g_cm3": o.density,
+            "estimate": true, "tolerance_percent": off, "wall_mm": r(o.part_wall), "density_g_cm3": o.density,
             "volume_cm3": volume_cm3, "weight_g": weight_g
         },
         "undercuts": undercut_reply,
@@ -660,35 +720,121 @@ mod tests {
         near(area, 5200.0, 1e-9);
         near(curvature, 360.0 * PI / 2.0 / 2.0, 1e-9);
         // 2 mm: 24000 - 16 x 26 x 36 = 9024 mm³. The estimate is a little over, never under.
-        let c = charge(area, curvature, 24000.0, 2.0).unwrap();
+        let c = charge(&m, 24000.0, 2.0).unwrap();
         near(c, 10400.0 - 90.0 * PI * 4.0 + 32.0 / 3.0 * PI, 1e-6);
         assert!(c > 9024.0 && c < 9024.0 * 1.04, "{c}");
     }
 
     #[test]
     fn a_balls_charge_is_the_ball_less_a_smaller_one() {
-        let (area, curvature) = area_and_curvature(&ball(25.0, 48));
+        let m = ball(25.0, 48);
         let whole = 4.0 / 3.0 * PI * 25f64.powi(3);
         // 4/3 pi (25³ - 22³) = 4.18879 x 4977 = 20847.6 mm³.
         let by_hand = whole - 4.0 / 3.0 * PI * 22f64.powi(3);
         near(by_hand, 20847.6, 0.1);
         near(
-            charge(area, curvature, whole, 3.0).unwrap(),
+            charge(&m, whole, 3.0).unwrap(),
             by_hand,
             0.01 * by_hand,
         );
+    }
+
+    /// A block standing in the middle of a square plate, both from Z 0, as one closed surface.
+    fn block_on_plate(plate: f64, thick: f64, block: f64, height: f64) -> Mesh {
+        let (a, b) = ((plate - block) / 2.0, (plate + block) / 2.0);
+        let square = |lo: f64, hi: f64, z: f64| [[lo, lo, z], [hi, lo, z], [hi, hi, z], [lo, hi, z]];
+        // Four rings of four corners: the plate's bottom and top, the block's foot and top.
+        let points = [
+            square(0.0, plate, 0.0),
+            square(0.0, plate, thick),
+            square(a, b, thick),
+            square(a, b, height),
+        ]
+        .concat();
+        let mut triangles = vec![[0, 2, 1], [0, 3, 2], [12, 13, 14], [12, 14, 15]];
+        for ring in 0..3 {
+            for i in 0..4 {
+                let (p, q) = (4 * ring + i, 4 * ring + (i + 1) % 4);
+                triangles.extend([[p, q, q + 4], [p, q + 4, p + 4]]);
+            }
+        }
+        Mesh { points, triangles }
+    }
+
+    /// A round rod of radius `r` along Z, closed, with `n` flat sides.
+    fn rod(r: f64, length: f64, n: usize) -> Mesh {
+        let mut points = vec![[0.0, 0.0, 0.0], [0.0, 0.0, length]];
+        for i in 0..n {
+            let a = TAU * i as f64 / n as f64;
+            points.extend([0.0, length].map(|z| [r * a.cos(), r * a.sin(), z]));
+        }
+        let mut triangles = Vec::new();
+        for i in 0..n {
+            let (p, q) = (2 + 2 * i, 2 + 2 * ((i + 1) % n));
+            triangles.extend([[0, q, p], [1, p + 1, q + 1], [p, q, q + 1], [p, q + 1, p + 1]]);
+        }
+        Mesh { points, triangles }
+    }
+
+    /// The solid less its hollow, by hand, for the default 2 mm wall and one more, within the
+    /// tolerance that the reply gives.
+    #[test]
+    fn the_charge_is_near_the_volumes_worked_out_by_hand() {
+        let round = |r: f64| 4.0 / 3.0 * PI * r.powi(3);
+        let on_3 = block_on_plate(80.0, 3.0, 30.0, 30.0);
+        let on_2 = block_on_plate(100.0, 2.0, 40.0, 40.0);
+        let block = cuboid([0.0; 3], [30.0, 20.0, 10.0]);
+        for (name, mesh, volume, wall, by_hand) in [
+            // The plate fills: 80 x 80 x 3 + 30 x 30 x 27 = 43500, less a hollow of 26 x 26 x 26 =
+            // 17576. (The hollow is up to 0.3 mm wider at its foot, 9 mm³ in all, left out here.)
+            ("block on a 3 mm plate", &on_3, 43500.0, 2.0, 25924.0),
+            // 43500 - 24 x 24 x 24: the hollow starts at the plate's top.
+            ("the same, 3 mm wall", &on_3, 43500.0, 3.0, 29676.0),
+            // 100 x 100 x 2 + 40 x 40 x 38 = 80800, less 36 x 36 x 36 = 46656.
+            ("cube on a 2 mm plate", &on_2, 80800.0, 2.0, 34144.0),
+            // 6000 - 26 x 16 x 6.
+            ("plain block", &block, 6000.0, 2.0, 3504.0),
+            // 6000 - 24 x 14 x 4.
+            ("the same, 3 mm wall", &block, 6000.0, 3.0, 4656.0),
+            // 4/3 pi (15³ - 13³) = 4.18879 x 1178 = 4934.4: the 30 mm test part `ball`.
+            ("ball", &ball(15.0, 48), round(15.0), 2.0, 4934.4),
+        ] {
+            let c = charge(mesh, volume, wall).unwrap_or_else(|| panic!("{name}: refused"));
+            let off = 100.0 * (c / by_hand - 1.0);
+            assert!(off.abs() <= f64::from(tolerance(c, volume)), "{name}: {c}, {off} % off");
+            // Closer than the reply says, so that a change for the worse shows here.
+            assert!(off.abs() <= 8.0, "{name}: {c}, {off} % off");
+        }
+    }
+
+    #[test]
+    fn a_thin_rod_that_fills_has_no_charge() {
+        // 4 mm across: a 2 mm wall or more leaves no hollow in its 1257 mm³.
+        let m = rod(2.0, 100.0, 96);
+        let volume = PI * 4.0 * 100.0;
+        for t in [2.0, 2.5, 3.0, 4.0] {
+            assert_eq!(charge(&m, volume, t), None, "{t} mm");
+        }
+        // 1 mm: 1256.6 - pi x 1 x 98 = 948.8 mm³.
+        let c = charge(&m, volume, 1.0).unwrap();
+        near(c, 948.8, 0.02 * 948.8);
+    }
+
+    #[test]
+    fn the_tolerance_grows_when_the_charge_fills_over_half() {
+        assert_eq!((tolerance(1.0, 10.0), tolerance(5.0, 10.0), tolerance(5.1, 10.0)), (10, 10, 20));
     }
 
     #[test]
     fn a_wall_a_bar_cannot_hold_has_no_charge() {
         // 100 x 4 x 4 mm: no wall of 2 mm or more leaves a hollow. The layer's formula alone gives
         // less than the bar's 1600 mm³ at 4 mm, and less than nothing at 6 mm.
-        let (area, curvature) = area_and_curvature(&cuboid([0.0; 3], [100.0, 4.0, 4.0]));
+        let m = cuboid([0.0; 3], [100.0, 4.0, 4.0]);
         for t in [2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0] {
-            assert_eq!(charge(area, curvature, 1600.0, t), None, "{t} mm");
+            assert_eq!(charge(&m, 1600.0, t), None, "{t} mm");
         }
         // 1 mm: 1600 - 98 x 2 x 2 = 1208 mm³.
-        let c = charge(area, curvature, 1600.0, 1.0).unwrap();
+        let c = charge(&m, 1600.0, 1.0).unwrap();
         assert!(c > 1208.0 && c < 1208.0 * 1.1, "{c}");
     }
 
@@ -840,8 +986,8 @@ mod tests {
     #[test]
     fn a_rounded_charge_is_always_less_than_the_cavity_holds() {
         // The 10.6 x 10 x 10 mm bar with a 2.65 mm wall: 1.0564 of its 1.06 cm³, not 1.1.
-        let (area, curvature) = area_and_curvature(&cuboid([0.0; 3], [10.6, 10.0, 10.0]));
-        let c = charge(area, curvature, 1060.0, 2.65).unwrap() / 1000.0;
+        let m = cuboid([0.0; 3], [10.6, 10.0, 10.0]);
+        let c = charge(&m, 1060.0, 2.65).unwrap() / 1000.0;
         near(c, 1.0564, 1e-4);
         assert_eq!(amount(c, 1.06), 1.056);
         assert_eq!(amount(c, 1.0595), 1.056);
@@ -857,18 +1003,18 @@ mod tests {
     fn a_charge_leaves_a_hollow_at_every_size_wall_and_density() {
         let mut given = 0;
         for size in [[1.0; 3], [3.3, 2.7, 9.1], [30.0, 20.0, 10.0], [100.0, 4.0, 4.0], [333.0, 250.0, 90.0]] {
-            let (area, curvature) = area_and_curvature(&cuboid([0.0; 3], size));
+            let m = cuboid([0.0; 3], size);
             let volume = size[0] * size[1] * size[2];
             let widest = size.iter().copied().fold(f64::INFINITY, f64::min) / 2.0;
             // The thickest wall that still leaves a hollow, by halving, and walls up to a hair of it.
             let (mut low, mut high) = (0.0, widest);
             for _ in 0..60 {
                 let t = (low + high) / 2.0;
-                if charge(area, curvature, volume, t).is_some() { low = t } else { high = t }
+                if charge(&m, volume, t).is_some() { low = t } else { high = t }
             }
             let near_limit = (1..12).map(|k| low * (1.0 - 10f64.powi(-k)));
             for t in (1..400).map(|k| widest * k as f64 / 400.0).chain(near_limit).chain([low]) {
-                let Some(layer) = charge(area, curvature, volume, t) else { continue };
+                let Some(layer) = charge(&m, volume, t) else { continue };
                 for density in [0.013, 0.9, 1.0, 1.05, 1.1, 7.7] {
                     let (x, most) = (layer / 1000.0 * density, volume / 1000.0 * density);
                     let shown = amount(x, most);

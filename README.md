@@ -135,9 +135,12 @@ the resin has set on its walls and leaves a hollow part. Only the part's outside
 - **No vent or fill hole**: the tool makes neither yet, so the only way into the cavity is between the
   two halves.
 - **The charge**: from the finished wall thickness and the resin's density, about how much resin to
-  pour in, in cm³ and grams. It is an **estimate**, a few percent high on parts with sharp corners, and
-  leaves out what stays in the mixing cup. Cast one part, weigh it, and correct from there. A wall
-  so thick that the estimate fills the whole part is refused. The density starts at 1.05 g/cm³, the
+  pour in, in cm³ and grams. It is an **estimate**, not an exact amount: take it as **within about 10 %**
+  when the resin fills up to half of the part, and **about 20 %** when it fills more. The reply says
+  which. (The most seen on 25 test shapes was 8 % and 16 %; it is most often a little high.) Places
+  thinner than two finished walls come out solid, and the charge allows for that. It leaves out what
+  stays in the mixing cup. Cast one part, weigh it, and correct from there. A wall so thick that the
+  estimate fills the whole part, or nearly, is refused. The density starts at 1.05 g/cm³, the
   value for Smooth-Cast 65D in Smooth-On's *Technical Reference Chart, Urethane Plastic*: type in your
   own resin's.
 - **Checks**: undercuts and draft, as for the casting mold. **Lay out for printing** turns the top half

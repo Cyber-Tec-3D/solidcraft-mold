@@ -1,0 +1,22 @@
+{
+  "entry": "shell-mold",
+  "design": "block-on-3mm-plate.sc",
+  "params": {
+    "part_wall": 3
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "charge": {
+          "estimate": true,
+          "volume_cm3": 31.9,
+          "weight_g": 33.5,
+          "tolerance_percent": 20
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "entry": "shell-mold",
+  "design": "cube-on-2mm-plate.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "charge": {
+          "estimate": true,
+          "volume_cm3": 35.4,
+          "weight_g": 37.2,
+          "tolerance_percent": 10
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
