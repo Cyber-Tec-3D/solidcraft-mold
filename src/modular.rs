@@ -9,6 +9,7 @@
 use crate::casting::{num, positive};
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, run, step};
+use crate::mesh::{Columns, Mesh};
 use crate::plan;
 use serde_json::{Value, json};
 
@@ -161,11 +162,120 @@ pub fn silicone_ml(inside_x: f64, inside_y: f64, fill: f64, part_volume: f64) ->
     (inside_x * inside_y * fill - part_volume).max(0.0) / 1000.0
 }
 
-/// The silicone the corners of the box hold beyond the part and the silicone thickness round it,
-/// in ml: the inside area less the part's bounding box grown by the gap in both directions,
-/// times the fill height. An estimate, to show what fillers would save.
-pub fn corner_waste_ml(inside_x: f64, inside_y: f64, fill: f64, need_x: f64, need_y: f64) -> f64 {
-    (inside_x * inside_y - need_x * need_y).max(0.0) * fill / 1000.0
+/// The silicone the corners of the box hold beyond the part and its gap, in ml: the plan area of
+/// the box that is farther than `gap` from the part's shadow seen from above (the columns through
+/// its mesh that hold material, [`Columns`]), times the fill height. A round part in a square box
+/// leaves the corners fillable, so the shadow, not the part's bounding box, is what the gap is
+/// measured from. An estimate on a grid over the box's plan, to show what fillers would save.
+pub fn corner_waste_ml(
+    mesh: &Mesh,
+    centre: (f64, f64),
+    inside_x: f64,
+    inside_y: f64,
+    fill: f64,
+    gap: f64,
+) -> f64 {
+    // A grid over the box's plan, about a tenth of a millimetre a cell (capped so the work stays
+    // small): fine enough that the shadow's edge is read closely, so an "about" stays an about.
+    let n = ((inside_x.max(inside_y) / 0.1).ceil() as usize).clamp(16, 512);
+    let cell = [inside_x / n as f64, inside_y / n as f64];
+    let columns = Columns::new(mesh);
+    let min = [centre.0 - inside_x / 2.0, centre.1 - inside_y / 2.0];
+    // Whether each cell's middle holds material, and how far it is from the nearest middle that
+    // does: the exact Euclidean distance transform of the shadow, not a chamfer, which over-reads
+    // the distance at slanted angles.
+    let mut seed = vec![false; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            let u = min[0] + (i as f64 + 0.5) * cell[0];
+            let v = min[1] + (j as f64 + 0.5) * cell[1];
+            seed[i * n + j] = !columns.runs(u, v).is_empty();
+        }
+    }
+    let dist = distance_to_seeds(&seed, n, cell);
+    let waste = dist
+        .iter()
+        .zip(seed.iter())
+        .filter(|&(d, s)| !s && *d > gap)
+        .count() as f64
+        * cell[0]
+        * cell[1];
+    waste * fill / 1000.0
+}
+
+/// The exact Euclidean distance in mm from every cell of an `n` by `n` grid (cells `cell` across)
+/// to the nearest seeded cell: the separable squared-distance transform of Felzenszwalb and
+/// Huttenlocher (a lower envelope of parabolas per line), so the shadow is read exactly and not
+/// by a chamfer that over-reads the distance at slanted angles. Cells a column has no seed for
+/// stay at infinity.
+fn distance_to_seeds(seed: &[bool], n: usize, cell: [f64; 2]) -> Vec<f64> {
+    // Along the rows, in cells: a seed is 0, so the cell's y size does not change the envelope.
+    let mut rows = vec![f64::INFINITY; n * n];
+    for i in 0..n {
+        let f: Vec<f64> = (0..n)
+            .map(|j| if seed[i * n + j] { 0.0 } else { f64::INFINITY })
+            .collect();
+        rows[i * n..(i + 1) * n].copy_from_slice(&edt_1d(&f));
+    }
+    // Down the columns, scaled so a step of one cell is `cell` mm in each direction.
+    let scale = (cell[1] / cell[0]).powi(2);
+    let mut out = vec![f64::INFINITY; n * n];
+    for j in 0..n {
+        let f: Vec<f64> = (0..n).map(|i| rows[i * n + j] * scale).collect();
+        let d = edt_1d(&f);
+        for i in 0..n {
+            out[i * n + j] = cell[0] * d[i].sqrt();
+        }
+    }
+    out
+}
+
+/// The lower envelope of the parabolas `(x - q)^2 + f[q]` over the `q` with a finite `f[q]`,
+/// evaluated at every integer `x`: the squared distance from each `x` to the nearest `q` with a
+/// finite `f[q]`.
+fn edt_1d(f: &[f64]) -> Vec<f64> {
+    let n = f.len();
+    let mut d = vec![f64::INFINITY; n];
+    // v: the parabolas on the envelope, in the order they win as x grows; z: where each starts
+    // winning (z[0] is -inf, the first parabola wins from the start).
+    let mut v: Vec<usize> = Vec::new();
+    let mut z: Vec<f64> = Vec::new();
+    let cross = |p: usize, q: usize| {
+        (f[q] + (q as f64) * (q as f64) - f[p] - (p as f64) * (p as f64)) / (2.0 * (q - p) as f64)
+    };
+    for (q, fq) in f.iter().enumerate() {
+        if !fq.is_finite() {
+            continue;
+        }
+        while v.len() >= 2 {
+            let p = v[v.len() - 1];
+            if cross(p, q) <= z[v.len() - 1] {
+                v.pop();
+                z.pop();
+            } else {
+                break;
+            }
+        }
+        if v.is_empty() {
+            v.push(q);
+            z.push(f64::NEG_INFINITY);
+        } else {
+            let s = cross(v[v.len() - 1], q);
+            v.push(q);
+            z.push(s);
+        }
+    }
+    if !v.is_empty() {
+    let mut k = 0usize;
+    for (x, dx) in d.iter_mut().enumerate() {
+        while k + 1 < v.len() && z[k + 1] <= x as f64 {
+            k += 1;
+        }
+        let p = v[k] as f64;
+        *dx = (x as f64 - p) * (x as f64 - p) + f[v[k]];
+    }
+    }
+    d
 }
 
 /// The layers a box needs to be twice the height of the silicone, for degassing it in the box.
@@ -196,6 +306,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let part = &parts[0];
     step(0.0, "Reading the part")?;
     let (min, max, part_volume) = host::solid_box(part)?;
+    // The part's mesh, for the corner waste: the shadow seen from above is read from it. Refused
+    // before any edit when the mesh cannot be read (a turned component, too many faces).
+    let mesh = host::part_mesh(part, min, max)?;
 
     // The part stands on the base plate: the box's inside is the silicone thickness all round and
     // over it, and the layers follow the fill height.
@@ -230,10 +343,57 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         [cx + hx, cy + hy, z0 + fill],
         "Silicone",
     )?;
+    // The cut can leave pieces of silicone that open only onto the base plate (a hollow under the
+    // part): silicone cannot flow into them when the box is poured. Read the pieces back, keep
+    // the ones that reach the top of the fill, remove the others, and take their volume out of
+    // the amount to mix.
+    let names_before = run("inspect.measure", json!({"names_only": true}))?;
     run(
         "solid.combine",
         json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}),
     )?;
+    let names_after = run("inspect.measure", json!({"names_only": true}))?;
+    let listed = |m: &Value| -> Vec<String> {
+        m["bodies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|b| b["name"].as_str().map(str::to_string))
+            .collect()
+    };
+    let before = listed(&names_before);
+    let pieces: Vec<String> =
+        listed(&names_after).into_iter().filter(|n| !before.contains(n)).collect();
+    let mut removed_ml = 0.0;
+    if !pieces.is_empty() {
+        let mut measured = vec![silicone.clone()];
+        measured.extend(pieces);
+        let m = run("inspect.measure", json!({"bodies": measured}))?;
+        let mut reaches_top = Vec::new();
+        for name in &measured {
+            let b = m["bodies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|b| b["name"] == *name);
+            let top = b.and_then(|b| host::triple(&b["bbox"]["max"])).map(|t| t[2]);
+            match top {
+                Some(top) if top >= z0 + fill - 1e-6 => reaches_top.push(name.clone()),
+                Some(_) => {
+                    removed_ml += b.and_then(|b| b["volume_mm3"].as_f64()).unwrap_or(0.0) / 1000.0;
+                    run("solid.remove", json!({"bodies": [name]}))?;
+                }
+                None => {
+                    return Err(PluginError::Trap(format!("`{name}` could not be measured")));
+                }
+            }
+        }
+        if reaches_top.is_empty() {
+            return Err(PluginError::Unsupported(
+                "the silicone came out in pieces that do not reach the top of the fill, so nothing can be poured from the box: this should not happen for a part with silicone round it; re-run the tool, and if it happens again, report it".into(),
+            ));
+        }
+    }
 
     host::colour(&walls, "#9aa5b1")?;
     host::colour(&silicone, "#b9ddf8")?;
@@ -241,20 +401,30 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     host::reveal(&[&walls, &silicone])?;
 
     let r = plan::round;
-    let ml = silicone_ml(lay.inside_x, lay.inside_y, fill, part_volume);
-    let waste = corner_waste_ml(lay.inside_x, lay.inside_y, fill, need[0], need[1]);
+    let ml = (silicone_ml(lay.inside_x, lay.inside_y, fill, part_volume) - removed_ml).max(0.0);
+    let waste = corner_waste_ml(&mesh, (cx, cy), lay.inside_x, lay.inside_y, fill, o.gap);
     let in_box = (ml * 10.0).round() / 10.0;
+    let grams = (ml * o.density).round();
     let mixed = (ml * 1.1).ceil() as usize;
+    let mixed_grams = (mixed as f64 * o.density).round();
     let mut notes = vec![
         format!(
-            "{} ml in the box; mix {} ml (10 % extra), and pour it to {} mm above the part",
+            "{} ml in the box (about {} g); mix {} ml, about {} g (10 % extra), and pour it to {} mm above the part",
             in_box,
+            grams,
             mixed,
+            mixed_grams,
             r(o.gap)
         ),
         "the box has no bottom: set it on tape, film or a board, sealed well, before you pour"
             .to_string(),
     ];
+    if removed_ml > 0.0 {
+        notes.push(format!(
+            "the hollow under the part stays empty: silicone cannot flow into a hollow that opens only onto the base plate, so about {} ml under the part stays empty: turn the part over, or plug the hollow with clay before you pour",
+            r(removed_ml)
+        ));
+    }
     let degas = degas_layers(kit, fill);
     if degas > lay.layers {
         notes.push(format!(
@@ -264,7 +434,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     if r(waste) > 0.0 {
         notes.push(format!(
-            "a square box round the part leaves about {} ml of silicone in its corners beyond the part and the silicone round it: add filler to save silicone",
+            "a square box round the part leaves about {} ml of silicone in its corners, farther than the gap from the part: add filler to save silicone",
             r(waste)
         ));
     }
@@ -401,18 +571,48 @@ mod tests {
         assert!(layout(&kit(), 400.0, 400.0, 30.0).is_err());
     }
 
+    /// A closed n-gon prism of the given radius and height, standing on z = 0.
+    fn prism(n: usize, radius: f64, height: f64) -> Mesh {
+        let mut points = vec![[0.0, 0.0, 0.0], [0.0, 0.0, height]];
+        for k in 0..n {
+            let a = 2.0 * std::f64::consts::PI * k as f64 / n as f64;
+            points.push([radius * a.cos(), radius * a.sin(), 0.0]);
+            points.push([radius * a.cos(), radius * a.sin(), height]);
+        }
+        let mut triangles = Vec::new();
+        for k in 0..n {
+            let b0 = 2 + 2 * k;
+            let (t0, b1, t1) = (b0 + 1, 2 + 2 * ((k + 1) % n), 3 + 2 * ((k + 1) % n));
+            triangles.push([0, b1, b0]);
+            triangles.push([1, t0, t1]);
+            triangles.push([b0, b1, t1]);
+            triangles.push([b0, t1, t0]);
+        }
+        Mesh { points, triangles }
+    }
+
     #[test]
-    fn the_corners_hold_this_much_silicone() {
-        // A 61 mm square part with 12.7 mm of silicone round it in a 101.3 mm square box,
-        // filled 82.7 mm: the corners beyond the part and its silicone hold
-        // (101.3^2 - 86.4^2) x 82.7 mm3, about 231.29 ml.
-        let waste = corner_waste_ml(101.3, 101.3, 82.7, 61.0 + 2.0 * 12.7, 61.0 + 2.0 * 12.7);
-        close(waste, 231.289571);
-        // A 25.4 mm cube in the corners-only box (50.8 mm square) fits exactly: no waste at
-        // all, and so no filler advice.
-        close(
-            corner_waste_ml(50.8, 50.8, 30.0, 25.4 + 2.0 * 12.7, 25.4 + 2.0 * 12.7),
-            0.0,
-        );
+    fn a_round_part_in_a_square_box_wastes_the_corners() {
+        // A 30 mm disc part, 25 mm tall, in the corners-only box (50.8 mm square) with 10.4 mm
+        // of silicone round it, filled 35.4 mm: the plan area farther than the gap from the
+        // disc is the box less the disc grown by the gap, (50.8^2 - pi x 25.4^2) mm2, times the
+        // fill height: about 19.6 ml (Steiner on the 96-gon gives 19.63).
+        let disc = prism(96, 15.0, 25.0);
+        let waste = corner_waste_ml(&disc, (0.0, 0.0), 50.8, 50.8, 35.4, 10.4);
+        assert!((waste - 19.63).abs() < 0.4, "{waste} is not about 19.63");
+    }
+
+    #[test]
+    fn a_cube_in_a_box_that_fits_it_exactly_still_wastes_a_little() {
+        // A 25.4 mm cube in the corners-only box (50.8 mm square) with 12.7 mm of silicone round
+        // it, filled 38.1 mm: the box fits the cube and its gap exactly along the sides, but the
+        // box's corners are farther than the gap from the cube's shadow: four wedges of
+        // 12.7^2 x (1 - pi/4) mm2, 5.27 ml exactly, read as about 5.5 (the shadow is read on a
+        // grid of cells, whose middles sit a half cell inside the shadow's edge). Not zero: the
+        // wedges are real silicone beyond the gap, and any estimate fine enough for the round
+        // part's corners reads them.
+        let cube = crate::mesh::tests::cuboid([-12.7, -12.7, 0.0], [12.7, 12.7, 25.4]);
+        let waste = corner_waste_ml(&cube, (0.0, 0.0), 50.8, 50.8, 38.1, 12.7);
+        assert!((waste - 5.275).abs() < 0.35, "{waste} is not about 5.275");
     }
 }
