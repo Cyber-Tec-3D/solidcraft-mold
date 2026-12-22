@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "block-pocket.sc",
+  "params": {"parting": "height", "parting_height": 9.9, "vent": true, "vent_diameter": 10},
+  "expect": {"error": "invalid_input", "message": "loose piece"}
+}

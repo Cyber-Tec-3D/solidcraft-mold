@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "block.sc",
+  "params": {"part_wall": 4},
+  "expect": {"error": "invalid_input", "message": "fill the whole part"}
+}

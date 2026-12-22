@@ -249,10 +249,19 @@ fn area_and_curvature(mesh: &Mesh) -> (f64, f64) {
 
 /// About how much resin makes a wall `t` thick inside an outside of this area, curvature and
 /// volume (mm³): the layer under a surface, A t - M t² + 4/3 pi t³. Exact on a ball; a few percent
-/// high on sharp corners.
-fn charge(area: f64, curvature: f64, volume: f64, t: f64) -> f64 {
-    let layer = area * t - curvature * t * t + 4.0 / 3.0 * PI * t.powi(3);
-    layer.clamp(0.0, volume.min(area * t))
+/// high on sharp corners. None when the wall is more than the part can hold: the layer comes to
+/// nothing, or it, or a thinner wall's, fills the whole part.
+fn charge(area: f64, curvature: f64, volume: f64, t: f64) -> Option<f64> {
+    let layer = |t: f64| (area * t - curvature * t * t + 4.0 / 3.0 * PI * t.powi(3)).min(area * t);
+    // The layer grows until the surface inside it has shrunk to nothing (its slope is 0), then
+    // falls, so a wall past that is judged by the most the layer came to.
+    let root = curvature * curvature - 4.0 * PI * area;
+    let most = if curvature > 0.0 && root >= 0.0 {
+        t.min((curvature - root.sqrt()) / (4.0 * PI))
+    } else {
+        t
+    };
+    (layer(t) > 0.0 && layer(most) < volume).then(|| layer(t))
 }
 
 /// Where the vent starts: the farthest the whole width of it has to reach to open into the
@@ -434,6 +443,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             "`{part}` is open: its inside reaches the outside, like a cup or a tube. Rotocasting forms only the outside of a closed part, so close the opening first, or fill the inside"
         )));
     }
+    let (area, curvature) = area_and_curvature(&mesh);
+    let resin = charge(area, curvature, volume, o.part_wall).ok_or_else(|| {
+        invalid(
+            "part_wall",
+            format!(
+                "by the estimate, the resin for a {} mm finished wall would fill the whole part and leave no hollow: make the finished wall thinner",
+                r(o.part_wall)
+            ),
+        )
+    })? / 1000.0;
 
     step(0.2, "Finding the parting plane")?;
     let local = mesh.local(f);
@@ -501,7 +520,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             } else {
                 (all.min[2] - 1.0, start - 1.0)
             };
+            let before = host::body_count()?;
             features::hole(&mold, f, u, v, from, to, vent.diameter)?;
+            if host::body_count()? != before {
+                return Err(invalid(
+                    "vent",
+                    "the vent would cut a loose piece off the shell there: move it, or make it smaller",
+                ));
+            }
             json!({"half": if vent.top { "top" } else { "bottom" }, "at": f.world(u, v, start).map(r), "diameter": vent.diameter})
         }
         None => Value::Null,
@@ -553,29 +579,15 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(1.0, "Done")?;
     host::reveal(&[&top, &bottom])?;
 
-    let (area, curvature) = area_and_curvature(&mesh);
-    let resin = charge(area, curvature, volume, o.part_wall) / 1000.0;
     let (volume_cm3, weight_g) = (amount(resin), amount(resin * o.density));
-    // The estimate runs high on thick walls: as much as the whole part, it is only a limit.
-    let upper_limit = volume_cm3 >= amount(volume / 1000.0);
-    let about = if upper_limit { "less than" } else { "about" };
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
     let (draft_reply, draft_note) = features::draft_report(&mesh, f, o.draft);
-    let mut notes = vec![if upper_limit {
-        format!(
-            "a {} mm finished wall is too thick here to estimate the charge: {} cm³ ({} g) fills the whole part and leaves no hollow, so pour less than that, or make the finished wall thinner",
-            r(o.part_wall),
-            volume_cm3,
-            weight_g
-        )
-    } else {
-        format!(
-            "the charge is an estimate, about {} cm³ ({} g) for a {} mm wall: it does not count what stays in the cup or leaks at the flange, and the wall comes out uneven. Try one part and weigh it",
-            volume_cm3,
-            weight_g,
-            r(o.part_wall)
-        )
-    }];
+    let mut notes = vec![format!(
+        "the charge is an estimate, about {} cm³ ({} g) for a {} mm wall: it does not count what stays in the cup or leaks at the flange, and the wall comes out uneven. Try one part and weigh it",
+        volume_cm3,
+        weight_g,
+        r(o.part_wall)
+    )];
     notes.extend(undercut_note);
     notes.extend(draft_note);
     let size = corner(&all.max);
@@ -583,7 +595,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let size = [0, 1, 2].map(|i| r(size[i] - base[i]));
     Ok(json!({
         "summary": format!(
-            "Made {top} and {bottom}, a {} mm shell round {part}, {} x {} x {} mm with its flange, opening along {}. Charge {about} {} cm³ ({} g) of resin (an estimate).",
+            "Made {top} and {bottom}, a {} mm shell round {part}, {} x {} x {} mm with its flange, opening along {}. Charge about {} cm³ ({} g) of resin (an estimate).",
             r(o.wall), size[0], size[1], size[2], f.axis_name(), volume_cm3, weight_g
         ),
         "part": part,
@@ -599,7 +611,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "vent": vent_reply,
         "charge": {
             "estimate": true, "wall_mm": r(o.part_wall), "density_g_cm3": o.density,
-            "volume_cm3": volume_cm3, "weight_g": weight_g, "upper_limit": upper_limit
+            "volume_cm3": volume_cm3, "weight_g": weight_g
         },
         "undercuts": undercut_reply,
         "draft": draft_reply,
@@ -675,7 +687,7 @@ mod tests {
         near(area, 5200.0, 1e-9);
         near(curvature, 360.0 * PI / 2.0 / 2.0, 1e-9);
         // 2 mm: 24000 - 16 x 26 x 36 = 9024 mm³. The estimate is a little over, never under.
-        let c = charge(area, curvature, 24000.0, 2.0);
+        let c = charge(area, curvature, 24000.0, 2.0).unwrap();
         near(c, 10400.0 - 90.0 * PI * 4.0 + 32.0 / 3.0 * PI, 1e-6);
         assert!(c > 9024.0 && c < 9024.0 * 1.04, "{c}");
     }
@@ -687,7 +699,24 @@ mod tests {
         // 4/3 pi (25³ - 22³) = 4.18879 x 4977 = 20847.6 mm³.
         let by_hand = whole - 4.0 / 3.0 * PI * 22f64.powi(3);
         near(by_hand, 20847.6, 0.1);
-        near(charge(area, curvature, whole, 3.0), by_hand, 0.01 * by_hand);
+        near(
+            charge(area, curvature, whole, 3.0).unwrap(),
+            by_hand,
+            0.01 * by_hand,
+        );
+    }
+
+    #[test]
+    fn a_wall_a_bar_cannot_hold_has_no_charge() {
+        // 100 x 4 x 4 mm: no wall of 2 mm or more leaves a hollow. The layer's formula alone gives
+        // less than the bar's 1600 mm³ at 4 mm, and less than nothing at 6 mm.
+        let (area, curvature) = area_and_curvature(&cuboid([0.0; 3], [100.0, 4.0, 4.0]));
+        for t in [2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0] {
+            assert_eq!(charge(area, curvature, 1600.0, t), None, "{t} mm");
+        }
+        // 1 mm: 1600 - 98 x 2 x 2 = 1208 mm³.
+        let c = charge(area, curvature, 1600.0, 1.0).unwrap();
+        assert!(c > 1208.0 && c < 1208.0 * 1.1, "{c}");
     }
 
     #[test]
