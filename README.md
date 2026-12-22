@@ -66,6 +66,9 @@ pieces would be sealed in. Join them in a mesh editor, or insert each as its own
 all. A figure nearly always has undercuts, and two rigid halves lock on
 them: read the undercut note.
 
+The mesh can be in a component, turned or moved any way. The design itself has to be active, not a
+component: with one active the tool can't tell how the mesh is turned, and refuses.
+
 ## Injection mold
 
 ![Four cavities of a lid, parted at their rims, fed from one sprue: the core insert seen from above](docs/four-cavities.png)

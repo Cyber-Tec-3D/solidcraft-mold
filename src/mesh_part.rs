@@ -122,13 +122,30 @@ pub fn find(parts: &[String]) -> Result<Vec<MeshPart>, PluginError> {
 /// If the part is one of the meshes, its copy made into a solid, and its triangles. The triangles
 /// are checked first: a conversion that fails ends the run with SolidCraft's own message.
 pub fn solid_copy(meshes: &[MeshPart], part: &str, name: &str) -> Result<Option<(String, Mesh)>, PluginError> {
-    let Some(m) = meshes.iter().find(|m| m.part == part) else { return Ok(None) };
-    let mesh = host::part_mesh(part, m.min, m.max)?;
-    one_piece(part, &mesh).and_then(|()| some_inside(part, &mesh)).map_err(PluginError::Unsupported)?;
+    if !meshes.iter().any(|m| m.part == part) {
+        return Ok(None);
+    }
     let copy = host::copy(part, name)?;
+    // The copy's triangles, not the part's: `model.mesh` leaves out how the part's component is
+    // turned and moved, and the size of its box does not tell (half a turn keeps it).
+    let reply = run("model.mesh", json!({"body": copy, "tolerance": 0.05}))?;
+    let mesh = where_it_stands(part, &reply).map_err(PluginError::Unsupported)?;
+    one_piece(part, &mesh).and_then(|()| some_inside(part, &mesh)).map_err(PluginError::Unsupported)?;
     // `repair` turns inside-out sheets outward and joins corners a hair apart; it moves nothing.
     let reply = run("mesh.convert", json!({"body": copy, "repair": true, "tolerance": FACET_TOLERANCE}))?;
     Ok(Some((host::created(&reply, "mesh.convert")?, mesh)))
+}
+
+/// The triangles of a part's copy, in world coordinates. The copy is made in the active component,
+/// and only the design itself (component 0) has the world's coordinates; how another one is turned
+/// is not in the reply, so that is refused.
+fn where_it_stands(part: &str, reply: &Value) -> Result<Mesh, String> {
+    if reply["component"] != 0 {
+        return Err(format!(
+            "`{part}` is a mesh and a component is active, so this tool can't tell how the mesh is turned. Activate the design itself (the top of the Browser), then run this again: the mesh can stay in its component, turned or not"
+        ));
+    }
+    Mesh::from_reply(reply).ok_or_else(|| format!("SolidCraft gave no triangles for `{part}`"))
 }
 
 /// Refuses a closed mesh with no thickness, such as a sheet with two sides in one place. Its volume
@@ -278,6 +295,15 @@ mod tests {
             }
         }
         assert_eq!(some_inside("Figure", &mixed), Ok(()));
+    }
+
+    #[test]
+    fn triangles_count_only_in_the_designs_own_coordinates() {
+        let reply = |component: u64| json!({"component": component, "positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "triangles": [[0, 1, 2]]});
+        assert_eq!(where_it_stands("Figure", &reply(0)).unwrap().points[1], [1.0, 0.0, 0.0]);
+        assert!(where_it_stands("Figure", &reply(1)).unwrap_err().contains("a component is active"));
+        // A reply that does not say where it is does not count as the world's.
+        assert!(where_it_stands("Figure", &json!({"positions": [[0, 0, 0]], "triangles": [[0, 0, 0]]})).is_err());
     }
 
     #[test]

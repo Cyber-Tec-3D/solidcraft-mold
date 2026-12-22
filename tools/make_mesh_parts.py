@@ -100,6 +100,12 @@ def flat_tetrahedron():
     return corners, [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
 
 
+def pyramid():
+    """A leaning pyramid, 20,000 mm3: half a turn about X, Y or Z keeps the size of its box."""
+    corners = [(0.0, 0.0, 0.0), (40.0, 0.0, 0.0), (40.0, 30.0, 0.0), (0.0, 30.0, 0.0), (10.0, 8.0, 50.0)]
+    return corners, [(0, 2, 1), (0, 3, 2), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)]
+
+
 def write(path, vertices, triangles):
     with open(path, "w") as f:
         f.write("o Figure\n")
@@ -136,6 +142,7 @@ def main():
         ("mesh-cube", cube(0.0, 20.0)),
         ("mesh-prism", prism()),
         ("mesh-flat", flat_tetrahedron()),
+        ("mesh-pyramid", pyramid()),
     ):
         write(os.path.join(out, name + ".obj"), *mesh)
 
