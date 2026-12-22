@@ -1,0 +1,5 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"diameter":4,"height":300,"base":[0,0,0],"axis":"X","body_name":"Rod"}},
+ {"command":"solid.move","params":{"bodies":["Rod"],"axis":[0,1,0],"angle":"-35 deg","origin":[0,0,0]}},
+ {"command":"solid.move","params":{"bodies":["Rod"],"axis":[0,0,1],"angle":"45 deg","origin":[0,0,0]}}
+]}

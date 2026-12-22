@@ -36,6 +36,10 @@ const OPEN_SHARE: f64 = 1.0 / 3.0;
 /// Smooth-Cast 65D's specific gravity (g/cc), from Smooth-On's Technical Reference Chart, Urethane
 /// Plastic. Smooth-On's Smooth-Cast 300 Series bulletin refers roto casting to that resin.
 const DENSITY: f64 = 1.05;
+/// An opening smaller than this share of the halves' area is none: only the rounding of the areas it
+/// is the difference of. A plane that touches the part at a point came out under 1e-14 of it, and
+/// one 0.0001 mm into a 30 mm ball at 4e-7.
+const NO_OPENING: f64 = 1e-8;
 const TOP_COLOUR: &str = "#5b8def";
 const BOTTOM_COLOUR: &str = "#e8a33d";
 
@@ -356,11 +360,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let local = mesh.local(f);
     let survey = Survey::new(&local, bounds, GRID);
     let parting = casting::flat_height(o.parting, &None, f, &survey)?;
-    // The casting mold's height, so both tools split a part at the same one. A plane at the part's end
-    // opens the cavity only where the part has a flat face there: a base tilted by less than
-    // `plan::LEVEL` counts as flat, and can still leave the halves closed or nearly so.
-    // The two limits, 90 % and 1 % of the widest section, are a judgement, not from a standard, and
-    // are counted in columns of the grid, so they are coarse.
+    // The casting mold's height, so both tools split a part at the same one. A base tilted by less than
+    // `plan::LEVEL` counts as flat there, and the plane at its lowest point would open next to
+    // nothing: then the widest slice is taken. This only chooses a height; whether the split opens
+    // the cavity is measured on the finished halves. The 90 % is a judgement, not from a standard,
+    // and is counted in columns of the grid, so it is coarse.
     let heights = plan::sample_heights(&bounds, SLICES);
     let counts = survey.counts(&heights);
     let most = counts.iter().copied().max().unwrap_or(0);
@@ -377,12 +381,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     } else {
         parting
     };
-    if o.parting != Parting::Widest && 100 * open < most {
-        return Err(invalid(
-            "parting_height",
-            "at that height the parting plane only touches the part, so the mold would have no opening to pour the resin in: move it into the part, or use the widest section",
-        ));
-    }
     let undercuts = survey.undercuts(|_, _| parting);
 
     step(0.3, "Growing the part by the wall")?;
@@ -436,22 +434,22 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             "the shell round `{part}` does not come apart in two halves on this plane: try another parting height or Opens along"
         )));
     }
-    // The finished halves, not the plan, say whether the cavity is open. A plane that meets only an
-    // edge of the part leaves it as a closed hollow in one half. One that meets only a point does too,
-    // but the hollow and the outside share that point and count as one surface, so the opening is
-    // measured as well, against the same 1 % of the widest section as above.
+    // Only the finished halves say whether the cavity is open. A cavity still closed inside a half is
+    // a second closed shell of it, but not where it meets the parting plane at a single point (a
+    // ball's or a turned rod's lowest): there the kernel joins the hollow and the outside in one
+    // shell. So the opening's area is worked out too, from the same reply.
     let measured = run("inspect.measure", json!({"bodies": [mold, other]}))?;
-    let widest = most as f64 / (GRID * GRID) as f64 * bounds.size(0) * bounds.size(1);
+    let after = area_in(&measured)?;
     let opened = opening(
         &plate,
         bolt_holes,
         o.bolts.unwrap_or(0.0),
         before,
-        area_in(&measured)?,
+        after,
     );
-    if surfaces_in(&measured) > 1 || opened < 0.01 * widest {
+    if surfaces_in(&measured) > 1 || opened <= NO_OPENING * after {
         return Err(PluginError::Unsupported(format!(
-            "the split does not open the cavity: it stays closed, or nearly so, inside one half of the shell round `{part}`, so no resin could go in and no casting come out. Choose another parting height, further into the part, or the widest section"
+            "the split does not open the cavity: it stays closed inside one half of the shell round `{part}`, so no resin could go in and no casting come out. Choose another parting height, further into the part, or the widest section"
         )));
     }
     let b = host::boxes_in(&measured, &[&mold, &other])?;

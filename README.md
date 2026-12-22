@@ -229,7 +229,9 @@ the resin has set on its walls and leaves a hollow part. Only the part's outside
   a separate piece loose in its hollow.
 - **The shell**: the part's outside grown by the **shell wall**, its outer edges rounded, split in two
   at the **parting plane**: where the part is *widest*, or *at a height*. It opens along X, Y or Z.
-  A height that leaves the cavity closed, or nearly so, inside one half is refused: choose another one.
+  A height that leaves the cavity closed inside one half is refused: choose another one. This is
+  measured on the finished halves. A height that only just cuts into the part is not refused, and
+  opens the cavity only a little.
 - **The flange** stands out round the shell by the width you choose, with **alignment keys** on three
   sides (the first one square, the rest round, as in the casting mold) and a **bolt hole** at each
   corner. Each half's flange is as thick as the shell wall, or more where the keys need it (4.7 mm for

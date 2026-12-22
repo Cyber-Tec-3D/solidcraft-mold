@@ -2,5 +2,5 @@
   "entry": "shell-mold",
   "design": "ball.sc",
   "params": {"parting": "height", "parting_height": 30},
-  "expect": {"error": "invalid_input", "message": "only touches the part"}
+  "expect": {"error": "unsupported", "message": "does not open the cavity"}
 }
