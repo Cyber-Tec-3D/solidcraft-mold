@@ -152,6 +152,12 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   exposed face and its finger notch stays usable. The same depth sets the
   conformal backing on curved faces. A plate must leave mold wall behind it; a depth that does not
   fit is refused with the largest depth that does.
+- **Reinforcement footprint**: **Tight** (default) makes the insert follow the real outline of the
+  supported face on the part (for example a symbol-shaped face), taking the front contact section
+  of the stacked outline so it makes full contact with the silicone and clears deeper stack cavities.
+  **Plate** makes a rectangular insert whose face is the bounding rectangle around the supported
+  face, trimmed against the mold and silicone so it can never overlap them. Curved faces always
+  follow the face tightly.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
   port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**

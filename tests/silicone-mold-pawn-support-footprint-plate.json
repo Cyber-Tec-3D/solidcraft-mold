@@ -1,0 +1,44 @@
+{
+  "entry": "silicone-mold",
+  "design": "pawn.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Pawn",
+        "index": 3
+      }
+    ],
+    "support_style": "plate",
+    "support_footprint": "plate"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "kind": "support insert",
+            "comes_out": "-Z",
+            "pegs": 6,
+            "silicone_mm": 5.0
+          }
+        ],
+        "support": {
+          "style": "plate",
+          "footprint": "plate",
+          "depth_mm": 3.0,
+          "peg_root": "clamped",
+          "finger_notch": false
+        },
+        "summary": "Made Mold top and Mold bottom round Pawn, with a 5 mm silicone layer (22.747 ml, about 28 g to mix)."
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 236683.4931006846
+      }
+    }
+  }
+}
