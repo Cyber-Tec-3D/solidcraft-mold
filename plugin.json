@@ -1113,7 +1113,7 @@
             "block_width": {
               "type": "number",
               "title": "Lock block width",
-              "description": "Two blocks on each end of the drag, and one on each end of the cope that drops between them. One lock is off center, so the frames close one way only.",
+              "description": "Two blocks on each end of the drag, and one on each end of the cope that drops between them. One lock is off center, so the cope does not close turned end for end; the locks do not stop a quarter turn, so keep the letters C and D on the same side.",
               "default": 38.1,
               "minimum": 10,
               "maximum": 200,

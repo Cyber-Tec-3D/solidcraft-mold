@@ -2,7 +2,8 @@
 //! part. Each is a plain frame of boards, open at the top and the bottom, with grooves round the
 //! inside that the rammed sand grips, and locks on the two X ends: two blocks on the drag with a
 //! slot between them, and one long block (the tongue) on the cope that drops into the slot. One
-//! lock is off center, so the frames close one way only.
+//! lock is off center, so the cope does not close turned end for end. Nothing stops a quarter turn:
+//! the letters C and D on the front boards tell.
 //!
 //! The sizes are worked out from numbers alone ([`layout`]), and so are the boxes the frames are
 //! made of ([`Layout::boxes`]), their volumes and the cut list; [`make`] builds them, then reads
@@ -33,7 +34,8 @@ const ROUND_UP_TOLERANCE: f64 = 1e-6;
 /// The inside length and width go up to a whole number of these, so the boards are cut to marks
 /// on a tape. Our choice.
 const LENGTH_STEP: f64 = 0.25 * INCH;
-/// How far off center the +X lock is. Our choice; it only has to be well over the play.
+/// How far off center the +X lock is, unless the lock blocks are narrower ([`Sizes::lock_offset`]).
+/// Our choice.
 const LOCK_OFFSET: f64 = INCH;
 /// Extra sand to have ready, in percent of what the frames hold: for what is spilled and struck
 /// off. Our choice.
@@ -65,6 +67,14 @@ pub struct Sizes {
     pub block_height: f64,
     pub play: f64,
     pub screw: Option<f64>,
+}
+
+impl Sizes {
+    /// How far off center the +X lock is: well over the play, and no more than a block's width, or
+    /// the cope turned end for end would pass outside the drag's blocks and close.
+    fn lock_offset(&self) -> f64 {
+        LOCK_OFFSET.min(self.block_width)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -172,6 +182,11 @@ fn round_up(x: f64, size: f64) -> f64 {
     ((x - ROUND_UP_TOLERANCE) / size).ceil() * size
 }
 
+/// A largest size as a message gives it: rounded down, so the size it says is accepted.
+fn at_most(x: f64) -> f64 {
+    plan::round(((x + ROUND_UP_TOLERANCE) * 1000.0).floor() / 1000.0)
+}
+
 /// The lowest board at least `need` high.
 fn board(need: f64) -> Option<(&'static str, f64)> {
     BOARDS.into_iter().find(|b| need <= b.1 + ROUND_UP_TOLERANCE)
@@ -200,7 +215,7 @@ pub fn layout(s: Sizes, min: [f64; 3], max: [f64; 3], parting: f64) -> Result<La
         if s.groove_width > most + ROUND_UP_TOLERANCE {
             return Err(("groove_width", format!(
                 "{} grooves of {} mm leave too little wood between them in a board {} mm high: make them at most {} mm wide, or use fewer",
-                s.grooves, r(s.groove_width), r(lowest), r(most)
+                s.grooves, r(s.groove_width), r(lowest), at_most(most)
             )));
         }
         if s.groove_depth > THICKNESS / 2.0 + ROUND_UP_TOLERANCE {
@@ -216,13 +231,13 @@ pub fn layout(s: Sizes, min: [f64; 3], max: [f64; 3], parting: f64) -> Result<La
     if let Some(d) = s.screw {
         let most = s.block_width.min(s.block_height) / 3.0;
         if d > most + ROUND_UP_TOLERANCE {
-            return Err(("screw_hole_diameter", format!("too big for the lock blocks: at most {} mm, a third of the block, or make the blocks bigger", r(most))));
+            return Err(("screw_hole_diameter", format!("too big for the lock blocks: at most {} mm, a third of the block, or make the blocks bigger", at_most(most))));
         }
     }
 
     // The off-center lock has to fit on the end board, which is as long as the inside is wide.
     let wanted = round_up(max[1] - min[1] + 2.0 * s.side, LENGTH_STEP);
-    let locks = round_up(2.0 * (LOCK_OFFSET + 1.5 * s.block_width + s.play), LENGTH_STEP);
+    let locks = round_up(2.0 * (s.lock_offset() + 1.5 * s.block_width + s.play), LENGTH_STEP);
     Ok(Layout {
         s,
         centre: [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0],
@@ -253,7 +268,7 @@ impl Layout {
     fn locks(&self) -> [(f64, f64, f64); 2] {
         let out = self.inside[0] / 2.0 + THICKNESS;
         let [cx, cy] = self.centre;
-        [(cx - out - THICKNESS, cx - out, cy), (cx + out, cx + out + THICKNESS, cy + LOCK_OFFSET)]
+        [(cx - out - THICKNESS, cx - out, cy), (cx + out, cx + out + THICKNESS, cy + self.s.lock_offset())]
     }
 
     /// A box centred on the frames, `grow` bigger than the inside on each side.
@@ -291,6 +306,11 @@ impl Layout {
             }
         }
         all
+    }
+
+    /// What the locks stop, and what they don't.
+    fn lock_note(&self) -> String {
+        format!("the lock on the +X end is {} off center, so the cope does not close turned end for end. The locks do not stop a quarter turn: keep the C and the D on the same side", length(self.s.lock_offset()))
     }
 
     /// The screw holes' middles: through each tongue, half way down the part below the parting.
@@ -453,7 +473,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             length(o.sizes.groove_width), length(o.sizes.groove_depth), at(Half::Drag), at(Half::Cope)
         ));
     }
-    notes.push(format!("the lock on the +X end is {} off center, so the frames close one way only; keep the C and the D on the same side", length(LOCK_OFFSET)));
+    notes.push(lay.lock_note());
     if lay.widened {
         notes.push(format!("the frames are {} wide inside, more than the sand you asked for, so that the lock off center fits on the end boards", length(lay.inside[1])));
     }
@@ -617,14 +637,59 @@ mod tests {
         assert!(l.boxes().iter().filter(|b| b.op == Op::Join).all(|b| b.min[1] >= ends.0 && b.max[1] <= ends.1));
     }
 
-    /// Turned half a turn about Z, a tongue has to hit a block of the other lock.
+    /// Turned half a turn about Z, each tongue has to hit a block of the other lock, with the
+    /// frames' boards lined up to within the play.
     #[test]
-    fn the_frames_close_one_way_only() {
-        for play in [0.1, 3.0] {
-            let l = plaque(Sizes { play, ..sizes() }).unwrap();
-            let [left, right] = l.locks();
-            let turned = 2.0 * l.centre[1] - left.2;
-            assert!((turned - right.2).abs() > play);
+    fn the_cope_does_not_close_turned_end_for_end() {
+        for block_width in [10.0, 12.0, 20.0, 25.4, 38.1, 88.9] {
+            for play in [0.1, 0.508, 3.0] {
+                let l = plaque(Sizes { block_width, play, ..sizes() }).unwrap();
+                let joins = |half| l.boxes().into_iter().filter(move |b| b.half == half && b.op == Op::Join).collect::<Vec<_>>();
+                for t in joins(Half::Cope) {
+                    let turned = |i: usize| (2.0 * l.centre[i] - t.max[i], 2.0 * l.centre[i] - t.min[i]);
+                    let (x, y) = (turned(0), turned(1));
+                    for shift in [-play, 0.0, play] {
+                        let hit = joins(Half::Drag).iter().any(|b| {
+                            let shared = |i: usize, (lo, hi): (f64, f64)| hi.min(b.max[i]) - lo.max(b.min[i]);
+                            shared(0, x) > 1.0 && shared(1, (y.0 + shift, y.1 + shift)) > 1.0
+                        });
+                        assert!(hit, "blocks {block_width} wide with {play} play, shifted {shift}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Frames as long as they are wide go together a quarter turn round, clear of both locks, so
+    /// nothing may say that they close one way only: the letters have to be matched.
+    #[test]
+    fn the_locks_are_not_said_to_stop_a_quarter_turn() {
+        let note = plaque(sizes()).unwrap().lock_note();
+        assert!(!note.contains("one way only") && note.contains("quarter turn") && note.contains("the C and the D on the same side"), "{note}");
+        let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let entries = manifest.to_string();
+        let field = &entries[entries.find("Two blocks on each end of the drag").unwrap()..];
+        let hint = &field[..field.find('"').unwrap()];
+        assert!(!hint.contains("one way only") && hint.contains("C and D"), "{hint}");
+    }
+
+    /// The size a refusal gives as the most has to be taken when the user types it in.
+    #[test]
+    fn the_most_a_refusal_gives_is_accepted() {
+        let most = |why: &str| why.split("at most ").nth(1).unwrap().split(' ').next().unwrap().parse::<f64>().unwrap();
+        for part in [1.0, 3.0, 5.0, 8.0, 12.0] {
+            for grooves in 1..=MAX_GROOVES as usize {
+                let try_width = |groove_width| layout(Sizes { grooves, groove_width, ..sizes() }, [0.0; 3], [180.0, 180.0, part * INCH], part * INCH / 2.0);
+                let (field, why) = try_width(80.0).unwrap_err();
+                assert_eq!(field, "groove_width");
+                assert!(try_width(most(&why)).is_ok(), "{why}");
+            }
+        }
+        for block_width in [10.0, 20.0, 38.1] {
+            let try_screw = |d| plaque(Sizes { block_width, screw: Some(d), ..sizes() });
+            let (field, why) = try_screw(40.0).unwrap_err();
+            assert_eq!(field, "screw_hole_diameter");
+            assert!(try_screw(most(&why)).is_ok(), "{why}");
         }
     }
 
