@@ -1,6 +1,6 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of three tools on the
+A SolidCraft plugin that makes molds around a part. Pick the part and one of four tools on the
 **Mold** ribbon tab:
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
@@ -8,6 +8,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of thr
   follows the part's outline (the SolidWorks Mold Tools kind), several cavities, side actions,
   sprue, runners, gates, ejector pins, cooling, a press frame, and the shot and clamp force.
 - **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
+- **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
+  pour in.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -116,6 +118,26 @@ design; the inserts keep their own steps.
   two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
+## Shell mold
+
+For **cold rotocasting**: a measured charge of resin goes into the closed shell, which is turned until
+the resin has set on its walls and leaves a hollow part. Only the part's outside is molded.
+
+- **The part** is drawn solid, or with a closed hollow, which is ignored (the reply says so). A part
+  that is open, like a cup or a tube, is refused: close its opening or fill it first.
+- **The shell**: the part's outside grown by the **shell wall**, its outer edges rounded, split in two
+  at the **parting plane**: where the part is *widest*, or *at a height*. It opens along X, Y or Z.
+- **The flange** stands out round the shell by the width you choose, with **alignment keys** on three
+  sides and a **bolt hole** at each corner. Each half's flange is as thick as the shell wall, or more
+  where the keys need it (4.7 mm for the 6 mm keys).
+- **One vent hole**, if you want it: give its size, its half, and its place from the part's middle. It
+  goes straight through the shell along the opening direction.
+- **The charge**: from the finished wall thickness and the resin's density, about how much resin to
+  pour in, in cm³ and grams. It is an **estimate**, a few percent high on parts with sharp corners, and
+  leaves out what stays in the mixing cup. Cast one part, weigh it, and correct from there.
+- **Checks**: undercuts and draft, as for the casting mold. **Lay out for printing** turns the top half
+  over beside the bottom one.
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
@@ -124,8 +146,8 @@ Install the latest release from **Preferences › Plugins › Install from URL�
 tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
-`solidcraft-mold.injection-mold` and `solidcraft-mold.silicone-box`; their fields are in
-`plugin.json`.
+`solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box` and `solidcraft-mold.shell-mold`;
+their fields are in `plugin.json`.
 
 ## Limits
 
@@ -146,6 +168,14 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 - Undercuts are worked out from the parting surface each insert was cut by, and each one is
   confirmed on the inserts themselves before it gets a side action. Mold base plates are plain plates
   with the holes the mold needs: screws, pins and bushings are bought parts.
+- The shell mold is for cold rotocasting only, not heated rotomolding. It takes one part, splits on a
+  flat plane, and has no feet or frame mounts.
+- The shell mold calls a part open when over a third of the space it takes up is air closed in on
+  most sides. A hollow with even a small opening is refused, and so is a thin ring; a shallow recess
+  is molded as drawn.
+- SolidCraft can refuse to grow an awkward part by the shell wall, which stops the run and
+  changes nothing: try a thinner wall, or simplify the part's smallest details.
+- The charge assumes an even wall. Real ones come out thicker in corners and where the resin pools.
 - A run may make at most 256 steps in SolidCraft, so big combinations (many cavities, a mold base
   and side actions with a parting that follows the outline) can be refused: the message says
   what to drop (a flat parting is the cheapest).

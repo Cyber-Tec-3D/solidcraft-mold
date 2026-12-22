@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {"vent": true, "vent_x": 24.5},
+  "expect": {"error": "invalid_input", "message": "not over the part"}
+}

@@ -123,10 +123,21 @@ def silicone():
     return i
 
 
+def shell():
+    # A thin shell in two halves, apart, each with its flange; the part (blue) between them.
+    i = Icon("Rotocasting shell mold", 2.7, 32, 26)
+    i.box(2.5, 2.5, -13, 8, 8, 5)                               # bottom half's shell
+    i.box(0, 0, -8, 13, 13, 1.6)                                # its flange
+    i.box(3.5, 3.5, -6.4, 6, 6, 4.5, faces=(A1, A2, A3))        # the part
+    i.box(0, 0, 1.5, 13, 13, 1.6)                               # top half's flange, lifted
+    i.box(2.5, 2.5, 3.1, 8, 8, 5)                               # its shell
+    return i
+
+
 def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
-    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone)):
+    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("shell-mold", shell)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 

@@ -1,0 +1,1 @@
+{"entry": "shell-mold", "design": "two-pieces.sc", "params": {}, "expect": {"error": "unsupported", "message": "`Pair` is in separate pieces"}}

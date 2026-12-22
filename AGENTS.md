@@ -2,7 +2,7 @@
 
 This is a SolidCraft command plugin, written in Rust and built to WebAssembly. It builds molds
 around a part in the open design using SolidCraft's own commands: a casting mold, an injection
-mold's core and cavity inserts, and a silicone pour box. README.md says what they do; the module
+mold's core and cavity inserts, a silicone pour box, and a rotocasting shell. README.md says what they do; the module
 comments say how. Open issues are the work to pick up.
 
 No host calls, unit tested natively:
@@ -25,7 +25,7 @@ colour roles (`plugin check` warns about anything outside it). Each ribbon slot 
 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/casting.rs`,
-  `src/injection.rs`, `src/silicone.rs`: one entry each.
+  `src/injection.rs`, `src/silicone.rs`, `src/shell.rs`: one entry each.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
@@ -69,7 +69,9 @@ design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws 
   Rebuild (`scripts/build.sh`) before `plugin test`: it tests the package, cases included. Where a volume can be worked out by hand (a box mold with no extras), check it.
 - **SolidCraft quirks**: a body renamed to the name of one a join took away comes out "Body1"
   (so working copies get names never used as final ones); sketches a plugin makes can't be
-  hidden; faces lying on each other fail booleans (keep surfaces off the part's faces); a loft
+  hidden; faces lying on each other fail booleans (keep surfaces off the part's faces); to grow
+  a body, cut a block with it and `solid.combine`'s `offset` (`solid.shell` and
+  `solid.offset_face` refuse many rounded parts); a loft
   through many sections kinks where neighbouring sections change abruptly (keep their points
   few and their heights smooth); `body.remove_history` refuses bodies sharing steps both ways
   (remove the splitter's history, not the inserts'); an intersection that leaves nothing ends the
