@@ -7,7 +7,9 @@
 //! 3. the seat: the core grown by the clearance, to cut out of the mold halves, moved the same way;
 //! 4. the core box, beside the part: a block with the core's shape cut out, open at the flat's end
 //!    to pack the sand, split through the core's axis, with the casting mold's keys and bolt holes;
-//! 5. compare each body's volume with the one worked out from the numbers.
+//! 5. check on the bodies themselves that the core takes none of the part, and whether the hole's
+//!    wall is whole;
+//! 6. compare each body's volume with the one worked out from the numbers.
 //!
 //! The core's own frame: `u` runs along it from its closed end in the box (0) to the open end,
 //! `w` is up as the box opens. The flat faces -w, so neither the box nor a mold parted through the
@@ -30,6 +32,10 @@ const FLAT: f64 = 0.7;
 const COLLAR: f64 = 0.25;
 /// How far cutters run past what they cut, so no two faces lie on each other.
 const OVER: f64 = 1.0;
+/// The least overlap of core and part that counts (mm³): less is rounding along the hole's wall.
+const TOUCH_MM3: f64 = 0.01;
+/// The least share of the hole's wall missing that counts as an opening: less is rounding.
+const GAP: f64 = 1e-5;
 /// Points round the hole on each ring that is checked for material.
 const RING: usize = 24;
 const CORE_COLOUR: &str = "#d9b36c";
@@ -280,10 +286,18 @@ impl Plan {
             return Err(invalid("taper", format!("a taper of {}° over {} mm leaves less than half the hole's diameter at the core's narrow end: use at most {most}°", o.taper, round(depth))));
         }
         let p = Plan { r, narrow, hole: depth, print: o.print.unwrap_or_else(|| default_print(diameter)), clearance: o.clearance, vent: o.vent, wall: o.wall };
-        // Turned round, the full print must not go into the seat with the flat.
-        let loose = (r - p.flat()) / 2.0;
-        if o.clearance > loose {
+        // Turned round, the full print must not go into the seat with the flat. The seat's flat is
+        // a clearance further out and further along than the core's, and the core can move a
+        // clearance off the axis and along it: two clearances must be less than the flat is deep,
+        // and less than it is long.
+        // A hair less, so that rounding does not let a clearance through that leaves nothing.
+        let loose = (r - p.flat()) / 2.0 - 1e-6;
+        if o.clearance >= loose {
             return Err(invalid("print_clearance", format!("{} mm is too loose for a {} mm core: the flat would no longer stop it going in the wrong way. Use at most {} mm", o.clearance, round(diameter), (loose * 100.0).floor() / 100.0)));
+        }
+        let least = 2.0 * o.clearance / (1.0 - COLLAR) + 1e-6;
+        if p.print <= least {
+            return Err(invalid("print_length", format!("a {} mm core print is too short for a {} mm print clearance: the flat would no longer stop the core going in the wrong way. Make the prints at least {} mm, or the clearance smaller", round(p.print), o.clearance, ((least * 10.0).floor() + 1.0) / 10.0)));
         }
         if let Some(d) = o.vent {
             let room = 2.0 * (narrow.min(p.flat()) - MIN_MATERIAL);
@@ -324,7 +338,8 @@ impl Plan {
         if self.vent.is_none() {
             return all;
         }
-        all.into_iter().filter(|k| k.0 > b.min[0]).map(|(u, v)| (u - self.length() / 4.0, v)).collect()
+        // The first is the closed end's.
+        all.into_iter().skip(1).map(|(u, v)| (u - self.length() / 4.0, v)).collect()
     }
     fn check_spacing(&self, keys: Option<(f64, f64)>, bolts: Option<f64>) -> Result<(), PluginError> {
         let Some(bolt) = bolts else { return Ok(()) };
@@ -350,6 +365,10 @@ impl Plan {
     fn solid_volume(&self) -> f64 {
         let (r, n) = (self.r, self.narrow);
         2.0 * disc(r) * self.print + PI * self.hole / 3.0 * (r * r + r * n + n * n) - segment(r, self.flat()) * (1.0 - COLLAR) * self.print
+    }
+    /// How much of the part the seat takes when the hole's wall is whole: the clearance round it.
+    fn wall_volume(&self) -> f64 {
+        (disc(self.r + self.clearance) - disc(self.r)) * self.hole
     }
     pub fn seat_volume(&self) -> f64 {
         let (r, c) = (self.r + self.clearance, self.clearance);
@@ -425,7 +444,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let hole = find_hole(&run("inspect.holes", json!({"body": part}))?, part, *point).map_err(|e| invalid("hole_face", e))?;
     let hole = hole.exact(&run("inspect.measure", json!({"items": [{"type": "face", "body": part, "point": point}]}))?["items"][0]);
     let p = Plan::new(hole.diameter, hole.depth, o)?;
-    let wall_open = check_hole(&hole, part)?;
+    check_ends(&hole, part)?;
     let mesh = host::part_mesh(part, min, max)?;
     for far in [false, true] {
         // The part's own end face lies at 0: look from just past it.
@@ -466,6 +485,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let seat = host::created(&reply, "solid.cylinder")?;
     cut_flat(&seat, at, p.flat_from() + c, p.length() + c, p.flat() + c, p.r + c)?;
     run("solid.move", json!({"bodies": [seat], "matrix": put}))?;
+    let reply = run("inspect.interference", json!({"bodies": [core, seat], "against": [part]}))?;
+    let into = overlap(&reply, &core)?;
+    if into > TOUCH_MM3 {
+        return Err(invalid("hole_face", format!("`{part}` sticks into the hole or in front of it, where the core goes ({} mm³ of it): this tool makes a plain round core, so leave that detail out of the casting's part", r(into).max(0.01))));
+    }
+    let wall_open = overlap(&reply, &seat)? < (1.0 - GAP) * p.wall_volume();
 
     step(0.6, "Making the core box")?;
     let f = Frame::new(2);
@@ -521,7 +546,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let slender = p.hole / (2.0 * p.r);
     let mut notes: Vec<String> = Vec::new();
     if wall_open {
-        notes.push("the hole's wall is open part of the way (a side hole or a groove): the core is a plain bar there, so it does not form that opening".into());
+        notes.push("the hole's wall is open part of the way (a side hole or a groove), or thinner than the print clearance: the core is a plain bar there, so it does not form an opening".into());
     }
     notes.push(format!("the core is {} times as long as it is thick between its prints: a long thin core can bend or break. This is not a check, and no limit is known to this tool", r(slender)));
     notes.push(format!("the mold halves are not cut: use Combine, Cut with `{seat}` as the tool on each half (keep the tool for the second). It takes the prints' seats and the mold's own material in the hole. The mold must split through the core's axis and reach more than {} mm past the part at both ends of the hole", r(p.print + p.clearance)));
@@ -563,21 +588,29 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }))
 }
 
-/// Refuses a hole that is not round and square right up to both ends; true when its wall is open
-/// somewhere between them.
-fn check_hole(hole: &Hole, part: &str) -> Result<bool, PluginError> {
+/// How much of the part `body` takes (mm³), from `inspect.interference`' reply. A pair it could not
+/// check is no answer, not "none".
+fn overlap(reply: &Value, body: &str) -> Result<f64, PluginError> {
+    if let Some(u) = reply["unchecked"].as_array().and_then(|u| u.first()) {
+        return Err(PluginError::Trap(format!("the core could not be checked against the part: {}", u["reason"].as_str().unwrap_or("no reason given"))));
+    }
+    let pairs = reply["interferences"].as_array().ok_or_else(|| PluginError::Trap("inspect.interference gave no list of overlaps".into()))?;
+    Ok(pairs.iter().filter(|p| p["a"] == body || p["b"] == body).filter_map(|p| p["volume_mm3"].as_f64()).sum())
+}
+
+/// Refuses a hole that is not round and square right up to both ends.
+fn check_ends(hole: &Hole, part: &str) -> Result<(), PluginError> {
     let inset = (hole.depth / 10.0).min(0.1);
-    let at: Vec<f64> = [inset, hole.depth - inset].into_iter().chain((1..=6).map(|k| hole.depth * k as f64 / 7.0)).collect();
-    let points: Vec<V3> = at.iter().flat_map(|&t| hole.ring(t, 0.05)).collect();
+    let points: Vec<V3> = [inset, hole.depth - inset].iter().flat_map(|&t| hole.ring(t, 0.05)).collect();
     let reply = run("inspect.classify_points", json!({"body": part, "points": points}))?;
     let solid: Vec<bool> = reply["results"].as_array().into_iter().flatten().map(|x| x["class"] == "inside").collect();
     if solid.len() != points.len() {
         return Err(PluginError::Trap("inspect.classify_points did not answer for every point".into()));
     }
-    if !solid[..2 * RING].iter().all(|&s| s) {
+    if !solid.iter().all(|&s| s) {
         return Err(invalid("hole_face", "the hole is not round and square to its faces right up to both ends (a slanted face, a rounded edge, or a keyway), and this tool makes a straight round core: leave that detail out of the casting's part and machine it after"));
     }
-    Ok(solid[2 * RING..].iter().any(|&s| !s))
+    Ok(())
 }
 
 /// The volume of each body, refusing one that is not closed.
@@ -691,6 +724,54 @@ mod tests {
         }
     }
 
+    /// A 16 mm hole through a 6 mm plate with 2 mm prints: the core is shorter than the box's wall.
+    #[test]
+    fn a_short_core_with_a_vent_keeps_both_keys() {
+        let o = options(json!({"print_length": 2, "vent": true, "bolts": false}));
+        let p = Plan::new(16.0, 6.0, &o).unwrap();
+        let (b, keys) = (p.block(), p.keys());
+        assert_eq!(keys.len(), 2);
+        for k in &keys {
+            // The 6.4 mm socket stays in the wall: 1.5 mm from the block's sides and the cavity.
+            assert!(k.0 - 4.7 >= b.min[0] && k.0 + 4.7 <= b.max[0], "{k:?}");
+            assert!(k.1.abs() - 4.7 >= p.r && k.1.abs() + 4.7 <= b.max[1], "{k:?}");
+            // Turned round, the sockets are 5 mm off the keys, not the 0.2 mm that would let them in.
+            near((b.min[0] + b.max[0] - 2.0 * k.0).abs(), 5.0, 1e-9);
+        }
+        // Bolts leave no room for them: refused, not left out.
+        assert!(refusal(Plan::new(16.0, 6.0, &options(json!({"print_length": 2, "vent": true})))).starts_with("key_diameter"));
+    }
+
+    /// Turned round and pushed a clearance towards the round seat and away from the flat, the round
+    /// print must still meet the seat's flat.
+    #[test]
+    fn the_flat_stops_a_core_put_in_the_wrong_way() {
+        let stopped = |p: &Plan| {
+            let c = p.clearance;
+            p.length() - c > p.flat_from() + c && p.r - c > p.flat() + c
+        };
+        for (print, clearance) in [(2.0, 1.0), (2.6, 1.0), (50.0, 1.2), (0.5, 0.2)] {
+            let refused = Plan::new(16.0, 60.0, &options(json!({"print_length": print, "print_clearance": clearance})));
+            assert!(refusal(refused).contains("the wrong way"), "{print} {clearance}");
+        }
+        for (print, clearance) in [(2.7, 1.0), (50.0, 1.19), (0.6, 0.2), (2.0, 0.2)] {
+            let p = Plan::new(16.0, 60.0, &options(json!({"print_length": print, "print_clearance": clearance}))).unwrap();
+            assert!(stopped(&p), "{print} {clearance}");
+        }
+        assert!(refusal(Plan::new(16.0, 60.0, &options(json!({"print_length": 2, "print_clearance": 1})))).contains("at least 2.7 mm"));
+    }
+
+    #[test]
+    fn overlaps_are_read_and_an_unchecked_pair_is_not_none() {
+        let reply = json!({"interferences": [{"a": "Pipe", "b": "Core seat", "volume_mm3": 610.7}, {"a": "Core", "b": "Pipe", "volume_mm3": 21.0}], "unchecked": []});
+        assert_eq!(overlap(&reply, "Core").unwrap(), 21.0);
+        assert_eq!(overlap(&reply, "Core seat").unwrap(), 610.7);
+        assert_eq!(overlap(&json!({"interferences": [], "unchecked": []}), "Core").unwrap(), 0.0);
+        assert!(overlap(&json!({"interferences": [], "unchecked": [{"a": "Pipe", "b": "Core", "reason": "out of time"}]}), "Core").is_err());
+        // The flanged pipe's 0.2 mm round a 16 mm hole, 60 mm long: (67.24 - 64)π · 60.
+        near(Plan::new(16.0, 60.0, &options(json!({}))).unwrap().wall_volume(), 610.7256, 1e-4);
+    }
+
     #[test]
     fn settings_that_cannot_work_are_refused_with_the_fix() {
         let plan = |d: f64, h: f64, p: Value| Plan::new(d, h, &options(p));
@@ -698,7 +779,7 @@ mod tests {
         assert!(plan(16.0, 60.0, json!({"taper": 3.81})).is_ok());
         assert!(refusal(plan(16.0, 60.0, json!({"vent": true, "vent_diameter": 9}))).contains("use at most 8.19 mm"));
         assert!(refusal(plan(3.0, 60.0, json!({"vent": true}))).contains("turn the vent channel off"));
-        assert!(refusal(plan(16.0, 60.0, json!({"print_clearance": 1.5}))).contains("Use at most 1.2 mm"));
+        assert!(refusal(plan(16.0, 60.0, json!({"print_clearance": 1.5}))).contains("Use at most 1.19 mm"));
         assert!(refusal(plan(16.0, 60.0, json!({"wall": 5}))).contains("at least 9.4 mm"));
         assert!(refusal(plan(16.0, 5.0, json!({"print_length": 2}))).starts_with("key_diameter"));
         assert!(refusal(plan(16.0, 1.0, json!({"print_length": 1}))).starts_with("bolt_diameter"));

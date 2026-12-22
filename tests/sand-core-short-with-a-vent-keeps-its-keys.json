@@ -1,0 +1,34 @@
+{
+  "entry": "sand-core",
+  "design": "holes-to-check.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Plate",
+        "point": [
+          192,
+          0,
+          3
+        ]
+      }
+    ],
+    "print_length": 2,
+    "vent": true,
+    "bolts": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Plate",
+        "hole_wall_open": false,
+        "core_length_mm": 10,
+        "keys": 2,
+        "bolt_holes": 0
+      }
+    },
+    "model": {
+      "body_count": 7
+    }
+  }
+}

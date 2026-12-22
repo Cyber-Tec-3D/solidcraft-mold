@@ -170,7 +170,8 @@ their fields are in `plugin.json`.
   roughly. Check the undercut report.
 - A sand core is for one straight round through hole a run, ending on flat faces square to it.
   Blind, stepped, chamfered or slanted holes are refused, and so are core prints that would run
-  into the part. A side hole or groove inside the hole is not formed by the core; the reply says so.
+  into the part, and a part that sticks into the hole. A side hole or groove inside the hole is not
+  formed by the core; the reply says so.
 - The sand core adds no shrink allowance: scale the part first if the metal needs one. It makes no
   sprue, gates or risers, and does not check the core's strength.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow

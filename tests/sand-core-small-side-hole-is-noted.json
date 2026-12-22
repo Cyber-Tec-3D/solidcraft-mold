@@ -1,0 +1,29 @@
+{
+  "entry": "sand-core",
+  "design": "holes-to-check.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Small side hole",
+        "point": [
+          92,
+          0,
+          15
+        ]
+      }
+    ],
+    "print_length": 20
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Small side hole",
+        "hole_wall_open": true
+      }
+    },
+    "model": {
+      "body_count": 7
+    }
+  }
+}

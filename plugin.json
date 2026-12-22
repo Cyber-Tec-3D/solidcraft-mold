@@ -20,6 +20,7 @@
       "inspect.classify_points",
       "inspect.draft",
       "inspect.holes",
+      "inspect.interference",
       "inspect.measure",
       "model.mesh",
       "plugin.preview",
