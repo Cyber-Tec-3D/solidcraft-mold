@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, and pour and vent holes cut after the fact.",
   "min_host_version": "0.68.0",
   "updates": {
