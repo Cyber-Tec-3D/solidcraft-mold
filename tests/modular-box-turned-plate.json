@@ -1,0 +1,28 @@
+{
+  "entry": "modular-box",
+  "design": "turned-plate.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "inside_mm": [
+          76.2,
+          76.2,
+          63.5
+        ],
+        "fill_to": 22.7,
+        "silicone_ml": 127.8,
+        "corner_ml": 82.4,
+        "notes": [
+          "127.8 ml in the box (about 141 g); mix 141 ml, about 155 g (10 % extra), and pour it to 12.7 mm above the part",
+          "the box holds 127.8 ml of silicone round a 4 ml part",
+          "the box has no bottom: set it on tape, film or a board, sealed well, before you pour",
+          "about 82 ml of the silicone is in the box's corners and sides, more than 12.7 mm from the part: fillers there save silicone, if they stay at least that far from the part"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
