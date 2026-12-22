@@ -342,9 +342,25 @@ impl Plan {
         all.into_iter().skip(1).map(|(u, v)| (u - self.length() / 4.0, v)).collect()
     }
     fn check_spacing(&self, keys: Option<(f64, f64)>, bolts: Option<f64>) -> Result<(), PluginError> {
+        let gap = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+        if let Some((d, clearance)) = keys {
+            let at = self.keys();
+            let apart = at.iter().enumerate().flat_map(|(i, &a)| at[i + 1..].iter().map(move |&b| gap(a, b))).fold(f64::INFINITY, f64::min);
+            let most = apart - MIN_MATERIAL - 2.0 * clearance;
+            if d > most {
+                let fix = if most >= 0.5 { format!("use at most {} mm", (most * 100.0).floor() / 100.0) } else { "make the key clearance smaller".to_string() };
+                return Err(invalid("key_diameter", format!("{d} mm keys are too close together on a box this short: {fix}, or make the core prints longer")));
+            }
+            // Turned round, a vented box's keys are half the core's length off their sockets. The
+            // right way round the halves can be a clearance out of line; the wrong way must always
+            // be out by more, so that it shows.
+            let loose = self.length() / 4.0 - 1e-6;
+            if self.vent.is_some() && clearance >= loose {
+                return Err(invalid("key_clearance", format!("{clearance} mm is too loose for a vented box this short: its halves would also go together the wrong way round. Use at most {} mm, or make the core prints longer", (loose * 100.0).floor() / 100.0)));
+            }
+        }
         let Some(bolt) = bolts else { return Ok(()) };
         let at = plan::bolt_positions(&self.bounds(), self.wall);
-        let gap = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
         if self.length() < bolt + MIN_MATERIAL {
             return Err(invalid("bolt_diameter", "the core is too short for a bolt hole at each corner of its box: turn the bolt holes off, or make the core prints longer"));
         }
@@ -485,8 +501,25 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let seat = host::created(&reply, "solid.cylinder")?;
     cut_flat(&seat, at, p.flat_from() + c, p.length() + c, p.flat() + c, p.r + c)?;
     run("solid.move", json!({"bodies": [seat], "matrix": put}))?;
-    let reply = run("inspect.interference", json!({"bodies": [core, seat], "against": [part]}))?;
-    let into = overlap(&reply, &core)?;
+    // A tapered core can pass clear of something that stands in the hole: check the hole's whole
+    // cylinder too, with a body that is taken away again.
+    let bore = if p.narrow < p.r {
+        let reply = run("solid.cylinder", json!({
+            "diameter": 2.0 * p.r, "height": p.hole, "base": [at[0] + p.print, at[1], at[2]], "axis": "X", "body_name": "Core bore check"
+        }))?;
+        let bore = host::created(&reply, "solid.cylinder")?;
+        run("solid.move", json!({"bodies": [bore], "matrix": put}))?;
+        Some(bore)
+    } else {
+        None
+    };
+    let checked: Vec<&String> = [&core, &seat].into_iter().chain(&bore).collect();
+    let reply = run("inspect.interference", json!({"bodies": checked, "against": [part]}))?;
+    let mut into = overlap(&reply, &core)?;
+    if let Some(bore) = &bore {
+        into = into.max(overlap(&reply, bore)?);
+        run("solid.remove", json!({"bodies": [bore]}))?;
+    }
     if into > TOUCH_MM3 {
         return Err(invalid("hole_face", format!("`{part}` sticks into the hole or in front of it, where the core goes ({} mm³ of it): this tool makes a plain round core, so leave that detail out of the casting's part", r(into).max(0.01))));
     }
@@ -740,6 +773,44 @@ mod tests {
         }
         // Bolts leave no room for them: refused, not left out.
         assert!(refusal(Plan::new(16.0, 6.0, &options(json!({"print_length": 2, "vent": true})))).starts_with("key_diameter"));
+    }
+
+    /// 30 mm keys with 34 mm sockets round a 10 mm core: the end key is 5 mm along and 26.5 mm across
+    /// from the side ones, 26.97 mm away, and the sockets need 35.5 mm.
+    #[test]
+    fn keys_that_run_into_each_other_are_refused_without_bolts_too() {
+        let plan = |print: f64, key: f64| {
+            Plan::new(16.0, 6.0, &options(json!({"print_length": print, "bolts": false, "wall": 37, "key_diameter": key, "key_clearance": 2})))
+        };
+        let e = refusal(plan(2.0, 30.0));
+        assert!(e.starts_with("key_diameter") && e.contains("too close together") && e.contains("at most 21.46 mm"), "{e}");
+        assert!(plan(2.0, 21.46).is_ok());
+        // Longer prints move them apart: half of 48 mm along, 35.75 mm away.
+        assert!(plan(21.0, 30.0).is_ok());
+        // 1 mm keys in 5 mm sockets, 5.39 mm apart: no key is small enough, so it names none.
+        let tiny = json!({"print_length": 1, "print_clearance": 0.05, "bolts": false, "wall": 8, "key_diameter": 1, "key_clearance": 2});
+        let e = refusal(Plan::new(2.0, 2.0, &options(tiny)));
+        assert!(e.contains("make the key clearance smaller") && !e.contains("at most"), "{e}");
+    }
+
+    /// Turned round, a vented box's keys are half the core's length off their sockets. The right way
+    /// round, the halves can be out by the key clearance: the wrong way must always be out by more.
+    #[test]
+    fn a_vented_boxs_halves_do_not_line_up_turned_round() {
+        let plan = |print: f64, clearance: f64, vent: bool| {
+            Plan::new(16.0, 2.0, &options(json!({"print_length": print, "vent": vent, "bolts": false, "wall": 14, "key_clearance": clearance})))
+        };
+        // 3.2 mm long: 1.6 mm off, inside the 2 mm clearance.
+        let e = refusal(plan(0.6, 2.0, true));
+        assert!(e.starts_with("key_clearance") && e.contains("the wrong way round") && e.contains("at most 0.79 mm"), "{e}");
+        for (print, clearance) in [(0.6, 0.79), (3.1, 2.0)] {
+            let p = plan(print, clearance, true).unwrap();
+            let (b, keys) = (p.block(), p.keys());
+            let off = (b.min[0] + b.max[0] - 2.0 * keys[0].0).abs();
+            assert!(off - clearance > clearance, "{print} {clearance}: {off}");
+        }
+        // With no vent the closed end's key has no socket at the open end.
+        assert!(plan(0.6, 2.0, false).is_ok());
     }
 
     /// Turned round and pushed a clearance towards the round seat and away from the flat, the round
