@@ -132,8 +132,10 @@ can be added beside it).
   part cut out**. The reply gives the pieces ("8 corners, 8 two-inch blocks"), the layers, the
   kits, and the silicone in ml and grams (**density** a setting, 1.08 by default).
 - It warns that the box has **no bottom** (seal tape, film or a board well), that degassing the
-  silicone in the box needs a box **twice the height** of the silicone, and how much silicone the
-  **corners** of the box use, so you can add fillers.
+  silicone in the box needs a box **twice the height** of the silicone, and says how much
+  silicone the box holds round the part; when the box is more than an inch longer than the part
+  and its gap need in a direction, it hints to fill the empty side with a block to save
+  silicone.
 
 The kit is the BBDINO Adjustable & Stackable Mold Housing Kit Mold Box. MoldCraft is **not
 affiliated with BBDINO**; the maker's page:
@@ -155,8 +157,7 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 - The modular box uses one kit per layer (each layer needs its own four corners) and the blocks
   go in pairs: one layer of the BBDINO kit makes sides of up to 177.2 mm square (or longer
   rectangles), so a bigger part is refused with what to do instead. The walls are plain bodies of
-  the right size, not printable copies of the kit's pieces, and the corner waste is an estimate
-  from the part's bounding box.
+  the right size, not printable copies of the kit's pieces.
 - Several cavities are copies of one part (or one each of up to 4 parts), gated on their -v sides
   (-Y opening along Z). Side actions leave by the layout's outer sides only.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed
