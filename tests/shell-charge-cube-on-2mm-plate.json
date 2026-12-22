@@ -6,10 +6,9 @@
     "reply": {
       "result": {
         "charge": {
-          "estimate": true,
-          "volume_cm3": 35.4,
-          "weight_g": 37.2,
-          "tolerance_percent": 10
+          "volume_cm3": 34.1,
+          "weight_g": 35.8,
+          "tolerance_percent": 5
         }
       }
     },

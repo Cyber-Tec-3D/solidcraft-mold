@@ -2260,7 +2260,7 @@
             "part_wall": {
               "type": "number",
               "title": "Finished wall thickness",
-              "description": "How thick you want the cast part's wall, to estimate the resin to pour in.",
+              "description": "How thick you want the cast part's wall, to work out the resin to pour in.",
               "default": 2,
               "minimum": 0.2,
               "unit": "mm",

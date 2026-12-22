@@ -25,6 +25,7 @@ No host calls, unit tested natively:
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
+- `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
 

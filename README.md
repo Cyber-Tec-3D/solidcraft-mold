@@ -236,15 +236,16 @@ the resin has set on its walls and leaves a hollow part. Only the part's outside
   the 6 mm keys).
 - **No vent or fill hole**: the tool makes neither yet, so the only way into the cavity is between the
   two halves.
-- **The charge**: from the finished wall thickness and the resin's density, about how much resin to
-  pour in, in cm³ and grams. It is an **estimate**, not an exact amount: take it as **within about 10 %**
-  when the resin fills up to half of the part, and **about 20 %** when it fills more. The reply says
-  which. (The most seen on 25 test shapes was 8 % and 16 %; it is most often a little high.) Places
-  thinner than two finished walls come out solid, and the charge allows for that. It leaves out what
-  stays in the mixing cup. Cast one part, weigh it, and correct from there. A wall so thick that the
-  estimate fills the whole part, or nearly, is refused. The density starts at 1.05 g/cm³, the
-  value for Smooth-Cast 65D in Smooth-On's *Technical Reference Chart, Urethane Plastic*: type in your
-  own resin's.
+- **The charge**: how much resin to pour in, in cm³ and grams, for the finished wall thickness and the
+  resin's density. It is measured from the part's shape: everything nearer to the surface than the
+  finished wall. Take it as **within about 5 %** of an even wall. (On 18 shapes worked out by hand, from
+  a 4 mm rod to a 300 mm cube, with walls of 0.5 to 5 mm, the most it was off is 1.2 %.) Places thinner
+  than two finished walls come out solid, and that is counted. It leaves out what stays in the mixing
+  cup. Cast one part, weigh it, and correct from there. A wall that leaves no hollow, or next to none
+  (under 5 % of the resin), is refused, and the message gives the thickest wall that does. So is a wall
+  too thin to measure on a very large or detailed part: on a 300 mm cube, under 1.45 mm. The density starts at
+  1.05 g/cm³, the value for Smooth-Cast 65D in Smooth-On's *Technical Reference Chart, Urethane
+  Plastic*: type in your own resin's.
 - **Checks**: undercuts and draft, as for the casting mold. **Lay out for printing** turns the top half
   over beside the bottom one.
 

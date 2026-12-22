@@ -1,9 +1,21 @@
 {
   "entry": "shell-mold",
   "design": "small-cube.sc",
-  "params": {"part_wall": 0.2},
+  "params": {
+    "part_wall": 0.2
+  },
   "expect": {
-    "reply": {"result": {"charge": {"volume_cm3": 0.028, "weight_g": 0.03}}},
-    "model": {"body_count": 3}
+    "reply": {
+      "result": {
+        "charge": {
+          "volume_cm3": 0.0276,
+          "weight_g": 0.029,
+          "tolerance_percent": 5
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
   }
 }

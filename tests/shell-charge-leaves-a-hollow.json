@@ -8,8 +8,9 @@
     "reply": {
       "result": {
         "charge": {
-          "volume_cm3": 5.96,
-          "weight_g": 6.26
+          "volume_cm3": 5.38,
+          "weight_g": 5.65,
+          "tolerance_percent": 5
         }
       }
     },

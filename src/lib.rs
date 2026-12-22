@@ -37,6 +37,7 @@ mod parting;
 mod plan;
 mod ports;
 mod shell;
+mod shell_charge;
 mod silicone;
 mod silicone_mold;
 mod slots;

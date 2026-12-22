@@ -1,0 +1,11 @@
+{
+  "entry": "shell-mold",
+  "design": "thin-cone-turned.sc",
+  "params": {
+    "pull": "Y"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "leaves no hollow in this part, or next to none: make it 0.63 mm or less"
+  }
+}

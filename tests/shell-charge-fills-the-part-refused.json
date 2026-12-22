@@ -1,6 +1,11 @@
 {
   "entry": "shell-mold",
   "design": "block.sc",
-  "params": {"part_wall": 4},
-  "expect": {"error": "invalid_input", "message": "fill the whole part"}
+  "params": {
+    "part_wall": 4.8
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "leaves no hollow in this part, or next to none: make it 4.4 mm or less"
+  }
 }

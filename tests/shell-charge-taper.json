@@ -1,0 +1,19 @@
+{
+  "entry": "shell-mold",
+  "design": "cone.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "charge": {
+          "volume_cm3": 4.05,
+          "weight_g": 4.25,
+          "tolerance_percent": 5
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
