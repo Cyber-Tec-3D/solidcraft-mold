@@ -1,6 +1,6 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of three tools on the
+A SolidCraft plugin that makes molds around a part. Pick the part and one of four tools on the
 **Mold** ribbon tab:
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
@@ -8,6 +8,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of thr
   follows the part's outline (the SolidWorks Mold Tools kind), several cavities, side actions,
   sprue, runners, gates, ejector pins, cooling, a press frame, and the shot and clamp force.
 - **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
+- **Modular box**: a mold box planned from a reusable, snap-together kit: the pieces, the layers,
+  the kits, and the silicone to mix.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -116,6 +118,27 @@ design; the inserts keep their own steps.
   two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
+## Modular box
+
+A box planned from a reusable, snap-together mold box kit, instead of a printed one. The first
+preset is the BBDINO adjustable mold housing kit (the preset data is one table, so a second kit
+can be added beside it).
+
+- The part stands **on the base plate**, the open side of the mold down, up is +Z.
+- **Silicone thickness** round and over the part (12.7 mm by default). The tool picks the
+  smallest box in each direction from the kit's pieces, and the number of layers for the fill
+  height.
+- It makes the box walls as **plain bodies** (no snap ridges) and the **silicone block with the
+  part cut out**. The reply gives the pieces ("8 corners, 8 two-inch blocks"), the layers, the
+  kits, and the silicone in ml and grams (**density** a setting, 1.08 by default).
+- It warns that the box has **no bottom** (seal tape, film or a board well), that degassing the
+  silicone in the box needs a box **twice the height** of the silicone, and how much silicone the
+  **corners** of the box use, so you can add fillers.
+
+The kit is the BBDINO Adjustable & Stackable Mold Housing Kit Mold Box. MoldCraft is **not
+affiliated with BBDINO**; the maker's page:
+<https://bbdino.com/products/bbdino-adjustable-mold-housing-kit-for-silicone-mold-making-plastic-silicone-mold-housing-kit-free-combination-mold-housing-kit-ideal-for-silicone-molds-soap-molds-wax-and-candle-molds-making>
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
@@ -124,11 +147,16 @@ Install the latest release from **Preferences › Plugins › Install from URL�
 tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
-`solidcraft-mold.injection-mold` and `solidcraft-mold.silicone-box`; their fields are in
-`plugin.json`.
+`solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box` and
+`solidcraft-mold.modular-box`; their fields are in `plugin.json`.
 
 ## Limits
 
+- The modular box uses one kit per layer (each layer needs its own four corners) and the blocks
+  go in pairs: one layer of the BBDINO kit makes sides of up to 177.2 mm square (or longer
+  rectangles), so a bigger part is refused with what to do instead. The walls are plain bodies of
+  the right size, not printable copies of the kit's pieces, and the corner waste is an estimate
+  from the part's bounding box.
 - Several cavities are copies of one part (or one each of up to 4 parts), gated on their -v sides
   (-Y opening along Z). Side actions leave by the layout's outer sides only.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed

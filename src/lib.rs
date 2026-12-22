@@ -1,8 +1,9 @@
 //! MoldCraft: makes molds around a part in the open design.
 //!
-//! A command plugin with three entries: a two-part casting mold ([`casting::make`]), an
-//! injection mold's core and cavity inserts ([`injection::make`]) and a silicone pour box
-//! ([`silicone::make`]). Everything is built with SolidCraft's own commands (box, combine,
+//! A command plugin with four entries: a two-part casting mold ([`casting::make`]), an
+//! injection mold's core and cavity inserts ([`injection::make`]), a silicone pour box
+//! ([`silicone::make`]) and a mold box planned from a reusable snap-together kit
+//! ([`modular::make`]). Everything is built with SolidCraft's own commands (box, combine,
 //! split, loft, cylinder, ...), so the mold is ordinary bodies in the design, and one run is one
 //! undo step. The casting mold's steps:
 //!
@@ -30,6 +31,7 @@ mod host;
 mod injection;
 mod layout;
 mod mesh;
+mod modular;
 mod parting;
 mod plan;
 mod silicone;
@@ -50,6 +52,7 @@ impl Guest for Plugin {
             "casting-mold" => Ok(casting::make(&casting::Options::read(&params)?)?.to_string()),
             "injection-mold" => Ok(injection::make(&injection::Options::read(&params)?)?.to_string()),
             "silicone-box" => Ok(silicone::make(&silicone::Options::read(&params)?)?.to_string()),
+            "modular-box" => Ok(modular::make(&modular::Options::read(&params)?)?.to_string()),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }
     }
@@ -73,7 +76,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 3);
+        assert_eq!(entries.len(), 4);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -87,6 +90,7 @@ mod tests {
                 "casting-mold" => format!("{:?}", casting::Options::read(p).unwrap()),
                 "injection-mold" => format!("{:?}", injection::Options::read(p).unwrap()),
                 "silicone-box" => format!("{:?}", silicone::Options::read(p).unwrap()),
+                "modular-box" => format!("{:?}", modular::Options::read(p).unwrap()),
                 other => panic!("no entry `{other}` in the test"),
             };
             assert_eq!(read(&bare), read(&full), "`{name}` reads different defaults than its schema declares");

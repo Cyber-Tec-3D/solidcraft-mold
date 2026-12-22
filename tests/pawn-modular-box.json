@@ -1,0 +1,32 @@
+{
+  "entry": "modular-box",
+  "design": "pawn.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "inside_mm": [
+          76.2,
+          76.2,
+          63.5
+        ],
+        "fill_to": 53.7,
+        "layers": 1,
+        "pieces": {
+          "corners": 4,
+          "two_inch_blocks": 0,
+          "one_inch_blocks": 4,
+          "kits": 1
+        },
+        "silicone_ml": 302.4,
+        "silicone_g": 327
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 748243.868
+      }
+    }
+  }
+}

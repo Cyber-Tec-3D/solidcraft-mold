@@ -992,6 +992,57 @@
             "label": "Silicone Box"
           }
         ]
+      },
+      {
+        "name": "modular-box",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/modular-box.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Box",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to make a silicone mold of. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "gap": {
+              "type": "number",
+              "title": "Silicone thickness",
+              "description": "Silicone round the part and over its top; the box's layers follow the fill height.",
+              "default": 12.7,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-section": "Box"
+            },
+            "density": {
+              "type": "number",
+              "title": "Silicone density (g/ml)",
+              "description": "For the weight to mix; about 1.08 for most mold silicones.",
+              "default": 1.08,
+              "minimum": 0.5,
+              "maximum": 3,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Modular Box"
+          }
+        ]
       }
     ],
     "limits": {

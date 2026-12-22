@@ -1,0 +1,34 @@
+{
+  "entry": "modular-box",
+  "design": "cup.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "kit": "BBDINO adjustable mold housing kit",
+        "inside_mm": [
+          101.3,
+          101.3,
+          127
+        ],
+        "fill_to": 82.7,
+        "layers": 2,
+        "pieces": {
+          "corners": 8,
+          "two_inch_blocks": 8,
+          "one_inch_blocks": 0,
+          "kits": 2
+        },
+        "silicone_ml": 754.8,
+        "silicone_g": 815,
+        "corner_waste_ml": 540.915
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 1951631.728
+      }
+    }
+  }
+}

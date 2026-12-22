@@ -18,6 +18,10 @@ No host calls, unit tested natively:
   slivers (`SLIVER_MM3`).
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
+- `src/modular.rs`: a mold box planned from a reusable snap-together kit: the kit's pieces and
+  sizes, the smallest box in each direction and the layers for the fill height, and the silicone
+  volume (all pure, unit tested); its `make` then builds the walls and the silicone block with
+  the part cut out by host calls.
 - `src/base.rs`: the mold base's plates and pins.
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and

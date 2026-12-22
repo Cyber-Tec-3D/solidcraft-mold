@@ -123,10 +123,26 @@ def silicone():
     return i
 
 
+def modular():
+    # A box built from a snap-together kit: corner posts and blocks in two layers, open at the
+    # top. The seams show the pieces; the preview only needs plain walls of the right size.
+    i = Icon("Modular box", 2.75, 32, 26)
+    w, h = 13, 9
+    i.box(0, 0, -h, w, w, h, top=False)
+    # The layer seam, halfway up the two faces seen.
+    i.path([i.p(0, w, -h / 2), i.p(w, w, -h / 2)], STROKE % INK, close=False)
+    i.path([i.p(w, 0, -h / 2), i.p(w, w, -h / 2)], STROKE % INK, close=False)
+    # The block seams: a corner post at each end of a side, a block between.
+    for t in (w / 4, 3 * w / 4):
+        i.path([i.p(w, t, -h), i.p(w, t, 0)], STROKE % INK, close=False)
+        i.path([i.p(t, w, -h), i.p(t, w, 0)], STROKE % INK, close=False)
+    return i
+
+
 def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
-    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone)):
+    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("modular-box", modular)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 
