@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "block-arm-to-21.sc",
+  "params": {"vent": true},
+  "expect": {"error": "invalid_input", "message": "through open air between two pieces of the part"}
+}

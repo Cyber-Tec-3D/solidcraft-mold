@@ -359,17 +359,15 @@ fn vent_start(local: &Mesh, u: f64, v: f64, vent: &Vent, parting: f64) -> Result
     let middle = columns.runs(u, v);
     let heights = surface_heights(local, u, v, vent.diameter / 2.0);
     // Between two runs of heights with the surface in the vent, it is all in the part or all out.
-    let mut clear: Vec<(f64, f64)> = heights
-        .windows(2)
-        .map(|w| (w[0].1, w[1].0))
-        .filter(|&(low, high)| {
-            let h = (low + high) / 2.0;
-            middle.iter().any(|r| r.0 < h && h < r.1)
-        })
-        .collect();
+    let mut gaps: Vec<(f64, f64)> = heights.windows(2).map(|w| (w[0].1, w[1].0)).collect();
     if vent.top {
-        clear.reverse();
+        gaps.reverse();
     }
+    let in_part = |&(low, high): &(f64, f64)| {
+        let h = (low + high) / 2.0;
+        middle.iter().any(|r| r.0 < h && h < r.1)
+    };
+    let clear: Vec<(f64, f64)> = gaps.iter().copied().filter(in_part).collect();
     let (half, other) = if vent.top {
         ("top", "bottom")
     } else {
@@ -378,6 +376,10 @@ fn vent_start(local: &Mesh, u: f64, v: f64, vent: &Vent, parting: f64) -> Result
     let &(low, high) = clear.first().ok_or(
         "some of the vent is not over the part there: move it toward the part's middle, or make it smaller",
     )?;
+    // Open air before that: the vent has then cut the walls round another piece of the part.
+    if !gaps.first().is_some_and(in_part) {
+        return Err("the vent would go through open air between two pieces of the part and cut more than one wall of the shell: move it so that all of it is over one piece, or make it smaller".into());
+    }
     let reach = if vent.top { high } else { low };
     if (vent.top && reach < parting - 1e-6) || (!vent.top && reach > parting + 1e-6) {
         return Err(format!(

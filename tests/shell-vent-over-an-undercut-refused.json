@@ -10,6 +10,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "loose piece"
+    "message": "through open air between two pieces of the part"
   }
 }

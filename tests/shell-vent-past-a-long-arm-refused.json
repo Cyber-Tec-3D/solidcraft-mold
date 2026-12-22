@@ -1,0 +1,13 @@
+{
+  "entry": "shell-mold",
+  "design": "block-arm-to-30.sc",
+  "params": {
+    "parting": "height",
+    "parting_height": 5,
+    "wall": 2,
+    "vent": true,
+    "vent_diameter": 6,
+    "vent_x": 9
+  },
+  "expect": {"error": "invalid_input", "message": "through open air between two pieces of the part"}
+}
