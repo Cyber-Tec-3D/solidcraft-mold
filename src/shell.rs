@@ -263,10 +263,13 @@ fn vent_start(local: &Mesh, u: f64, v: f64, vent: &Vent, parting: f64) -> Result
     let ring = (0..12)
         .map(|k| TAU * k as f64 / 12.0)
         .map(|a| (u + r * a.cos(), v + r * a.sin()));
-    let ends: Option<Vec<f64>> = std::iter::once((u, v))
+    let runs: Vec<_> = std::iter::once((u, v))
         .chain(ring)
-        .map(|(x, y)| {
-            let runs = columns.runs(x, y);
+        .map(|(x, y)| columns.runs(x, y))
+        .collect();
+    let ends: Option<Vec<f64>> = runs
+        .iter()
+        .map(|runs| {
             if vent.top {
                 runs.last().map(|r| r.1)
             } else {
@@ -274,7 +277,11 @@ fn vent_start(local: &Mesh, u: f64, v: f64, vent: &Vent, parting: f64) -> Result
             }
         })
         .collect();
-    let half = if vent.top { "top" } else { "bottom" };
+    let (half, other) = if vent.top {
+        ("top", "bottom")
+    } else {
+        ("bottom", "top")
+    };
     let ends = ends.ok_or(
         "the vent is not over the part there: move it toward the part's middle, or make it smaller",
     )?;
@@ -288,11 +295,26 @@ fn vent_start(local: &Mesh, u: f64, v: f64, vent: &Vent, parting: f64) -> Result
             "the part does not reach into the {half} half there: move the vent toward the part's middle, or put it in the other half"
         ));
     }
-    Ok(if vent.top {
+    let start = if vent.top {
         reach - OVERLAP
     } else {
         reach + OVERLAP
-    })
+    };
+    // Past the parting plane it may only run through the cavity, not the other half's wall.
+    let past = if vent.top {
+        parting - start
+    } else {
+        start - parting
+    };
+    let (low, high) = (start.min(parting), start.max(parting));
+    let in_cavity =
+        |runs: &Vec<(f64, f64)>| runs.iter().any(|r| r.0 <= low + 1e-6 && r.1 >= high - 1e-6);
+    if past > 1e-6 && !runs.iter().all(in_cavity) {
+        return Err(format!(
+            "the part is so shallow in the {half} half there that the vent would cut into the {other} half: move the vent toward the part's middle, or make it smaller"
+        ));
+    }
+    Ok(start)
 }
 
 /// A block round `min`..`max` less `tool` grown by `grow`: what is outside the tool. Pieces the
@@ -534,14 +556,26 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let (area, curvature) = area_and_curvature(&mesh);
     let resin = charge(area, curvature, volume, o.part_wall) / 1000.0;
     let (volume_cm3, weight_g) = (amount(resin), amount(resin * o.density));
+    // The estimate runs high on thick walls: as much as the whole part, it is only a limit.
+    let upper_limit = volume_cm3 >= amount(volume / 1000.0);
+    let about = if upper_limit { "less than" } else { "about" };
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
     let (draft_reply, draft_note) = features::draft_report(&mesh, f, o.draft);
-    let mut notes = vec![format!(
-        "the charge is an estimate, about {} cm³ ({} g) for a {} mm wall: it does not count what stays in the cup or leaks at the flange, and the wall comes out uneven. Try one part and weigh it",
-        volume_cm3,
-        weight_g,
-        r(o.part_wall)
-    )];
+    let mut notes = vec![if upper_limit {
+        format!(
+            "a {} mm finished wall is too thick here to estimate the charge: {} cm³ ({} g) fills the whole part and leaves no hollow, so pour less than that, or make the finished wall thinner",
+            r(o.part_wall),
+            volume_cm3,
+            weight_g
+        )
+    } else {
+        format!(
+            "the charge is an estimate, about {} cm³ ({} g) for a {} mm wall: it does not count what stays in the cup or leaks at the flange, and the wall comes out uneven. Try one part and weigh it",
+            volume_cm3,
+            weight_g,
+            r(o.part_wall)
+        )
+    }];
     notes.extend(undercut_note);
     notes.extend(draft_note);
     let size = corner(&all.max);
@@ -549,7 +583,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let size = [0, 1, 2].map(|i| r(size[i] - base[i]));
     Ok(json!({
         "summary": format!(
-            "Made {top} and {bottom}, a {} mm shell round {part}, {} x {} x {} mm with its flange, opening along {}. Charge about {} cm³ ({} g) of resin (an estimate).",
+            "Made {top} and {bottom}, a {} mm shell round {part}, {} x {} x {} mm with its flange, opening along {}. Charge {about} {} cm³ ({} g) of resin (an estimate).",
             r(o.wall), size[0], size[1], size[2], f.axis_name(), volume_cm3, weight_g
         ),
         "part": part,
@@ -565,7 +599,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "vent": vent_reply,
         "charge": {
             "estimate": true, "wall_mm": r(o.part_wall), "density_g_cm3": o.density,
-            "volume_cm3": volume_cm3, "weight_g": weight_g
+            "volume_cm3": volume_cm3, "weight_g": weight_g, "upper_limit": upper_limit
         },
         "undercuts": undercut_reply,
         "draft": draft_reply,
@@ -825,6 +859,29 @@ mod tests {
                 .unwrap_err()
                 .contains("does not reach into the top half")
         );
+    }
+
+    #[test]
+    fn a_vent_never_cuts_into_the_other_half() {
+        // 0.1 mm of a 40 x 40 slab stands above the parting, 10 mm of it below: the overlap ends in
+        // the cavity. With nothing below, it would end in the bottom half's wall.
+        let slab = |low, high| cuboid([0.0, 0.0, low], [40.0, 40.0, high]);
+        let start = |m: &Mesh, top| {
+            let vent = Vent {
+                offset: [0.0; 3],
+                diameter: 3.0,
+                top,
+            };
+            vent_start(m, 20.0, 20.0, &vent, 0.0)
+        };
+        near(start(&slab(-10.0, 0.1), true).unwrap(), -0.1, 1e-9);
+        near(start(&slab(-0.1, 10.0), false).unwrap(), 0.1, 1e-9);
+        let e = start(&slab(0.0, 0.1), true).unwrap_err();
+        assert!(e.contains("cut into the bottom half"), "{e}");
+        let e = start(&slab(-0.1, 0.0), false).unwrap_err();
+        assert!(e.contains("cut into the top half"), "{e}");
+        // Deep enough in its own half, it needs nothing in the other.
+        near(start(&slab(0.0, 0.2), true).unwrap(), 0.0, 1e-9);
     }
 
     /// The bodies' whole volume a case in tests/ expects.

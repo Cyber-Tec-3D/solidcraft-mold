@@ -134,7 +134,8 @@ the resin has set on its walls and leaves a hollow part. Only the part's outside
   goes straight through the shell along the opening direction.
 - **The charge**: from the finished wall thickness and the resin's density, about how much resin to
   pour in, in cm³ and grams. It is an **estimate**, a few percent high on parts with sharp corners, and
-  leaves out what stays in the mixing cup. Cast one part, weigh it, and correct from there.
+  leaves out what stays in the mixing cup. Cast one part, weigh it, and correct from there. When the
+  wall is so thick that the estimate fills the whole part, the reply says to pour less than that.
 - **Checks**: undercuts and draft, as for the casting mold. **Lay out for printing** turns the top half
   over beside the bottom one.
 

@@ -1,0 +1,9 @@
+{
+  "entry": "shell-mold",
+  "design": "block.sc",
+  "params": {"part_wall": 4},
+  "expect": {
+    "reply": {"result": {"charge": {"upper_limit": true, "volume_cm3": 6, "weight_g": 6.3}}},
+    "model": {"body_count": 3}
+  }
+}

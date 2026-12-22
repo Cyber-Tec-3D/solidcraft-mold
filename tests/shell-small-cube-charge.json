@@ -3,7 +3,7 @@
   "design": "small-cube.sc",
   "params": {"part_wall": 0.2},
   "expect": {
-    "reply": {"result": {"charge": {"volume_cm3": 0.028, "weight_g": 0.03}}},
+    "reply": {"result": {"charge": {"volume_cm3": 0.028, "weight_g": 0.03, "upper_limit": false}}},
     "model": {"body_count": 3}
   }
 }
