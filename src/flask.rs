@@ -99,10 +99,6 @@ impl Options {
             "height" => Parting::Height(num(p, "parting_height", 10.0)),
             other => return Err(invalid("parting", format!("`{other}` is not widest, middle or height"))),
         };
-        let grooves = p.get("grooves").and_then(Value::as_u64).unwrap_or(2);
-        if grooves > MAX_GROOVES {
-            return Err(invalid("grooves", format!("at most {MAX_GROOVES}")));
-        }
         Ok(Options {
             body: host::picked_bodies(p, "body")?,
             parting,
@@ -110,7 +106,7 @@ impl Options {
                 side: within(p, "sand_side", 50.8, 10.0, 1000.0)?,
                 above: within(p, "sand_above", 50.8, 10.0, 1000.0)?,
                 below: within(p, "sand_below", 50.8, 10.0, 1000.0)?,
-                grooves: grooves as usize,
+                grooves: within(p, "grooves", 2.0, 0.0, MAX_GROOVES as f64)? as usize,
                 groove_width: within(p, "groove_width", 6.35, 1.0, 50.0)?,
                 groove_depth: positive(p, "groove_depth", 6.35)?,
                 block_width: within(p, "block_width", 38.1, 10.0, 200.0)?,
@@ -575,6 +571,15 @@ mod tests {
         close(l.volume(Half::Drag), (126.75 - 0.5 * 0.075) * IN3);
         // Sand: 11 x 11 x 7 = 847, four grooves 11.25, less the plaque's 49 in³.
         close(l.sand(49.0 * IN3), 809.25 * IN3);
+    }
+
+    /// JSON has one kind of number: 0.0 is as good a whole number as 0.
+    #[test]
+    fn a_groove_count_written_as_a_float_is_taken() {
+        let grooves = |v: Value| Options::read(&json!({ "grooves": v })).map(|o| o.sizes.grooves).ok();
+        assert_eq!([json!(0), json!(0.0), json!(3.0), json!(6.0)].map(grooves), [Some(0), Some(0), Some(3), Some(6)]);
+        assert_eq!([json!(7), json!(7.0), json!(-1.0)].map(grooves), [None; 3]);
+        assert_eq!(sizes().grooves, 2);
     }
 
     #[test]
