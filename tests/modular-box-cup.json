@@ -21,13 +21,29 @@
         },
         "silicone_ml": 754.8,
         "silicone_g": 815,
-        "corner_waste_ml": 540.915
+        "corner_waste_ml": 231.29,
+        "summary": "Made a 101.3 x 101.3 mm box, 2 layers (127 mm high), round Cup: 8 corners, 8 two-inch blocks, 0 one-inch blocks, 2 kits; mix 831 ml (10 % extra) of silicone",
+        "notes": [
+          "754.8 ml in the box; mix 831 ml (10 % extra), and pour it to 12.7 mm above the part",
+          "the box has no bottom: set it on tape, film or a board, sealed well, before you pour",
+          "if you degas the silicone in the box, the maker's leaflet asks for a box twice the height of the silicone: 165.4 mm, so 3 layers (this box is 2 layers, 127 mm high)",
+          "a square box round the part leaves about 231.29 ml of silicone in its corners beyond the part and the silicone round it: add filler to save silicone"
+        ]
       }
     },
     "model": {
       "body_count": 3,
+      "bodies": [
+        { "name": "Cup" },
+        { "name": "Mold box" },
+        {
+          "name": "Silicone",
+          "volume_mm3": 754818.97,
+          "bbox": { "min": [-50.65, -50.65, 0.0], "max": [50.65, 50.65, 82.7] }
+        }
+      ],
       "total": {
-        "volume_mm3": 1951631.728
+        "volume_mm3": 1946500.883
       }
     }
   }

@@ -68,6 +68,11 @@ impl Side {
     }
 }
 
+/// One small tolerance (mm) wherever a size is rounded up to whole pieces or layers, so a
+/// measurement a hair over a whole number (127.00000000000003 mm for two 63.5 mm layers) does
+/// not add a piece.
+const EPS: f64 = 1e-6;
+
 /// Every side of the kit at least `need` long. Opposite sides use the same blocks, so the blocks
 /// go in pairs: a side is one of a pair.
 fn sides(kit: &Kit, need: f64) -> Vec<Side> {
@@ -75,7 +80,7 @@ fn sides(kit: &Kit, need: f64) -> Vec<Side> {
     for two in 0..=kit.two_inch_blocks {
         for one in 0..=kit.one_inch_blocks {
             let length = side_length(kit, two, one);
-            if length + 1e-9 >= need {
+            if length + EPS >= need {
                 found.push(Side { length, two, one });
             }
         }
@@ -112,7 +117,7 @@ pub fn layout(kit: &Kit, need_x: f64, need_y: f64, fill: f64) -> Result<Layout, 
             {
                 continue;
             }
-            let layers = ((fill / kit.layer_height).ceil() as usize).max(1);
+            let layers = (((fill - EPS) / kit.layer_height).ceil() as usize).max(1);
             // Every layer needs its own four corners, and one kit makes one layer: a kit with
             // fewer corners than that needs more than one kit a layer.
             let kits_per_layer = 4_usize.div_ceil(kit.corners);
@@ -156,22 +161,16 @@ pub fn silicone_ml(inside_x: f64, inside_y: f64, fill: f64, part_volume: f64) ->
     (inside_x * inside_y * fill - part_volume).max(0.0) / 1000.0
 }
 
-/// The silicone the corners of the box hold outside the part's bounding box, in ml: an estimate,
-/// to show what fillers would save.
-pub fn corner_waste_ml(
-    inside_x: f64,
-    inside_y: f64,
-    fill: f64,
-    part_min: [f64; 3],
-    part_max: [f64; 3],
-) -> f64 {
-    let footprint = (part_max[0] - part_min[0]) * (part_max[1] - part_min[1]);
-    (inside_x * inside_y - footprint).max(0.0) * fill / 1000.0
+/// The silicone the corners of the box hold beyond the part and the silicone thickness round it,
+/// in ml: the inside area less the part's bounding box grown by the gap in both directions,
+/// times the fill height. An estimate, to show what fillers would save.
+pub fn corner_waste_ml(inside_x: f64, inside_y: f64, fill: f64, need_x: f64, need_y: f64) -> f64 {
+    (inside_x * inside_y - need_x * need_y).max(0.0) * fill / 1000.0
 }
 
 /// The layers a box needs to be twice the height of the silicone, for degassing it in the box.
 pub fn degas_layers(kit: &Kit, fill: f64) -> usize {
-    ((2.0 * fill / kit.layer_height).ceil() as usize).max(1)
+    (((2.0 * fill - EPS) / kit.layer_height).ceil() as usize).max(1)
 }
 
 #[derive(Clone, Debug)]
@@ -190,10 +189,6 @@ impl Options {
         })
     }
 }
-
-/// How far the silicone block reaches below the part's base, so the part's base face does not lie
-/// on the block's bottom face (booleans refuse faces lying on each other).
-const FOOT: f64 = 0.5;
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
     let kit = &KITS[0];
@@ -228,9 +223,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     host::cut(&walls, &[&inside])?;
 
     step(0.6, "Making the silicone")?;
-    // The silicone to the fill height, with the part cut out of it (the part stays where it is).
+    // The silicone from the part's base (the base plate) to the fill height, with the part cut
+    // out of it (the part stays where it is): no silicone lies under the part.
     let silicone = host::block(
-        [cx - hx, cy - hy, z0 - FOOT],
+        [cx - hx, cy - hy, z0],
         [cx + hx, cy + hy, z0 + fill],
         "Silicone",
     )?;
@@ -246,12 +242,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     let r = plan::round;
     let ml = silicone_ml(lay.inside_x, lay.inside_y, fill, part_volume);
-    let waste = corner_waste_ml(lay.inside_x, lay.inside_y, fill, min, max);
+    let waste = corner_waste_ml(lay.inside_x, lay.inside_y, fill, need[0], need[1]);
+    let in_box = (ml * 10.0).round() / 10.0;
+    let mixed = (ml * 1.1).ceil() as usize;
     let mut notes = vec![
         format!(
-            "mix about {} ml ({} g) of silicone, and pour it to {} mm above the part",
-            (ml * 1.1).ceil(),
-            (ml * 1.1 * o.density).ceil(),
+            "{} ml in the box; mix {} ml (10 % extra), and pour it to {} mm above the part",
+            in_box,
+            mixed,
             r(o.gap)
         ),
         "the box has no bottom: set it on tape, film or a board, sealed well, before you pour"
@@ -264,14 +262,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             r(2.0 * fill), degas, lay.layers, r(lay.box_height)
         ));
     }
-    notes.push(format!(
-        "a square box round the part leaves about {} ml of silicone in its corners outside the part's bounding box: add filler to save silicone",
-        r(waste)
-    ));
+    if r(waste) > 0.0 {
+        notes.push(format!(
+            "a square box round the part leaves about {} ml of silicone in its corners beyond the part and the silicone round it: add filler to save silicone",
+            r(waste)
+        ));
+    }
     Ok(json!({
         "summary": format!(
-            "Made a {} x {} mm box, {} layers ({} mm high), round {part}: {} corners, {} two-inch blocks, {} one-inch blocks, {} kits; mix about {} ml of silicone",
-            r(lay.inside_x), r(lay.inside_y), lay.layers, r(lay.box_height), lay.corners, lay.two_inch_blocks, lay.one_inch_blocks, lay.kits, r(ml)
+            "Made a {} x {} mm box, {} layers ({} mm high), round {part}: {} corners, {} two-inch blocks, {} one-inch blocks, {} kits; mix {} ml (10 % extra) of silicone",
+            r(lay.inside_x), r(lay.inside_y), lay.layers, r(lay.box_height), lay.corners, lay.two_inch_blocks, lay.one_inch_blocks, lay.kits, mixed
         ),
         "part": part,
         "kit": kit.name,
@@ -286,7 +286,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             "one_inch_blocks": lay.one_inch_blocks,
             "kits": lay.kits,
         },
-        "silicone_ml": (ml * 10.0).round() / 10.0,
+        "silicone_ml": in_box,
         "silicone_g": (ml * o.density).round(),
         "corner_waste_ml": r(waste),
         "notes": notes,
@@ -369,6 +369,19 @@ mod tests {
     }
 
     #[test]
+    fn a_hair_over_a_whole_number_does_not_add_a_layer() {
+        // The kernel measures the cup 70.00000000000003 mm tall: with 57 mm of silicone over
+        // it the fill is 127.00000000000003 mm, which is two layers exactly, not three, and
+        // degassing it wants four layers, not five.
+        let fill = 70.00000000000003 + 57.0;
+        assert_eq!(fill, 127.00000000000003);
+        let lay = layout(&kit(), 61.0 + 2.0 * 57.0, 61.0 + 2.0 * 57.0, fill).unwrap();
+        assert_eq!(lay.layers, 2);
+        close(lay.box_height, 127.0);
+        assert_eq!(degas_layers(&kit(), fill), 4);
+    }
+
+    #[test]
     fn the_search_finds_a_box_the_obvious_choice_misses() {
         // 127 mm a side: the smallest side that fits is three one-inch blocks (127.0), but the
         // pairs do not have six of them; two two-inch blocks a side (151.8) do.
@@ -390,13 +403,15 @@ mod tests {
 
     #[test]
     fn the_corners_hold_this_much_silicone() {
-        // A 61 mm square part in a 101.3 mm square box, filled 82.7 mm: the corners outside the
-        // part's bounding box hold (101.3^2 - 61^2) x 82.7 mm3.
-        let waste = corner_waste_ml(101.3, 101.3, 82.7, [-30.5, -30.5, 0.0], [30.5, 30.5, 70.0]);
-        close(waste, 540.915063);
-        // A part that fills the box wastes nothing.
+        // A 61 mm square part with 12.7 mm of silicone round it in a 101.3 mm square box,
+        // filled 82.7 mm: the corners beyond the part and its silicone hold
+        // (101.3^2 - 86.4^2) x 82.7 mm3, about 231.29 ml.
+        let waste = corner_waste_ml(101.3, 101.3, 82.7, 61.0 + 2.0 * 12.7, 61.0 + 2.0 * 12.7);
+        close(waste, 231.289571);
+        // A 25.4 mm cube in the corners-only box (50.8 mm square) fits exactly: no waste at
+        // all, and so no filler advice.
         close(
-            corner_waste_ml(50.8, 50.8, 30.0, [-25.4, -25.4, 0.0], [25.4, 25.4, 30.0]),
+            corner_waste_ml(50.8, 50.8, 30.0, 25.4 + 2.0 * 12.7, 25.4 + 2.0 * 12.7),
             0.0,
         );
     }

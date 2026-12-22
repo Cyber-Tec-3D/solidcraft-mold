@@ -1,0 +1,32 @@
+{
+  "entry": "modular-box",
+  "design": "cup.sc",
+  "params": {
+    "gap": 57
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inside_mm": [
+          177.2,
+          177.2,
+          127
+        ],
+        "fill_to": 127,
+        "layers": 2,
+        "pieces": {
+          "corners": 8,
+          "two_inch_blocks": 16,
+          "one_inch_blocks": 8,
+          "kits": 2
+        },
+        "silicone_ml": 3894.0,
+        "silicone_g": 4205,
+        "corner_waste_ml": 98.405
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
