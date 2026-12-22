@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "cone-to-a-tip.sc",
+  "params": {"parting": "height", "parting_height": 25},
+  "expect": {"error": "invalid_input", "message": "only touches the part"}
+}

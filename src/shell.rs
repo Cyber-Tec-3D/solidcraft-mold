@@ -397,6 +397,32 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
         _ => casting::flat_height(o.parting, &None, f, &survey)?,
     };
+    // A plane at the part's end opens the cavity only where the part has a flat face there: a base a
+    // little tilted or crowned, or a raised mark under it, leaves the halves closed or nearly so.
+    // The two limits, 90 % and 1 % of the widest section, are a judgement, not from a standard, and
+    // are counted in columns of the grid, so they are coarse.
+    let heights = plan::sample_heights(&bounds, SLICES as usize);
+    let counts = survey.counts(&heights);
+    let most = counts.iter().copied().max().unwrap_or(0);
+    // The columns open just over the plane or just under it, whichever is more.
+    let e = 1e-5 * bounds.size(2);
+    let open = survey.counts(&[parting - e, parting + e]).into_iter().max().unwrap_or(0);
+    let parting = if o.parting == Parting::Widest && 10 * open < 9 * most {
+        // Not a flat face as wide as the part: the nearest of the widest slices.
+        (0..heights.len())
+            .filter(|&k| counts[k] == most)
+            .map(|k| heights[k])
+            .min_by(|a, b| (a - parting).abs().total_cmp(&(b - parting).abs()))
+            .unwrap_or(parting)
+    } else {
+        parting
+    };
+    if o.parting != Parting::Widest && 100 * open < most {
+        return Err(invalid(
+            "parting_height",
+            "at that height the parting plane only touches the part, so the mold would have no opening to pour the resin in: move it into the part, or use the widest section",
+        ));
+    }
     let undercuts = survey.undercuts(|_, _| parting);
 
     step(0.3, "Growing the part by the wall")?;
@@ -818,6 +844,17 @@ mod tests {
             6000.0 + layer + flange,
             0.5,
         );
+        // Parted at its bottom or top face, the flange's half past the face goes round the rounded
+        // layer there: a 4 mm slab, four quarter rounds and four eighths of a ball.
+        let section = 38.0 * 28.0 - (4.0 - PI) * 16.0;
+        let past = 600.0 * 4.0 + 100.0 * PI * 4.0 + 2.0 / 3.0 * PI * 64.0;
+        let flange = 8.0 * 62.0 * 52.0 - 4.0 * section - past;
+        for case in [
+            include_str!("../tests/shell-block-at-its-bottom-face.json"),
+            include_str!("../tests/shell-block-at-its-top-face.json"),
+        ] {
+            near(expected(case), 6000.0 + layer + flange, 0.5);
+        }
 
         // The float: a 25 mm radius, 80 mm long, its ends rounded by 18 mm. A rounded end is a disc
         // of 7 mm growing by a quarter circle: pi (7² x 18 + 2 x 7 x pi 18²/4 + 2/3 x 18³).
