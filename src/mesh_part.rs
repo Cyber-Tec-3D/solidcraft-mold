@@ -58,35 +58,47 @@ pub fn find(parts: &[String]) -> Result<Vec<MeshPart>, PluginError> {
     Ok(found)
 }
 
-/// Makes the cavity copies of the mesh parts into solids. `repair` turns inside-out sheets
-/// outward and joins corners a hair apart; it moves nothing.
-pub fn make_solid(meshes: &[MeshPart], prepared: &mut [Prepared]) -> Result<(), PluginError> {
-    for p in prepared.iter_mut().filter(|p| meshes.iter().any(|m| m.part == p.part)) {
-        let reply = run("mesh.convert", json!({"body": p.cavity, "repair": true}))?;
-        p.cavity = host::created(&reply, "mesh.convert")?;
+/// Whether a part is one of the meshes.
+pub fn is_mesh(meshes: &[MeshPart], part: &str) -> bool {
+    meshes.iter().any(|m| m.part == part)
+}
+
+/// Copies a mesh part and makes the copy a solid. `repair` turns inside-out sheets outward and
+/// joins corners a hair apart; it moves nothing.
+pub fn solid_copy(part: &str, name: &str) -> Result<String, PluginError> {
+    let copy = host::copy(part, name)?;
+    let reply = run("mesh.convert", json!({"body": copy, "repair": true}))?;
+    host::created(&reply, "mesh.convert")
+}
+
+/// Cuts the cavities out of the mold: the solids' first, then the meshes' on their own. A mesh can
+/// hold a closed shell inside another, which nothing measured before the cut shows: the mold inside
+/// it comes loose as a body of its own, so that is refused (and the run undone). What a hollow
+/// solid leaves loose is not the meshes' doing.
+pub fn cut(mold: &str, prepared: &[Prepared], meshes: &[MeshPart]) -> Result<(), PluginError> {
+    let (of_meshes, of_solids): (Vec<&Prepared>, Vec<&Prepared>) = prepared.iter().partition(|p| is_mesh(meshes, &p.part));
+    let cavities = |parts: &[&Prepared]| parts.iter().map(|p| p.cavity.clone()).collect::<Vec<_>>();
+    if !of_solids.is_empty() {
+        run("solid.combine", json!({"target": mold, "tools": cavities(&of_solids), "operation": "cut"}))?;
+    }
+    if !of_meshes.is_empty() {
+        let reply = run("solid.combine", json!({"target": mold, "tools": cavities(&of_meshes), "operation": "cut"}))?;
+        if let Some(reason) = loose(&reply, meshes) {
+            return Err(PluginError::Unsupported(reason));
+        }
     }
     Ok(())
 }
 
-/// Cuts the cavities out of the mold. A mesh can hold a closed shell inside another, which nothing
-/// measured before the cut shows: the mold inside it comes loose as a body of its own, so that is
-/// refused (and the run undone).
-pub fn cut(mold: &str, cavities: &[&str], meshes: &[MeshPart]) -> Result<(), PluginError> {
-    let reply = run("solid.combine", json!({"target": mold, "tools": cavities, "operation": "cut"}))?;
-    match loose(&reply, meshes) {
-        Some(reason) => Err(PluginError::Unsupported(reason)),
-        None => Ok(()),
-    }
-}
-
-/// Why a cut that left loose pieces is refused; `None` when it left none, or no part is a mesh.
+/// Why the meshes' cut is refused when it left loose pieces; `None` when it left none.
 fn loose(reply: &Value, meshes: &[MeshPart]) -> Option<String> {
-    if meshes.is_empty() || reply["created_bodies"].as_array().is_none_or(Vec::is_empty) {
+    if reply["created_bodies"].as_array().is_none_or(Vec::is_empty) {
         return None;
     }
     let names: Vec<String> = meshes.iter().map(|m| format!("`{}`", m.part)).collect();
+    let which = if names.len() == 1 { "the mesh" } else { "one of the meshes" };
     Some(format!(
-        "the mesh ({}) has a closed shell inside another (a hollow, or a piece hidden inside), which would leave a loose lump of mold in the cavity: delete the inner shell in a mesh editor, keep the outside one, and insert it again",
+        "{which} ({}) has a closed shell inside another (a hollow, or a piece hidden inside), which would leave a loose lump of mold in the cavity: delete the inner shell in a mesh editor, keep the outside one, and insert it again",
         names.join(", ")
     ))
 }
@@ -150,9 +162,10 @@ mod tests {
         let mesh = read(&measured(5000, 2502, true)).unwrap().unwrap();
         let (whole, split) = (json!({"created_bodies": []}), json!({"created_bodies": ["Mold (1)"]}));
         assert_eq!(loose(&whole, std::slice::from_ref(&mesh)), None);
-        assert!(loose(&split, &[mesh]).unwrap().contains("closed shell inside another"));
-        // Solids are left as they were.
-        assert_eq!(loose(&split, &[]), None);
+        assert!(loose(&split, std::slice::from_ref(&mesh)).unwrap().starts_with("the mesh (`Figure`) has a closed shell inside another"));
+        // With several meshes the cut does not tell which.
+        let other = MeshPart { part: "Other".into(), ..mesh.clone() };
+        assert!(loose(&split, &[mesh, other]).unwrap().starts_with("one of the meshes (`Figure`, `Other`) has"));
     }
 
     #[test]

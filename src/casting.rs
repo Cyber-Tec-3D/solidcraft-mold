@@ -17,7 +17,7 @@ use crate::features;
 use crate::host::{self, run, step};
 use crate::invalid;
 use crate::mesh::{Columns, Mesh};
-use crate::mesh_part;
+use crate::mesh_part::{self, MeshPart};
 use crate::plan::{self, Bounds, Frame, Parting, Side};
 use crate::survey::Survey;
 use serde_json::{Value, json};
@@ -176,15 +176,20 @@ pub fn local_bounds(prepared: &[Prepared], f: Frame) -> Bounds {
 }
 
 /// Copies each part as its cavity, grown by the shrink allowance about the part's middle, with
-/// its mesh grown the same.
-pub fn prepare(parts: &[String], shrink: f64) -> Result<Vec<Prepared>, PluginError> {
+/// its mesh grown the same. A mesh's copy is made into a solid first, and measured then: a mesh
+/// with pieces facing opposite ways has no volume of its own to go by until it is repaired.
+pub fn prepare(parts: &[String], shrink: f64, meshes: &[MeshPart]) -> Result<Vec<Prepared>, PluginError> {
     let factor = 1.0 + shrink / 100.0;
     parts
         .iter()
         .map(|part| {
-            let (min, max, volume) = host::solid_box(part)?;
+            let solid = if mesh_part::is_mesh(meshes, part) { Some(mesh_part::solid_copy(part, "Mold cavity")?) } else { None };
+            let (min, max, volume) = host::solid_box(solid.as_deref().unwrap_or(part))?;
             let mesh = host::part_mesh(part, min, max)?;
-            let cavity = host::copy(part, "Mold cavity")?;
+            let cavity = match solid {
+                Some(copy) => copy,
+                None => host::copy(part, "Mold cavity")?,
+            };
             let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
             if shrink > 0.0 {
                 run("solid.scale", json!({"bodies": [cavity], "factor": factor, "origin": centre}))?;
@@ -220,8 +225,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let parts = host::parts(&o.bodies, true)?;
     step(0.0, "Reading the parts")?;
     let meshes = mesh_part::find(&parts)?;
-    let mut prepared = prepare(&parts, o.shrink)?;
-    mesh_part::make_solid(&meshes, &mut prepared)?;
+    let prepared = prepare(&parts, o.shrink, &meshes)?;
     let all = Mesh::merged(&prepared.iter().map(|p| p.mesh.clone()).collect::<Vec<_>>());
     let local = all.local(f);
     let bounds = local_bounds(&prepared, f);
@@ -236,7 +240,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let (bmin, bmax) = (f.world(blk.min[0], blk.min[1], blk.min[2]), f.world(blk.max[0], blk.max[1], blk.max[2]));
     let (wmin, wmax) = ([0, 1, 2].map(|i| bmin[i].min(bmax[i])), [0, 1, 2].map(|i| bmin[i].max(bmax[i])));
     let mold = host::block(wmin, wmax, "Mold")?;
-    let cavities: Vec<&str> = prepared.iter().map(|p| p.cavity.as_str()).collect();
 
     // Pouring is by gravity: always down world Z.
     step(0.55, "Cutting the spouts, vents and bolt holes")?;
@@ -309,7 +312,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // The cavities after the holes: each hole cut later would work through all of a detailed
     // part's faces again (measured with a mesh of 5,000 triangles: 22 s that way, 6 s this way).
     step(0.65, "Cutting the cavity")?;
-    mesh_part::cut(&mold, &cavities, &meshes)?;
+    mesh_part::cut(&mold, &prepared, &meshes)?;
 
     step(0.75, "Splitting the mold")?;
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));

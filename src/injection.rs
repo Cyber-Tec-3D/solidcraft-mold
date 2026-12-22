@@ -387,7 +387,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     }
     step(0.0, if family { "Reading the parts" } else { "Reading the part" })?;
-    let prepared = casting::prepare(&names, o.shrink)?;
+    let prepared = casting::prepare(&names, o.shrink, &[])?;
     let parts: Vec<Part> = prepared
         .iter()
         .map(|p| {

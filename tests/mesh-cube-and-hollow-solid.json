@@ -1,0 +1,33 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-cube-and-hollow-solid.sc",
+  "params": {
+    "body": [
+      {"type": "body", "name": "Figure"},
+      {"type": "body", "name": "Hollow"}
+    ],
+    "spout": false,
+    "vents": 0,
+    "bolts": false,
+    "keys": false,
+    "parting": "height",
+    "parting_height": 10
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "block_mm": [84.0, 44.0, 44.0]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "bodies": [
+        {"name": "Hollow", "closed": true, "volume_mm3": 7000.0},
+        {"name": "Mold top", "closed": true, "volume_mm3": 73312.0},
+        {"name": "Mold (1)", "closed": true, "volume_mm3": 1000.0},
+        {"name": "Mold bottom", "closed": true, "volume_mm3": 73312.0},
+        {"name": "Figure", "closed": true, "volume_mm3": 8000.0, "measured_by": "mesh", "faces": 12}
+      ]
+    }
+  }
+}

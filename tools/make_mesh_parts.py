@@ -69,6 +69,13 @@ def hollow_cube():
     return outer + inner, faces + [tuple(i + len(outer) for i in t) for t in inside]
 
 
+def opposite_cubes():
+    """Two 20 mm cubes 20 mm apart, the second inside out: their signed volumes cancel."""
+    (first, faces), (second, inside_out) = cube(0.0, 20.0), cube(0.0, 20.0, inward=True)
+    moved = [(x + 40.0, y, z) for x, y, z in second]
+    return first + moved, faces + [tuple(i + len(first) for i in t) for t in inside_out]
+
+
 def write(path, vertices, triangles):
     with open(path, "w") as f:
         f.write("o Figure\n")
@@ -100,6 +107,8 @@ def main():
         ("mesh-figure-20000", figure(100, 100)),
         ("mesh-figure-open", without_base(figure(20, 20))),
         ("mesh-hollow-cube", hollow_cube()),
+        ("mesh-opposite-cubes", opposite_cubes()),
+        ("mesh-cube", cube(0.0, 20.0)),
     ):
         write(os.path.join(out, name + ".obj"), *mesh)
 
