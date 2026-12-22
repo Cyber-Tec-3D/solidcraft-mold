@@ -34,6 +34,9 @@ const OPEN_GRID: usize = 24;
 const OPEN_SHARE: f64 = 1.0 / 3.0;
 /// How far the vent reaches into the cavity, so it opens into it.
 const OVERLAP: f64 = 0.2;
+/// Smooth-Cast 65D's specific gravity (g/cc), from Smooth-On's Technical Reference Chart, Urethane
+/// Plastic. Smooth-On's Smooth-Cast 300 Series bulletin refers roto casting to that resin.
+const DENSITY: f64 = 1.05;
 const TOP_COLOUR: &str = "#5b8def";
 const BOTTOM_COLOUR: &str = "#e8a33d";
 
@@ -107,7 +110,7 @@ impl Options {
             },
             vent,
             part_wall: positive(p, "part_wall", 2.0)?,
-            density: positive(p, "density", 1.05)?,
+            density: positive(p, "density", DENSITY)?,
             draft: num(p, "draft_angle", 1.0).clamp(0.0, 30.0),
             show_draft: flag(p, "show_draft", false),
             hide_part: flag(p, "hide_part", true),
@@ -146,13 +149,17 @@ fn check_keys_clear_bolts(
 }
 
 /// An amount of resin as people read it: to a tenth, and a small one to two figures, so it does
-/// not read 0.
-fn amount(x: f64) -> f64 {
+/// not read 0. `most` is what the cavity holds: where rounding would go over it, more figures are
+/// given.
+fn amount(x: f64, most: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     }
-    let scale = 10f64.powi((1 - x.log10().floor() as i32).max(1));
-    (x * scale).round() / scale
+    let figures = (1 - x.log10().floor() as i32).max(1);
+    (figures..figures + 6)
+        .map(|n| (x * 10f64.powi(n)).round() / 10f64.powi(n))
+        .find(|&rounded| rounded <= most + 1e-9)
+        .unwrap_or(x)
 }
 
 /// The widest height, or the part's middle when it is within half a slice of it: on a round part
@@ -371,8 +378,15 @@ fn vent_start(local: &Mesh, u: f64, v: f64, vent: &Vent, parting: f64) -> Result
 }
 
 /// A block round `min`..`max` less `tool` grown by `grow`: what is outside the tool. Pieces the
-/// cut leaves inside (a closed hollow's plug) are removed. The tool stays.
-fn outside(tool: &str, grow: f64, min: [f64; 3], max: [f64; 3]) -> Result<String, PluginError> {
+/// cut leaves inside (a closed hollow's plug) are removed. The tool stays. `part` is the picked
+/// body, for the refusal when something lies loose in its hollow.
+fn outside(
+    part: &str,
+    tool: &str,
+    grow: f64,
+    min: [f64; 3],
+    max: [f64; 3],
+) -> Result<String, PluginError> {
     let m = grow + 2.0;
     let around = host::block(min.map(|x| x - m), max.map(|x| x + m), "Shell surround")?;
     let mut args =
@@ -401,6 +415,12 @@ fn outside(tool: &str, grow: f64, min: [f64; 3], max: [f64; 3]) -> Result<String
         .max_by(|&a, &b| width(a).total_cmp(&width(b)))
         .unwrap_or(0);
     let outer = pieces.remove(outer);
+    // A hollow's plug is a plain solid, unless something lies loose in the hollow.
+    if surfaces(&pieces)? > 1 {
+        return Err(PluginError::Unsupported(format!(
+            "`{part}` has a separate piece loose inside its closed hollow, and a shell mold makes one hollow part: take that piece out, or mold it on its own"
+        )));
+    }
     run("solid.remove", json!({"bodies": pieces}))?;
     Ok(outer)
 }
@@ -415,7 +435,7 @@ fn solid_of(
     max: [f64; 3],
     name: &str,
 ) -> Result<String, PluginError> {
-    let around = outside(tool, grow, min, max)?;
+    let around = outside(part, tool, grow, min, max)?;
     let m = grow + 1.0;
     let solid = host::block(min.map(|x| x - m), max.map(|x| x + m), name)?;
     let reply = run(
@@ -433,11 +453,15 @@ fn solid_of(
     Ok(solid)
 }
 
-/// How many closed surfaces bound a body: 1 for a plain solid, 2 for one with a closed hollow (or
-/// in two pieces).
-fn surfaces(body: &str) -> Result<u64, PluginError> {
-    let m = run("inspect.measure", json!({"bodies": [body]}))?;
-    Ok(m["bodies"][0]["kernel"]["shells"].as_u64().unwrap_or(1))
+/// The most closed surfaces that bound any of these bodies: 1 for a plain solid, 2 for one with a
+/// closed hollow (or in two pieces).
+fn surfaces(bodies: &[String]) -> Result<u64, PluginError> {
+    let m = run("inspect.measure", json!({"bodies": bodies}))?;
+    let bodies = m["bodies"].as_array().into_iter().flatten();
+    Ok(bodies
+        .filter_map(|b| b["kernel"]["shells"].as_u64())
+        .max()
+        .unwrap_or(1))
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
@@ -474,7 +498,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     let shell = bounds.grown(o.wall);
     check_keys_clear_bolts(&shell, o.flange, o.keys, o.bolts).map_err(|e| invalid("flange", e))?;
-    let hollow = surfaces(part)? > 1;
+    let hollow = surfaces(&parts)? > 1;
     let cavity = if hollow {
         solid_of(part, part, 0.0, min, max, "Shell cavity")?
     } else {
@@ -623,7 +647,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(1.0, "Done")?;
     host::reveal(&[&top, &bottom])?;
 
-    let (volume_cm3, weight_g) = (amount(resin), amount(resin * o.density));
+    let holds = volume / 1000.0;
+    let volume_cm3 = amount(resin, holds);
+    let weight_g = amount(resin * o.density, holds * o.density);
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
     let (draft_reply, draft_note) = features::draft_report(&mesh, f, o.draft);
     let mut notes = vec![format!(
@@ -874,12 +900,24 @@ mod tests {
 
     #[test]
     fn a_small_charge_does_not_read_zero() {
+        let amount = |x| amount(x, f64::INFINITY);
         assert_eq!(amount(0.02815), 0.028);
         assert_eq!(amount(0.0296), 0.03);
         assert_eq!(amount(0.449), 0.45);
         assert_eq!(amount(1.26), 1.3);
         assert_eq!(amount(123.44), 123.4);
         assert_eq!(amount(0.0), 0.0);
+    }
+
+    #[test]
+    fn a_rounded_charge_is_never_more_than_the_cavity_holds() {
+        // The 10.6 x 10 x 10 mm bar with a 2.65 mm wall: 1.0564 of its 1.06 cm³, not 1.1.
+        let (area, curvature) = area_and_curvature(&cuboid([0.0; 3], [10.6, 10.0, 10.0]));
+        let c = charge(area, curvature, 1060.0, 2.65).unwrap() / 1000.0;
+        near(c, 1.0564, 1e-4);
+        assert_eq!(amount(c, 1.06), 1.06);
+        assert_eq!(amount(c, 1.0595), 1.056);
+        assert_eq!(amount(c, 1.1), 1.1);
     }
 
     #[test]

@@ -1230,7 +1230,7 @@
             "density": {
               "type": "number",
               "title": "Resin density (g/cm\u00b3)",
-              "description": "For the charge's weight; it is on the resin's data sheet.",
+              "description": "For the charge's weight; it is on the resin's data sheet. The default is Smooth-On's value for Smooth-Cast 65D.",
               "default": 1.05,
               "minimum": 0.5,
               "maximum": 3

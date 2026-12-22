@@ -124,7 +124,8 @@ For **cold rotocasting**: a measured charge of resin goes into the closed shell,
 the resin has set on its walls and leaves a hollow part. Only the part's outside is molded.
 
 - **The part** is drawn solid, or with a closed hollow, which is ignored (the reply says so). A part
-  that is open, like a cup or a tube, is refused: close its opening or fill it first.
+  that is open, like a cup or a tube, is refused: close its opening or fill it first. So is one with
+  a separate piece loose in its hollow.
 - **The shell**: the part's outside grown by the **shell wall**, its outer edges rounded, split in two
   at the **parting plane**: where the part is *widest*, or *at a height*. It opens along X, Y or Z.
 - **The flange** stands out round the shell by the width you choose, with **alignment keys** on three
@@ -135,7 +136,9 @@ the resin has set on its walls and leaves a hollow part. Only the part's outside
 - **The charge**: from the finished wall thickness and the resin's density, about how much resin to
   pour in, in cm³ and grams. It is an **estimate**, a few percent high on parts with sharp corners, and
   leaves out what stays in the mixing cup. Cast one part, weigh it, and correct from there. A wall
-  so thick that the estimate fills the whole part is refused.
+  so thick that the estimate fills the whole part is refused. The density starts at 1.05 g/cm³, the
+  value for Smooth-Cast 65D in Smooth-On's *Technical Reference Chart, Urethane Plastic*: type in your
+  own resin's.
 - **Checks**: undercuts and draft, as for the casting mold. **Lay out for printing** turns the top half
   over beside the bottom one.
 
