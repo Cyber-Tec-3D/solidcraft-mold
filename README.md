@@ -242,7 +242,8 @@ the resin has set on its walls and leaves a hollow part. Only the part's outside
   a 4 mm rod to a 300 mm cube, with walls of 0.5 to 5 mm, the most it was off is 1.2 %.) Places thinner
   than two finished walls come out solid, and that is counted. It leaves out what stays in the mixing
   cup. Cast one part, weigh it, and correct from there. A wall that leaves no hollow, or next to none
-  (under 5 % of the resin), is refused, and the message gives the thickest wall that does. So is a wall
+  (under 5 % of the resin), is refused, and the message gives the thickest wall that does, or says that
+  the part is too thin for a hollow casting when that is under 0.2 mm, the least you can ask for. So is a wall
   too thin to measure on a very large or detailed part: on a 300 mm cube, under 1.45 mm. The density starts at
   1.05 g/cm³, the value for Smooth-Cast 65D in Smooth-On's *Technical Reference Chart, Urethane
   Plastic*: type in your own resin's.

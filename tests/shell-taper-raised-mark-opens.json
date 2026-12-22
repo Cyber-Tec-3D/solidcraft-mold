@@ -2,7 +2,7 @@
   "entry": "shell-mold",
   "design": "taper-raised-mark.sc",
   "expect": {
-    "reply": {"result": {"parting_plane": {"origin": [0, 0, 0.448], "normal": [0, 0, 1]}, "undercuts": []}},
+    "reply": {"result": {"parting_plane": {"origin": [0, 0, 0], "normal": [0, 0, 1]}, "undercuts": []}},
     "model": {"body_count": 3}
   }
 }

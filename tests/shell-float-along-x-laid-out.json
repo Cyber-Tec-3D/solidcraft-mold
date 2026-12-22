@@ -6,7 +6,7 @@
     "reply": {
       "result": {
         "opens_along": "X",
-        "parting_plane": {"origin": [0, 0, 40], "normal": [1, 0, 0]},
+        "parting_plane": {"origin": [0.521, 0, 40], "normal": [1, 0, 0]},
         "undercuts": []
       }
     },

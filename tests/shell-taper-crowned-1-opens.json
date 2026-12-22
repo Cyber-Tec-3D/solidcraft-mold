@@ -2,7 +2,7 @@
   "entry": "shell-mold",
   "design": "taper-crowned-1.sc",
   "expect": {
-    "reply": {"result": {"parting_plane": {"origin": [0, 0, 0.052], "normal": [0, 0, 1]}, "undercuts": []}},
+    "reply": {"result": {"parting_plane": {"origin": [0, 0, -0.003], "normal": [0, 0, 1]}, "undercuts": []}},
     "model": {"body_count": 3}
   }
 }

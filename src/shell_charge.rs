@@ -15,9 +15,8 @@
 //! The triangles cut the corners of a round part, so they lie a little inside it. How far, on the
 //! average, is the volume they miss over their area, and the wall is measured from there.
 //!
-//! Provenance: the distance transform (`transform`) is the lower envelope of parabolas, one axis
-//! after the other, of P. Felzenszwalb and D. Huttenlocher, "Distance Transforms of Sampled
-//! Functions", 2012. The code is written for this plugin, not copied.
+//! Provenance: `transform` is an exact distance transform on a grid, by the lower envelope of
+//! parabolas, one axis after the other. The code is written for this plugin, not copied.
 
 use crate::mesh::{Columns, Mesh};
 
