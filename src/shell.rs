@@ -5,7 +5,8 @@
 //! 1. fill the part's closed hollow, if it has one, and refuse a part open to the outside (a cup);
 //! 2. find the parting plane (the widest section, or a height) and the undercuts;
 //! 3. grow the part by the wall, join the flange plate at the parting plane, cut the part out;
-//! 4. cut the bolt holes, split on the parting plane, add the keys;
+//! 4. cut the bolt holes, split on the parting plane, refuse a half with the cavity still closed
+//!    inside it, add the keys;
 //! 5. estimate the charge from the outside's area and curvature, and the wall asked for.
 //!
 //! The growing is `solid.combine`'s own tool offset: the part, grown by the wall, is cut from a
@@ -322,12 +323,36 @@ fn solid_of(
 /// The most closed surfaces that bound any of these bodies: 1 for a plain solid, 2 for one with a
 /// closed hollow (or in two pieces).
 fn surfaces(bodies: &[String]) -> Result<u64, PluginError> {
-    let m = run("inspect.measure", json!({"bodies": bodies}))?;
-    let bodies = m["bodies"].as_array().into_iter().flatten();
-    Ok(bodies
+    Ok(surfaces_in(&run("inspect.measure", json!({"bodies": bodies}))?))
+}
+
+/// [`surfaces`], from a reply of `inspect.measure`.
+fn surfaces_in(measured: &Value) -> u64 {
+    let bodies = measured["bodies"].as_array().into_iter().flatten();
+    bodies
         .filter_map(|b| b["kernel"]["shells"].as_u64())
         .max()
-        .unwrap_or(1))
+        .unwrap_or(1)
+}
+
+/// The whole surface area of the bodies in a reply of `inspect.measure`.
+fn area_in(measured: &Value) -> Result<f64, PluginError> {
+    measured["bodies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|b| b["area_mm2"].as_f64())
+        .sum::<Option<f64>>()
+        .ok_or_else(|| PluginError::Trap("the shell's area could not be measured".into()))
+}
+
+/// How much of the cavity a split opens (mm²), from the finished halves: the flange's outline on
+/// the parting plane, less the bolt holes and the halves' own section there. The split gave each
+/// half that section as a new face, so it is half of what the area grew by.
+fn opening(plate: &Bounds, holes: usize, hole: f64, before: f64, after: f64) -> f64 {
+    plate.size(0) * plate.size(1)
+        - holes as f64 * PI * hole * hole / 4.0
+        - (after - before) / 2.0
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
@@ -462,6 +487,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     step(0.75, "Splitting the shell")?;
     let origin = f.world(bounds.mid(0), bounds.mid(1), parting);
+    let before = area_in(&run("inspect.measure", json!({"bodies": [mold]}))?)?;
     let reply = run(
         "solid.split_body",
         json!({"body": mold, "plane": {"origin": origin, "normal": f.normal()}}),
@@ -475,7 +501,25 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             "the shell round `{part}` does not come apart in two halves on this plane: try another parting height or Opens along"
         )));
     }
-    let b = host::boxes(&[&mold, &other])?;
+    // The finished halves, not the plan, say whether the cavity is open. A plane that meets only an
+    // edge of the part leaves it as a closed hollow in one half. One that meets only a point does too,
+    // but the hollow and the outside share that point and count as one surface, so the opening is
+    // measured as well, against the same 1 % of the widest section as above.
+    let measured = run("inspect.measure", json!({"bodies": [mold, other]}))?;
+    let widest = most as f64 / (GRID * GRID) as f64 * bounds.size(0) * bounds.size(1);
+    let opened = opening(
+        &plate,
+        bolt_holes,
+        o.bolts.unwrap_or(0.0),
+        before,
+        area_in(&measured)?,
+    );
+    if surfaces_in(&measured) > 1 || opened < 0.01 * widest {
+        return Err(PluginError::Unsupported(format!(
+            "the split does not open the cavity: it stays closed, or nearly so, inside one half of the shell round `{part}`, so no resin could go in and no casting come out. Choose another parting height, further into the part, or the widest section"
+        )));
+    }
+    let b = host::boxes_in(&measured, &[&mold, &other])?;
     let (top, bottom) = if f.local(b[0].0)[2] > f.local(b[1].0)[2] {
         (mold, other)
     } else {
@@ -721,6 +765,31 @@ mod tests {
         assert_eq!(share(&l), 0.0);
         // A shallow pocket in a thick block is part of its outside.
         assert!(share(&cup(12.0)) < OPEN_SHARE);
+    }
+
+    #[test]
+    fn the_opening_is_what_the_halves_own_section_leaves_of_the_flange() {
+        // A 60 x 50 x 10 plate with four 4 mm holes round a 30 x 20 x 6 hollow, split at its middle.
+        let plate = Bounds {
+            min: [0.0, 0.0, 0.0],
+            max: [60.0, 50.0, 10.0],
+        };
+        let holes = 4.0 * PI * 4.0;
+        let outside = 2.0 * (3000.0 - holes) + 220.0 * 10.0 + 4.0 * PI * 4.0 * 10.0;
+        let before = outside + 2.0 * 600.0 + 100.0 * 6.0;
+        let section = 3000.0 - holes - 600.0;
+        near(
+            opening(&plate, 4, 4.0, before, before + 2.0 * section),
+            600.0,
+            1e-9,
+        );
+        // Split where the hollow is not met, the section is the whole plate less its holes.
+        let section = 3000.0 - holes;
+        near(
+            opening(&plate, 4, 4.0, before, before + 2.0 * section),
+            0.0,
+            1e-9,
+        );
     }
 
     #[test]

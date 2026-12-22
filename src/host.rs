@@ -51,7 +51,11 @@ pub fn triple(v: &Value) -> Option<[f64; 3]> {
 
 /// The world box of each named body.
 pub fn boxes(bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> {
-    let m = run("inspect.measure", json!({"bodies": bodies}))?;
+    boxes_in(&run("inspect.measure", json!({"bodies": bodies}))?, bodies)
+}
+
+/// [`boxes`], from a reply of `inspect.measure`.
+pub fn boxes_in(m: &Value, bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> {
     bodies
         .iter()
         .map(|name| {
