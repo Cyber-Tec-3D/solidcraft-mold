@@ -8,9 +8,9 @@
 //!
 //! 1. copy the part (grown by the shrink allowance) as the cavity;
 //! 2. find the parting plane by sampling the part's cross-section along the pull direction;
-//! 3. box the cavity in with the wall all round and cut the cavity out;
+//! 3. box the cavity in with the wall all round;
 //! 4. cut the pour spout (with a funnel) and air vents up from the part's high points, and the
-//!    clamp bolt holes at the corners;
+//!    clamp bolt holes at the corners, then cut the cavity out;
 //! 5. split the block on the parting plane into a top and a bottom half;
 //! 6. add the registration keys: bumps on the bottom half, matching sockets in the top.
 //!
@@ -30,6 +30,7 @@ mod host;
 mod injection;
 mod layout;
 mod mesh;
+mod mesh_part;
 mod parting;
 mod plan;
 mod silicone;

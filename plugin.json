@@ -20,6 +20,7 @@
       "inspect.classify_points",
       "inspect.draft",
       "inspect.measure",
+      "mesh.convert",
       "model.mesh",
       "plugin.preview",
       "select.set",
@@ -52,7 +53,7 @@
             "body": {
               "type": "array",
               "title": "Parts",
-              "description": "The parts to cast; several go in one mold. Left empty, the design's only body.",
+              "description": "The parts to cast; several go in one mold. A mesh is copied into a solid for the mold, up to 16,384 triangles. Left empty, the design's only body.",
               "maxItems": 8,
               "x-solidcraft-selection": {
                 "version": 1,

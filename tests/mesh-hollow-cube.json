@@ -1,0 +1,9 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-hollow-cube.sc",
+  "params": {},
+  "expect": {
+    "error": "unsupported",
+    "message": "has a closed shell inside another"
+  }
+}
