@@ -1,7 +1,7 @@
 {
   "entry": "shell-mold",
   "design": "float.sc",
-  "params": {"vent": true, "part_wall": 3, "density": 1.1},
+  "params": {"part_wall": 3, "density": 1.1},
   "expect": {
     "reply": {
       "result": {
@@ -10,7 +10,6 @@
         "bolt_holes": 4,
         "undercuts": [],
         "flange_mm": {"width": 12, "thickness_each_half": 4.7},
-        "vent": {"half": "top", "at": [0, 0, 79.8], "diameter": 3},
         "charge": {"estimate": true, "wall_mm": 3, "density_g_cm3": 1.1}
       }
     },

@@ -1,6 +1,0 @@
-{
-  "entry": "shell-mold",
-  "design": "cone.sc",
-  "params": {"vent": true, "vent_x": 13.45},
-  "expect": {"error": "invalid_input", "message": "cut into the bottom half"}
-}

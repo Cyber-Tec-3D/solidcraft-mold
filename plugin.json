@@ -19,7 +19,6 @@
       "browser.visibility",
       "inspect.classify_points",
       "inspect.draft",
-      "inspect.interference",
       "inspect.measure",
       "model.mesh",
       "plugin.preview",
@@ -1128,94 +1127,6 @@
               "unit": "mm",
               "x-solidcraft-enabled-when": {
                 "field": "bolts",
-                "eq": true
-              }
-            },
-            "vent": {
-              "type": "boolean",
-              "title": "Vent hole",
-              "description": "One hole through the shell into the cavity, along Opens along.",
-              "default": false,
-              "x-solidcraft-section": "Vent"
-            },
-            "vent_half": {
-              "type": "string",
-              "title": "Vent in",
-              "default": "top",
-              "oneOf": [
-                {
-                  "const": "top",
-                  "title": "The top half"
-                },
-                {
-                  "const": "bottom",
-                  "title": "The bottom half"
-                }
-              ],
-              "x-solidcraft-enabled-when": {
-                "field": "vent",
-                "eq": true
-              }
-            },
-            "vent_x": {
-              "type": "number",
-              "title": "Vent X from the part's middle",
-              "default": 0,
-              "unit": "mm",
-              "x-solidcraft-visible-when": {
-                "field": "pull",
-                "in": [
-                  "Z",
-                  "Y"
-                ]
-              },
-              "x-solidcraft-enabled-when": {
-                "field": "vent",
-                "eq": true
-              }
-            },
-            "vent_y": {
-              "type": "number",
-              "title": "Vent Y from the part's middle",
-              "default": 0,
-              "unit": "mm",
-              "x-solidcraft-visible-when": {
-                "field": "pull",
-                "in": [
-                  "Z",
-                  "X"
-                ]
-              },
-              "x-solidcraft-enabled-when": {
-                "field": "vent",
-                "eq": true
-              }
-            },
-            "vent_z": {
-              "type": "number",
-              "title": "Vent Z from the part's middle",
-              "default": 0,
-              "unit": "mm",
-              "x-solidcraft-visible-when": {
-                "field": "pull",
-                "in": [
-                  "Y",
-                  "X"
-                ]
-              },
-              "x-solidcraft-enabled-when": {
-                "field": "vent",
-                "eq": true
-              }
-            },
-            "vent_diameter": {
-              "type": "number",
-              "title": "Vent diameter",
-              "default": 3,
-              "minimum": 0.5,
-              "unit": "mm",
-              "x-solidcraft-enabled-when": {
-                "field": "vent",
                 "eq": true
               }
             },

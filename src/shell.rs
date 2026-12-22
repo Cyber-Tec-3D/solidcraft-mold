@@ -5,7 +5,7 @@
 //! 1. fill the part's closed hollow, if it has one, and refuse a part open to the outside (a cup);
 //! 2. find the parting plane (the widest section, or a height) and the undercuts;
 //! 3. grow the part by the wall, join the flange plate at the parting plane, cut the part out;
-//! 4. cut the bolt holes and the vent, split on the parting plane, add the keys;
+//! 4. cut the bolt holes, split on the parting plane, add the keys;
 //! 5. estimate the charge from the outside's area and curvature, and the wall asked for.
 //!
 //! The growing is `solid.combine`'s own tool offset: the part, grown by the wall, is cut from a
@@ -32,22 +32,11 @@ const SLICES: f64 = 48.0;
 const OPEN_GRID: usize = 24;
 /// A part is open when its enclosed air is more than this share of itself and that air.
 const OPEN_SHARE: f64 = 1.0 / 3.0;
-/// How far the vent reaches into the cavity, so it opens into it.
-const OVERLAP: f64 = 0.2;
 /// Smooth-Cast 65D's specific gravity (g/cc), from Smooth-On's Technical Reference Chart, Urethane
 /// Plastic. Smooth-On's Smooth-Cast 300 Series bulletin refers roto casting to that resin.
 const DENSITY: f64 = 1.05;
 const TOP_COLOUR: &str = "#5b8def";
 const BOTTOM_COLOUR: &str = "#e8a33d";
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Vent {
-    /// From the part's middle, along world X, Y and Z; the one along the pull is not used.
-    pub offset: [f64; 3],
-    pub diameter: f64,
-    /// In the top half (else the bottom).
-    pub top: bool,
-}
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -58,7 +47,6 @@ pub struct Options {
     pub flange: f64,
     pub keys: Option<(f64, f64)>,
     pub bolts: Option<f64>,
-    pub vent: Option<Vent>,
     pub part_wall: f64,
     pub density: f64,
     pub draft: f64,
@@ -78,24 +66,6 @@ impl Options {
                 ));
             }
         };
-        let vent = if flag(p, "vent", false) {
-            Some(Vent {
-                offset: ["vent_x", "vent_y", "vent_z"].map(|k| num(p, k, 0.0)),
-                diameter: positive(p, "vent_diameter", 3.0)?,
-                top: match p.get("vent_half").and_then(Value::as_str).unwrap_or("top") {
-                    "top" => true,
-                    "bottom" => false,
-                    other => {
-                        return Err(invalid(
-                            "vent_half",
-                            format!("`{other}` is not top or bottom"),
-                        ));
-                    }
-                },
-            })
-        } else {
-            None
-        };
         Ok(Options {
             body: host::picked_bodies(p, "body")?,
             frame: casting::frame(p)?,
@@ -108,7 +78,6 @@ impl Options {
             } else {
                 None
             },
-            vent,
             part_wall: positive(p, "part_wall", 2.0)?,
             density: positive(p, "density", DENSITY)?,
             draft: num(p, "draft_angle", 1.0).clamp(0.0, 30.0),
@@ -274,199 +243,6 @@ fn charge(area: f64, curvature: f64, volume: f64, t: f64) -> Option<f64> {
     (layer(t) > 0.0 && layer(most) < volume).then(|| layer(t))
 }
 
-/// The heights at which any of a mesh in the frame lies inside the upright cylinder of radius `r`
-/// round (u, v), as runs from low to high. Between two runs the cylinder's whole width is clear of
-/// the surface. Worked out from the triangles themselves, not at points, so nothing slips through.
-fn surface_heights(local: &Mesh, u: f64, v: f64, r: f64) -> Vec<(f64, f64)> {
-    let r = r - 1e-9;
-    let mut spans: Vec<(f64, f64)> = local
-        .triangles
-        .iter()
-        .filter_map(|t| {
-            let p = t.map(|i| {
-                let q = local.points[i];
-                [q[0] - u, q[1] - v, q[2]]
-            });
-            triangle_heights(&p, r)
-        })
-        .collect();
-    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut runs: Vec<(f64, f64)> = Vec::new();
-    for (low, high) in spans {
-        match runs.last_mut() {
-            Some(last) if low <= last.1 + 1e-6 => last.1 = last.1.max(high),
-            _ => runs.push((low, high)),
-        }
-    }
-    runs
-}
-
-/// The lowest and highest place of a triangle within `r` of the upright axis through 0, if any of
-/// it is. What the cylinder cuts out of it is lowest and highest at one of the triangle's corners,
-/// where an edge crosses the circle, or where the circle is farthest along the triangle's slope.
-fn triangle_heights(p: &[[f64; 3]; 3], r: f64) -> Option<(f64, f64)> {
-    let mut heights: Vec<f64> = p
-        .iter()
-        .filter(|q| q[0].hypot(q[1]) < r)
-        .map(|q| q[2])
-        .collect();
-    for i in 0..3 {
-        let (a, b) = (p[i], p[(i + 1) % 3]);
-        let d = [b[0] - a[0], b[1] - a[1]];
-        let len2 = d[0] * d[0] + d[1] * d[1];
-        // Along the edge from its nearest point to the axis: half the chord the circle cuts of it.
-        let middle = -(a[0] * d[0] + a[1] * d[1]) / len2;
-        let off = (a[0] + middle * d[0]).hypot(a[1] + middle * d[1]);
-        if len2 == 0.0 || off >= r {
-            continue;
-        }
-        let half = ((r * r - off * off) / len2).sqrt();
-        for f in [middle - half, middle + half] {
-            if (0.0..=1.0).contains(&f) {
-                heights.push(a[2] + f * (b[2] - a[2]));
-            }
-        }
-    }
-    // Upright triangles have no slope seen from above: their edges say it all.
-    let n = cross(sub(p[1], p[0]), sub(p[2], p[0]));
-    if n[2].abs() > 1e-12 {
-        let slope = [-n[0] / n[2], -n[1] / n[2]];
-        let steep = slope[0].hypot(slope[1]);
-        let ways = if steep > 0.0 {
-            vec![r / steep, -r / steep]
-        } else {
-            vec![0.0]
-        };
-        for k in ways {
-            let (x, y) = (k * slope[0], k * slope[1]);
-            let side = |a: [f64; 3], b: [f64; 3]| {
-                ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) * n[2].signum()
-            };
-            if (0..3).all(|i| side(p[i], p[(i + 1) % 3]) >= 0.0) {
-                heights.push(p[0][2] + slope[0] * (x - p[0][0]) + slope[1] * (y - p[0][1]));
-            }
-        }
-    }
-    let low = heights.iter().copied().fold(f64::INFINITY, f64::min);
-    let high = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    (low <= high).then_some((low, high))
-}
-
-/// Where the vent starts: just inside the first place, from outside, where its whole circle is in
-/// the cavity. `local` is the part's outside in the frame, (u, v) the vent's middle.
-fn vent_start(local: &Mesh, u: f64, v: f64, vent: &Vent, parting: f64) -> Result<f64, String> {
-    let columns = Columns::new(local);
-    let middle = columns.runs(u, v);
-    let heights = surface_heights(local, u, v, vent.diameter / 2.0);
-    // Between two runs of heights with the surface in the vent, it is all in the part or all out.
-    let mut gaps: Vec<(f64, f64)> = heights.windows(2).map(|w| (w[0].1, w[1].0)).collect();
-    if vent.top {
-        gaps.reverse();
-    }
-    let in_part = |&(low, high): &(f64, f64)| {
-        let h = (low + high) / 2.0;
-        middle.iter().any(|r| r.0 < h && h < r.1)
-    };
-    let clear: Vec<(f64, f64)> = gaps.iter().copied().filter(in_part).collect();
-    let (half, other) = if vent.top {
-        ("top", "bottom")
-    } else {
-        ("bottom", "top")
-    };
-    let &(low, high) = clear.first().ok_or(
-        "some of the vent is not over the part there: move it toward the part's middle, or make it smaller",
-    )?;
-    // Open air before that: the vent has then cut the walls round another piece of the part.
-    if !gaps.first().is_some_and(in_part) {
-        return Err("the vent would go through open air between two pieces of the part and cut more than one wall of the shell: move it so that all of it is over one piece, or make it smaller".into());
-    }
-    let reach = if vent.top { high } else { low };
-    if (vent.top && reach < parting - 1e-6) || (!vent.top && reach > parting + 1e-6) {
-        return Err(format!(
-            "the part does not reach into the {half} half under the whole vent: move the vent toward the part's middle, make it smaller, or put it in the other half"
-        ));
-    }
-    let start = if vent.top {
-        reach - OVERLAP
-    } else {
-        reach + OVERLAP
-    };
-    if start < low - 1e-6 || start > high + 1e-6 {
-        // Past the parting plane it may only run through the cavity, not the other half's wall.
-        let past = if vent.top {
-            parting - start
-        } else {
-            start - parting
-        };
-        return Err(if past > 1e-6 {
-            format!(
-                "the part is so shallow in the {half} half there that the vent would cut into the {other} half: move the vent toward the part's middle, or make it smaller"
-            )
-        } else {
-            "the part is so thin there that the vent would cut into the shell on its other side: move the vent toward the part's middle, or make it smaller".into()
-        });
-    }
-    Ok(start)
-}
-
-/// The heights of a thin slice of the vent just inside its end, reaching to the parting plane where
-/// the vent runs past it: all of this has to be in the cavity. It stops short of the plane and of
-/// the vent's end, which can lie on the cavity's own faces.
-fn vent_slice(start: f64, parting: f64, top: bool) -> (f64, f64) {
-    let up = if top { 1.0 } else { -1.0 };
-    let near = start + up * 0.01;
-    let far = up * (up * near + 0.02).max(up * parting - 0.01);
-    (near.min(far), near.max(far))
-}
-
-/// Refuses a vent that is not wholly in the cavity where it opens, on SolidCraft's exact faces: the
-/// triangles [`vent_start`] reads cut the corners of a curved wall.
-fn check_vent_opens(
-    cavity: &str,
-    f: Frame,
-    (u, v): (f64, f64),
-    (low, high): (f64, f64),
-    diameter: f64,
-) -> Result<(), PluginError> {
-    let reply = run(
-        "solid.cylinder",
-        json!({"diameter": diameter, "height": high - low, "base": f.world(u, v, low), "axis": f.axis_name(), "body_name": "Shell vent check"}),
-    )?;
-    let slice = host::created(&reply, "solid.cylinder")?;
-    let reply = run(
-        "inspect.interference",
-        json!({"bodies": [slice], "against": [cavity]}),
-    )?;
-    run("solid.remove", json!({"bodies": [slice]}))?;
-    let whole = PI * diameter * diameter / 4.0 * (high - low);
-    if share_inside(&reply, whole).map_err(PluginError::Trap)? < 1.0 - 1e-5 {
-        return Err(invalid(
-            "vent",
-            "the vent runs into the shell's wall beside the part there: move it away from the part's edge, or make it smaller",
-        ));
-    }
-    Ok(())
-}
-
-/// How much of a body of volume `whole` overlaps, from `inspect.interference`'s reply. A pair it
-/// could not check is no answer.
-fn share_inside(reply: &Value, whole: f64) -> Result<f64, String> {
-    if let Some(u) = reply["unchecked"].as_array().and_then(|u| u.first()) {
-        return Err(format!(
-            "the vent could not be checked against the part: {}",
-            u["reason"].as_str().unwrap_or("no reason given")
-        ));
-    }
-    let pairs = reply["interferences"]
-        .as_array()
-        .ok_or("inspect.interference gave no list of overlaps")?;
-    Ok(pairs
-        .iter()
-        .filter_map(|p| p["volume_mm3"].as_f64())
-        .sum::<f64>()
-        / whole)
-}
-
 /// A block round `min`..`max` less `tool` grown by `grow`: what is outside the tool. Pieces the
 /// cut leaves inside (a closed hollow's plug) are removed. The tool stays. `part` is the picked
 /// body, for the refusal when something lies loose in its hollow.
@@ -622,22 +398,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         _ => casting::flat_height(o.parting, &None, f, &survey)?,
     };
     let undercuts = survey.undercuts(|_, _| parting);
-    let vent = match &o.vent {
-        Some(v) => {
-            let mid = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0 + v.offset[i]);
-            let [a, b, _] = f.local(mid);
-            let start = vent_start(&local, a, b, v, parting).map_err(|e| invalid("vent", e))?;
-            check_vent_opens(
-                &cavity,
-                f,
-                (a, b),
-                vent_slice(start, parting, v.top),
-                v.diameter,
-            )?;
-            Some((a, b, start, v))
-        }
-        None => None,
-    };
 
     step(0.3, "Growing the part by the wall")?;
     let mold = solid_of(part, &cavity, o.wall, min, max, "Shell mold")?;
@@ -668,30 +428,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         max: [plate.max[0], plate.max[1], plate.max[2].max(shell.max[2])],
     };
 
-    step(0.65, "Cutting the bolt holes and the vent")?;
+    step(0.65, "Cutting the bolt holes")?;
     let bolt_holes = match o.bolts {
         Some(d) => features::bolts(&mold, f, &shell, &all, o.flange, d)?,
         None => 0,
-    };
-    let vent_reply = match vent {
-        Some((u, v, start, vent)) => {
-            // `features::hole` runs 1 mm past the end it is given.
-            let (from, to) = if vent.top {
-                (start, all.max[2])
-            } else {
-                (all.min[2] - 1.0, start - 1.0)
-            };
-            let before = host::body_count()?;
-            features::hole(&mold, f, u, v, from, to, vent.diameter)?;
-            if host::body_count()? != before {
-                return Err(invalid(
-                    "vent",
-                    "the vent would cut a loose piece off the shell there: move it, or make it smaller",
-                ));
-            }
-            json!({"half": if vent.top { "top" } else { "bottom" }, "at": f.world(u, v, start).map(r), "diameter": vent.diameter})
-        }
-        None => Value::Null,
     };
 
     step(0.75, "Splitting the shell")?;
@@ -771,7 +511,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "flange_mm": {"width": r(o.flange), "thickness_each_half": r(thick)},
         "keys": keys,
         "bolt_holes": bolt_holes,
-        "vent": vent_reply,
         "charge": {
             "estimate": true, "wall_mm": r(o.part_wall), "density_g_cm3": o.density,
             "volume_cm3": volume_cm3, "weight_g": weight_g
@@ -1056,207 +795,6 @@ mod tests {
         assert_eq!(near_middle(24.5, &b), 24.0);
         assert_eq!(near_middle(25.5, &b), 25.5);
         assert_eq!(near_middle(0.0, &b), 0.0);
-    }
-
-    #[test]
-    fn the_vent_opens_into_the_cavity_or_is_refused() {
-        // A 40 x 40 x 10 slab with a 10 x 10 x 20 post on its middle, parted at 10.
-        let m = Mesh::merged(&[
-            cuboid([0.0; 3], [40.0, 40.0, 10.0]),
-            cuboid([15.0, 15.0, 10.0], [25.0, 25.0, 30.0]),
-        ]);
-        let vent = |top, diameter| Vent {
-            offset: [0.0; 3],
-            diameter,
-            top,
-        };
-        near(
-            vent_start(&m, 20.0, 20.0, &vent(true, 3.0), 10.0).unwrap(),
-            29.8,
-            1e-9,
-        );
-        near(
-            vent_start(&m, 20.0, 20.0, &vent(false, 3.0), 10.0).unwrap(),
-            0.2,
-            1e-9,
-        );
-        // Wider than the post: down to the slab beside it.
-        near(
-            vent_start(&m, 20.0, 20.0, &vent(true, 14.0), 10.0).unwrap(),
-            9.8,
-            1e-9,
-        );
-        // Half off the part; and over the slab when only the post is in the top half.
-        assert!(
-            vent_start(&m, 39.5, 20.0, &vent(true, 3.0), 10.0)
-                .unwrap_err()
-                .contains("not over the part")
-        );
-        assert!(
-            vent_start(&m, 5.0, 20.0, &vent(true, 3.0), 20.0)
-                .unwrap_err()
-                .contains("does not reach into the top half")
-        );
-    }
-
-    #[test]
-    fn a_vent_never_cuts_into_the_other_half() {
-        // 0.1 mm of a 40 x 40 slab stands above the parting, 10 mm of it below: the overlap ends in
-        // the cavity. With nothing below, it would end in the bottom half's wall.
-        let slab = |low, high| cuboid([0.0, 0.0, low], [40.0, 40.0, high]);
-        let start = |m: &Mesh, top| {
-            let vent = Vent {
-                offset: [0.0; 3],
-                diameter: 3.0,
-                top,
-            };
-            vent_start(m, 20.0, 20.0, &vent, 0.0)
-        };
-        near(start(&slab(-10.0, 0.1), true).unwrap(), -0.1, 1e-9);
-        near(start(&slab(-0.1, 10.0), false).unwrap(), 0.1, 1e-9);
-        let e = start(&slab(0.0, 0.1), true).unwrap_err();
-        assert!(e.contains("cut into the bottom half"), "{e}");
-        let e = start(&slab(-0.1, 0.0), false).unwrap_err();
-        assert!(e.contains("cut into the top half"), "{e}");
-        // Deep enough in its own half, it needs nothing in the other.
-        near(start(&slab(0.0, 0.2), true).unwrap(), 0.0, 1e-9);
-    }
-
-    #[test]
-    fn a_vent_is_checked_all_round_and_not_only_at_points() {
-        // The 30 x 20 x 10 block turned 15 degrees about its middle, parted 0.1 mm under its top. A
-        // vent 2.25 mm off the middle along Y is 10 - 2.25 cos 15 = 7.827 mm from the long side, and
-        // that place, at 105 degrees, lies between two of the points looked at (90 and 120).
-        let (s, c) = 15f64.to_radians().sin_cos();
-        let mut m = cuboid([-15.0, -10.0, 0.0], [15.0, 10.0, 10.0]);
-        for p in &mut m.points {
-            *p = [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
-        }
-        let start = |diameter, parting| {
-            let vent = Vent {
-                offset: [0.0; 3],
-                diameter,
-                top: true,
-            };
-            vent_start(&m, 0.0, 2.25, &vent, parting)
-        };
-        // It is the same with the parting far below, where the vent stays in the top half.
-        for parting in [9.9, 5.0] {
-            for diameter in [15.66, 16.0, 40.0] {
-                let e = start(diameter, parting).unwrap_err();
-                assert!(e.contains("not over the part"), "{e}");
-            }
-            near(start(15.65, parting).unwrap(), 9.8, 1e-9);
-        }
-    }
-
-    #[test]
-    fn a_vent_fits_up_to_the_side_whichever_way_the_part_is_turned() {
-        // The same block at every angle: a vent on its middle fits up to 20 mm, its width.
-        for degrees in 0..90 {
-            let (s, c) = f64::from(degrees).to_radians().sin_cos();
-            let mut m = cuboid([-15.0, -10.0, 0.0], [15.0, 10.0, 10.0]);
-            for p in &mut m.points {
-                *p = [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
-            }
-            for top in [true, false] {
-                let start = |diameter| {
-                    let vent = Vent {
-                        offset: [0.0; 3],
-                        diameter,
-                        top,
-                    };
-                    vent_start(&m, 0.0, 0.0, &vent, 5.0)
-                };
-                near(start(19.9999).unwrap(), if top { 9.8 } else { 0.2 }, 1e-9);
-                assert!(start(20.0001).is_err(), "{degrees} degrees");
-            }
-        }
-    }
-
-    #[test]
-    fn a_vent_goes_past_a_recess_and_not_through_a_thin_part() {
-        let vent = |diameter| Vent {
-            offset: [0.0; 3],
-            diameter,
-            top: true,
-        };
-        // One surface with a pocket: 2 mm deep, 2 mm across, 1.25 mm off the middle.
-        let slab = cuboid([-20.0, -20.0, 0.0], [20.0, 20.0, 10.0]);
-        let mut pocket = cuboid([0.25, -1.0, 8.0], [2.25, 1.0, 10.0]);
-        pocket.triangles.iter_mut().for_each(|t| t.swap(0, 1));
-        let m = Mesh::merged(&[slab, pocket]);
-        near(vent_start(&m, 0.0, 0.0, &vent(0.4), 5.0).unwrap(), 9.8, 1e-9);
-        near(vent_start(&m, 0.0, 0.0, &vent(0.6), 5.0).unwrap(), 7.8, 1e-9);
-        let e = vent_start(&m, 0.0, 0.0, &vent(0.6), 9.0).unwrap_err();
-        assert!(e.contains("does not reach into the top half"), "{e}");
-        // 0.1 mm thick, all of it well above the parting: the vent would cut the wall under it.
-        let sheet = cuboid([-20.0, -20.0, 9.9], [20.0, 20.0, 10.0]);
-        let e = vent_start(&sheet, 0.0, 0.0, &vent(3.0), 0.0).unwrap_err();
-        assert!(e.contains("so thin there"), "{e}");
-    }
-
-    #[test]
-    fn the_surfaces_heights_in_a_cylinder_are_exact() {
-        let post = cuboid([3.0, -1.0, 0.0], [5.0, 1.0, 2.0]);
-        assert_eq!(surface_heights(&post, 0.0, 0.0, 3.1), vec![(0.0, 2.0)]);
-        assert_eq!(surface_heights(&post, 0.0, 0.0, 3.0), vec![]);
-        // Wide faces over the axis, no edge near it.
-        let slab = cuboid([-50.0, -50.0, 0.0], [50.0, 50.0, 2.0]);
-        assert_eq!(surface_heights(&slab, 1.0, 2.0, 3.0), vec![(0.0, 0.0), (2.0, 2.0)]);
-        // Against many points of each triangle: a ball, off its middle, and a slanted block.
-        let mut block = cuboid([-15.0, -10.0, 0.0], [15.0, 10.0, 10.0]);
-        for p in &mut block.points {
-            *p = [p[0] * 0.8 - p[2] * 0.6, p[1], p[0] * 0.6 + p[2] * 0.8];
-        }
-        for (mesh, u, v, r) in [(ball(25.0, 8), 7.0, 3.0, 4.0), (block.clone(), 1.0, 2.0, 3.0), (block, 9.0, 8.0, 5.0)] {
-            for t in &mesh.triangles {
-                let p = t.map(|i| sub(mesh.points[i], [u, v, 0.0]));
-                let n = 200;
-                let mut seen: Option<(f64, f64)> = None;
-                for i in 0..=n {
-                    for j in 0..=n - i {
-                        let (a, b) = (i as f64 / n as f64, j as f64 / n as f64);
-                        let q = [0, 1, 2].map(|k| p[0][k] + a * (p[1][k] - p[0][k]) + b * (p[2][k] - p[0][k]));
-                        if q[0].hypot(q[1]) < r {
-                            let (low, high) = seen.unwrap_or((q[2], q[2]));
-                            seen = Some((low.min(q[2]), high.max(q[2])));
-                        }
-                    }
-                }
-                match (triangle_heights(&p, r), seen) {
-                    (Some(a), Some(b)) => {
-                        assert!(a.0 <= b.0 + 1e-9 && a.1 >= b.1 - 1e-9, "{a:?} {b:?}");
-                        assert!(b.0 - a.0 < 0.5 && a.1 - b.1 < 0.5, "{a:?} {b:?}");
-                    }
-                    (None, Some(b)) => panic!("missed {b:?}"),
-                    // The points can miss a corner of a triangle that only just reaches in.
-                    (a, None) => assert!(a.is_none_or(|a| a.1 - a.0 < 0.5), "{a:?}"),
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_slice_checked_is_in_the_vent_and_ends_before_the_parting() {
-        let close = |a: (f64, f64), b: (f64, f64)| {
-            near(a.0, b.0, 1e-9);
-            near(a.1, b.1, 1e-9);
-        };
-        close(vent_slice(9.8, 5.0, true), (9.81, 9.83));
-        close(vent_slice(0.2, 5.0, false), (0.17, 0.19));
-        // Past the parting plane, all the way to it: the vent runs through the cavity there.
-        close(vent_slice(9.8, 9.95, true), (9.81, 9.94));
-        close(vent_slice(0.2, 0.05, false), (0.06, 0.19));
-    }
-
-    #[test]
-    fn an_unchecked_vent_is_not_a_clear_one() {
-        let reply = json!({"interferences": [{"volume_mm3": 1.5}], "unchecked": []});
-        assert_eq!(share_inside(&reply, 2.0), Ok(0.75));
-        assert_eq!(share_inside(&json!({"interferences": [], "unchecked": []}), 2.0), Ok(0.0));
-        assert!(share_inside(&json!({"interferences": [], "unchecked": [{"reason": "out of time"}]}), 2.0).is_err());
-        assert!(share_inside(&json!({}), 2.0).is_err());
     }
 
     /// The bodies' whole volume a case in tests/ expects.

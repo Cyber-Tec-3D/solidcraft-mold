@@ -131,9 +131,8 @@ the resin has set on its walls and leaves a hollow part. Only the part's outside
 - **The flange** stands out round the shell by the width you choose, with **alignment keys** on three
   sides and a **bolt hole** at each corner. Each half's flange is as thick as the shell wall, or more
   where the keys need it (4.7 mm for the 6 mm keys).
-- **One vent hole**, if you want it: give its size, its half, and its place from the part's middle. It
-  goes straight through the shell along the opening direction. One that reaches past the part's side
-  anywhere on its circle is refused.
+- **No vent or fill hole**: the tool makes neither yet, so the only way into the cavity is between the
+  two halves.
 - **The charge**: from the finished wall thickness and the resin's density, about how much resin to
   pour in, in cm³ and grams. It is an **estimate**, a few percent high on parts with sharp corners, and
   leaves out what stays in the mixing cup. Cast one part, weigh it, and correct from there. A wall
@@ -180,8 +179,6 @@ their fields are in `plugin.json`.
   is molded as drawn.
 - SolidCraft can refuse to grow an awkward part by the shell wall, which stops the run and
   changes nothing: try a thinner wall, or simplify the part's smallest details.
-- The shell mold can refuse a vent that would only just fit beside a curved side: it first looks at the
-  part's triangles (above), which cut the curve's corners.
 - The charge assumes an even wall. Real ones come out thicker in corners and where the resin pools.
 - A run may make at most 256 steps in SolidCraft, so big combinations (many cavities, a mold base
   and side actions with a parting that follows the outline) can be refused: the message says

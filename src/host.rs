@@ -62,12 +62,6 @@ pub fn boxes(bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> 
         .collect()
 }
 
-/// How many bodies the design has.
-pub fn body_count() -> Result<usize, PluginError> {
-    let m = run("inspect.measure", json!({"names_only": true}))?;
-    m["bodies"].as_array().map(Vec::len).ok_or_else(|| PluginError::Trap("inspect.measure listed no bodies".into()))
-}
-
 /// Body names from a selection field: picked bodies, or names as text.
 pub fn picked_bodies(p: &Value, field: &str) -> Result<Vec<String>, PluginError> {
     match p.get(field) {
