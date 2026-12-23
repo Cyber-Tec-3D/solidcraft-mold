@@ -12,7 +12,9 @@
 //!   along the opening, or in the parting of two plain blocks ([`crate::two_blocks`]), which stand
 //!   with the sprue up to the nozzle. No source in the list says which side of the largest mold the
 //!   vise closes along, so blocks that pass one way only, with the packing behind them, are not a
-//!   "fits" ([`Press::closing`]).
+//!   "fits" ([`Press::closing`]). Where no source says how far the nozzle is from the vise's backing
+//!   plate, that is listed as not known, like any other number, and [`Press::packing`] says to
+//!   measure it.
 //!
 //! No press chosen: nothing here runs, and the mold and its reply are as before.
 
@@ -301,10 +303,23 @@ impl Press {
         ))
     }
 
-    /// For two blocks in a vise whose nozzle stands a known way from its backing plate: how the
-    /// parting comes under the nozzle.
+    /// Whether this is a vise press whose nozzle meets the parting, but no source says how far from
+    /// the backing plate.
+    fn backing_unknown(&self) -> bool {
+        self.feed == Some(Feed::IntoParting) && self.backing.is_none()
+    }
+
+    /// For two blocks in a vise: how the parting comes under the nozzle, or, when it is not known how
+    /// far the nozzle stands from the backing plate, that it has to be measured.
     pub fn packing(&self, m: &Mold) -> Option<String> {
         let r = plan::round;
+        if self.backing_unknown() {
+            let whose = if matches!(self.source, Source::Estimate(_)) { " (estimate): our estimate" } else { ": the maker's data" };
+            return Some(format!(
+                "{}{whose} does not give the distance from the backing plate to the nozzle's middle, so it is not checked that the parting comes under the nozzle. The bottom block is {} mm thick and the top one {} mm: measure that distance, and that the vise takes the blocks with any packing they need behind them, before you saw",
+                self.name, r(m.bottom), r(m.size[2] - m.bottom)
+            ));
+        }
         let (bottom_first, gap) = self.pack(m)?;
         let (bottom, top) = (r(m.bottom), r(m.size[2] - m.bottom));
         let block = if bottom_first {
@@ -560,6 +575,9 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
         Some(Feed::AlongClamp) => {}
         None => unknown.push("nozzle"),
     }
+    if m.in_parting && press.backing_unknown() {
+        unknown.push("distance from the backing plate to the nozzle");
+    }
     let fails = checks.iter().any(|c| !c.ok);
     // Two blocks that this nozzle can't fill: what else is wrong with their size doesn't matter.
     let unfillable = m.in_parting && press.feed == Some(Feed::AlongClamp);
@@ -723,7 +741,32 @@ mod tests {
         // Too thick for the bottom one: the top one goes against the plate. Both: the plate goes back.
         assert!(note(35.0, 20.0).contains("put the top one there, 20 mm thick, so put 11.75 mm of packing behind it"));
         assert!(note(35.0, 40.0).contains("the plate has to go back 3.25 mm"));
-        assert_eq!(listed("lns-150a").unwrap().packing(&blocks(20.0, 20.0, 44.0)), None);
+    }
+
+    #[test]
+    fn a_nozzle_no_source_places_is_not_known_and_has_to_be_measured() {
+        let far = json!("distance from the backing plate to the nozzle");
+        // The review's case, 15 + 105 mm: the verdict stays, as for any other number not known.
+        let m = blocks(15.0, 105.0, 42.0);
+        let lns = listed("lns-150a").unwrap();
+        let (reply, notes) = check(&lns, &m);
+        assert_eq!(verdict(&reply), "fits", "{notes:?}");
+        assert_eq!(reply["not_known"], json!(["opening stroke", "clamp force", far]));
+        let note = lns.packing(&m).unwrap();
+        assert!(note.starts_with("LNS 150A: the maker's data does not give the distance"), "{note}");
+        assert!(note.contains("The bottom block is 15 mm thick and the top one 105 mm: measure that distance"), "{note}");
+        // Of the others only the EMCO has the gap: the Galomb's distance is given, the Morgans' nozzle
+        // comes in along the opening, and where a typed press's nozzle comes in is not known at all.
+        for c in CHOICES {
+            let Some(p) = read(&json!({"press": c})).unwrap() else { continue };
+            let gap = ["lns-150a", "emco-999"].contains(&c);
+            let named = |m: &Mold| check(&p, m).0["not_known"].as_array().unwrap().contains(&far);
+            assert_eq!(named(&m), gap, "{c}");
+            assert_eq!(p.packing(&m).is_some_and(|n| n.contains("measure that distance")), gap, "{c}");
+            // With the sprue along the opening the distance does not matter.
+            assert!(!named(&Mold { in_parting: false, ..m }), "{c}");
+        }
+        assert!(listed("emco-999").unwrap().packing(&m).unwrap().starts_with("EMCO 999 (estimate): our estimate does not give"));
     }
 
     /// Two blocks, 49 mm along the sprue.

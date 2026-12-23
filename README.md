@@ -176,10 +176,12 @@ The mesh can be in a component, turned or moved any way, and that component can 
   numbers (a press known by our estimate only gives a hint). The LNS page and the Galomb data sheet
   don't say which way the vise closes on their largest mold, so blocks that go in one way only are
   made, but called "may fit", with what to measure. On the Galomb the packing that brings the parting
-  under the nozzle counts too. Blocks too low for a typed press, or that need more clamp force or
-  opening than it has, are made with a note. A part with undercuts is refused too:
-  there are no side actions, ejector pins, cooling or bolts here. The vent depth (0.02 mm) is our
-  starting value, not from a manual: check it for your plastic. No mold from this has been cut yet.
+  under the nozzle counts too. For the LNS and the EMCO the distance from the backing plate to the
+  nozzle is not known: the reply lists it and says to measure it. Blocks too low for a typed press,
+  or that need more clamp force or opening than it has, are made with a note. A part with undercuts
+  is refused too: there are no side actions, ejector pins, cooling or bolts here. The vent depth
+  (0.02 mm) is our starting value, not from a manual: check it for your plastic. No mold from this
+  has been cut yet.
 - **Shot and press numbers**: the plastic a shot takes (parts and feed, in cm³ and grams from
   the plastic's density), the area it presses on seen along the opening direction, and the force
   to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
