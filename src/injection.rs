@@ -34,6 +34,7 @@ use crate::layout::{self, Layout, Run, Shot, Way};
 use crate::mesh::{Columns, Mesh, reach};
 use crate::parting::{Outline, Walls};
 use crate::plan::{self, Bounds, Frame, Parting};
+use crate::press;
 use crate::slots::Slot;
 use crate::survey::{self, Survey};
 use serde_json::{Value, json};
@@ -114,6 +115,8 @@ pub struct Options {
     pub pressure: f64,
     pub press_shot: f64,
     pub press_clamp: f64,
+    /// The press chosen from the list or typed in (#12), to check the mold against.
+    pub press_check: Option<press::Press>,
     pub draft: f64,
     pub show_draft: bool,
     pub hide_part: bool,
@@ -277,6 +280,7 @@ impl Options {
             pressure: positive(p, "cavity_pressure", 30.0)?,
             press_shot: num(p, "press_shot", 0.0).max(0.0),
             press_clamp: num(p, "press_clamp", 0.0).max(0.0),
+            press_check: press::read(p)?,
             draft: num(p, "draft_angle", 1.0).clamp(0.0, 30.0),
             show_draft: flag(p, "show_draft", false),
             hide_part: flag(p, "hide_part", true),
@@ -733,13 +737,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             .into_iter()
             .filter(|(_, (d, depth))| *d > 0.0 && *depth > 0.0)
             .map(|(what, (d, depth))| {
-                let room = match (&plates, o.holder) {
-                    (Some(_), _) => o.base.map_or(0.0, |b| b.clamp),
-                    (None, Some(h)) => h.back,
-                    (None, None) => blk.max[2] - layout_bounds.max[2],
-                };
+                let (r#where, room) = above_inserts(o, plates.as_ref()).unwrap_or(("insert above the part", blk.max[2] - layout_bounds.max[2]));
                 if depth >= room {
-                    let r#where = if plates.is_some() { "top clamp plate" } else if o.holder.is_some() { "holder behind the insert" } else { "insert above the part" };
                     return Err(invalid("wall", format!("the {what} seat is deeper than the {where}: make it more than {} mm", plan::round(depth))));
                 }
                 Ok((d, depth))
@@ -1038,6 +1037,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 pin_d: o.ejector_diameter,
                 cooling: &cooling,
                 keep_out: layout_bounds,
+                parting: &|u, v| surface.at(u, v),
+                wall: o.wall,
             };
             let (_, _, reply) = holder::make(f, &blk, level, &hs, &through, &cavity, &core, &mut notes)?;
             reply
@@ -1101,12 +1102,30 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let shot = Shot::new(slots.iter().map(|s| prepared[s.part].volume).sum(), fed.volume, slots.iter().map(|s| areas[s.part]).sum::<f64>() + fed.area, o.pressure);
     let kn = shot.clamp / 1000.0;
     let cm3 = shot.total_mm3() / 1000.0;
-    if o.press_shot > 0.0 && cm3 > o.press_shot {
+    if o.press_check.is_none() && o.press_shot > 0.0 && cm3 > o.press_shot {
         notes.push(format!("a shot is {} cm³, more than the press's {} cm³", plan::round(cm3), o.press_shot));
     }
-    if o.press_clamp > 0.0 && kn > o.press_clamp {
+    if o.press_check.is_none() && o.press_clamp > 0.0 && kn > o.press_clamp {
         notes.push(format!("the mold needs {} kN to stay shut, more than the press's {} kN: fewer cavities, or a lower injection pressure", plan::round(kn), o.press_clamp));
     }
+    // The press chosen (#12): the mold's outside (the mold base's plates, the holder, or the block)
+    // against it, and the opening the part and the angle pins need.
+    let press_reply = o.press_check.as_ref().map_or(Value::Null, |pr| {
+        let mut out = plates.as_ref().map_or(blk, |p| p.plan.plates.iter().fold(blk, |a, x| union(&a, &x.bounds)));
+        if let (Some(hs), Surface::Flat(level) | Surface::Follow { level, .. }) = (o.holder, &surface)
+            && let Ok(h) = holder::plan(&blk, *level, &hs)
+        {
+            out = union(&union(&out, &h.a), &h.b);
+        }
+        let pins_opening = sliders.iter().filter_map(|x| x["angle_pin"]["opening_mm"].as_f64()).fold(0.0, f64::max);
+        // With a holder or a mold base the shot also fills the sprue on through the plate above the
+        // inserts (the shot's total above leaves it out: only the press check counts it).
+        let past_inserts = above_inserts(o, plates.as_ref()).map_or(0.0, |(_, thick)| layout::sprue_below_seats_mm3(thick, o.sprue + 1.0, &seats) / 1000.0);
+        let mold = press::Mold { size: [out.size(0), out.size(1), out.size(2)], part_height: all.size(2), pins_opening, shot_cm3: cm3 + past_inserts, clamp_kn: kn };
+        let (reply, more) = press::check(pr, &mold);
+        notes.extend(more);
+        reply
+    });
 
     // Undercuts left, part by part (each read on its own part, where it is).
     let mut undercut_reply: Vec<Value> = Vec::new();
@@ -1167,6 +1186,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "cooling_channels": cooling_lines.len() + channels.len(),
         "side_actions": sliders,
         "mold_base": base_reply,
+        "press": press_reply,
         "holder": holder_reply,
         "keys": key_at.len(),
         "bolt_holes": bolt_holes,
@@ -1179,6 +1199,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "undercuts": undercut_reply,
         "notes": notes,
     }))
+}
+
+/// The plate above the inserts that the sprue runs on through, and how thick it is: the mold
+/// base's top clamp plate, or the holder's back (a holder and a mold base are never both on).
+/// The press's seats are cut in it. None: the sprue starts at the cavity insert's top.
+fn above_inserts(o: &Options, plates: Option<&Plates>) -> Option<(&'static str, f64)> {
+    match (plates, o.holder) {
+        // the typed thickness, not the built plate's box: a difference of heights turns 15.1 into 15.100000000000001
+        (Some(p), _) => Some(("top clamp plate", p.sizes.clamp)),
+        (None, Some(h)) => Some(("holder behind the insert", h.back)),
+        (None, None) => None,
+    }
 }
 
 /// The mold base's plates, as built.
