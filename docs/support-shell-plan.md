@@ -1,7 +1,7 @@
 # Issue #29: support shell for a finished silicone mold — plan and result
 
 Status: **implemented (phases 1-3, polish, and review fixes in this PR).** Claimed by @usulrasolas.
-Base: `main` at `7192e1f` merged in (MoldCraft 0.9.2, SolidCraft 0.68.0 minimum).
+Base: `main` at `ec3cf1a` merged in (MoldCraft 0.10.0, SolidCraft 0.68.0 minimum; this PR changes no version, per #61).
 Related: #2 (silicone mold), #20 (split `silicone_mold.rs`), open drafts #28 and #34.
 
 ## Goal
@@ -267,8 +267,9 @@ The technical points on the plan and the thin-fin note were folded into the impl
   containment on the solid outer hull, searches planes along each axis (including off-centre
   ones) and reports `split_plane`.
 - `outline_density` keeps standard 20 / high 32 ring slabs.
-- Version 0.9.2 after merging main's 0.9.1; the module comments and docs note the single-shell,
-  stable-seat and gap checks; 12 fixtures and 19 plugin cases.
+- No version change (pull requests never change versions per #61; main is 0.10.0); the module
+  comments and docs note the single-shell, stable-seat and gap checks; 12 fixtures and 19 plugin
+  cases.
 
 ## Follow-ups
 

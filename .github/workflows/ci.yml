@@ -53,6 +53,19 @@ jobs:
           tar -xzf "$name.tar.gz" --strip-components=1 "$name/solidcraft-cli"
           rm "$name.tar.gz"
 
+      # The workshop listing must give the same version and SolidCraft as plugin.json (AGENTS.md,
+      # Versions and releases).
+      - name: Check the versions agree
+        run: |
+          for pair in 'version version' 'min_host_version min_app_version'; do
+            set -- $pair
+            a=$(jq -r ".$1" plugin.json); b=$(jq -r ".$2" solidcraft-workshop.json)
+            if [ "$a" != "$b" ]; then
+              echo "::error::plugin.json's $1 is $a but solidcraft-workshop.json's $2 is $b: make them the same."
+              exit 1
+            fi
+          done
+
       - name: Check
         run: ./solidcraft-cli plugin check "dist/$PLUGIN_ID"
 
