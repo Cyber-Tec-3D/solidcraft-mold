@@ -1,0 +1,39 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-pawn.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Support shell A and Support shell B round Silicone: two form-fit halves split along X, with 0.3 mm clearance and a 3 mm wall.",
+        "fit": "split",
+        "split_pull": "X",
+        "host_calls": 132,
+        "pieces": [
+          {
+            "name": "Support shell A",
+            "pull": "-X",
+            "volume_mm3": 15695.404,
+            "shells": 1
+          },
+          {
+            "name": "Support shell B",
+            "pull": "+X",
+            "volume_mm3": 15859.368,
+            "shells": 1
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 54301.39887171816
+      }
+    }
+  }
+}

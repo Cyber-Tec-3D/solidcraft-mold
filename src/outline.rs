@@ -59,7 +59,7 @@ const REACH_CELLS: f64 = 1.8;
 /// from the simplified trace without lofting, so only the simplification tolerance (`0.75`) and a
 /// small margin are needed. Padding them for a loft chord made simple shapes about a cell thicker
 /// than necessary (17% more silicone on a plain block).
-const LAYER_PAD_CELLS: f64 = 0.95;
+pub(crate) const LAYER_PAD_CELLS: f64 = 0.95;
 
 /// Douglas-Peucker tolerance for the traced outlines, in cells: collapses grid staircases along
 /// curves and corners to straight runs while keeping the layer outside `r` (see `REACH_CELLS`
@@ -101,7 +101,7 @@ pub fn prism_cell(bounds: &Bounds, r: f64) -> f64 {
 /// cell's square, with the vertical reach left at that horizontal separation. Distance is between
 /// the cell squares, not their centres, so a cell next to a material cell covers its full reach
 /// (no half-cell or diagonal slip at corners).
-fn near_offsets(reach: f64, c: f64) -> Vec<(i64, i64, f64)> {
+pub(crate) fn near_offsets(reach: f64, c: f64) -> Vec<(i64, i64, f64)> {
     let lim = (reach / c).floor() as i64 + 1;
     let mut near: Vec<(i64, i64, f64)> = Vec::new();
     for di in -lim..=lim {
@@ -246,7 +246,7 @@ fn occupied_within(material: &[bool], nx: usize, ny: usize, near: &[(i64, i64, f
 /// exact runs, and every cell a mesh edge touches (even where no centre column hits it, as for a
 /// fin thinner than a cell) gets that edge's w range; vertical triangles give their full w span.
 /// Runs are sorted and overlapping ones merged.
-fn material_runs(mesh: &Mesh, u0: f64, v0: f64, c: f64, nx: usize, ny: usize) -> Vec<Vec<(f64, f64)>> {
+pub(crate) fn material_runs(mesh: &Mesh, u0: f64, v0: f64, c: f64, nx: usize, ny: usize) -> Vec<Vec<(f64, f64)>> {
     let columns = Columns::new(mesh);
     let mut runs: Vec<Vec<(f64, f64)>> = (0..nx * ny).map(|k| columns.runs(u0 + ((k / ny) as f64 + 0.5) * c, v0 + ((k % ny) as f64 + 0.5) * c)).collect();
     for t in &mesh.triangles {
@@ -779,7 +779,7 @@ fn resample_star(poly: &[(f64, f64)], centre: (f64, f64), samples: usize) -> Opt
 type Vertex = (i64, i64);
 
 /// The outer boundaries of the occupied cells, simplified.
-fn trace(occupied: &[bool], nx: usize, ny: usize, origin: (f64, f64), c: f64) -> Vec<Vec<(f64, f64)>> {
+pub(crate) fn trace(occupied: &[bool], nx: usize, ny: usize, origin: (f64, f64), c: f64) -> Vec<Vec<(f64, f64)>> {
     let at = |i: i64, j: i64| i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < ny && occupied[i as usize * ny + j as usize];
     // Each occupied cell's edge against an empty cell, directed so the cell is on its left.
     let mut edges: Vec<(Vertex, Vertex)> = Vec::new();

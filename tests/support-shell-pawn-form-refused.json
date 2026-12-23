@@ -1,0 +1,14 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-pawn.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "fit": "form"
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "locks in a one-piece tight pocket"
+  }
+}

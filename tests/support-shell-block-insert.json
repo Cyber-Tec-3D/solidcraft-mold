@@ -1,0 +1,37 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-block-insert.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "inserts": [
+      "Support insert 1"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Support shell round Silicone and 1 attached insert: a tight one-piece cradle, with 0.3 mm clearance and a 3 mm wall.",
+        "fit": "form",
+        "inserts": [
+          "Support insert 1"
+        ],
+        "host_calls": 120,
+        "pieces": [
+          {
+            "name": "Support shell",
+            "volume_mm3": 13126.753,
+            "shells": 1
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 26830.685367424114
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-block-open.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "pour_from": "+X"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "fit": "form",
+        "pour_from": "+X",
+        "base_side": "-X",
+        "host_calls": 118,
+        "pieces": [
+          {
+            "name": "Support shell",
+            "volume_mm3": 15413.826,
+            "bbox_mm": [
+              37.342,
+              43.8,
+              34.219
+            ],
+            "shells": 1
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 27497.83735815803
+      }
+    }
+  }
+}

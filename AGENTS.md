@@ -44,6 +44,13 @@ No host calls, unit tested natively:
 - `src/binder.rs`: the sand core's binder, the amounts to weigh and its job sheet.
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
+- `src/support_shell.rs`: the support shell for a finished silicone (edge-marked filled slice
+  grid for the drop-in / looseness / stable-seat / split-axis checks, fine clearance-tied pocket
+  grid, stacked ring slabs and silhouette prisms, anchored split pads, ribs, notches, keys and
+  bolt ears; every shell piece checked to be one closed shell with `inspect.measure`; pure
+  helpers unit tested, host calls in `make`). External `tools/support_shell_check.py` runs
+  `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs, not in the
+  plugin, so they are not in `runtime.commands`.
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
@@ -52,8 +59,8 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,
-  `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold),
-  `src/shell.rs`: one entry each.
+    `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold),
+    `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and

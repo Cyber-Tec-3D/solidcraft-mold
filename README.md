@@ -413,6 +413,54 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
   Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
 
+## Support shell
+
+A rigid cradle for a cured silicone mold once the mother mold comes off: it holds the flexible
+silicone level on the bench with the pour opening up and clear, and lets it lift in and out
+without force.
+
+- **Silicone body** and **attached inserts**: pick the finished `Silicone` body (or another closed
+  silicone copy) and, optionally, rigid pieces that stay on it (backing inserts, plates with
+  pegs). The shell fits the picked bodies together as one assembly with a clearance; nothing
+  picked is changed.
+- **Fit**: **Tight** is a one-piece form-fit pocket that the silicone drops straight into along
+  the pour side; its rim stops at the highest level where the shape still drops in, so a rounded
+  top stays open. **Silhouette** is a one-piece straight-walled cradle from the largest outline
+  across the height, for shapes that lock a tight pocket (it holds the widest part and leaves
+  space around narrower parts). **Split** makes two form-fit halves that pull apart along X, Y
+  or Z: the plane is chosen at the most balanced flat position where every slice of the solid
+  outer shape stays within the clearance as each half slides off, so it can sit off-centre
+  where that is what lets a tapered or rounded shape release (for example near the wide base of
+  a wedge or sweep corner); the halves are joined with registration keys and bolt ears along the
+  seam, and the reply gives the split plane. **Automatic** tries Tight, falls back to
+  Silhouette, and escalates to Split when the silhouette would be too loose (its narrowest slice
+  fills less than 90% of its outline). A Silhouette cradle checks its seat too: if the bottom
+  contact patch is under 15% of the outline or the centre of mass sits outside it (a rounded or
+  narrow base), the reply sets `stable_seat: false` and notes that the silicone can rock; Split
+  gives a form-fit pocket that follows the bottom.
+- **Pour side** is any of the six world sides, like the silicone mold: the floor is on the
+  opposite side and the rim is open at the pour side. The shell never places or cuts pour holes
+  or vents; any ports the silicone already has on its pour side stay exposed. Only `+Z` puts the
+  base parallel to the XY plane in world coordinates; the reply gives the base side and a note on
+  turning the assembly for any other side.
+- **Shell**: **clearance** 0.3 mm (0.1 to 1), **wall** 3 mm (2 to 6), **base thickness** 3 mm,
+  **foot flange** 4 mm wider than the base (0 to 20), two opposing 8 mm **finger notches** in the
+  rim, and external **ribs** for heavy assemblies (automatic: volume over 150 ml or a span over
+  120 mm; on/off override). The fit follows the silicone's real outer shape with stacked ring
+  slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
+  The pocket uses a fine grid tied to the clearance (about half the clearance, or at least
+  0.22 mm, coarsened only on very large bodies) and marks every grid cell a mesh edge touches, so
+  thin fins are kept. The floor gap is exactly the clearance; the reply reports `pocket_grid_mm`
+  and `pocket_gap_max_mm` and adds a note when the grid can leave the side gap wider than the
+  asked clearance by more than 0.75 mm. Split pads and external ribs follow the shape's real
+  extent at their own position and height, so they stay joined to a round or tapering wall above
+  the floor.
+- **Reply**: shell piece names (`Support shell`, or `Support shell A` / `Support shell B` with
+  their pull directions), split plane when split, volumes, bounding boxes, `shells` (every piece
+  is checked with `inspect.measure` to be one closed shell, no loose plug), orientation, fit,
+  pour side, `stable_seat` for a silhouette, `pocket_grid_mm`, `pocket_gap_max_mm`, approximate
+  filament use (solid volume at PLA density, infill uses less), notes and host calls.
+
 ## Blow mold
 
 For extrusion blow molding: a tube of hot plastic (the parison) hangs between the open halves,
