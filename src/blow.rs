@@ -105,7 +105,8 @@ fn check_base(base: f64, bolt: Option<f64>) -> Result<(), String> {
             plan::round(base),
             plan::round(d),
             plan::MIN_MATERIAL,
-            plan::round(need)
+            // Rounded up, so the value named is itself enough.
+            (need * 1000.0 - 1e-6).ceil() / 1000.0
         ));
     }
     Ok(())

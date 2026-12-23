@@ -9,7 +9,7 @@
     "parting": "follow",
     "gate": "edge",
     "gate_side": "+X",
-    "wall": 4.85,
+    "wall": 4.848,
     "keys": false,
     "bolts": false,
     "cooling": false,
