@@ -244,11 +244,20 @@ design; the inserts keep their own steps.
 
 ## Silicone box
 
+- **Box shape**: **Square** (default) makes a rectangular box round the part's bounding box.
+  **Projected prism** follows the part's outline seen along the face-down axis, grown by the
+  silicone thickness, and extrudes it into a prism-shaped box with the wall outside it. A round
+  or shaped part then takes much less silicone (and wall material) than a square box; a pawn
+  with the default 10 mm thickness, for example, takes 89.1 ml against 108.1 ml.
+- **Face down**: which side of the part sits on the box floor; the box opens the opposite way.
+  `-Z` (bottom) is the default upright orientation; `+Z`, `-X`, `+X`, `-Y` and `+Y` put that
+  side down instead. A projected prism follows the part's shadow along this axis. The part is
+  never moved or turned: the box is built round it in that orientation.
+- **Silicone thickness** round the part (or its projected outline) and over its top; the
+  **box wall** and **floor**; and **split in two** so the box comes off the cured silicone.
 - The part stands **on the floor** (an open-faced mold: its base is where you pour later), or
   **up on a stalk**, so the silicone goes all round (cut it open; the stalk's hole is the pour
   hole).
-- **Silicone thickness** round and over the part, the box's wall and floor, and **split in
-  two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
 ## Modular box

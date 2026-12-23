@@ -34,7 +34,9 @@ No host calls, unit tested natively:
 - `src/core_block.rs` (`plan`, `screw_places`): the changeable core's block, flange, pocket and
   screws (`make` cuts them and the variants' blocks).
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
-  outlines, simplification).
+  outlines, simplification, and the projected-prism outlines for the pour box).
+- `src/pourbox.rs`: the pour box's shape choices and right-handed face-down frame (which side is
+  down, which way is up, and local/world box mapping).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
