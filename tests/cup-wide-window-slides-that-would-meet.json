@@ -1,0 +1,77 @@
+{
+  "entry": "injection-mold",
+  "design": "cup-wide-window.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "undercuts": [
+          {
+            "half": "bottom",
+            "columns": 26
+          },
+          {
+            "half": "top",
+            "columns": 2
+          }
+        ],
+        "side_actions": [
+          {
+            "body": "Side action 1",
+            "kind": "slide",
+            "pulls": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "travel_mm": 2.256
+          },
+          {
+            "body": "Side action 2",
+            "kind": "slide",
+            "pulls": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "travel_mm": 6.831
+          }
+        ],
+        "notes": [
+          "no side action frees the undercut near [0.0, 17.588, 26.03]: the slide must reach down to the parting, or the cavity insert under it would catch it as the mold opens, and the part below the opening is in the way: put the opening at the parting line, or make the outside under it straighter",
+          "side action 1 has no heel: no room for one beside its angle pin (make the wall thicker)",
+          "side action 2's body runs through an alignment key or a bolt hole: turn keys off, or move them",
+          "side action 2 has no heel: no room for one beside its angle pin (make the wall thicker)",
+          "no side action frees the undercut near [-8.166, 18.216, 26.03]: its slide and side action 1 would run into each other: make the opening narrower, or put the openings further apart",
+          "the part has undercuts (bottom half near [-9.422,15.703,38.592]; top half near [-8.166,18.216,20.0]): the part would lock in the mold there. Turn on side actions and lifters, use fewer cavities, try another Opens along or parting, or split the part",
+          "75.799% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "bodies": [
+        {
+          "name": "Cup",
+          "volume_mm3": 12267.011637
+        },
+        {
+          "name": "Cavity insert",
+          "volume_mm3": 163472.753747
+        },
+        {
+          "name": "Core insert",
+          "volume_mm3": 207677.983938
+        },
+        {
+          "name": "Side action 1",
+          "volume_mm3": 1934.91774
+        },
+        {
+          "name": "Side action 2",
+          "volume_mm3": 2375.046203
+        }
+      ]
+    }
+  }
+}

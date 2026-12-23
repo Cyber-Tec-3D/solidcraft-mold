@@ -1,0 +1,69 @@
+{
+  "entry": "injection-mold",
+  "design": "leaning-box-side-slot.sc",
+  "params": {
+    "walls": "bottom",
+    "wall": 36,
+    "cavities": 2
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "undercuts": [],
+        "side_actions": [
+          {
+            "body": "Side action 1",
+            "kind": "slide",
+            "pulls": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "travel_mm": 5.501,
+            "heel": {
+              "from_height": 0.36
+            }
+          },
+          {
+            "body": "Side action 2",
+            "kind": "slide",
+            "pulls": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "travel_mm": 5.501,
+            "heel": {
+              "from_height": 0.36
+            }
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "bodies": [
+        {
+          "name": "Box",
+          "volume_mm3": 17245.003674
+        },
+        {
+          "name": "Core insert",
+          "volume_mm3": 1124205.66098
+        },
+        {
+          "name": "Cavity insert",
+          "volume_mm3": 1736093.266093
+        },
+        {
+          "name": "Side action 1",
+          "volume_mm3": 8936.84324
+        },
+        {
+          "name": "Side action 2",
+          "volume_mm3": 8936.84324
+        }
+      ]
+    }
+  }
+}

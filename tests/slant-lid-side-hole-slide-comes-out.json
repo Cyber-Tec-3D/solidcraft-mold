@@ -2,7 +2,8 @@
   "entry": "injection-mold",
   "design": "slant-lid-side-hole.sc",
   "params": {
-    "walls": "bottom"
+    "walls": "bottom",
+    "wall": 24
   },
   "expect": {
     "reply": {
@@ -24,7 +25,7 @@
               "opening_mm": 10.765
             },
             "heel": {
-              "from_height": 12.833
+              "from_height": 5.222
             }
           }
         ]
@@ -39,24 +40,24 @@
         },
         {
           "name": "Cavity insert",
-          "volume_mm3": 150773.860383
+          "volume_mm3": 331166.989992
         },
         {
           "name": "Core insert",
-          "volume_mm3": 100474.236561
+          "volume_mm3": 220091.704368
         },
         {
           "name": "Side action 1",
-          "volume_mm3": 2404.546035,
+          "volume_mm3": 3054.107435,
           "bbox": {
             "min": [
               -11.025,
               13.190625,
-              4.414272
+              4.821563
             ],
             "max": [
               0.975,
-              30.075,
+              39.075,
               24.025
             ]
           }

@@ -40,20 +40,20 @@
         },
         {
           "name": "Cavity insert",
-          "volume_mm3": 898969.612078
+          "volume_mm3": 898966.173248
         },
         {
           "name": "Core insert",
-          "volume_mm3": 488310.051933
+          "volume_mm3": 488655.312875
         },
         {
           "name": "Side action 1",
-          "volume_mm3": 8815.26881,
+          "volume_mm3": 8483.744817,
           "bbox": {
             "min": [
               -11.025,
               13.190625,
-              -0.841575
+              -0.05
             ],
             "max": [
               0.975,

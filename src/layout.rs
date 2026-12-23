@@ -351,7 +351,7 @@ pub fn foot(path: ([f64; 3], [f64; 3]), way: Way, body: f64, around: &Around, be
         return Ok(None);
     }
     let low = low - below;
-    'slabs: for n in 1..=most.max(1) {
+    'slabs: for n in 1..=most {
         let mut slabs = Vec::with_capacity(n);
         let mut reach = tip;
         for k in 0..n {
