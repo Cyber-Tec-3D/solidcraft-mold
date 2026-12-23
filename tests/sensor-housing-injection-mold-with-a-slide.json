@@ -2,14 +2,13 @@
   "entry": "injection-mold",
   "design": "sensor-housing.sc",
   "params": {
-    "walls": "bottom",
     "lay_out": true
   },
   "expect": {
     "reply": {
       "result": {
         "block_mm": [
-          102.454,
+          102.3,
           70.2,
           50.1
         ],
@@ -17,10 +16,14 @@
         "bolt_holes": 4,
         "ejector_pins": 4,
         "cooling_channels": 4,
+        "parting": {
+          "from": 10
+        },
         "side_actions": [
           {
             "body": "Side action 1",
             "kind": "slide",
+            "from": "both inserts",
             "pulls": [
               0,
               1,
@@ -30,24 +33,58 @@
             "angle_pin": {
               "diameter": 4,
               "opening_mm": 13.109
+            },
+            "heel": {
+              "angle_deg": 17,
+              "from_height": 10
             }
           }
         ],
         "shot": {
-          "parts_cm3": 11.041,
-          "total_cm3": 11.872,
-          "weight_g": 12.466,
+          "parts_cm3": 11.845,
+          "total_cm3": 12.464,
+          "weight_g": 13.088,
           "clamp_kn": 73.013
         },
         "draft": {
-          "share_percent": 0.212
+          "share_percent": 0.25
         },
         "undercuts": [],
         "notes": []
       }
     },
     "model": {
-      "body_count": 4
+      "body_count": 4,
+      "bodies": [
+        {
+          "name": "Sensor housing",
+          "volume_mm3": 11669.325617
+        },
+        {
+          "name": "Cavity insert",
+          "volume_mm3": 145656.214667
+        },
+        {
+          "name": "Core insert",
+          "volume_mm3": 182723.078627
+        },
+        {
+          "name": "Side action 1",
+          "volume_mm3": 1692.153039,
+          "bbox": {
+            "min": [
+              -6.5953125,
+              17.5875,
+              7.216
+            ],
+            "max": [
+              6.5953125,
+              35.1,
+              19.216
+            ]
+          }
+        }
+      ]
     }
   }
 }

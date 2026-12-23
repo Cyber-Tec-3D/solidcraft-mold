@@ -90,8 +90,15 @@ Part: [acorn.sc](../tests/acorn.sc), 34 mm across and 46 mm high, 20.32 cm³.
 The stem is the highest point, and the pour hole for the silicone is right above it.
 
 **Expect:** a block of 64 × 64 × 76 mm, a silicone layer 5 mm thick, 3 keys, 2 vents, no doors and no
-undercuts. It takes **26.8 ml** of silicone (mix about 33 g). The Silicone box takes 143 ml for the same
-acorn.
+undercuts. It takes **26.8 ml** of silicone (mix about 33 g). The Silicone box, with *Up on a stalk* so
+that the silicone also goes all round, takes 171.8 ml for the same acorn.
+
+**Watch for:** the silicone closes round the whole acorn, and the tool does not say so.
+
+- **Before you pour:** nothing holds the acorn 5 mm above the floor of the mold. Hold it there yourself,
+  for example on a few small pieces of cured silicone 5 mm thick.
+- **After it cures:** the silicone has no opening. The pour hole stops at its outside. Cut the silicone
+  open to take the acorn out, and cut a hole into it to pour your casting.
 
 **If you try your own part:** when the mold opens along X or Y, the tool keeps a place free for a key at
 the top, and the pour hole can move off the middle. Look where it went before you print.
@@ -100,36 +107,41 @@ the top, and the pour hole can move off the middle. Look where it went before yo
 
 ![The core insert with its slide, and the cavity insert, laid out side by side](examples/sensor-housing.png)
 
-Part: [sensor-housing.sc](../tests/sensor-housing.sc), 60 × 40 × 20 mm, open underneath, 10.88 cm³. The
-walls are 2 mm thick and lean in by 2°. One wall has a slot of 12 × 6 mm for a cable.
+Part: [sensor-housing.sc](../tests/sensor-housing.sc), 60 × 40 × 20 mm, open underneath, 11.67 cm³. The
+walls are about 2 mm thick. Outside, they lean in by 1.5° both up and down from a line halfway up. One
+wall has a slot of 12 × 6 mm for a cable, just above that line.
 
 **Injection mold**, with:
 
 | Setting | Value |
 |---|---|
-| Split vertical walls | at the bottom edge |
 | Lay out for printing | on |
 
-**Why:** the housing is widest at its rim, so the mold should part there. The slope lets the housing
-come off the core. The slot would lock it in the mold, so the tool makes a slide that pulls out
-sideways first.
+**Why:** the housing is widest halfway up, so the mold parts there, and both halves come off the sloped
+walls. The slot would lock it in the mold, so the tool makes a slide. The slide sits on the core, right
+at the parting line. As the mold opens, the angle pin pulls it out sideways.
 
 **Expect:**
 
 | What | Value |
 |---|---|
-| Block | 102.5 × 70.2 × 50.1 mm |
+| Block | 102.3 × 70.2 × 50.1 mm |
 | Pieces | *Core insert*, *Cavity insert*, *Side action 1* |
-| The slide | pulls to +Y, 4 mm angle pin; the mold must open 13.1 mm to pull it clear |
+| Keys, bolt holes, ejector pins | 3, 4, 4 |
+| The slide | pulls to +Y, 4 mm angle pin, with a heel that locks it shut; the mold must open 13.1 mm to pull it clear |
 | Undercuts left | none |
-| Shot | 11.87 cm³ with the feed, 12.5 g at 1.05 g/cm³ |
+| Shot | 12.46 cm³ with the feed, 13.1 g at 1.05 g/cm³ |
 | Clamp force | 73 kN at 30 MPa in the cavity (an estimate) |
-| Too little draft | 0.2 % of the surface: the two short sides of the slot, which the slide frees |
+| Too little draft | 0.25 % of the surface: the two short sides of the slot, which the slide frees |
 
-**If you try your own part:** do not choose *At the widest section* for a box that is open underneath.
-That goes by the most material in a cut, which is the solid roof here, and the walls then lock. And
-look at the undercut note when a sloped wall has a **round** hole: an 8 mm round hole in place of this
-slot got no slide.
+**If you try your own part:** the tool does not warn about the first two of these.
+
+- **Put a side opening right at the parting line.** With the slot 3 mm higher, a small ledge of the
+  cavity insert stays under the slide's tip. It catches the slide, and the mold cannot open.
+- **Do not choose *Flat, at the widest section*** for a box that is open underneath. That goes by the most
+  material in a cut, which is the solid roof here, and the walls then lock in the core.
+- **A round hole in a sloped wall may not work.** With an 8 mm round hole in place of this slot, the tool
+  stopped with an error.
 
 ## Travel bottle: a blow mold
 
