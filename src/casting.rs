@@ -210,43 +210,84 @@ pub fn flat_height(o_parting: Parting, face: &Option<(String, [f64; 3])>, f: Fra
     plan::parting_height(o_parting, bounds, &heights, &survey.counts(&heights), |h| survey.base_under(h), |h| survey.top_over(h)).map_err(|e| invalid("parting_height", e))
 }
 
-/// Refuses a casting mold's parting plane that leaves a part's cavity closed inside one half: the
-/// casting could never come out (#27, #31). Each part has to reach both sides of the plane (a
-/// narrow neck will do), or lie on it with a flat face: one that a good share of its outline
-/// stands on. A plane that only touches a part at a spot or an edge (the lowest point of a tilted
-/// base, say) has to be found here: SolidCraft counts the cavity as open there.
-fn check_parting_opens(prepared: &[Prepared], f: Frame, survey: &Survey, h: f64) -> Result<(), PluginError> {
-    let tol = plan::LEVEL;
-    let (mut missed, mut touched) = (Vec::new(), Vec::new());
-    for p in prepared {
-        let bounds = local_bounds(std::slice::from_ref(p), f);
-        let (lo, hi) = (bounds.min[2], bounds.max[2]);
-        if lo > h + tol || hi < h - tol {
-            missed.push(p.part.as_str());
-        } else if lo >= h - tol || hi <= h + tol {
-            let s = Survey::new(&p.mesh.local(f), bounds, GRID);
-            let on_face = s.runs.iter().filter(|r| r.iter().any(|&(a, b)| (a - h).abs() <= tol || (b - h).abs() <= tol)).count();
-            let outline = s.runs.iter().filter(|r| !r.is_empty()).count();
-            if on_face * 20 < outline {
-                touched.push(p.part.as_str());
-            }
-        }
-    }
-    match (missed.is_empty(), touched.is_empty()) {
-        (true, true) => Ok(()),
-        (false, _) => Err(closed_inside(prepared, f, survey, h, "misses", &missed)),
-        (true, false) => Err(closed_inside(prepared, f, survey, h, "only touches", &touched)),
-    }
+/// A separate piece of a part: its cavity has to open at the parting plane on its own.
+struct Piece<'a> {
+    part: &'a str,
+    /// Whether the part has other pieces.
+    one_of_several: bool,
+    /// In the mold's frame.
+    mesh: Mesh,
+    bounds: Bounds,
+    /// How closely the heights in `bounds` and `mesh` are known.
+    slack: f64,
+    /// How much further than `bounds` says a curved face can reach.
+    sag: f64,
 }
 
-/// The refusal of a parting at `h` that `fails` the parts `at`, with a height that cuts through
-/// every part, if there is one.
-fn closed_inside(prepared: &[Prepared], f: Frame, survey: &Survey, h: f64, fails: &str, at: &[&str]) -> PluginError {
+/// A piece whose cavity the parting plane doesn't open by itself.
+struct Closed<'a> {
+    piece: &'a Piece<'a>,
+    fails: &'static str,
+    /// The plane is at the piece's very end, or too near it to tell. SolidCraft counts a cavity
+    /// that the plane touches at a spot as open, so the split halves can't settle this one.
+    at_end: bool,
+}
+
+fn pieces(prepared: &[Prepared], f: Frame) -> Vec<Piece<'_>> {
+    let mut out = Vec::new();
+    for p in prepared {
+        let exact = local_bounds(std::slice::from_ref(p), f);
+        let local = p.mesh.local(f);
+        let meshes = local.pieces();
+        if meshes.len() < 2 {
+            out.push(Piece { part: &p.part, one_of_several: false, mesh: local, bounds: exact, slack: plan::LEVEL, sag: 0.0 });
+            continue;
+        }
+        // Only the whole part's box is exact. The mesh was moved to meet its low corner, by no
+        // more than the two differ in height.
+        let (a, b) = local.bounds();
+        let slack = plan::LEVEL + (exact.size(2) - (b[2] - a[2])).abs();
+        let sag = host::mesh_sag((0..3).map(|i| exact.size(i)).fold(0.0, f64::max));
+        out.extend(meshes.into_iter().map(|mesh| {
+            let (min, max) = mesh.bounds();
+            Piece { part: &p.part, one_of_several: true, mesh, bounds: Bounds { min, max }, slack, sag }
+        }));
+    }
+    out
+}
+
+/// The pieces whose cavity a parting at `h` leaves closed inside one half, where the casting could
+/// never come out (#27, #31), unless it runs into another part's. A piece has to reach both sides
+/// of the plane (a narrow neck will do), or lie on it with a flat face: one that a good share of
+/// its outline stands on.
+fn closed_at<'a>(pieces: &'a [Piece<'a>], h: f64) -> Vec<Closed<'a>> {
+    pieces
+        .iter()
+        .filter_map(|p| {
+            let gap = (p.bounds.min[2] - h).max(h - p.bounds.max[2]);
+            if gap < -p.slack {
+                return None;
+            }
+            if gap > p.slack {
+                return Some(Closed { piece: p, fails: "misses", at_end: gap <= p.slack + p.sag });
+            }
+            let s = Survey::new(&p.mesh, p.bounds, GRID);
+            let on_face = s.runs.iter().filter(|r| r.iter().any(|&(a, b)| (a - h).abs() <= p.slack || (b - h).abs() <= p.slack)).count();
+            let outline = s.runs.iter().filter(|r| !r.is_empty()).count();
+            (on_face * 20 < outline).then_some(Closed { piece: p, fails: "only touches", at_end: true })
+        })
+        .collect()
+}
+
+/// The refusal of a parting at `h` that leaves `closed` inside one half, with a height that opens
+/// every piece, if there is one.
+fn closed_inside(pieces: &[Piece], closed: &[Closed], survey: &Survey, h: f64) -> PluginError {
     let bounds = &survey.grid.bounds;
     let above = |w: f64| plan::round(w - bounds.min[2]);
     let heights = plan::sample_heights(bounds, HEIGHTS);
     let widest = plan::parting_height(Parting::Widest, bounds, &heights, &survey.counts(&heights), |x| survey.base_under(x), |x| survey.top_over(x)).unwrap_or(bounds.mid(2));
-    if prepared.len() == 1 {
+    if pieces.len() == 1 {
+        let fails = closed.first().map_or("does not open", |c| c.fails);
         return invalid(
             "parting_height",
             format!(
@@ -256,16 +297,31 @@ fn closed_inside(prepared: &[Prepared], f: Frame, survey: &Survey, h: f64, fails
             ),
         );
     }
-    // Where every part has material.
-    let (lo, hi) = prepared.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(lo, hi), p| (lo.max(f.local(p.min)[2]), hi.min(f.local(p.max)[2])));
-    let fix = if hi - lo > 2.0 * plan::LEVEL {
-        let fit = if lo + plan::LEVEL < widest && widest < hi - plan::LEVEL { widest } else { (lo + hi) / 2.0 };
-        format!("give a height that cuts through every part, such as {} mm", above(fit))
-    } else {
-        "no height cuts through every part, so set the parts level with each other, or make a mold for each".into()
+    let one_part = pieces.iter().all(|p| p.part == pieces[0].part);
+    let (base, each) = if one_part { ("the part's", "piece") } else { ("the lowest part's", "part") };
+    // The middle of the heights where every piece has material, or where they meet.
+    let lo = pieces.iter().map(|p| p.bounds.min[2]).fold(f64::NEG_INFINITY, f64::max);
+    let hi = pieces.iter().map(|p| p.bounds.max[2]).fold(f64::INFINITY, f64::min);
+    let fix = match [widest, (lo + hi) / 2.0].into_iter().find(|&x| x != h && closed_at(pieces, x).is_empty()) {
+        Some(x) => format!("give a height that opens every {each}, such as {} mm", above(x)),
+        None if one_part => "no height cuts through every piece, so make each piece a body of its own, and a mold for each".into(),
+        None => "no height cuts through every part, so set the parts level with each other, or make a mold for each".into(),
     };
-    let at = at.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ");
-    invalid("parting_height", format!("a parting {} mm above the lowest part's base {fails} {at}, so the cavity there would be closed inside one half: {fix}", above(h)))
+    // The worst of them: those the plane misses, else those it only touches.
+    let fails = closed.iter().map(|c| c.fails).find(|&x| x == "misses").unwrap_or("only touches");
+    let mut at: Vec<String> = Vec::new();
+    for c in closed.iter().filter(|c| c.fails == fails) {
+        let name = match (one_part, c.piece.one_of_several) {
+            (true, _) => "a piece of it".to_string(),
+            (false, true) => format!("a piece of `{}`", c.piece.part),
+            (false, false) => format!("`{}`", c.piece.part),
+        };
+        if !at.contains(&name) {
+            at.push(name);
+        }
+    }
+    let what = if at.is_empty() { "does not open every cavity".to_string() } else { format!("{fails} {}", at.join(", ")) };
+    invalid("parting_height", format!("a parting {} mm above {base} base {what}, so the cavity there would be closed inside one half: {fix}", above(h)))
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
@@ -284,7 +340,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.2, "Finding the parting plane")?;
     let survey = Survey::new(&local, bounds, GRID);
     let parting = flat_height(o.parting, &o.parting_face, f, &survey)?;
-    check_parting_opens(&prepared, f, &survey, parting)?;
+    let pieces = pieces(&prepared, f);
+    let mut closed = closed_at(&pieces, parting);
+    if closed.len() < pieces.len() && closed.iter().any(|c| c.at_end) {
+        // The others may still open into another part's cavity: name only the sure ones.
+        closed.retain(|c| c.at_end);
+        return Err(closed_inside(&pieces, &closed, &survey, parting));
+    }
+    if closed.len() == pieces.len() {
+        return Err(closed_inside(&pieces, &closed, &survey, parting));
+    }
     let undercuts = survey.undercuts(|_, _| parting);
 
     step(0.4, "Cutting the cavity")?;
@@ -300,10 +365,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, parting), "normal": f.normal()}}))?;
     let other = host::created(&reply, "solid.split_body")?;
     let b = host::boxes_and_shells(&[&mold, &other])?;
-    // A body of several pieces can still have one whole in a half. Counted before anything else is
-    // cut: a spout or a vent into a closed cavity would hide it.
+    // A piece the plane misses is sealed in, unless its cavity runs into another part's. Counted
+    // before anything else is cut: a spout or a vent into a closed cavity would hide it.
     if b.iter().any(|x| x.2 > 1) {
-        return Err(closed_inside(&prepared, f, &survey, parting, "does not cut every piece of", &parts.iter().map(String::as_str).collect::<Vec<_>>()));
+        return Err(closed_inside(&pieces, &closed, &survey, parting));
     }
     let (top, bottom) = if f.local(b[0].0)[2] > f.local(b[1].0)[2] { (mold, other) } else { (other, mold) };
     let top = host::rename(&top, "Mold top")?;

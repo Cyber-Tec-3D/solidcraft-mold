@@ -5,6 +5,7 @@
 
 use crate::plan::Frame;
 use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug)]
 pub struct Mesh {
@@ -82,6 +83,61 @@ impl Mesh {
             out.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
         }
         out
+    }
+
+    /// The separate pieces of material, each as a mesh of its own: one body can hold several. The
+    /// skin of a closed hollow is no piece.
+    pub fn pieces(&self) -> Vec<Mesh> {
+        fn root(up: &mut [usize], mut i: usize) -> usize {
+            while up[i] != i {
+                up[i] = up[up[i]];
+                i = up[i];
+            }
+            i
+        }
+        // Points at the same place are one (adding 0.0 makes -0.0 the same as 0.0).
+        let mut first = HashMap::new();
+        let mut up: Vec<usize> = self.points.iter().enumerate().map(|(i, p)| *first.entry(p.map(|x| (x + 0.0).to_bits())).or_insert(i)).collect();
+        for &[a, b, c] in &self.triangles {
+            let r = root(&mut up, a);
+            for x in [b, c] {
+                let s = root(&mut up, x);
+                up[s] = r;
+            }
+        }
+        let mut groups: BTreeMap<usize, Vec<[usize; 3]>> = BTreeMap::new();
+        for t in &self.triangles {
+            groups.entry(root(&mut up, t[0])).or_default().push(*t);
+        }
+        let whole = self.signed_volume();
+        groups
+            .into_values()
+            .map(|group| {
+                let mut points = Vec::new();
+                let mut at = HashMap::new();
+                let mut place = |i: usize| {
+                    *at.entry(i).or_insert_with(|| {
+                        points.push(self.points[i]);
+                        points.len() - 1
+                    })
+                };
+                let triangles = group.iter().map(|t| t.map(&mut place)).collect();
+                Mesh { points, triangles, shift: self.shift }
+            })
+            .filter(|m| m.signed_volume() * whole > 0.0)
+            .collect()
+    }
+
+    /// The volume inside, less than 0 when the triangles face inward (the skin of a hollow).
+    fn signed_volume(&self) -> f64 {
+        let o = self.points[0];
+        self.triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| sub(self.points[i], o));
+                dot(a, cross(b, c)) / 6.0
+            })
+            .sum()
     }
 
     /// The mesh seen in a frame: (u, v, w) points.
@@ -255,6 +311,22 @@ pub mod tests {
         // Two boxes stacked with a gap: two runs.
         let two = Mesh::merged(&[m.clone(), cuboid([0.0, 0.0, 9.0], [10.0, 4.0, 10.0])]);
         assert_eq!(Columns::new(&two).runs(1.0, 1.0), vec![(2.0, 7.0), (9.0, 10.0)]);
+    }
+
+    #[test]
+    fn pieces_are_the_separate_solids_without_a_hollows_skin() {
+        let mut hollow = cuboid([2.0, 2.0, 2.0], [4.0, 4.0, 4.0]);
+        for t in &mut hollow.triangles {
+            t.swap(1, 2);
+        }
+        let m = Mesh::merged(&[cuboid([0.0; 3], [10.0; 3]), hollow, cuboid([20.0, 0.0, 14.0], [25.0, 5.0, 19.0])]);
+        let boxes: Vec<_> = m.pieces().iter().map(Mesh::bounds).collect();
+        assert_eq!(boxes, vec![([0.0; 3], [10.0; 3]), ([20.0, 0.0, 14.0], [25.0, 5.0, 19.0])]);
+        // Triangles that share places but not points still make one piece.
+        let b = cuboid([0.0; 3], [10.0; 3]);
+        let points = b.triangles.iter().flatten().map(|&i| b.points[i]).collect();
+        let loose = Mesh { points, triangles: (0..12).map(|k| [3 * k, 3 * k + 1, 3 * k + 2]).collect(), shift: [0.0; 3] };
+        assert_eq!(loose.pieces().len(), 1);
     }
 
     #[test]

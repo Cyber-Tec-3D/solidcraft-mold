@@ -182,6 +182,19 @@ fn placement(component: u64) -> Result<[[f64; 4]; 3], PluginError> {
     serde_json::from_value(reply["placement"]["world"]["matrix"].clone()).map_err(|_| lost())
 }
 
+/// The coarsest mesh [`part_mesh`] asks for, mm, before [`coarser`].
+const COARSEST: f64 = 0.6;
+
+/// How much coarser the mesh of a big part is.
+fn coarser(size: f64) -> f64 {
+    (size / 50.0).clamp(1.0, 4.0)
+}
+
+/// The most the mesh of a part of this size can fall short of its curved faces, mm.
+pub fn mesh_sag(size: f64) -> f64 {
+    COARSEST * coarser(size)
+}
+
 /// The part's triangles in world coordinates. The mesh comes in the body's component's own
 /// coordinates, so for a part in a component SolidCraft is asked how that is turned and moved: its
 /// box can't tell (half a turn keeps the size), nor can a copy (it is made in the active component,
@@ -205,8 +218,8 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
         0..=60 => 0.05,
         61..=250 => 0.12,
         251..=800 => 0.3,
-        _ => 0.6,
-    }) * (size / 50.0).clamp(1.0, 4.0);
+        _ => COARSEST,
+    }) * coarser(size);
     let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;
     let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;
     match m["component"].as_u64() {
