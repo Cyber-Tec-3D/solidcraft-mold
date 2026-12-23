@@ -11,6 +11,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of thr
 - **Silicone mold**: a rigid mother mold that hugs the part with a thin layer of silicone
   between them, in two halves with doors for undercuts, so it takes a fraction of the silicone
   a box does.
+- **Support shell**: a rigid cradle for a finished silicone mold once the mother mold is off,
+  holding it level with the pour opening up and clear.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -217,6 +219,39 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
   Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
 
+## Support shell
+
+A rigid cradle for a cured silicone mold once the mother mold comes off: it holds the flexible
+silicone level on the bench with the pour opening up and clear, and lets it lift in and out
+without force.
+
+- **Silicone body** and **attached inserts**: pick the finished `Silicone` body (or another closed
+  silicone copy) and, optionally, rigid pieces that stay on it (backing inserts, plates with
+  pegs). The shell fits the picked bodies together as one assembly with a clearance; nothing
+  picked is changed.
+- **Fit**: **Tight** is a one-piece form-fit pocket that the silicone drops straight into along
+  the pour side; its rim stops at the highest level where the shape still drops in, so a rounded
+  top stays open. **Silhouette** is a one-piece straight-walled cradle from the largest outline
+  across the height, for shapes that lock a tight pocket (it holds the widest part and leaves
+  space around narrower parts). **Split** makes two form-fit halves along a pull axis that has no
+  silicone undercut (X, Y or Z; automatic picks one), joined with registration keys and bolt ears
+  along the seam. **Automatic** tries Tight, falls back to Silhouette, and escalates to Split
+  when the silhouette would be too loose (its narrowest slice fills less than 65% of its
+  outline).
+- **Pour side** is any of the six world sides, like the silicone mold: the floor is on the
+  opposite side and the rim is open at the pour side. The shell never places or cuts pour holes
+  or vents; any ports the silicone already has on its pour side stay exposed. Only `+Z` puts the
+  base parallel to the XY plane in world coordinates; the reply gives the base side and a note on
+  turning the assembly for any other side.
+- **Shell**: **clearance** 0.3 mm (0.1 to 1), **wall** 3 mm (2 to 6), **base thickness** 3 mm,
+  **foot flange** 4 mm wider than the base (0 to 20), two opposing 8 mm **finger notches** in the
+  rim, and external **ribs** for heavy assemblies (automatic: volume over 150 ml or a span over
+  120 mm; on/off override). The fit follows the silicone's real outer shape with stacked ring
+  slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
+- **Reply**: shell piece names (`Support shell`, or `Support shell A` / `Support shell B` with
+  their pull directions), volumes, bounding boxes and orientation, fit and pour side, approximate
+  filament use (solid volume at PLA density, infill uses less), notes and host calls.
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
@@ -226,8 +261,8 @@ tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
-`solidcraft-mold.silicone-mold` and `solidcraft-mold.mold-ports`; their fields are in
-`plugin.json`.
+`solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports` and
+`solidcraft-mold.support-shell`; their fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
 sand casting and small injection molds.

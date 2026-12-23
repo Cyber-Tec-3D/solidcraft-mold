@@ -1,0 +1,29 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-block-outline.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "fit": "form",
+        "host_calls": 118,
+        "pieces": [
+          {
+            "name": "Support shell",
+            "volume_mm3": 13349.483
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 26768.882810224495
+      }
+    }
+  }
+}

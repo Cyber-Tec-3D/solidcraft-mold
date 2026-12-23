@@ -161,7 +161,7 @@ fn resample_star(poly: &[(f64, f64)], centre: (f64, f64), samples: usize) -> Opt
 type Vertex = (i64, i64);
 
 /// The outer boundaries of the occupied cells, simplified.
-fn trace(occupied: &[bool], nx: usize, ny: usize, origin: (f64, f64), c: f64) -> Vec<Vec<(f64, f64)>> {
+pub(crate) fn trace(occupied: &[bool], nx: usize, ny: usize, origin: (f64, f64), c: f64) -> Vec<Vec<(f64, f64)>> {
     let at = |i: i64, j: i64| i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < ny && occupied[i as usize * ny + j as usize];
     // Each occupied cell's edge against an empty cell, directed so the cell is on its left.
     let mut edges: Vec<(Vertex, Vertex)> = Vec::new();

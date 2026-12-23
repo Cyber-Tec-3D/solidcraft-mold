@@ -152,10 +152,30 @@ def mold_ports():
     return i
 
 
+def support_shell():
+    # An open-top cradle with a foot flange, holding the cured silicone (blue) in its pocket;
+    # the rim has two round finger notches.
+    i = Icon("Support shell", 2.7, 32, 27)
+    i.box(-1.6, -1.6, -9.5, 16.2, 16.2, 1.8)                  # foot flange
+    w, t, h = 13, 1.7, 8
+    i.box(0, 0, -7.7, w, w, h, top=False)
+    rim_o = [(0, 0, 0.3), (w, 0, 0.3), (w, w, 0.3), (0, w, 0.3)]
+    rim_i = [(t, t, 0.3), (w - t, t, 0.3), (w - t, w - t, 0.3), (t, w - t, 0.3)]
+    i.poly(rim_o, P1)
+    depth = 1.5
+    inner = [(t, t, 0.3 - depth), (w - t, t, 0.3 - depth), (w - t, w - t, 0.3 - depth), (t, w - t, 0.3 - depth)]
+    i.poly([(t, t, 0.3), (t, t, 0.3 - depth), (w - t, t, 0.3 - depth), (w - t, t, 0.3)], P2)
+    i.poly([(t, t, 0.3), (t, t, 0.3 - depth), (t, w - t, 0.3 - depth), (t, w - t, 0.3)], P3)
+    i.poly(inner, A1)
+    i.outline(rim_o)
+    i.outline(rim_i)
+    return i
+
+
 def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
-    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("mold-ports", mold_ports)):
+    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("mold-ports", mold_ports), ("support-shell", support_shell)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 
