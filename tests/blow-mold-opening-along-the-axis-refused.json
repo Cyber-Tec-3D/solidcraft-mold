@@ -1,0 +1,11 @@
+{
+  "entry": "blow-mold",
+  "design": "bottle-flat-solid.sc",
+  "params": {
+    "pull": "Z"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "other than its axis"
+  }
+}

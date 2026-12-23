@@ -168,6 +168,16 @@ def mold_ports():
     return i
 
 
+def blow_mold():
+    # The two halves opened wide apart along x, and the bottle (blue) standing taller between.
+    i = Icon("Blow mold", 2.6, 32, 26)
+    i.box(0, 0, -8, 3.5, 12, 13)                                  # back half
+    i.box(6.0, 3.2, -8, 5.6, 5.6, 11, faces=(A1, A2, A3))         # the bottle's body
+    i.box(7.6, 4.8, 3, 2.4, 2.4, 3.5, faces=(A1, A2, A3))         # its neck
+    i.box(14.5, 0, -8, 3.5, 12, 13)                               # front half
+    return i
+
+
 def sand_frames():
     # The cope lifted off the drag, both open frames, the drag full of sand with the part (blue)
     # in it, and a lock on the near side: two blocks on the drag, the tongue on the cope.
@@ -196,7 +206,7 @@ def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
     for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("modular-box", modular), ("mold-ports", mold_ports),
-                       ("sand-frames", sand_frames)):
+                       ("blow-mold", blow_mold), ("sand-frames", sand_frames)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 

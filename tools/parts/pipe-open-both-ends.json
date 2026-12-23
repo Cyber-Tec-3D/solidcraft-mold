@@ -1,0 +1,44 @@
+{
+ "commands": [
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 10,
+    "height": 40,
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "axis": "Z",
+    "operation": "new",
+    "body_name": "Pipe"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 8,
+    "height": 44,
+    "base": [
+     0,
+     0,
+     -2
+    ],
+    "axis": "Z",
+    "operation": "new",
+    "body_name": "Bore"
+   }
+  },
+  {
+   "command": "solid.combine",
+   "params": {
+    "target": "Pipe",
+    "tools": [
+     "Bore"
+    ],
+    "operation": "cut"
+   }
+  }
+ ]
+}
