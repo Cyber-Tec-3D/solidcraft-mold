@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, and pour and vent holes cut after the fact.",
   "min_host_version": "0.68.0",
   "updates": {
@@ -1171,7 +1171,7 @@
             "shell_method": {
               "type": "string",
               "title": "Silicone layer built by",
-              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Automatic picks the offset when it will take the part. Curved faces needing solid support use the exact offset method; Outline mode supports flat supported faces.",
+              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part; grid cells about r/8 (at least 0.3 mm, capped at r/3 for large parts), padded so the layer is never thinner than the thickness (it can be a couple of cells thicker). Smooth / loft: the stacked outlines lofted smooth in short runs, a few percent fewer host calls than steps; samples convex loops round the part's middle, and concave loops (over 3% under the convex hull) round each loop's centroid or equal arc length round its perimeter; checks every chord and refuses before editing when a slab has several loops or the outline changes too sharply (Stacked outlines gives steps). Prism: one extruded shadow of the part, grown by the layer, with about a quarter of the host calls of steps (37 against 133 on the block case); keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow; takes no picked support or insert faces. Automatic picks the offset when it will take the part (up to 100 faces, no mesh faces or tight hollow curves), else the outline.",
               "default": "auto",
               "oneOf": [
                 {
@@ -1185,6 +1185,14 @@
                 {
                   "const": "outline",
                   "title": "Stacked outlines"
+                },
+                {
+                  "const": "loft",
+                  "title": "Smooth / loft"
+                },
+                {
+                  "const": "prism",
+                  "title": "Simplified prism"
                 }
               ],
               "x-solidcraft-section": "Silicone"
@@ -1209,14 +1217,15 @@
                 "field": "shell_method",
                 "in": [
                   "auto",
-                  "outline"
+                  "outline",
+                  "loft"
                 ]
               }
             },
             "outline_smooth": {
               "type": "boolean",
               "title": "Smooth the stacked layer",
-              "description": "Loft the outline layer through slab sections resampled at equal angles, so the steps become a smooth skin. Falls back to steps when a slab has several loops or is not star-shaped around the middle.",
+              "description": "Loft the outline layer through slab sections in short runs (up to four sections): convex loops at equal angles round the part's middle, concave loops (over 3% under their convex hull) round each loop's own centroid or at equal arc length round its perimeter. Each ring is aligned to the one below and every chord is checked against the raw slab loop so the layer never gets thinner than requested. Falls back to steps when a slab has several loops or the outline changes too sharply between slabs.",
               "default": false,
               "x-solidcraft-section": "Silicone",
               "x-solidcraft-visible-when": {
@@ -1230,7 +1239,7 @@
             "support_faces": {
               "type": "array",
               "title": "Faces needing solid support",
-              "description": "Faces of the part (flat, or curved with the exact offset layer) to back with a rigid insert that lifts out of the mold and stays on the cured silicone. The silicone over them changes by the offset below; for curved faces the insert and pegs follow the face (the outline method supports flat faces only). Flat, cylinder, cone, sphere and torus faces take pegs; curved faces of other types can be backed with pegs off.",
+              "description": "Faces of the part (flat, or curved with the exact offset layer) to back with a rigid insert that lifts out of the mold and stays on the cured silicone. The silicone over them changes by the offset below; for curved faces the insert and pegs follow the face (Stacked outlines and Smooth / loft support flat faces only; Simplified prism takes no picked support faces). Flat, cylinder, cone, sphere and torus faces take pegs; curved faces of other types can be backed with pegs off.",
               "maxItems": 12,
               "x-solidcraft-selection": {
                 "version": 1,
@@ -1505,7 +1514,7 @@
             "insert_faces": {
               "type": "array",
               "title": "Faces to free with an insert",
-              "description": "Faces of the part where the mold would lock and no door or loose insert was found: a separate piece over each, out along the direction below. The ones found automatically are listed in the reply.",
+              "description": "Faces of the part where the mold would lock and no door or loose insert was found: a separate piece over each, out along the direction below. The ones found automatically are listed in the reply. Simplified prism takes no picked insert faces (use Exact offset, Stacked outlines or Smooth / loft).",
               "maxItems": 12,
               "x-solidcraft-selection": {
                 "version": 1,

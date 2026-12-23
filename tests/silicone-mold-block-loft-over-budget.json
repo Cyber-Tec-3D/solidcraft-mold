@@ -1,0 +1,27 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "shell_method": "loft",
+    "outline_density": "high",
+    "silicone_wall": 4,
+    "top": "closed",
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      }
+    ],
+    "support_style": "plate",
+    "peg_anchor": "stake",
+    "peg_lock": "both",
+    "keys": true,
+    "doors": true,
+    "lid": true
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "pick standard density, choose Stacked outlines without smoothing, or use the exact offset"
+  }
+}
