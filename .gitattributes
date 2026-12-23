@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.wasm binary
 *.zip binary
+*.sc binary
+*.step -diff

@@ -10,7 +10,7 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Mold top and Mold bottom round Prism200, with a 4 mm silicone layer (44.554 ml, about 54 g to mix).",
+        "summary": "Made Mold top and Mold bottom round Prism200, with a 4 mm silicone layer (42.629 ml, about 52 g to mix).",
         "shell_method": "outline",
         "host_calls": 134,
         "outline": {
@@ -19,14 +19,14 @@
           "smooth": false
         },
         "silicone": {
-          "ml": 44.554
+          "ml": 42.629
         }
       }
     },
     "model": {
       "body_count": 4,
       "total": {
-        "volume_mm3": 246490.70079999988
+        "volume_mm3": 246490.70080000005
       }
     }
   }

@@ -15,15 +15,17 @@
         "pieces": [
           {
             "name": "Support shell",
-            "volume_mm3": 28693.834
+            "volume_mm3": 28911.926,
+            "shells": 1
           }
-        ]
+        ],
+        "stable_seat": true
       }
     },
     "model": {
       "body_count": 2,
       "total": {
-        "volume_mm3": 74372.68965409085
+        "volume_mm3": 74590.78230232726
       }
     }
   }

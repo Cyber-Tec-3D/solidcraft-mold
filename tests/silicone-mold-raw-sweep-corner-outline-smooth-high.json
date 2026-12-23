@@ -1,0 +1,28 @@
+{
+  "entry": "silicone-mold",
+  "design": "raw-sweep-corner.sc",
+  "params": {
+    "shell_method": "outline",
+    "outline_smooth": true,
+    "outline_density": "high"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shell_method": "outline",
+        "host_calls": 198,
+        "outline": {
+          "density": "high",
+          "slabs": 32,
+          "smooth": true
+        }
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 581388.9301468561
+      }
+    }
+  }
+}

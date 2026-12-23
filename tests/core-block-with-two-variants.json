@@ -1,0 +1,54 @@
+{
+  "entry": "injection-mold",
+  "design": "tag-with-core-variants.sc",
+  "params": {
+    "body": [
+      "Tag"
+    ],
+    "core_block": true,
+    "core_region": [
+      "Core region"
+    ],
+    "cooling": false,
+    "core_variants": [
+      "Tag big boss",
+      "Tag plain"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "core_block": {
+          "block": "Core block",
+          "variants": [
+            "Core block 2",
+            "Core block 3"
+          ],
+          "region_mm": [
+            16.0,
+            16.0
+          ],
+          "pocket_mm": [
+            16.1,
+            16.1
+          ],
+          "flange_mm": [
+            25.0,
+            22.0,
+            3.0
+          ],
+          "screws": 2
+        },
+        "parting": {
+          "kind": "flat"
+        }
+      }
+    },
+    "model": {
+      "body_count": 11,
+      "total": {
+        "volume_mm3": 267565.433
+      }
+    }
+  }
+}

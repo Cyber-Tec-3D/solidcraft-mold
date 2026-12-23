@@ -1,0 +1,24 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true,
+    "press": "morgan-mrg-c1a"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "name": "Morgan-Press MRG-C1A",
+          "source": "maker's data",
+          "verdict": "fits",
+          "url": "https://www.made-rite.biz/",
+          "not_known": [
+            "opening stroke"
+          ]
+        }
+      }
+    }
+  }
+}

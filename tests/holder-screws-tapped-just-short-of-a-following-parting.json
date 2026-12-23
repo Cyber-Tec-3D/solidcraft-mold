@@ -1,0 +1,38 @@
+{
+  "entry": "injection-mold",
+  "design": "wedge.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 150,
+    "holder": true,
+    "parting": "follow",
+    "gate": "edge",
+    "gate_side": "+X",
+    "wall": 4.848,
+    "keys": false,
+    "bolts": false,
+    "cooling": false,
+    "side_actions": false,
+    "ejectors": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "holder": {
+          "plates": [
+            "Holder A plate",
+            "Holder B plate"
+          ],
+          "screws": [
+            2,
+            2
+          ]
+        }
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

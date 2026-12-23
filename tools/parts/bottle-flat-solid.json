@@ -1,0 +1,36 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 25,
+    "height": 80,
+    "corner": [
+     -30,
+     -12.5,
+     0
+    ],
+    "operation": "new",
+    "body_name": "Flask"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 6,
+    "height": 10,
+    "base": [
+     0,
+     0,
+     80
+    ],
+    "axis": "Z",
+    "operation": "join",
+    "targets": [
+     "Flask"
+    ]
+   }
+  }
+ ]
+}

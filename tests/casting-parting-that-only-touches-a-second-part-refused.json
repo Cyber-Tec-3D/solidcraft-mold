@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "two-beads.sc",
+  "params": {"body": [{"type": "body", "name": "Bead 1"}, {"type": "body", "name": "Bead 2"}], "parting": "height", "parting_height": 2},
+  "expect": {"error": "invalid_input", "message": "only touches `Bead 2`"}
+}

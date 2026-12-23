@@ -1,0 +1,162 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 30,
+    "height": 5,
+    "corner": [
+     -30,
+     -15,
+     0
+    ],
+    "operation": "new",
+    "body_name": "Tag"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 4,
+    "height": 3,
+    "base": [
+     10,
+     0,
+     -3
+    ],
+    "axis": "Z",
+    "operation": "join",
+    "targets": [
+     "Tag"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 30,
+    "height": 5,
+    "corner": [
+     -30,
+     -15,
+     0
+    ],
+    "operation": "new",
+    "body_name": "Tag big boss"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 5.5,
+    "height": 2,
+    "base": [
+     10,
+     0,
+     -2
+    ],
+    "axis": "Z",
+    "operation": "join",
+    "targets": [
+     "Tag big boss"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 30,
+    "height": 5,
+    "corner": [
+     -30,
+     -15,
+     0
+    ],
+    "operation": "new",
+    "body_name": "Tag plain"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 30,
+    "height": 5,
+    "corner": [
+     -30,
+     -15,
+     0
+    ],
+    "operation": "new",
+    "body_name": "Tag changed elsewhere"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 4,
+    "height": 3,
+    "base": [
+     10,
+     0,
+     -3
+    ],
+    "axis": "Z",
+    "operation": "join",
+    "targets": [
+     "Tag changed elsewhere"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 3,
+    "height": 7,
+    "base": [
+     -20,
+     0,
+     -1
+    ],
+    "axis": "Z",
+    "operation": "cut",
+    "targets": [
+     "Tag changed elsewhere"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 16,
+    "width": 16,
+    "height": 1,
+    "corner": [
+     2,
+     -8,
+     -20
+    ],
+    "operation": "new",
+    "body_name": "Core region"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 10,
+    "width": 18,
+    "height": 1,
+    "corner": [
+     0,
+     10,
+     -20
+    ],
+    "operation": "new",
+    "body_name": "Core region at the edge"
+   }
+  }
+ ]
+}

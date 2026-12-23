@@ -60,10 +60,11 @@ jobs:
       - name: Check the dialogs
         run: python3 tools/dialog_check.py plugin.json
 
-      # Runs every case in tests/. An entry without a case runs with its defaults; one whose
+      # Runs every case in tests/, in batches of at most 200 (the CLI takes 256 at most), each
+      # with a case for every entry. An entry without a case runs with its defaults; one whose
       # defaults are not enough fails the run.
       - name: Test
-        run: ./solidcraft-cli plugin test "dist/$PLUGIN_ID" --require-cases
+        run: scripts/test.sh ./solidcraft-cli
 
 
       - uses: actions/upload-artifact@v4

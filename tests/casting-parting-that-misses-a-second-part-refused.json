@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "two-heights.sc",
+  "params": {"body": [{"type": "body", "name": "Low"}, {"type": "body", "name": "High"}], "parting": "height", "parting_height": 10},
+  "expect": {"error": "invalid_input", "message": "misses `High`"}
+}

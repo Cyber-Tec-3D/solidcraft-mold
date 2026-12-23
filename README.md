@@ -1,6 +1,6 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of three tools on the
+A SolidCraft plugin that makes molds around a part. Pick the part and one of the tools on the
 **Mold** ribbon tab:
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
@@ -11,8 +11,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of thr
 - **Silicone mold**: a rigid mother mold that hugs the part with a thin layer of silicone
   between them, in two halves with doors for undercuts, so it takes a fraction of the silicone
   a box does.
-- **Support shell**: a rigid cradle for a finished silicone mold once the mother mold is off,
-  holding it level with the pour opening up and clear.
+- **Blow mold**: two halves round a bottle, split along its axis, with the neck open for the
+  blow pin, a pinch land and flash pocket under the base, vents and cooling, and what it holds.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -37,6 +37,7 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   and vents clear of the key places too.
 - **Checks**: where the halves would lock on the casting (**undercuts**, with which half and
   where), and how much of the part has too little **draft**. *Show draft* colours the part.
+  A parting that would leave a part's cavity closed inside one half is refused.
 - **Lay out for printing** turns the top half over beside the bottom one.
 
 ### A mesh as the part
@@ -137,6 +138,26 @@ The mesh can be in a component, turned or moved any way, and that component can 
 - **Press frame**: inserts of the size you give, centred on the sprue so it lines up with the
   press's nozzle, with a recess for the **locating ring** and a counterbore for a **sprue
   bushing**. A frame too small for the part and its feed is refused with the size it needs.
+- **Holder for inserts**: with a press frame, **Make the holder** adds two plates, made once in
+  aluminum or steel, with a pocket each that the core or cavity insert drops into, so only the
+  inserts (3D-printed, say) change from part to part. The inserts stand a little proud at the
+  parting so the press clamps on them; the pockets have corner reliefs for the cutter that mills
+  them, and room round each insert for a printed one's tolerance if you give it. The plates' size
+  is worked out, or yours (your press's mold size). The sprue and the press's seats are in the A
+  plate; bolts, ejector pins and cooling lines go on through; guide pins join the plates, one off
+  the pattern; each insert is held by two screws from the back, and pry slots part the plates.
+  What you print the inserts in is up to you. Not yet with side actions.
+- **Changeable core**: the core insert in two, a fixed core and a **core block** round one detail
+  (a text, a logo, a hole or no hole) that drops into a pocket through the fixed core from the
+  back, so the detail changes by swapping the block, not the mold. Pick a body (a box, say) whose
+  size marks the region; the block is the core inside it, from the back up to the parting, with
+  a flange at its back that reaches further one way, so it goes in one way only, and two tapping
+  holes for screws from behind (with the holder, through its B plate). Pick **variants**, other
+  versions of the part drawn where it is and changed only in the region below the parting, and
+  each gets a block of its own for the same pocket, set out beside the mold. One part, one
+  cavity, split flat. Refused, with the fix: a region too near the insert's edge, a cooling line,
+  bolt or key under it, screws that would reach the part, and a variant changed anywhere else.
+  The reply notes where the block's sides meet the part (they leave a fine line there).
 - **Insert molding**: pick a metal part (a nut, a disc) as the **Insert**, placed in the part
   where it goes, and the plastic is molded round it. The mold seats the insert, closes on its bare
   faces and fills its holes, so plastic stays out of a thread; the shot leaves the metal out. It
@@ -149,6 +170,34 @@ The mesh can be in a component, turned or moved any way, and that component can 
   the plastic's density), the area it presses on seen along the opening direction, and the force
   to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
   press's shot size and clamp force and it says when the mold needs more.
+- **Press**: pick a press from the list, or type in its sizes, and the reply says whether the
+  mold fits it, or why not: the mold's outside (the mold base, the holder, or the inserts) against
+  the largest mold, the tie bars and the mold heights it takes (a low mold gets the riser it
+  needs, if a riser leaves it no higher than the press takes), the opening against the part and
+  what the angle pins need, the shot and the clamp force, and where the nozzle meets the mold.
+  Only a press with the maker's own numbers can "fit"; ours are marked as estimates, a number
+  nobody gives is left unchecked and listed, and with no size at all it says that nothing was
+  checked.
+
+  | Press | Numbers from |
+  |---|---|
+  | LNS 150A | [maker's page](https://www.techkits.com/products/model-150a) |
+  | Galomb B-100 | [maker's data sheet](https://injectionmolder.net/wp-content/uploads/2026/01/Model-B-100-brochure-data-sheet.pdf) |
+  | Morgan-Press MRG-C1A, MRG-M1A | [maker's page](https://www.made-rite.biz/) and [manual](https://www.made-rite.biz/general-5) |
+  | EMCO 999 | estimate, from [our drawing of it](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/12#issuecomment-7961486523) |
+
+  The LNS, Galomb and EMCO are hand presses whose nozzle meets the parting line from the side, so
+  they can't fill this mold's sprue: the check says so.
+
+  Known limits: the opening checked is the least the mold needs (the part's height or what the
+  angle pins need), with nothing added for the sprue, the runners or taking the part out, so give
+  your press some extra. On the LNS, Galomb and EMCO the "largest mold" check turns the mold any
+  way, not only the way the vise closes. The shot counts the sprue through the holder's back or
+  the mold base's top clamp plate as far as the deepest seat; a sprue bushing's own bore is not
+  counted, and the shot can come out a little over the plastic really used. The Morgans' mold plan
+  area is from the maker's general list and their opening stroke is not known. The EMCO numbers
+  are our estimate. The shot total outside the press check leaves out the sprue through the holder
+  or the top clamp plate.
 - **Ejector pin holes** up through the core to each part's underside, **cooling channels** in
   both inserts, **shrink allowance** (0.5% by default), **alignment keys** and **bolt holes**.
 - **Checks**, read off the inserts as made: undercuts left (where a side action is needed but
@@ -170,22 +219,37 @@ design; the inserts keep their own steps.
 ## Silicone mold
 
 A rigid mother mold with a tight silicone layer, for flexible molds that need far less silicone
-than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
+than a pour box (a small curved part takes tens of ml, against hundreds for a pour box).
 
 - **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold; the
   silicone is a body of its own and its volume gives the **ml and grams to mix**.
 - **Layer built by**: SolidCraft's exact **offset** of the part (smooth); **stacked outlines**
   grown from the part's mesh (cells about r/8, at least 0.3 mm, capped at r/3 for large parts;
-  padded so the layer is never thinner than the requested thickness, though it can come out a
-  couple of cells thicker; holes through the part are filled), which works on any part;
-  **smooth / loft**: the stacked outlines lofted smooth in short runs (a few percent fewer host
+  padded for the trace simplification and a margin toward the requested thickness, with
+  the loft chord reserve added only on lofted layers; stepped outlines without smoothing pay only
+  the simplification padding (when that trace would need too many host calls, as when close-set
+  teeth stay separate instead of merging, it falls back to the wider loft-padded trace and says
+  so in a note), while
+  steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
+  are filled), which works on any part; **smooth /
+  loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host
   calls than a step layer: 128 against 133 at standard density on the 30 x 20 x 10 block, 180
   against 193 at high density), refusing before editing when the slab outlines cannot be lofted
-  within tolerance (several loops at one height, or a change too sharp between slabs; use Stacked
-  outlines for steps there); or the **simplified prism**: one extruded shadow of the part, grown by
-  the layer thickness, built from a handful of host calls (37 against 133 for the stacked outlines
-  on that block). The prism keeps the layer at the part's widest silhouette and uses more silicone
-  where the part narrows or is hollow (it takes no picked support or insert faces).
+  within tolerance (several loops at one height, an outline too slender or notched to sample
+  without cutting into the layer, or a change too sharp between slabs; use Stacked outlines for
+  steps there); or the **simplified prism**: one extruded shadow of the part, grown by the layer
+  thickness, built from a handful of host calls (37 against 133 for the stacked outlines on that
+  block). The prism traces its shadow on a grid up to about twice as fine as the slabs (half the
+  slab cell, at least 0.25 mm, same grid-cell limit), keeping its contour close to the requested
+  thickness, and keeps the layer at the part's widest silhouette and uses more silicone where
+  the part narrows or is hollow (it takes no picked support or insert faces).
+  **One connected solid per body**: a body holding several separate solids is refused with a
+  message to join them or split the body and make one mold for each.
+  Measured `inspect.clearance` part-to-mold minima on the block, fin, cone, wedge, cup, comb and
+  sweep corner fixtures stay at or above the requested layer with no overlaps; outline-derived
+  smooth layers can still sit up to about one grid cell under in spots, including plain shoulders
+  and steps as well as curved walls (for example 3.79 mm on the top rim of a Ø38 x 11 mm flange on
+  a Ø20 shaft with 4 mm asked; tracked in issue #39).
   **Automatic** uses the offset unless the part has faces from a mesh, a hollow curve tighter than
   the layer, or more than 100 faces (where the kernel's round offset gets slow or refuses), and then
   uses the stacked outlines. **Stacked slabs density** is **standard** (20 slabs) or **high** (32
@@ -195,8 +259,11 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   round the part's middle for convex loops, and **for concave loops always** (over 3% under the
   convex hull) round each loop's own centroid, or at equal arc length round its perimeter when
   the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned to the one
-  below and every chord is checked against the raw slab loop, so a shape that would be cut
-  inside the layer falls back to the steps with a note.
+  below, every vertex and chord is checked against the raw slab loop, and the ring is lightly
+  smoothed while those checks pass; when a slab has several loops, an outline is too slender or
+  notched to sample without cutting into the layer, or the shape changes too sharply between
+  slabs, it falls back to the steps with a note (the fallback keeps the loft-padded slabs, so it
+  is at least as thick as a straight stacked layer).
 - **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
   curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
@@ -296,7 +363,10 @@ without force.
   a wedge or sweep corner); the halves are joined with registration keys and bolt ears along the
   seam, and the reply gives the split plane. **Automatic** tries Tight, falls back to
   Silhouette, and escalates to Split when the silhouette would be too loose (its narrowest slice
-  fills less than 90% of its outline).
+  fills less than 90% of its outline). A Silhouette cradle checks its seat too: if the bottom
+  contact patch is under 15% of the outline or the centre of mass sits outside it (a rounded or
+  narrow base), the reply sets `stable_seat: false` and notes that the silicone can rock; Split
+  gives a form-fit pocket that follows the bottom.
 - **Pour side** is any of the six world sides, like the silicone mold: the floor is on the
   opposite side and the rim is open at the pour side. The shell never places or cuts pour holes
   or vents; any ports the silicone already has on its pour side stay exposed. Only `+Z` puts the
@@ -307,10 +377,53 @@ without force.
   rim, and external **ribs** for heavy assemblies (automatic: volume over 150 ml or a span over
   120 mm; on/off override). The fit follows the silicone's real outer shape with stacked ring
   slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
+  The pocket uses a fine grid tied to the clearance (about half the clearance, or at least
+  0.22 mm, coarsened only on very large bodies) and marks every grid cell a mesh edge touches, so
+  thin fins are kept. The floor gap is exactly the clearance; the reply reports `pocket_grid_mm`
+  and `pocket_gap_max_mm` and adds a note when the grid can leave the side gap wider than the
+  asked clearance by more than 0.75 mm. Split pads follow the shape's real extent at their own
+  height, so they stay joined to a tapering wall.
 - **Reply**: shell piece names (`Support shell`, or `Support shell A` / `Support shell B` with
-  their pull directions), split plane when split, volumes, bounding boxes and orientation, fit
-  and pour side, approximate filament use (solid volume at PLA density, infill uses less), notes
-  and host calls.
+  their pull directions), split plane when split, volumes, bounding boxes, `shells` (every piece
+  is checked with `inspect.measure` to be one closed shell, no loose plug), orientation, fit,
+  pour side, `stable_seat` for a silhouette, `pocket_grid_mm`, `pocket_gap_max_mm`, approximate
+  filament use (solid volume at PLA density, infill uses less), notes and host calls.
+
+## Blow mold
+
+For extrusion blow molding: a tube of hot plastic (the parison) hangs between the open halves,
+they close and pinch it shut under the bottle, and air blown in through the neck puts it against
+the cavity. Pick the bottle, drawn solid or hollow (shelled, open at the neck), and give its axis,
+neck up.
+
+- **Halves** that meet on a plane through the bottle's axis, opening by default the bottle's
+  narrower way across, so a flat bottle parts along its wide sides. The neck runs out through the
+  top for the blow pin.
+- **No core**: a bottle drawn hollow leaves the steel inside it as separate bodies when it is
+  cut out, and those are taken out. Their volume is the bottle's **capacity**, given in the
+  reply as drawn (to the top of the neck).
+- **Pinch land and flash pocket** under the base: the land where the halves pinch the parison
+  shut, and a pocket either side of the parting below it, open at the bottom, for the tail. It
+  reaches 5 mm past the bottle each side, less where it would come within 1.5 mm of the lower
+  bolt holes.
+- **Vents** (shallow grooves across one half's parting face), **cooling lines** along the bottle
+  behind it in each half, **keys** (one way only) and **bolt holes**, and a **shrink allowance**
+  (2% by default).
+- The reply gives the plastic in the bottle as drawn, the neck's size and the **blow-up ratio**
+  (the bottle's widest across over its neck), with no limit claimed for it: check it against
+  your plastic and parison.
+
+It refuses a bottle with its neck at the low end of the axis given, one open through its middle
+(a tube), an opening direction along the axis, and a flash pocket deeper than half the wall.
+
+## Color amounts
+
+A job sheet, not a mold: **Color Amounts** (the `color-amounts` entry, on the Mold tab) measures
+the part and says how much resin to mix for a number of pieces, with 10% extra, and how much mica,
+dye or metal powder goes in, with the source of each number. Metal powder takes room the resin
+would fill, so there is less resin. It changes nothing in the design. The help page,
+[Adding color, and mold release](docs/color-and-release.md#color-amounts-in-moldcraft), says how
+to use the color and what is safe; your own resin's data sheet wins.
 
 ## Use it
 
@@ -321,11 +434,12 @@ tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
-`solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports` and
-`solidcraft-mold.support-shell`; their fields are in `plugin.json`.
+`solidcraft-mold.silicone-mold` and `solidcraft-mold.mold-ports`; their fields are in
+`plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
-sand casting and small injection molds.
+sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
+with the settings and the numbers to expect.
 
 ## Limits
 

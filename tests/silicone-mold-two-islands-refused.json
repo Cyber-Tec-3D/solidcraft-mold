@@ -1,0 +1,9 @@
+{
+  "entry": "silicone-mold",
+  "design": "two-islands.sc",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "`Two islands` is one body with 2 separate solids; a silicone mold needs one connected part"
+  }
+}

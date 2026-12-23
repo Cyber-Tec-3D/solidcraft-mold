@@ -20,6 +20,12 @@ No host calls, unit tested natively:
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
 - `src/base.rs`: the mold base's plates and pins.
+- `src/press.rs`: the presses in the list (each number with its source, unknown left out), typed
+  sizes, and the check of a mold against a press.
+- `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and
+  screw places for inserts in a press frame (`make` cuts them).
+- `src/core_block.rs` (`plan`, `screw_places`): the changeable core's block, flange, pocket and
+  screws (`make` cuts them and the variants' blocks).
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
@@ -27,9 +33,13 @@ No host calls, unit tested natively:
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
-- `src/support_shell.rs`: the support shell for a finished silicone (filled slice grid for the
-  drop-in / looseness / split-axis checks, stacked ring slabs and silhouette prisms, ribs,
-  notches, split pads, keys and bolt ears; pure helpers unit tested, host calls in `make`).
+- `src/support_shell.rs`: the support shell for a finished silicone (edge-marked filled slice
+  grid for the drop-in / looseness / stable-seat / split-axis checks, fine clearance-tied pocket
+  grid, stacked ring slabs and silhouette prisms, anchored split pads, ribs, notches, keys and
+  bolt ears; every shell piece checked to be one closed shell with `inspect.measure`; pure
+  helpers unit tested, host calls in `make`). External `tools/support_shell_check.py` runs
+  `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs, not in the
+  plugin, so they are not in `runtime.commands`.
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
@@ -37,9 +47,8 @@ colour roles (`plugin check` warns about anything outside it). Each ribbon slot 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
-  `src/injection.rs` (and `src/insert.rs`, its insert molding), `src/silicone.rs`,
-  `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/support_shell.rs`: one
-  entry each.
+  `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports`
+  entry), `src/blow.rs` (the blow mold), `src/support_shell.rs` (the support shell): one entry each.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
@@ -70,10 +79,11 @@ cargo test                                             # the layout's unit tests
 scripts/build.sh                                       # builds dist/solidcraft-mold(.zip); scripts\build.ps1 on Windows
 solidcraft-cli plugin check dist/solidcraft-mold       # manifest and component
 python3 tools/dialog_check.py plugin.json              # every dialog drawable in the app
-solidcraft-cli plugin test dist/solidcraft-mold --require-cases
+scripts/test.sh                                        # every case in tests/, in batches
 ```
 
-`plugin test` runs every case in `tests/` inside SolidCraft's real plugin sandbox, on the test
+`scripts/test.sh` runs `solidcraft-cli plugin test --require-cases` on every case in `tests/`,
+in batches (the CLI takes at most 256 cases from one package). It runs them inside SolidCraft's real plugin sandbox, on the test
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open.

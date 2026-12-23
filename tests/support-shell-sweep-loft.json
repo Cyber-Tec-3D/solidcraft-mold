@@ -13,15 +13,15 @@
         "fit": "split",
         "split_pull": "Z",
         "split_plane": {
-          "origin": [
-            2.35,
-            2.35,
-            6.0
-          ],
           "normal": [
             0.0,
             0.0,
             1.0
+          ],
+          "origin": [
+            2.35,
+            2.35,
+            6.0
           ]
         },
         "host_calls": 132,
@@ -29,12 +29,14 @@
           {
             "name": "Support shell A",
             "pull": "-Z",
-            "volume_mm3": 8784.459
+            "volume_mm3": 9765.133,
+            "shells": 1
           },
           {
             "name": "Support shell B",
             "pull": "+Z",
-            "volume_mm3": 4568.621
+            "volume_mm3": 5524.247,
+            "shells": 1
           }
         ]
       }
@@ -42,7 +44,7 @@
     "model": {
       "body_count": 3,
       "total": {
-        "volume_mm3": 21248.538543169918
+        "volume_mm3": 23184.8380899221
       }
     }
   }

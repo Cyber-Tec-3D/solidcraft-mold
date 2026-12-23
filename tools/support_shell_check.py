@@ -4,7 +4,7 @@
 Runs the support-shell cases in tests/ through `solidcraft-cli plugin test --out DIR` for a
 staged package (or uses an existing --out DIR) and checks on the saved designs:
   1. The picked silicone (and inserts) keep their volume and bounding box; only shell bodies
-     are added, and every shell piece is closed.
+     are added, and every shell piece is closed and has exactly one shell (no loose plugs).
   2. `inspect.interference {}` finds no overlap involving a shell body (a pre-existing
      silicone/insert peg overlap is allowed), with no unchecked or truncated pairs.
   3. `inspect.clearance` shows no overlap and at least 0.3 mm gap between each shell piece and
@@ -45,6 +45,8 @@ CASES = {
     "support-shell-cup-silhouette": ("support-shell-cup.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-tube-silhouette": ("support-shell-tube.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-block-outline": ("support-shell-block-outline.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-thin-fin": ("support-shell-thin-fin.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-ball-silhouette": ("support-shell-ball.sc", ["Support shell"], ["Silicone"], (2, -1), []),
 }
 ALLOWED_PREEXISTING = {("Silicone", "Support insert 1")}
 
@@ -119,6 +121,8 @@ def main():
         for name in shells:
             if name not in res_b or res_b[name].get("closed") is not True or res_b[name]["volume_mm3"] <= 0:
                 failures.append(f"{stem}: shell `{name}` missing, open or empty")
+            elif res_b[name].get("kernel", {}).get("shells") != 1:
+                failures.append(f"{stem}: shell `{name}` has {res_b[name].get('kernel', {}).get('shells')} closed shells, not one solid")
         config = [[b, name] for name in shells for b in inputs]
         commands = [
             {"command": "inspect.interference", "params": {}},

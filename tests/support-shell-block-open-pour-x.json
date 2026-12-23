@@ -17,12 +17,13 @@
         "pieces": [
           {
             "name": "Support shell",
-            "volume_mm3": 13721.314,
+            "volume_mm3": 15413.826,
             "bbox_mm": [
               37.342,
               43.8,
-              33.58
-            ]
+              34.219
+            ],
+            "shells": 1
           }
         ]
       }
@@ -30,7 +31,7 @@
     "model": {
       "body_count": 2,
       "total": {
-        "volume_mm3": 25805.325512264142
+        "volume_mm3": 27497.83735815803
       }
     }
   }

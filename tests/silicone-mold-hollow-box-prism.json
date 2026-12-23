@@ -1,0 +1,32 @@
+{
+  "entry": "silicone-mold",
+  "design": "hollow-box.sc",
+  "params": {
+    "shell_method": "prism",
+    "top": "open",
+    "silicone_wall": 4,
+    "keys": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shell_method": "prism",
+        "host_calls": 38,
+        "outline": null,
+        "silicone": {
+          "body": "Silicone",
+          "layer_mm": 4.0
+        },
+        "prism": {
+          "points": 24
+        }
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 93378.72
+      }
+    }
+  }
+}

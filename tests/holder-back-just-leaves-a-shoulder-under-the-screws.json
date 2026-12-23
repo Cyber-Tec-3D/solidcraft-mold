@@ -1,0 +1,37 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "holder_back": 6.5
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "holder": {
+          "plates": [
+            "Holder A plate",
+            "Holder B plate"
+          ],
+          "size_mm": [
+            150.0,
+            100.0,
+            55.06
+          ],
+          "guides": 4,
+          "screws": [
+            2,
+            2
+          ]
+        }
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

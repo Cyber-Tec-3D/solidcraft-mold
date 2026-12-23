@@ -1,0 +1,4 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":40,"width":40,"height":30,"corner":[0,0,0],"body_name":"Part"}},
+ {"command":"solid.box","params":{"length":10,"width":10,"height":6,"corner":[15,15,20],"operation":"cut","targets":["Part"]}}
+]}

@@ -1,0 +1,9 @@
+{
+  "entry": "blow-mold",
+  "design": "bottle-neck-down.sc",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "neck at its high end"
+  }
+}

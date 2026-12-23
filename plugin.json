@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.9.0",
-  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, a support shell for a finished silicone, and pour and vent holes cut after the fact.",
+  "version": "0.9.2",
+  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, a support shell for a finished silicone, a blow mold for bottles, and pour and vent holes cut after the fact.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -820,6 +820,217 @@
                 "eq": true
               }
             },
+            "holder": {
+              "type": "boolean",
+              "title": "Make the holder",
+              "description": "Two plates made once, in aluminum or steel, each with a pocket the core or cavity insert drops into, so only the inserts (3D-printed, say) change from part to part. The sprue, the press's seats, bolts, ejector pins and cooling lines go on through them; guide pins join them, and each insert is screwed in from the back.",
+              "default": false,
+              "x-solidcraft-visible-when": {
+                "field": "press_frame",
+                "eq": true
+              }
+            },
+            "holder_length": {
+              "type": "number",
+              "title": "Holder length",
+              "description": "0 works it out: the inserts and the wall round them. Give your press's mold size to fit it.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_width": {
+              "type": "number",
+              "title": "Holder width",
+              "description": "0 works it out, as the length.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_wall": {
+              "type": "number",
+              "title": "Metal round the inserts",
+              "default": 15,
+              "minimum": 5,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_back": {
+              "type": "number",
+              "title": "Metal behind each insert",
+              "description": "The press's seats are cut in it, so it must be deeper than they are.",
+              "default": 10,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_proud": {
+              "type": "number",
+              "title": "Inserts stand out by",
+              "description": "At the parting, so the press clamps on the inserts and not on the plates.",
+              "default": 0.05,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "relief_radius": {
+              "type": "number",
+              "title": "Pocket corner reliefs",
+              "description": "The radius of the cutter the pockets are milled with: a relief at each corner lets a square insert seat. 0 for none.",
+              "default": 3,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "print_clearance": {
+              "type": "number",
+              "title": "Room round each insert",
+              "description": "Each side, for a 3D-printed insert: measure it from a test print.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_guide_diameter": {
+              "type": "number",
+              "title": "Holder guide pins",
+              "default": 6,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_screws": {
+              "type": "boolean",
+              "title": "Screw the inserts in",
+              "description": "Two screws an insert, from the back of its plate, in counterbores; the insert gets tapping holes.",
+              "default": true,
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_screw_diameter": {
+              "type": "number",
+              "title": "Screw hole diameter",
+              "description": "4.5 mm takes M4 screws, 5.5 mm M5.",
+              "default": 4.5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder_screws",
+                "eq": true
+              }
+            },
+            "core_block": {
+              "type": "boolean",
+              "title": "Changeable core",
+              "description": "Splits the core insert: a core block round one detail (a text, a logo, a hole) drops into a pocket in the fixed core from the back, so the detail changes by swapping the block, not the mold. One part, one cavity, a flat parting. Metal or printed inserts.",
+              "default": false,
+              "x-solidcraft-section": "Changeable core"
+            },
+            "core_region": {
+              "type": "array",
+              "title": "Core region",
+              "description": "A body (a box, say) whose size marks the region round the detail, seen along the opening direction. The core block is the core inside it, from the back up to the parting.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "accept": [
+                  "body"
+                ],
+                "version": 1
+              },
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_variants": {
+              "type": "array",
+              "title": "Variants",
+              "description": "Other versions of the part, drawn where it is and changed only inside the region below the parting: each gets a core block of its own for the same pocket, set out beside the mold. Up to 3. Left empty, one block.",
+              "maxItems": 3,
+              "x-solidcraft-selection": {
+                "accept": [
+                  "body"
+                ],
+                "version": 1
+              },
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_clearance": {
+              "type": "number",
+              "title": "Room round the core block",
+              "description": "Each side, in its pocket. More for a 3D-printed block: measure it from a test print.",
+              "default": 0.05,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_flange": {
+              "type": "number",
+              "title": "Flange",
+              "description": "How far the flange at the block's back reaches past it: twice that on one side, so the block goes in one way only.",
+              "default": 3,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_screws": {
+              "type": "boolean",
+              "title": "Screw holes",
+              "description": "Tapping holes in the block's back, for screws from behind (with the holder, through its B plate).",
+              "default": true,
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_screw_diameter": {
+              "type": "number",
+              "title": "Core block screw diameter",
+              "description": "3 mm for M3 screws: the tapping holes are 0.8 of it, 1.5 times it deep.",
+              "default": 3,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_screws",
+                "eq": true
+              }
+            },
             "mold_base": {
               "type": "boolean",
               "title": "Build a mold base",
@@ -979,19 +1190,153 @@
               "minimum": 1,
               "unit": "MPa"
             },
+            "press": {
+              "type": "string",
+              "title": "Press",
+              "description": "Checks the mold against a press: it fits, or why not. Only a press with the maker's own numbers can \"fit\"; an estimate says so. No press: no check.",
+              "default": "none",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "No press"
+                },
+                {
+                  "const": "lns-150a",
+                  "title": "LNS 150A (hand press)"
+                },
+                {
+                  "const": "galomb-b-100",
+                  "title": "Galomb B-100 (hand press)"
+                },
+                {
+                  "const": "morgan-mrg-c1a",
+                  "title": "Morgan-Press MRG-C1A"
+                },
+                {
+                  "const": "morgan-mrg-m1a",
+                  "title": "Morgan-Press MRG-M1A"
+                },
+                {
+                  "const": "emco-999",
+                  "title": "EMCO 999 (hand press, estimate)"
+                },
+                {
+                  "const": "typed",
+                  "title": "Sizes I type in"
+                }
+              ]
+            },
             "press_shot": {
               "type": "number",
               "title": "Press's shot size (cm\u00b3)",
               "description": "To check the shot fits; 0 if you don't know.",
               "default": 0,
-              "minimum": 0
+              "minimum": 0,
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "in": [
+                  "none",
+                  "typed"
+                ]
+              }
             },
             "press_clamp": {
               "type": "number",
               "title": "Press's clamp force (kN)",
               "description": "To check the mold stays shut; 0 if you don't know.",
               "default": 0,
-              "minimum": 0
+              "minimum": 0,
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "in": [
+                  "none",
+                  "typed"
+                ]
+              }
+            },
+            "press_mold_length": {
+              "type": "number",
+              "title": "Press's largest mold, length",
+              "description": "Across the clamp: the platen, or the largest mold the maker gives. 0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_mold_width": {
+              "type": "number",
+              "title": "Press's largest mold, width",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_tie_bars_across": {
+              "type": "number",
+              "title": "Gap between the tie bars, across",
+              "description": "Clear, between the bars. 0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_tie_bars_front": {
+              "type": "number",
+              "title": "Gap between the tie bars, front to back",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_min_height": {
+              "type": "number",
+              "title": "Least mold height",
+              "description": "The press closes to this: a lower mold needs a riser. 0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_max_height": {
+              "type": "number",
+              "title": "Most mold height",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_stroke": {
+              "type": "number",
+              "title": "Press opening stroke",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
             },
             "draft_angle": {
               "type": "number",
@@ -1161,7 +1506,7 @@
             "body": {
               "type": "array",
               "title": "Part",
-              "description": "The part to make a silicone mold of. Left empty, the design's only body.",
+              "description": "The part to make a silicone mold of; it must be one connected solid in its body. Left empty, the design's only body.",
               "maxItems": 1,
               "x-solidcraft-selection": {
                 "version": 1,
@@ -1184,7 +1529,7 @@
             "shell_method": {
               "type": "string",
               "title": "Silicone layer built by",
-              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part; grid cells about r/8 (at least 0.3 mm, capped at r/3 for large parts), padded so the layer is never thinner than the thickness (it can be a couple of cells thicker). Smooth / loft: the stacked outlines lofted smooth in short runs, a few percent fewer host calls than steps; samples convex loops round the part's middle, and concave loops (over 3% under the convex hull) round each loop's centroid or equal arc length round its perimeter; checks every chord and refuses before editing when a slab has several loops or the outline changes too sharply (Stacked outlines gives steps). Prism: one extruded shadow of the part, grown by the layer, with about a quarter of the host calls of steps (37 against 133 on the block case); keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow; takes no picked support or insert faces. Automatic picks the offset when it will take the part (up to 100 faces, no mesh faces or tight hollow curves), else the outline.",
+              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part; grid cells about r/8 (at least 0.3 mm, capped at r/3 for large parts), padded for the trace simplification and a margin toward the requested thickness (stepped outlines without smoothing pay only simplification padding, and when that trace would need too many host calls, as when close-set teeth stay separate instead of merging, they fall back to the wider loft-padded trace and say so in a note; lofted layers add the chord reserve and can be a couple of cells thicker, and steps kept when a smooth request is refused keep the loft-padded slabs); measured part-to-mold minima stay at or above the requested layer on the block, fin, cone, wedge, cup, comb and sweep corner cases, while outline-derived smooth layers can sit up to about a cell under in spots, including plain shoulders and steps as well as curved walls (issue #39). Smooth / loft: the stacked outlines lofted smooth in short runs, usually a few percent fewer host calls than steps; samples convex loops round the part's middle, and concave loops (over 3% under the convex hull) round each loop's centroid or equal arc length round its perimeter; checks every vertex and chord, lightly smooths each ring while the checks pass, and refuses before editing when a slab has several loops, an outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs (Stacked outlines gives steps). Prism: one extruded shadow of the part, grown by the layer, with about a quarter of the host calls of steps (37 against 133 on the block case); traces on a grid up to about twice as fine as the slabs (half the slab cell, at least 0.25 mm, same grid-cell limit) so its contour stays close to the requested thickness, keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow; takes no picked support or insert faces. Automatic picks the offset when it will take the part (up to 100 faces, no mesh faces or tight hollow curves), else the outline.",
               "default": "auto",
               "oneOf": [
                 {
@@ -1238,7 +1583,7 @@
             "outline_smooth": {
               "type": "boolean",
               "title": "Smooth the stacked layer",
-              "description": "Loft the outline layer through slab sections in short runs (up to four sections): convex loops at equal angles round the part's middle, concave loops (over 3% under their convex hull) round each loop's own centroid or at equal arc length round its perimeter. Each ring is aligned to the one below and every chord is checked against the raw slab loop so the layer never gets thinner than requested. Falls back to steps when a slab has several loops or the outline changes too sharply between slabs.",
+              "description": "Loft the outline layer through slab sections in short runs (up to four sections): convex loops at equal angles round the part's middle, concave loops (over 3% under their convex hull) round each loop's own centroid or at equal arc length round its perimeter. Each ring is aligned to the one below, checked at every vertex and chord against the raw slab loop, and lightly smoothed while those checks pass so it stays outside the raw loop within the chord tolerance. Falls back to steps when a slab has several loops, an outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs (the fallback keeps the loft-padded slabs).",
               "default": false,
               "x-solidcraft-section": "Silicone",
               "x-solidcraft-visible-when": {
@@ -2216,7 +2561,7 @@
               "type": "string",
               "title": "Fit",
               "default": "auto",
-              "description": "Automatic tries a one-piece tight pocket when the silicone drops straight in, a one-piece silhouette cradle when that locks, and two form-fit halves when the silhouette would be too loose. Form requires a tight pocket, Silhouette forces the straight-walled cradle, Split makes two keyed halves.",
+              "description": "Automatic tries a one-piece tight pocket when the silicone drops straight in, a one-piece silhouette cradle when that locks, and two form-fit halves when the silhouette would be too loose. Form requires a tight pocket, Silhouette forces the straight-walled cradle (and warns when the bottom has no stable seat), Split makes two keyed halves.",
               "oneOf": [
                 {
                   "const": "auto",
@@ -2261,7 +2606,7 @@
               "minimum": 0.1,
               "maximum": 1,
               "unit": "mm",
-              "description": "Gap between the silicone and the pocket, so the printed cradle still fits and the silicone lifts out.",
+              "description": "Gap between the silicone and the pocket, so the printed cradle still fits and the silicone lifts out. The reply reports the pocket grid and adds a note when the side gap can be wider.",
               "x-solidcraft-section": "Shell"
             },
             "shell_wall": {
@@ -2398,6 +2743,374 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Support Shell"
+          }
+        ]
+      },
+      {
+        "name": "blow-mold",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/blow-mold.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Mold",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Bottle",
+              "description": "The bottle (or other hollow part) to blow, drawn solid or hollow (shelled, open at the neck); its neck at the high end of its axis. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Bottle"
+            },
+            "axis": {
+              "type": "string",
+              "title": "Axis, neck up",
+              "description": "The direction from the bottle's base to its neck.",
+              "default": "Z",
+              "oneOf": [
+                {
+                  "const": "Z",
+                  "title": "Z"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y"
+                },
+                {
+                  "const": "X",
+                  "title": "X"
+                }
+              ]
+            },
+            "pull": {
+              "type": "string",
+              "title": "Opens along",
+              "description": "The halves part on a plane through the bottle's axis, square to this. Automatic: the bottle's narrower way across, so a flat bottle parts along its wide sides.",
+              "default": "auto",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "title": "Automatic (narrower way across)"
+                },
+                {
+                  "const": "X",
+                  "title": "X"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y"
+                },
+                {
+                  "const": "Z",
+                  "title": "Z"
+                }
+              ]
+            },
+            "wall": {
+              "type": "number",
+              "title": "Wall",
+              "description": "Mold round the bottle on every side; the keys, bolts and cooling lines sit in it.",
+              "default": 15,
+              "minimum": 5,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "base_wall": {
+              "type": "number",
+              "title": "Mold under the base",
+              "description": "For the pinch land and the flash pocket under the bottle.",
+              "default": 20,
+              "minimum": 4,
+              "unit": "mm"
+            },
+            "pinch_land": {
+              "type": "number",
+              "title": "Pinch land",
+              "description": "Where the closing halves pinch the parison shut, under the bottle's base: the metal between the cavity and the flash pocket.",
+              "default": 1,
+              "minimum": 0.1,
+              "unit": "mm"
+            },
+            "flash_depth": {
+              "type": "number",
+              "title": "Flash pocket depth",
+              "description": "Into each half, under the pinch land, for the pinched-off tail; open at the bottom.",
+              "default": 2,
+              "minimum": 0.2,
+              "unit": "mm"
+            },
+            "shrink": {
+              "type": "number",
+              "title": "Shrink allowance (%)",
+              "description": "Makes the cavity this much bigger for the plastic's shrinkage: about 1.5-2% for PP and PE.",
+              "default": 2,
+              "minimum": 0,
+              "maximum": 10
+            },
+            "vents": {
+              "type": "boolean",
+              "title": "Vents",
+              "description": "Shallow grooves across one half's parting face, a third and two thirds up the bottle, for the air.",
+              "default": true,
+              "x-solidcraft-section": "Vents and cooling"
+            },
+            "vent_depth": {
+              "type": "number",
+              "title": "Vent depth",
+              "default": 0.05,
+              "minimum": 0.01,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "vents",
+                "eq": true
+              }
+            },
+            "cooling": {
+              "type": "boolean",
+              "title": "Cooling lines",
+              "description": "A straight hole along the bottle behind it in each half, for water.",
+              "default": true
+            },
+            "cooling_diameter": {
+              "type": "number",
+              "title": "Cooling line diameter",
+              "default": 6,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "cooling",
+                "eq": true
+              }
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Alignment keys",
+              "description": "Bumps on one half and sockets in the other, one on one side and two on the other, so the halves close one way only.",
+              "default": true,
+              "x-solidcraft-section": "Alignment"
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key diameter",
+              "default": 8,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "description": "Gap between a bump and its socket.",
+              "default": 0.1,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "bolts": {
+              "type": "boolean",
+              "title": "Bolt holes",
+              "description": "Through both halves: two under the base, two near the top.",
+              "default": true
+            },
+            "bolt_diameter": {
+              "type": "number",
+              "title": "Bolt hole diameter",
+              "description": "3.4 mm takes M3 bolts, 4.5 mm M4, 5.5 mm M5.",
+              "default": 5.5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "bolts",
+                "eq": true
+              }
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the bottle",
+              "description": "It stays in the design, hidden, so you can see into the mold.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Blow Mold"
+          }
+        ]
+      },
+      {
+        "name": "color-amounts",
+        "effect": "read",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/color-amounts.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Work Out",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part you will cast. Left empty, the design's only body. Nothing is changed: the reply gives the amounts.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "pieces": {
+              "type": "integer",
+              "title": "Pieces",
+              "description": "How many you will cast from one batch.",
+              "default": 1,
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "extra_percent": {
+              "type": "number",
+              "title": "Extra (%)",
+              "description": "For what stays in the cup and the spout. 10 % is our choice, not a maker's.",
+              "default": 10,
+              "minimum": 0,
+              "maximum": 100
+            },
+            "color": {
+              "type": "string",
+              "title": "Color",
+              "description": "Mica: shimmer. Dye: color without shimmer. Metal powder: cold casting, looks like cast metal.",
+              "default": "mica",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "None"
+                },
+                {
+                  "const": "mica",
+                  "title": "Mica powder"
+                },
+                {
+                  "const": "dye",
+                  "title": "Dye, ink or paste"
+                },
+                {
+                  "const": "metal",
+                  "title": "Metal powder"
+                }
+              ],
+              "x-solidcraft-section": "Color"
+            },
+            "metal": {
+              "type": "string",
+              "title": "Metal",
+              "description": "Atomized metal powder, not bronzing powder or mica.",
+              "default": "brass",
+              "oneOf": [
+                {
+                  "const": "aluminum",
+                  "title": "Aluminum"
+                },
+                {
+                  "const": "brass",
+                  "title": "Brass"
+                },
+                {
+                  "const": "bronze",
+                  "title": "Bronze"
+                },
+                {
+                  "const": "copper",
+                  "title": "Copper"
+                },
+                {
+                  "const": "nickel-silver",
+                  "title": "Nickel silver"
+                },
+                {
+                  "const": "stainless",
+                  "title": "Stainless steel"
+                },
+                {
+                  "const": "steel",
+                  "title": "Steel"
+                },
+                {
+                  "const": "zinc",
+                  "title": "Zinc"
+                }
+              ],
+              "x-solidcraft-visible-when": {
+                "field": "color",
+                "eq": "metal"
+              }
+            },
+            "metal_density": {
+              "type": "number",
+              "title": "Metal density (g/cm\u00b3)",
+              "description": "From the powder's data sheet. 0 takes the tool's table; nickel silver and stainless steel need yours.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 25,
+              "x-solidcraft-visible-when": {
+                "field": "color",
+                "eq": "metal"
+              }
+            },
+            "resin": {
+              "type": "string",
+              "title": "Resin",
+              "description": "Says when to add the mica, and warns about copper in polyester.",
+              "default": "epoxy",
+              "oneOf": [
+                {
+                  "const": "epoxy",
+                  "title": "Epoxy"
+                },
+                {
+                  "const": "polyester",
+                  "title": "Polyester"
+                },
+                {
+                  "const": "other",
+                  "title": "Other"
+                }
+              ],
+              "x-solidcraft-section": "Resin"
+            },
+            "resin_density": {
+              "type": "number",
+              "title": "Resin density (g/cm\u00b3)",
+              "description": "Mixed. 1.08 is one epoxy's, from its data sheet: use your own resin's.",
+              "default": 1.08,
+              "minimum": 0.5,
+              "maximum": 3
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Color Amounts"
           }
         ]
       }

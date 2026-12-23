@@ -1,0 +1,5 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":160,"width":160,"height":10,"corner":[-80,-80,0],"body_name":"Part"}},
+ {"command":"solid.box","params":{"length":160,"width":160,"height":10,"corner":[-80,-80,20],"operation":"join","targets":["Part"]}},
+ {"command":"solid.box","params":{"length":4,"width":4,"height":10,"corner":[-2,-2,10],"operation":"join","targets":["Part"]}}
+]}

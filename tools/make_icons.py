@@ -152,6 +152,40 @@ def mold_ports():
     return i
 
 
+def blow_mold():
+    # The two halves opened wide apart along x, and the bottle (blue) standing taller between.
+    i = Icon("Blow mold", 2.6, 32, 26)
+    i.box(0, 0, -8, 3.5, 12, 13)                                  # back half
+    i.box(6.0, 3.2, -8, 5.6, 5.6, 11, faces=(A1, A2, A3))         # the bottle's body
+    i.box(7.6, 4.8, 3, 2.4, 2.4, 3.5, faces=(A1, A2, A3))         # its neck
+    i.box(14.5, 0, -8, 3.5, 12, 13)                               # front half
+    return i
+
+
+def color_amounts():
+    # A mixing cup of colored resin (blue) and a scoop of powder tipping into it.
+    i = Icon("Color amounts", 2.7, 32, 28)
+    w, t, h = 10, 1.2, 9
+    i.box(0, 0, -h, w, w, h, top=False)
+    rim_o = [(0, 0, 0), (w, 0, 0), (w, w, 0), (0, w, 0)]
+    rim_i = [(t, t, 0), (w - t, t, 0), (w - t, w - t, 0), (t, w - t, 0)]
+    i.poly(rim_o, P1)
+    i.poly(rim_i, P3)
+    fill = [(t, t, -2), (w - t, t, -2), (w - t, w - t, -2), (t, w - t, -2)]
+    i.poly([(t, t, 0), (t, t, -2), (w - t, t, -2), (w - t, t, 0)], P2)
+    i.poly([(t, t, 0), (t, t, -2), (t, w - t, -2), (t, w - t, 0)], P3)
+    i.poly(fill, A2)
+    i.outline(fill)
+    i.outline(rim_o)
+    i.outline(rim_i)
+    # The scoop above the cup, and three grains falling from it.
+    i.box(1, 3.5, 7, 6, 3, 1.6, faces=(A1, A2, A3))
+    for gx, gy, gz in ((4.5, 5, 4.6), (5.4, 5.6, 2.8), (4.8, 4.6, 1.2)):
+        grain = [(gx + 0.6 * math.cos(2 * math.pi * k / 6), gy + 0.6 * math.sin(2 * math.pi * k / 6), gz) for k in range(6)]
+        i.poly(grain, A3)
+        i.outline(grain)
+    return i
+
 def support_shell():
     # An open-top cradle with a foot flange, holding the cured silicone (blue) in its pocket;
     # the rim has two round finger notches.
@@ -172,10 +206,11 @@ def support_shell():
     return i
 
 
+
 def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
-    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("mold-ports", mold_ports), ("support-shell", support_shell)):
+    for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("mold-ports", mold_ports), ("blow-mold", blow_mold), ("color-amounts", color_amounts), ("support-shell", support_shell)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 
