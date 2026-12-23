@@ -57,7 +57,7 @@ cup (our choice).
 
 | | One piece | Twelve pieces |
 |---|---|---|
-| Mica, starting amount [1] | 0.02 to 0.03 g, too little for a kitchen scale | 0.2 to 0.35 g |
+| Mica, starting amount [1] | 17 to 29 mg, too little for a kitchen scale | 0.2 to 0.35 g |
 | Solid brass, 2 to 1 by weight [3] | 4.4 g resin + 8.9 g brass powder | 53 g resin + 107 g brass powder |
 
 The brass row allows for the room the powder takes up, so there is less resin than the piece alone
@@ -80,11 +80,14 @@ and which color, and the reply gives the amounts. It changes nothing in the desi
   it).
 - **None:** only the resin to mix.
 - **Mica:** 1 g per 6 to 10 fl oz (177 to 296 mL) of mixed epoxy [1], and that as a share of the
-  resin's weight. It says when the amount is under 1 g, too little for a scale that reads in whole
-  grams.
+  resin's weight. Amounts under 0.1 g are shown in milligrams.
+- **Small amounts:** for any color, the reply says when the resin or color is under 1 g (too little
+  for a scale that reads in whole grams: use one that reads 0.01 g) or under 0.01 g (use one that
+  reads 0.001 g, or mix a bigger batch and pour only what you need).
 - **Dye, ink or paste:** follow its maker. As a ceiling it shows the most one epoxy sheet allows for
   its own colors: under 10 % for pastes, inks and glitters and under 20 % for powders [2, p. 2].
-  That sheet does not say of what; the tool takes it of the resin's weight.
+  That sheet does not say of what; the tool takes it of the resin's weight. The limits are "under",
+  so the tool rounds them down.
 - **Metal powder:** the parts by weight from [3], and less resin for the room the powder takes.
   The metal densities are from [23]: aluminum 2.7, brass 8.44, bronze (90 % copper, 10 % tin)
   8.78, copper 8.89, steel 7.8 and zinc 7.19 g/cm³. That table has none for nickel silver or

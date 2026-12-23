@@ -44,6 +44,9 @@ pub const EXTRA_PERCENT: f64 = 10.0;
 /// Under this many grams, a scale that reads in whole grams can't weigh the amount.
 const WHOLE_GRAM: f64 = 1.0;
 
+/// Under this many grams, a scale that reads 0.01 g can't weigh the amount either.
+const CENTIGRAM: f64 = 0.01;
+
 /// A metal powder for cold casting.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metal {
@@ -165,27 +168,63 @@ pub fn metal_mix(volume: f64, ratio: f64, resin_density: f64, metal_density: f64
     MetalMix { resin_g, metal_g: ratio * resin_g }
 }
 
-/// Grams for the job sheet: 2 decimals under 10 g, 1 under 100 g, whole above.
-fn grams(g: f64) -> String {
-    let s = if g < 10.0 {
-        format!("{g:.2}")
-    } else if g < 100.0 {
-        format!("{g:.1}")
+/// Decimals for the job sheet: whole grams from 100 g, 1 from 10 g, 2 from 0.1 g; under 0.1 g in
+/// milligrams, 1 decimal under 10 mg, so a speck never reads 0.00 g.
+fn shown(g: f64) -> (f64, usize, &'static str) {
+    if g >= 100.0 {
+        (g, 0, "g")
+    } else if g >= 10.0 {
+        (g, 1, "g")
+    } else if g >= 0.1 {
+        (g, 2, "g")
+    } else if g >= 0.01 {
+        (g * 1000.0, 0, "mg")
     } else {
-        format!("{g:.0}")
-    };
-    format!("{s} g")
+        (g * 1000.0, 1, "mg")
+    }
+}
+
+/// Grams for the job sheet, rounded to the nearest.
+fn grams(g: f64) -> String {
+    let (v, d, unit) = shown(g);
+    format!("{v:.d$} {unit}")
+}
+
+/// A limit the amount must stay under, rounded down so the figure shown is under it too.
+fn under(g: f64) -> String {
+    let (v, d, unit) = shown(g);
+    let scale = 10f64.powi(d as i32);
+    // The small nudge keeps an exact limit (10.8) from flooring to the figure below it.
+    let v = (v * scale + 1e-9).floor() / scale;
+    format!("under {v:.d$} {unit}")
+}
+
+/// Grams in the reply, to 0.1 mg.
+fn round4(x: f64) -> f64 {
+    (x * 10_000.0).round() / 10_000.0
+}
+
+/// A limit in the reply, to 0.1 mg, rounded down.
+fn floor4(x: f64) -> f64 {
+    (x * 10_000.0 + 1e-9).floor() / 10_000.0
 }
 
 fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
 
-/// The note for an amount too small to weigh on a whole-gram scale.
+/// The note for an amount too small to weigh on the usual scales.
 fn small(g: f64) -> Option<String> {
-    (g < WHOLE_GRAM).then(|| {
-        format!("{} is too little for a scale that reads in whole grams: use one that reads 0.01 g", grams(g))
-    })
+    if g < CENTIGRAM {
+        Some(format!(
+            "{} is too little even for a scale that reads 0.01 g: use one that reads 0.001 g, or mix a bigger batch (no more than your resin's maker allows at once) and pour only what you need",
+            grams(g)
+        ))
+    } else if g < WHOLE_GRAM {
+        Some(format!("{} is too little for a scale that reads in whole grams: use one that reads 0.01 g", grams(g)))
+    } else {
+        None
+    }
 }
 
 /// The job sheet for `piece_cm3` per piece: the reply's figures and notes. Refuses a metal with no
@@ -211,11 +250,12 @@ pub fn sheet(piece_cm3: f64, o: &Options) -> Result<Value, PluginError> {
             result["resin_g"] = json!(round2(resin_g));
             headline = format!("mix {} of resin", grams(resin_g));
             notes.push(format!("resin: {} at {} g/cm³", grams(resin_g), o.resin_density));
+            notes.extend(small(resin_g));
         }
         Color::Mica => {
             let (least, most) = mica_grams(volume);
             result["resin_g"] = json!(round2(resin_g));
-            result["mica_g"] = json!([round2(least), round2(most)]);
+            result["mica_g"] = json!([round4(least), round4(most)]);
             // The source's ratio as a share of the resin's weight.
             let share = |g: f64| 100.0 * g / resin_g;
             headline = format!("mix {} of resin with {} to {} of mica", grams(resin_g), grams(least), grams(most));
@@ -237,12 +277,14 @@ pub fn sheet(piece_cm3: f64, o: &Options) -> Result<Value, PluginError> {
             let paste = resin_g * DYE_PASTE_INK_MAX_PERCENT / 100.0;
             let powder = resin_g * DYE_POWDER_MAX_PERCENT / 100.0;
             result["resin_g"] = json!(round2(resin_g));
-            result["dye_max_g"] = json!({"paste_ink_glitter": round2(paste), "powder": round2(powder)});
-            headline = format!("mix {} of resin; dye or paste: follow its maker, at most {}", grams(resin_g), grams(paste));
+            // Strict limits ("under"), so the reply's figures are rounded down.
+            result["dye_max_g"] = json!({"paste_ink_glitter": floor4(paste), "powder": floor4(powder)});
+            headline = format!("mix {} of resin; dye or paste: follow its maker, {}", grams(resin_g), under(paste));
             notes.push(format!(
-                "dye, ink or pigment paste: follow its maker. As a ceiling, one epoxy sheet allows under {}% pastes, inks and glitters and under {}% pigment powders, for its own pigments (Just Resin, Art Resin data sheet, p. 2): taken of the resin's weight, under {} and under {} here. Other resins differ: see your resin's instructions",
-                DYE_PASTE_INK_MAX_PERCENT, DYE_POWDER_MAX_PERCENT, grams(paste), grams(powder)
+                "dye, ink or pigment paste: follow its maker. As a ceiling, one epoxy sheet allows under {}% pastes, inks and glitters and under {}% pigment powders, for its own pigments (Just Resin, Art Resin data sheet, p. 2): taken of the resin's weight, {} and {} here. Other resins differ: see your resin's instructions",
+                DYE_PASTE_INK_MAX_PERCENT, DYE_POWDER_MAX_PERCENT, under(paste), under(powder)
             ));
+            notes.extend(small(paste.min(resin_g)));
             notes.push("only use colors made for your resin, and test a small amount first".into());
         }
         Color::Metal(m) => {
@@ -362,7 +404,39 @@ mod tests {
         assert!(notes.contains("dust mask"));
         assert!(notes.contains("mix the resin and hardener first"));
         // 5.17 cm³: 5.17 / 295.7 to 5.17 / 177.4.
-        assert_eq!(s["mica_g"], json!([0.02, 0.03]));
+        assert_eq!(s["mica_g"], json!([0.0175, 0.0291]));
+        assert!(s["summary"].as_str().unwrap().contains("17 mg to 29 mg of mica"), "{}", s["summary"]);
+    }
+
+    /// An 8 mm cube: 0.512 cm³, 0.5632 cm³ with the extra, 0.608 g of resin.
+    const CUBE_8MM: f64 = 0.512;
+
+    #[test]
+    fn a_speck_of_mica_is_shown_in_milligrams_with_the_scale_to_use() {
+        let s = sheet(CUBE_8MM, &options(json!({}))).unwrap();
+        // 0.5632 / 295.7 = 0.0019 g and 0.5632 / 177.4 = 0.0032 g.
+        assert_eq!(s["mica_g"], json!([0.0019, 0.0032]));
+        let summary = s["summary"].as_str().unwrap();
+        assert!(summary.contains("1.9 mg to 3.2 mg of mica") && !summary.contains("0.00 g"), "{summary}");
+        assert!(s["notes"].to_string().contains("reads 0.001 g"), "{}", s["notes"]);
+    }
+
+    #[test]
+    fn the_dye_ceiling_is_rounded_down_and_strict() {
+        // One checkers piece: 5.17 cm³, 5.58 g of resin; under 10% is under 0.558 g.
+        let s = sheet(4.7, &options(json!({"color": "dye"}))).unwrap();
+        let summary = s["summary"].as_str().unwrap();
+        assert!(summary.contains("under 0.55 g") && !summary.contains("at most"), "{summary}");
+        assert_eq!(s["dye_max_g"]["paste_ink_glitter"], json!(0.5583));
+        assert!(under(10.8) == "under 10.8 g" && under(0.0608) == "under 60 mg" && under(0.00199) == "under 1.9 mg");
+    }
+
+    #[test]
+    fn a_small_pour_says_what_scale_weighs_it() {
+        for color in ["none", "dye"] {
+            let s = sheet(CUBE_8MM, &options(json!({"color": color}))).unwrap();
+            assert!(s["notes"].to_string().contains("use one that reads 0.01 g"), "{color}: {}", s["notes"]);
+        }
     }
 
     #[test]
@@ -370,6 +444,7 @@ mod tests {
         let s = sheet(100.0, &options(json!({"color": "dye", "extra_percent": 0}))).unwrap();
         assert_eq!(s["resin_g"], json!(108.0));
         assert_eq!(s["dye_max_g"], json!({"paste_ink_glitter": 10.8, "powder": 21.6}));
+        assert!(s["summary"].as_str().unwrap().contains("under 10.8 g"), "{}", s["summary"]);
         assert!(s["notes"].to_string().contains("see your resin's instructions"));
     }
 
