@@ -67,9 +67,12 @@ edges are a hair apart, specks: `layout::DEBRIS_MM3`).
 A run may make at most 256 host calls, and a progress step (`host::step`) counts as one too:
 the curved split takes 3 per ray (up to 36, shared by a family's parts), and `injection::make`
 budgets the rays from what else the run needs (keep its estimate honest when you add steps: the
-sweep of combinations in the tests runs close to 256). The stacked-outline layer checks its slab
-count and density against the budget too (`outline_tail_reserve` in `silicone_mold.rs`). A failed command ends the
-run: don't call one to see if it works, and choose anything that can be refused (a mesh's
+sweep of combinations in the tests runs close to 256). The silicone mold counts what it will call
+in `silicone_mold.rs` (`estimate_run_calls`, `outline_tail_reserve` and the counts they add up): the
+calls certain to be made, and the most there can be. When you add a call to `make`, add it there. A
+run is refused up front only when the certain calls pass 256; the outline layer picks its slabs by
+the most; and `host::limit_calls` ends a run that turns out not to fit with the plugin's own message.
+A failed command ends the run: don't call one to see if it works, and choose anything that can be refused (a mesh's
 fineness) up front.
 
 ## Set up
