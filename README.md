@@ -208,8 +208,12 @@ The mesh can be in a component, turned or moved any way, and that component can 
   or the top clamp plate.
 - **Ejector pin holes** up through the core to each part's underside, only where a level face is
   over the whole pin and 1 mm round it (fewer pins, with a note, where there is no room; none
-  under a round or sloped underside), **cooling channels** in both inserts, **shrink allowance**
-  (0.5% by default), **alignment keys** and **bolt holes**.
+  under a round or sloped underside). On a part with more than 250 faces, curved edges are read
+  more coarsely: check the pins beside round holes. Under a small lid the cooling channels can
+  leave room only along the middle, so the pins stand nearly in one line: turn cooling off to
+  spread them.
+- **Cooling channels** in both inserts, **shrink allowance** (0.5% by default), **alignment keys**
+  and **bolt holes**.
 - **Checks**, read off the inserts as made: undercuts left (where a side action is needed but
   none could be made) and draft.
 
