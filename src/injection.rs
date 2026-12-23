@@ -52,6 +52,9 @@ const OVERLAP: f64 = 0.2;
 const PIN_CLEAR: f64 = 1.0;
 /// The thinnest ejector pin the dialog takes.
 const THINNEST_PIN: f64 = 1.0;
+/// The most work ([`Columns::work`]) to look for all the parts' pin places: SolidCraft stops a run
+/// that takes more than the `fuel` in plugin.json, and the rest of a mold needs some too.
+const PIN_WORK: usize = 40_000_000;
 /// How far a cavity's pocket reaches past its outline, with several cavities.
 const POCKET: f64 = 2.5;
 /// The gate's land: how long its thin part is.
@@ -1761,7 +1764,10 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slo
     let mut picks: Vec<Vec<(f64, f64, f64)>> = Vec::with_capacity(parts.len());
     // What the parts short of pins have: any level place at all, and room for more thinner pins.
     let (mut level, mut thinner) = (false, false);
+    // The work left, shared evenly by the parts still to come, and whether it ran out on one of them.
+    let (mut left, mut stopped) = (PIN_WORK, false);
     for (p, part) in parts.iter().enumerate() {
+        let most = left / (parts.len() - p);
         let grid = &part.survey.grid;
         let columns = Columns::new(&part.local);
         let middle = (grid.bounds.mid(0), grid.bounds.mid(1));
@@ -1787,21 +1793,24 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slo
             // The survey's columns; the closer search where those miss narrow walls, and so give
             // fewer pins, or pins huddled where the columns happen to hit.
             let coarse: Vec<_> = (0..grid.columns())
+                .take_while(|_| columns.work() < most)
                 .filter_map(|c| {
                     let (u, v) = grid.column(c);
                     columns.level_under(u, v, r, OVERLAP / 2.0).map(|h| (u, v, h))
                 })
                 .collect();
-            let fine = columns.level_places(PIN_CLEAR, r, OVERLAP / 2.0);
+            let (fine, whole) = columns.level_places(PIN_CLEAR, r, OVERLAP / 2.0, most);
             let ((a, a_apart), (b, b_apart)) = (take(&coarse), take(&fine));
             let closer = b.len() > a.len() || (b.len() == a.len() && b_apart > 2.0 * a_apart);
-            (if closer { b } else { a }, !coarse.is_empty() || !fine.is_empty())
+            (if closer { b } else { a }, !coarse.is_empty() || !fine.is_empty(), whole)
         };
-        let (found, any) = find(d);
+        let (found, any, whole) = find(d);
         if found.len() < per_cavity {
             level |= any;
+            stopped |= !whole;
             thinner |= d > THINNEST_PIN && find(THINNEST_PIN).0.len() > found.len();
         }
+        left -= columns.work().min(left);
         picks.push(found);
     }
     let mut cut = Vec::new();
@@ -1827,7 +1836,9 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slo
             cut.len(),
             per_cavity * slots.len(),
             plan::round(d + 2.0 * PIN_CLEAR),
-            if level {
+            if stopped {
+                "and the part has too much detail to look everywhere for one"
+            } else if level {
                 "clear of its walls, the sprue, the cooling channels and any lifter, and there is no more room"
             } else {
                 "and it has none: its underside is round, sloped or too narrow"

@@ -1,0 +1,29 @@
+{
+  "entry": "injection-mold",
+  "design": "fluted-cup.sc",
+  "params": {
+    "ejector_diameter": 10
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ejector_pins": 4
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        {
+          "name": "Cup"
+        },
+        {
+          "name": "Cavity insert"
+        },
+        {
+          "name": "Core insert",
+          "volume_mm3": 361519.290358
+        }
+      ]
+    }
+  }
+}

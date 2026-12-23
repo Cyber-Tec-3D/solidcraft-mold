@@ -5,6 +5,7 @@
 
 use crate::plan::Frame;
 use serde_json::Value;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug)]
@@ -233,6 +234,11 @@ pub struct Columns<'a> {
     cell: [f64; 2],
     n: usize,
     cells: Vec<Vec<u32>>,
+    /// The last look round a place ([`Columns::near`]) that met each triangle, and that look's number.
+    met: Vec<Cell<u32>>,
+    look: Cell<u32>,
+    /// The work done looking for level places: a triangle passed over is 1, one worked out is [`WORKED_OUT`].
+    work: Cell<usize>,
 }
 
 impl<'a> Columns<'a> {
@@ -256,7 +262,8 @@ impl<'a> Columns<'a> {
                 }
             }
         }
-        Columns { mesh, min: [a[0], a[1]], cell, n, cells }
+        let met = vec![Cell::new(0); mesh.triangles.len()];
+        Columns { mesh, min: [a[0], a[1]], cell, n, cells, met, look: Cell::new(0), work: Cell::new(0) }
     }
 
     /// Where the line at (u, v) crosses the surface, lowest first, as in/out pairs: the part's
@@ -283,55 +290,103 @@ impl<'a> Columns<'a> {
         hits.chunks(2).map(|p| (p[0], p[1])).collect()
     }
 
+    /// The work done so far looking for level places.
+    pub fn work(&self) -> usize {
+        self.work.get()
+    }
+
+    fn worked(&self, by: usize) {
+        self.work.set(self.work.get() + by);
+    }
+
+    /// The part's lowest triangle over (u, v), and its height there.
+    fn lowest(&self, u: f64, v: f64) -> Option<(f64, [[f64; 3]; 3])> {
+        let cell = |x: f64, j: usize| Some(((x - self.min[j]) / self.cell[j]).floor()).filter(|&i| i >= 0.0 && i < self.n as f64);
+        let over = &self.cells[cell(u, 0)? as usize * self.n + cell(v, 1)? as usize];
+        self.worked(over.len());
+        over.iter()
+            .map(|&k| self.mesh.triangles[k as usize].map(|i| self.mesh.points[i]))
+            .filter_map(|t| vertical_hit(t[0], t[1], t[2], u, v).map(|h| (h, t)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
     /// The height of the part's lowest face over (u, v), if all of the circle of `radius` round
     /// there is under that face, level to within `tol`: no wall, step, hole or edge of the part
     /// in the circle, however thin. Worked out on the triangles, not sampled.
     pub fn level_under(&self, u: f64, v: f64, radius: f64, tol: f64) -> Option<f64> {
-        let h = self.runs(u, v).first()?.0;
+        let (h, over) = self.lowest(u, v)?;
         // All of a triangle above the face is behind it. One that reaches the face and leaves it is
         // where the face ends: the part's skin goes on up or down from there.
-        let level = self.near(u, v, radius).all(|t| heights_in_circle(t, u, v, radius).is_none_or(|(lo, hi)| lo > h + tol || (lo >= h - tol && hi <= h + tol)));
-        level.then_some(h)
+        let level = |t: [[f64; 3]; 3]| {
+            let (lo, hi) = heights(&t);
+            if lo > h + tol || (lo >= h - tol && hi <= h + tol) || beside(&t, u, v) > radius + 1e-9 {
+                return true;
+            }
+            self.worked(WORKED_OUT);
+            heights_in_circle(t, u, v, radius).is_none_or(|(lo, hi)| lo > h + tol || (lo >= h - tol && hi <= h + tol))
+        };
+        // The one over the middle first, then those close to it: mostly they tell, and cost little.
+        (level(over) && [radius / 4.0, radius].iter().all(|&reach| self.near(u, v, reach).all(level))).then_some(h)
     }
 
-    /// The triangles in the cells that the square of half-side `radius` round (u, v) meets (one in
-    /// several cells comes several times).
+    /// The triangles in the cells that the square of half-side `radius` round (u, v) meets, each once.
     fn near(&self, u: f64, v: f64, radius: f64) -> impl Iterator<Item = [[f64; 3]; 3]> + '_ {
         let cell = |x: f64, j: usize| (((x - self.min[j]) / self.cell[j]).floor().max(0.0) as usize).min(self.n - 1);
         let (i0, i1) = (cell(u - radius, 0), cell(u + radius, 0));
         let (j0, j1) = (cell(v - radius, 1), cell(v + radius, 1));
+        let look = self.look.get() + 1;
+        self.look.set(look);
         (i0..=i1)
             .flat_map(move |i| (j0..=j1).map(move |j| (i, j)))
-            .flat_map(|(i, j)| &self.cells[i * self.n + j])
+            .flat_map(|(i, j)| {
+                let here = &self.cells[i * self.n + j];
+                self.worked(1 + here.len());
+                here
+            })
+            .filter(move |&&k| self.met[k as usize].replace(look) != look)
             .map(|&k| self.mesh.triangles[k as usize].map(|i| self.mesh.points[i]))
     }
 
     /// A level place ([`Columns::level_under`]) at (u, v), or beside it: away from the nearest end of
     /// the face over (u, v) until the circle is clear of it, a few times over (a corner has two
-    /// sides). So a band hardly wider than the circle is found from anywhere under it. Where, and
-    /// the face's height.
+    /// sides). So a band hardly wider than the circle is found from anywhere under it. None at once
+    /// where that face itself slopes. Where, and the face's height.
     pub fn level_near(&self, u: f64, v: f64, radius: f64, tol: f64) -> Option<(f64, f64, f64)> {
         let (mut u, mut v) = (u, v);
         for _ in 0..4 {
             if let Some(h) = self.level_under(u, v, radius, tol) {
                 return Some((u, v, h));
             }
-            let h = self.runs(u, v).first()?.0;
-            let ends = |t: &[[f64; 3]; 3]| {
-                let (lo, hi) = (t[0][2].min(t[1][2]).min(t[2][2]), t[0][2].max(t[1][2]).max(t[2][2]));
-                lo <= h + tol && (lo < h - tol || hi > h + tol)
-            };
-            let (du, dv, dist) = self
-                .near(u, v, radius)
-                .filter(ends)
-                .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
-                .map(|(p, q)| {
+            let (h, over) = self.lowest(u, v)?;
+            let n = cross(sub(over[1], over[0]), sub(over[2], over[0]));
+            if radius * (n[0] * n[0] + n[1] * n[1]).sqrt() > tol * n[2].abs() {
+                return None;
+            }
+            // The way to the nearest edge of a triangle that ends the face, and how far it is: looked
+            // for close by first, where none further off can be nearer.
+            let mut end = (0.0, 0.0, f64::INFINITY);
+            let close = radius / 4.0;
+            let further = std::iter::once_with(|| self.near(u, v, radius)).flatten();
+            for (t, far) in self.near(u, v, close).map(|t| (t, false)).chain(further.map(|t| (t, true))) {
+                if far && end.2 <= close {
+                    break;
+                }
+                let (lo, hi) = heights(&t);
+                if lo > h + tol || (lo >= h - tol && hi <= h + tol) || beside(&t, u, v) > end.2.min(radius) {
+                    continue;
+                }
+                self.worked(WORKED_OUT);
+                for (p, q) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                     let (x, y, dx, dy) = (u - p[0], v - p[1], q[0] - p[0], q[1] - p[1]);
                     let s = ((x * dx + y * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
                     let (x, y) = (x - s * dx, y - s * dy);
-                    (x, y, (x * x + y * y).sqrt())
-                })
-                .min_by(|a, b| a.2.total_cmp(&b.2))?;
+                    let dist = (x * x + y * y).sqrt();
+                    if dist < end.2 {
+                        end = (x, y, dist);
+                    }
+                }
+            }
+            let (du, dv, dist) = end;
             if dist < 1e-6 || dist >= radius {
                 return None;
             }
@@ -342,17 +397,49 @@ impl<'a> Columns<'a> {
     }
 
     /// Level places all over the part, looked for from the middles of a grid over it, `step` apart
-    /// (more on a part so large that it would be over [`PLACES`] each way).
-    pub fn level_places(&self, step: f64, radius: f64, tol: f64) -> Vec<(f64, f64, f64)> {
+    /// (more on a part so large that it would be over [`PLACES`] each way), until [`Columns::work`]
+    /// reaches `most`. The places are tried far apart from each other, so those found by then are
+    /// from all over the part too. With whether every place was tried.
+    pub fn level_places(&self, step: f64, radius: f64, tol: f64, most: usize) -> (Vec<(f64, f64, f64)>, bool) {
         let size = self.cell.map(|c| c * self.n as f64);
         let n = size.map(|s| ((s / step).ceil() as usize).clamp(1, PLACES));
         let at = |i: usize, j: usize| self.min[j] + (i as f64 + 0.5) * size[j] / n[j] as f64;
-        (0..n[0]).flat_map(|i| (0..n[1]).map(move |j| (i, j))).filter_map(|(i, j)| self.level_near(at(i, 0), at(j, 1), radius, tol)).collect()
+        let all = n[0] * n[1];
+        // A prime number of places on each time (more than `all`, so each comes once), about 0.62 of
+        // the way round when there are 100 each way.
+        let mut found = Vec::new();
+        for k in 0..all {
+            if self.work() >= most {
+                found.sort_by_key(|f: &(usize, _)| f.0);
+                return (found.into_iter().map(|f| f.1).collect(), false);
+            }
+            let place = k * HOP % all;
+            found.extend(self.level_near(at(place / n[1], 0), at(place % n[1], 1), radius, tol).map(|p| (place, p)));
+        }
+        found.sort_by_key(|f| f.0);
+        (found.into_iter().map(|f| f.1).collect(), true)
     }
 }
 
 /// The most places [`Columns::level_places`] starts from each way.
 const PLACES: usize = 100;
+/// How many places on it goes each time: a prime over `PLACES` squared.
+const HOP: usize = 16_183;
+/// What it costs to work out a triangle's heights in a circle, or how near its edges are, against
+/// passing it over.
+const WORKED_OUT: usize = 10;
+
+/// A triangle's lowest and highest w.
+fn heights(t: &[[f64; 3]; 3]) -> (f64, f64) {
+    (t[0][2].min(t[1][2]).min(t[2][2]), t[0][2].max(t[1][2]).max(t[2][2]))
+}
+
+/// How far (u, v) is from the upright box round a triangle: no part of the triangle is nearer.
+fn beside(t: &[[f64; 3]; 3], u: f64, v: f64) -> f64 {
+    let off = |x: f64, j: usize| (t[0][j].min(t[1][j]).min(t[2][j]) - x).max(x - t[0][j].max(t[1][j]).max(t[2][j])).max(0.0);
+    let (x, y) = (off(u, 0), off(v, 1));
+    (x * x + y * y).sqrt()
+}
 
 /// The lowest and highest w of the piece of a triangle inside the upright cylinder of `radius`
 /// round (u, v); None if none of it is.
@@ -515,17 +602,72 @@ pub mod tests {
             let (u, v, h) = c.level_near(1.0, v, 2.5, 0.1).unwrap();
             assert!((2.5..2.6).contains(&u) && (2.5..=2.51).contains(&v) && h == 3.0, "{u} {v} {h}");
         }
-        assert!(Columns::new(&cuboid([0.0; 3], [100.0, 4.99, 10.0])).level_places(1.0, 2.5, 0.1).is_empty());
+        assert!(Columns::new(&cuboid([0.0; 3], [100.0, 4.99, 10.0])).level_places(1.0, 2.5, 0.1, usize::MAX).0.is_empty());
         // All four walls of the frame have places, each good.
         let m = frame(6.0);
         let c = Columns::new(&m);
-        let places = c.level_places(1.0, 2.5, 0.1);
+        let places = c.level_places(1.0, 2.5, 0.1, usize::MAX).0;
         assert!(places.iter().all(|&(u, v, _)| c.level_under(u, v, 2.5, 0.1).is_some()));
         for side in [|p: &(f64, f64, f64)| p.0 < 6.0, |p: &(f64, f64, f64)| p.0 > 94.0, |p: &(f64, f64, f64)| p.1 < 6.0, |p: &(f64, f64, f64)| p.1 > 94.0] {
             assert!(places.iter().any(side));
         }
         // Beside the part there is none.
         assert_eq!(c.level_near(50.0, 50.0, 2.5, 0.1), None);
+    }
+
+    /// A closed half ball of `radius` about the origin, open side down, `wall` thick, in `n` steps
+    /// from rim to top.
+    fn cap(radius: f64, wall: f64, n: usize) -> Mesh {
+        let mut m = Mesh { points: Vec::new(), triangles: Vec::new(), shift: [0.0; 3] };
+        let round = 4 * n;
+        for r in [radius, radius - wall] {
+            for i in 0..=n {
+                let a = i as f64 / n as f64 * std::f64::consts::FRAC_PI_2;
+                m.points.extend((0..round).map(|j| {
+                    let b = j as f64 / round as f64 * std::f64::consts::TAU;
+                    [r * a.cos() * b.cos(), r * a.cos() * b.sin(), r * a.sin()]
+                }));
+            }
+        }
+        let mut quad = |a: usize, b: usize| {
+            for j in 0..round {
+                let k = (j + 1) % round;
+                m.triangles.extend([[a + j, a + k, b + k], [a + j, b + k, b + j]]);
+            }
+        };
+        for skin in 0..2 {
+            (0..n).for_each(|i| quad((skin * (n + 1) + i) * round, (skin * (n + 1) + i + 1) * round));
+        }
+        quad(0, (n + 1) * round);
+        m
+    }
+
+    #[test]
+    fn looking_for_level_places_under_a_round_part_takes_little_work() {
+        // Each place fails, on 16000 triangles, with circles up to a third of the part across.
+        let m = cap(30.0, 2.5, 45);
+        assert!(m.triangles.len() > 16_000);
+        for radius in [1.5, 2.5, 6.0, 11.0] {
+            let c = Columns::new(&m);
+            let (_, whole) = c.level_places(1.0, radius, 0.05, usize::MAX);
+            assert!(whole && c.work() < 8_000_000, "{radius}: {}", c.work());
+        }
+    }
+
+    #[test]
+    fn a_search_cut_short_has_places_from_all_over_the_part() {
+        let m = cuboid([0.0; 3], [100.0, 100.0, 5.0]);
+        let c = Columns::new(&m);
+        let (every, whole) = c.level_places(1.0, 2.5, 0.1, usize::MAX);
+        assert!(whole && every.len() == 10_000);
+        let all = c.work();
+        let c = Columns::new(&m);
+        let (some, whole) = c.level_places(1.0, 2.5, 0.1, all / 50);
+        assert!(!whole && some.len() < 1000 && c.work() < all / 40);
+        for (u, v) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            assert!(some.iter().any(|p| (p.0 > 50.0) == (u == 1) && (p.1 > 50.0) == (v == 1)));
+        }
+        assert!(some.iter().all(|p| every.contains(p)));
     }
 
     #[test]
