@@ -88,6 +88,19 @@ impl Mesh {
     /// The separate pieces of material, each as a mesh of its own: one body can hold several. The
     /// skin of a closed hollow is no piece.
     pub fn pieces(&self) -> Vec<Mesh> {
+        let whole = self.signed_volume();
+        self.skins().into_iter().filter(|m| m.signed_volume() * whole > 0.0).collect()
+    }
+
+    /// The skins of the closed hollows, each as a mesh of its own: in a mold not yet split, its
+    /// cavities. Those that run into each other are one.
+    pub fn hollows(&self) -> Vec<Mesh> {
+        let whole = self.signed_volume();
+        self.skins().into_iter().filter(|m| m.signed_volume() * whole < 0.0).collect()
+    }
+
+    /// The connected surfaces, each as a mesh of its own.
+    fn skins(&self) -> Vec<Mesh> {
         fn root(up: &mut [usize], mut i: usize) -> usize {
             while up[i] != i {
                 up[i] = up[up[i]];
@@ -109,7 +122,6 @@ impl Mesh {
         for t in &self.triangles {
             groups.entry(root(&mut up, t[0])).or_default().push(*t);
         }
-        let whole = self.signed_volume();
         groups
             .into_values()
             .map(|group| {
@@ -124,12 +136,11 @@ impl Mesh {
                 let triangles = group.iter().map(|t| t.map(&mut place)).collect();
                 Mesh { points, triangles, shift: self.shift }
             })
-            .filter(|m| m.signed_volume() * whole > 0.0)
             .collect()
     }
 
     /// The volume inside, less than 0 when the triangles face inward (the skin of a hollow).
-    fn signed_volume(&self) -> f64 {
+    pub fn signed_volume(&self) -> f64 {
         let o = self.points[0];
         self.triangles
             .iter()
@@ -322,6 +333,8 @@ pub mod tests {
         let m = Mesh::merged(&[cuboid([0.0; 3], [10.0; 3]), hollow, cuboid([20.0, 0.0, 14.0], [25.0, 5.0, 19.0])]);
         let boxes: Vec<_> = m.pieces().iter().map(Mesh::bounds).collect();
         assert_eq!(boxes, vec![([0.0; 3], [10.0; 3]), ([20.0, 0.0, 14.0], [25.0, 5.0, 19.0])]);
+        let hollows: Vec<_> = m.hollows().iter().map(Mesh::bounds).collect();
+        assert_eq!(hollows, vec![([2.0; 3], [4.0; 3])]);
         // Triangles that share places but not points still make one piece.
         let b = cuboid([0.0; 3], [10.0; 3]);
         let points = b.triangles.iter().flatten().map(|&i| b.points[i]).collect();

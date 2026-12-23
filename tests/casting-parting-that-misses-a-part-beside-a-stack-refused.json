@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "stacked-parts-and-one-apart.sc",
+  "params": {"body": [{"type": "body", "name": "Low"}, {"type": "body", "name": "High"}, {"type": "body", "name": "Apart"}], "parting": "height", "parting_height": 10, "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {"error": "invalid_input", "message": "misses `Apart`, so the cavity there would be closed inside one half: give a height that opens every part"}
+}

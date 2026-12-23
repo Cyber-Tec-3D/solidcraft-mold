@@ -28,6 +28,9 @@ const POUR_GRID: usize = 20;
 /// How far below a high point the spout and vents start, so they open into the cavity.
 const OVERLAP: f64 = 0.2;
 const MAX_PARTS: usize = 8;
+/// The most triangles the parts may have together for the block with their cavities to be read
+/// back: well under `host::MESH_LIMIT`, as faces that cross are cut into more.
+const CAVITY_TRIANGLES: usize = 12000;
 const TOP_COLOUR: &str = "#5b8def";
 const BOTTOM_COLOUR: &str = "#e8a33d";
 
@@ -210,11 +213,12 @@ pub fn flat_height(o_parting: Parting, face: &Option<(String, [f64; 3])>, f: Fra
     plan::parting_height(o_parting, bounds, &heights, &survey.counts(&heights), |h| survey.base_under(h), |h| survey.top_over(h)).map_err(|e| invalid("parting_height", e))
 }
 
-/// A separate piece of a part: its cavity has to open at the parting plane on its own.
+/// A separate piece of a part, or several whose cavities run into each other ([`joined`]): its
+/// cavity has to open at the parting plane on its own.
+#[derive(Clone)]
 struct Piece<'a> {
-    part: &'a str,
-    /// Whether the part has other pieces.
-    one_of_several: bool,
+    /// The part it is of (or parts), and whether that has other pieces.
+    of: Vec<(&'a str, bool)>,
     /// In the mold's frame.
     mesh: Mesh,
     bounds: Bounds,
@@ -240,7 +244,7 @@ fn pieces(prepared: &[Prepared], f: Frame) -> Vec<Piece<'_>> {
         let local = p.mesh.local(f);
         let meshes = local.pieces();
         if meshes.len() < 2 {
-            out.push(Piece { part: &p.part, one_of_several: false, mesh: local, bounds: exact, slack: plan::LEVEL, sag: 0.0 });
+            out.push(Piece { of: vec![(&p.part, false)], mesh: local, bounds: exact, slack: plan::LEVEL, sag: 0.0 });
             continue;
         }
         // Only the whole part's box is exact. The mesh was moved to meet its low corner, by no
@@ -250,10 +254,54 @@ fn pieces(prepared: &[Prepared], f: Frame) -> Vec<Piece<'_>> {
         let sag = host::mesh_sag((0..3).map(|i| exact.size(i)).fold(0.0, f64::max));
         out.extend(meshes.into_iter().map(|mesh| {
             let (min, max) = mesh.bounds();
-            Piece { part: &p.part, one_of_several: true, mesh, bounds: Bounds { min, max }, slack, sag }
+            Piece { of: vec![(&p.part, true)], mesh, bounds: Bounds { min, max }, slack, sag }
         }));
     }
     out
+}
+
+/// Whether the boxes of any two pieces meet, so that their cavities may be one.
+fn any_meet(pieces: &[Piece]) -> bool {
+    pieces.iter().enumerate().any(|(i, p)| {
+        pieces[i + 1..].iter().any(|q| {
+            let room = p.slack + p.sag + q.slack + q.sag;
+            (0..3).all(|k| p.bounds.min[k] <= q.bounds.max[k] + room && q.bounds.min[k] <= p.bounds.max[k] + room)
+        })
+    })
+}
+
+/// The pieces, with those whose cavities are one in the mold put together. `cavities` are the
+/// hollows of the block they were cut from, so SolidCraft has decided which run into each other.
+fn joined<'a>(pieces: &[Piece<'a>], cavities: &[Mesh]) -> Vec<Piece<'a>> {
+    let columns: Vec<Columns> = cavities.iter().map(Columns::new).collect();
+    let mut out: Vec<(Option<usize>, Piece)> = Vec::new();
+    for p in pieces {
+        // The cavity round a point well inside the piece: the middle of its longest column.
+        let s = Survey::new(&p.mesh, p.bounds, GRID);
+        let longest = (0..s.grid.columns())
+            .flat_map(|c| s.runs[c].iter().map(move |&(a, b)| (c, a, b)))
+            .max_by(|x, y| (x.2 - x.1).total_cmp(&(y.2 - y.1)));
+        let cavity = longest.and_then(|(c, a, b)| {
+            let ((u, v), w) = (s.grid.column(c), (a + b) / 2.0);
+            (0..cavities.len())
+                .filter(|&i| columns[i].runs(u, v).iter().any(|&(lo, hi)| lo <= w && w <= hi))
+                .min_by(|&x, &y| cavities[x].signed_volume().abs().total_cmp(&cavities[y].signed_volume().abs()))
+        });
+        match out.iter_mut().find(|(c, _)| c.is_some() && *c == cavity) {
+            Some((_, q)) => {
+                q.of.extend(&p.of);
+                q.mesh = Mesh::merged(&[q.mesh.clone(), p.mesh.clone()]);
+                for i in 0..3 {
+                    q.bounds.min[i] = q.bounds.min[i].min(p.bounds.min[i]);
+                    q.bounds.max[i] = q.bounds.max[i].max(p.bounds.max[i]);
+                }
+                q.slack = q.slack.max(p.slack);
+                q.sag = q.sag.max(p.sag);
+            }
+            None => out.push((cavity, p.clone())),
+        }
+    }
+    out.into_iter().map(|(_, p)| p).collect()
 }
 
 /// The pieces whose cavity a parting at `h` leaves closed inside one half, where the casting could
@@ -297,7 +345,7 @@ fn closed_inside(pieces: &[Piece], closed: &[Closed], survey: &Survey, h: f64) -
             ),
         );
     }
-    let one_part = pieces.iter().all(|p| p.part == pieces[0].part);
+    let one_part = pieces.iter().flat_map(|p| &p.of).all(|o| o.0 == pieces[0].of[0].0);
     let (base, each) = if one_part { ("the part's", "piece") } else { ("the lowest part's", "part") };
     // The middle of the heights where every piece has material, or where they meet.
     let lo = pieces.iter().map(|p| p.bounds.min[2]).fold(f64::NEG_INFINITY, f64::max);
@@ -310,11 +358,11 @@ fn closed_inside(pieces: &[Piece], closed: &[Closed], survey: &Survey, h: f64) -
     // The worst of them: those the plane misses, else those it only touches.
     let fails = closed.iter().map(|c| c.fails).find(|&x| x == "misses").unwrap_or("only touches");
     let mut at: Vec<String> = Vec::new();
-    for c in closed.iter().filter(|c| c.fails == fails) {
-        let name = match (one_part, c.piece.one_of_several) {
+    for &(part, one_of_several) in closed.iter().filter(|c| c.fails == fails).flat_map(|c| &c.piece.of) {
+        let name = match (one_part, one_of_several) {
             (true, _) => "a piece of it".to_string(),
-            (false, true) => format!("a piece of `{}`", c.piece.part),
-            (false, false) => format!("`{}`", c.piece.part),
+            (false, true) => format!("a piece of `{part}`"),
+            (false, false) => format!("`{part}`"),
         };
         if !at.contains(&name) {
             at.push(name);
@@ -340,15 +388,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.2, "Finding the parting plane")?;
     let survey = Survey::new(&local, bounds, GRID);
     let parting = flat_height(o.parting, &o.parting_face, f, &survey)?;
-    let pieces = pieces(&prepared, f);
-    let mut closed = closed_at(&pieces, parting);
-    if closed.len() < pieces.len() && closed.iter().any(|c| c.at_end) {
-        // The others may still open into another part's cavity: name only the sure ones.
-        closed.retain(|c| c.at_end);
-        return Err(closed_inside(&pieces, &closed, &survey, parting));
-    }
-    if closed.len() == pieces.len() {
-        return Err(closed_inside(&pieces, &closed, &survey, parting));
+    let mut pieces = pieces(&prepared, f);
+    let alone = closed_at(&pieces, parting);
+    // A piece the plane doesn't open may still open through another's cavity, if the two are one.
+    let may_join = !alone.is_empty() && any_meet(&pieces);
+    if !alone.is_empty() && !may_join {
+        return Err(closed_inside(&pieces, &alone, &survey, parting));
     }
     let undercuts = survey.undercuts(|_, _| parting);
 
@@ -359,6 +404,19 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mold = host::block(wmin, wmax, "Mold")?;
     let cavities: Vec<&str> = prepared.iter().map(|p| p.cavity.as_str()).collect();
     host::cut(&mold, &cavities)?;
+    // A mesh over SolidCraft's limit would end the run. The block's is no finer than the parts'.
+    let readable = all.triangles.len() <= CAVITY_TRIANGLES;
+    if may_join && readable {
+        pieces = joined(&pieces, &host::part_mesh(&mold, wmin, wmax)?.local(f).hollows());
+    }
+    let mut closed = closed_at(&pieces, parting);
+    if closed.len() == pieces.len() || closed.iter().any(|c| c.at_end) {
+        if !readable && closed.len() < pieces.len() {
+            // The others may still open into another part's cavity: name only the sure ones.
+            closed.retain(|c| c.at_end);
+        }
+        return Err(closed_inside(&pieces, &closed, &survey, parting));
+    }
 
     step(0.5, "Splitting the mold")?;
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));
