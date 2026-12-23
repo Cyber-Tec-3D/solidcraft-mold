@@ -1,0 +1,84 @@
+{
+ "commands": [
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 9,
+    "height": 12,
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "axis": "Z",
+    "operation": "new",
+    "body_name": "Boss"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 3,
+    "height": 11.2,
+    "base": [
+     0,
+     0,
+     0.8
+    ],
+    "axis": "Z",
+    "operation": "new",
+    "body_name": "Seat"
+   }
+  },
+  {
+   "command": "solid.combine",
+   "params": {
+    "target": "Boss",
+    "tools": [
+     "Seat"
+    ],
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 3,
+    "height": 11.2,
+    "base": [
+     0,
+     0,
+     0.8
+    ],
+    "axis": "Z",
+    "operation": "new",
+    "body_name": "Threaded insert"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 1.5,
+    "height": 8,
+    "base": [
+     0,
+     0,
+     5
+    ],
+    "axis": "Z",
+    "operation": "new",
+    "body_name": "Bore"
+   }
+  },
+  {
+   "command": "solid.combine",
+   "params": {
+    "target": "Threaded insert",
+    "tools": [
+     "Bore"
+    ],
+    "operation": "cut"
+   }
+  }
+ ]
+}
