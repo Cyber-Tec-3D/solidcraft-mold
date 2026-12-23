@@ -126,6 +126,14 @@ pub fn rod(d: f64, length: f64) -> f64 {
     PI * d * d / 4.0 * length
 }
 
+/// The plastic in the sprue on through the plate above the inserts (a holder's back, a mold
+/// base's top clamp plate), `thick` mm, `d` across, mm³: below the deepest of the press's seats
+/// (diameter, depth) cut in that plate, where the nozzle meets it.
+pub fn sprue_below_seats_mm3(thick: f64, d: f64, seats: &[(f64, f64)]) -> f64 {
+    let deepest = seats.iter().map(|x| x.1).fold(0.0, f64::max);
+    rod(d, (thick - deepest).max(0.0))
+}
+
 /// The shot and the press it needs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shot {
@@ -283,6 +291,18 @@ pub fn clear(runs: &[(f64, f64)], start: f64, way: Way, tol: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sprue_past_the_inserts_is_counted_below_the_seats() {
+        // 4.5 mm across, 30 mm long (a holder's back): 477.1 mm³; a 8 mm deep seat leaves 22 mm.
+        assert!((sprue_below_seats_mm3(30.0, 4.5, &[]) - 477.129).abs() < 0.01);
+        assert!((sprue_below_seats_mm3(30.0, 4.5, &[(40.0, 5.0), (12.0, 8.0)]) - 349.895).abs() < 0.01);
+        // A mold base's 15 mm top clamp plate: 238.56 mm³, the hole measured in its plate; with a
+        // 10 mm bushing seat, 5 mm of it; a seat as deep as the plate leaves none.
+        assert!((sprue_below_seats_mm3(15.0, 4.5, &[]) - 238.565).abs() < 0.01);
+        assert!((sprue_below_seats_mm3(15.0, 4.5, &[(12.0, 10.0)]) - 79.522).abs() < 0.01);
+        assert_eq!(sprue_below_seats_mm3(15.0, 4.5, &[(12.0, 15.0)]), 0.0);
+    }
 
     #[test]
     fn layouts_are_two_columns_centred_on_the_part() {

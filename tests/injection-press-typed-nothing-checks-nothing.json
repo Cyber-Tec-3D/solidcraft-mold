@@ -1,0 +1,29 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "press": "typed",
+    "cooling": false,
+    "ejectors": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "source": "typed in",
+          "verdict": "nothing checked: no size typed in",
+          "checks": [],
+          "not_known": [
+            "largest mold",
+            "tie bars",
+            "mold height",
+            "opening stroke",
+            "shot",
+            "clamp force",
+            "nozzle"
+          ]
+        }
+      }
+    }
+  }
+}

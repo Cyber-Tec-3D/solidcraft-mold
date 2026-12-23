@@ -1105,19 +1105,153 @@
               "minimum": 1,
               "unit": "MPa"
             },
+            "press": {
+              "type": "string",
+              "title": "Press",
+              "description": "Checks the mold against a press: it fits, or why not. Only a press with the maker's own numbers can \"fit\"; an estimate says so. No press: no check.",
+              "default": "none",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "No press"
+                },
+                {
+                  "const": "lns-150a",
+                  "title": "LNS 150A (hand press)"
+                },
+                {
+                  "const": "galomb-b-100",
+                  "title": "Galomb B-100 (hand press)"
+                },
+                {
+                  "const": "morgan-mrg-c1a",
+                  "title": "Morgan-Press MRG-C1A"
+                },
+                {
+                  "const": "morgan-mrg-m1a",
+                  "title": "Morgan-Press MRG-M1A"
+                },
+                {
+                  "const": "emco-999",
+                  "title": "EMCO 999 (hand press, estimate)"
+                },
+                {
+                  "const": "typed",
+                  "title": "Sizes I type in"
+                }
+              ]
+            },
             "press_shot": {
               "type": "number",
               "title": "Press's shot size (cm\u00b3)",
               "description": "To check the shot fits; 0 if you don't know.",
               "default": 0,
-              "minimum": 0
+              "minimum": 0,
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "in": [
+                  "none",
+                  "typed"
+                ]
+              }
             },
             "press_clamp": {
               "type": "number",
               "title": "Press's clamp force (kN)",
               "description": "To check the mold stays shut; 0 if you don't know.",
               "default": 0,
-              "minimum": 0
+              "minimum": 0,
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "in": [
+                  "none",
+                  "typed"
+                ]
+              }
+            },
+            "press_mold_length": {
+              "type": "number",
+              "title": "Press's largest mold, length",
+              "description": "Across the clamp: the platen, or the largest mold the maker gives. 0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_mold_width": {
+              "type": "number",
+              "title": "Press's largest mold, width",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_tie_bars_across": {
+              "type": "number",
+              "title": "Gap between the tie bars, across",
+              "description": "Clear, between the bars. 0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_tie_bars_front": {
+              "type": "number",
+              "title": "Gap between the tie bars, front to back",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_min_height": {
+              "type": "number",
+              "title": "Least mold height",
+              "description": "The press closes to this: a lower mold needs a riser. 0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_max_height": {
+              "type": "number",
+              "title": "Most mold height",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_stroke": {
+              "type": "number",
+              "title": "Press opening stroke",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
             },
             "draft_angle": {
               "type": "number",
