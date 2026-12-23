@@ -1,0 +1,17 @@
+{
+  "entry": "sand-core",
+  "design": "flanged-pipe.sc",
+  "params": {
+    "taper": 0.00001,
+    "hole_face": [{"type": "face", "body": "Pipe", "point": [8, 0, 30]}]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "core_volume_cm3": 31.771,
+        "narrow_diameter_mm": 16
+      }
+    },
+    "model": {"body_count": 5, "total": {"volume_mm3": 363911.8}}
+  }
+}

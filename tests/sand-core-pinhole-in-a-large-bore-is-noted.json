@@ -1,0 +1,11 @@
+{
+  "entry": "sand-core",
+  "design": "hole-openings.sc",
+  "params": {
+    "hole_face": [{"type": "face", "body": "Pinhole", "point": [-50, 0, 150]}]
+  },
+  "expect": {
+    "reply": {"result": {"part": "Pinhole", "hole_wall_open": true}},
+    "model": {"body_count": 6}
+  }
+}

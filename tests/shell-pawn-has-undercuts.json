@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "pawn.sc",
+  "params": {},
+  "expect": {"reply": {"result": {"undercuts": [{"half": "top"}]}}, "model": {"body_count": 3}}
+}

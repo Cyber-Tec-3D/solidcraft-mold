@@ -1,0 +1,21 @@
+{
+  "entry": "sand-core",
+  "design": "odd-holes.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Rounded",
+        "point": [
+          92,
+          0,
+          15
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "no rounded edge"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "cup.sc",
+  "params": {},
+  "expect": {"error": "unsupported", "message": "is open"}
+}

@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {"pull": "X", "parting": "height", "parting_height": 0},
+  "expect": {"error": "unsupported", "message": "does not open the cavity"}
+}

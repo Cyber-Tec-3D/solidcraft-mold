@@ -1,0 +1,23 @@
+{
+  "entry": "modular-box",
+  "design": "cylinder.sc",
+  "params": {
+    "estimate_filler": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inside_mm": [
+          50.8,
+          50.8,
+          63.5
+        ],
+        "fill_to": 38.1,
+        "corner_ml": 21.1
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "entry": "shell-mold",
+  "design": "figure-on-3mm-base.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "charge": {
+          "volume_cm3": 10.4,
+          "weight_g": 11,
+          "tolerance_percent": 5
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

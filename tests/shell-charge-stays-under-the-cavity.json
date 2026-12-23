@@ -1,0 +1,22 @@
+{
+  "entry": "shell-mold",
+  "design": "short-bar.sc",
+  "params": {
+    "part_wall": 2.65,
+    "density": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "charge": {
+          "volume_cm3": 0.938,
+          "weight_g": 0.938,
+          "tolerance_percent": 5
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
