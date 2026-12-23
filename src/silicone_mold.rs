@@ -1274,11 +1274,12 @@ fn support_insert_footprint(g: &SupportGeom, footprint: SupportFootprint) -> (Ve
 
 /// Host calls the backing insert's slab takes: the outline prism draws and extrudes every region
 /// on its own and a line per loop (`4 * regions + loops`), and an empty footprint (no mesh
-/// outline) is boxed directly by `oriented_slab_span` in one call.
+/// outline) is boxed directly by `oriented_slab_span` in one call, and one more to turn the box on
+/// a tilted face.
 fn support_insert_prism_calls(g: &SupportGeom, footprint: SupportFootprint) -> usize {
     let (loops, _, _) = support_insert_footprint(g, footprint);
     if loops.is_empty() {
-        return 1;
+        return 1 + usize::from(g.fp.is_some_and(|fp| !fp.axis_aligned()));
     }
     4 * keepout::grouped(&loops).len() + loops.len()
 }
@@ -2111,72 +2112,224 @@ fn curved_peg_anchors(
     Ok(out)
 }
 
-/// Host calls kept back after growing the layer for the rest of the mold run: pour holes and
-/// vents, inserts and pegs, splitting, keys and framing. High density is refused when it would
-/// eat into this.
-fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize) -> usize {
-    // The base 22 covers the rest of the mold run; two more reserve measures of pieces split off
-    // the silicone layer (one per silicone-creation cut, only when a split note lacks volumes).
-    let mut tail = 24usize;
-    let floor_caps_pour = o.floor == Some(o.pour_from.as_side());
-    let pour_side_exposed = o.exposed == Some(o.pour_from.as_side()) && !floor_caps_pour;
-    let pour_open = o.open_top || pour_side_exposed;
-    if o.open_top && !pour_side_exposed {
-        tail += 2;
+/// What a run will cut, all known before its first edit: what its host calls are counted from.
+#[derive(Clone, Copy)]
+struct RunCuts<'a> {
+    support_geom: &'a [SupportGeom],
+    /// Loose inserts the user placed.
+    placed: usize,
+    /// Places that get a door or a loose insert (`door_regions`); `None` when the run looks for none.
+    doors: Option<usize>,
+    by_offset: bool,
+}
+
+impl RunCuts<'_> {
+    /// Whether the supported faces are backed by pieces that follow them (`make`'s `conformal`): one
+    /// curved face sends all of them that way.
+    fn conformal(&self) -> bool {
+        self.support_geom.iter().any(|g| !g.is_flat())
     }
-    if !pour_open {
-        tail += 5 + o.vents;
+}
+
+/// The columns the mother mold locks on with the heights each traps, and those columns grouped into
+/// the pieces that free them, for a run with `inserts` inserts. `None` when the run cuts no doors:
+/// Doors off, or the halves and the inserts already are the most pieces allowed. `make` works this
+/// out once, for the host-call budget and for the cuts themselves.
+fn door_regions(o: &Options, survey: &Survey, undercuts: &[plan::Undercut], inserts: usize) -> Option<(Vec<(plan::Undercut, f64, f64)>, Vec<layout::Trapped>)> {
+    let pieces_used = 2 + inserts;
+    if !o.doors || o.max_pieces <= pieces_used {
+        return None;
     }
-    if floor_caps_pour {
-        tail += capped_port_calls(o);
+    let locked: Vec<(plan::Undercut, f64, f64)> = undercuts
+        .iter()
+        .map(|u| {
+            let (w0, w1) = Survey::gap(&survey.runs[u.column], u.height, u.top);
+            (*u, w0, w1)
+        })
+        .collect();
+    let regions = layout::trapped(&survey.grid, &locked, o.max_pieces - pieces_used);
+    Some((locked, regions))
+}
+
+/// Host calls the door loop takes: its step, then a door or loose insert is a box, a copy, an
+/// intersection and a cut (each with a join if it splits), a rename and a colour.
+fn door_calls(doors: Option<usize>) -> usize {
+    doors.map_or(0, |n| 1 + 8 * n)
+}
+
+/// Host calls the pour side takes: the picked points' sketches (one read each, for the pour point
+/// and for the vents), then an open top's box and cut (and its join), or the mold's size, a pour
+/// hole of two cuts, a cut a vent, and the probes that place them.
+fn port_calls(o: &Options, cuts: &RunCuts) -> usize {
+    let sketches = |items: &[Value]| {
+        let ids: std::collections::HashSet<u64> = items.iter().filter_map(|i| i.get("sketch").and_then(Value::as_u64)).collect();
+        ids.len()
+    };
+    let mut n = sketches(&o.pour_at) + sketches(&o.vents_at);
+    let capped = o.floor == Some(o.pour_from.as_side());
+    let exposed_on_pour = o.exposed == Some(o.pour_from.as_side()) && !capped;
+    if o.open_top && !exposed_on_pour {
+        n += 3;
+    }
+    if o.open_top || exposed_on_pour {
+        return n;
+    }
+    n += 3 + if o.vents_at.is_empty() { o.vents } else { o.vents_at.len() };
+    if capped {
+        n += capped_port_calls(o);
+    } else if !cuts.support_geom.is_empty() && o.support_offset < -0.05 {
+        // Thinner silicone: one probe for the automatic pour hole and one for the automatic vents.
+        n += usize::from(o.pour_at.is_empty()) + usize::from(o.vents_at.is_empty() && o.vents > 0);
+    }
+    n
+}
+
+/// Host calls one retention peg takes: its shaft, two ribs, a head, and a stake's hole.
+fn peg_calls(o: &Options) -> usize {
+    1 + if matches!(o.peg_lock, PegLock::Ribs | PegLock::Both) { 2 } else { 0 }
+        + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 }
+        + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 }
+}
+
+/// The most host calls the inserts take: a backing piece for each supported face, the placed
+/// inserts, and the filler that makes thinner silicone over a curved face without an insert.
+fn insert_calls(o: &Options, cuts: &RunCuts) -> usize {
+    // Placed: step, box, copy, intersection and cut (each with a join if it splits), rename, colour.
+    let mut n = 9 * cuts.placed;
+    let changing = o.support_offset.abs() > 0.05;
+    let thinner = o.support_offset < -0.05;
+    let conformal = cuts.conformal();
+    if conformal && (o.support_insert || changing) {
+        // The faces' surfaces are removed together at the end.
+        n += 1;
+    }
+    if !o.support_insert {
+        if conformal && thinner {
+            // Copy, unstitch, two thickenings, copy, intersection and cut (each with a join), the
+            // cut out of the silicone, and the join to the mold (with a join of its own).
+            n += 12 * cuts.support_geom.len();
+        }
+        return n;
+    }
+    let t = support_layer(o);
+    let d = (2.0 * o.peg_length.fraction() * t / 3.0).clamp(1.2, 6.0);
+    let plate = o.support_style == SupportStyle::Plate;
+    let mut peg_budget = MAX_PEGS_RUN;
+    for g in cuts.support_geom {
+        n += if conformal {
+            // Step, rename, colour and size; the trim off the part (with a join); and the piece:
+            // thinner is the filler above without its join to the mold; thicker is a copy,
+            // intersection and cut (each with a join) with the tool the layer made; the same
+            // thickness makes that tool first (copy, unstitch, thicken).
+            6 + if thinner { 10 } else if changing { 5 } else { 8 }
+        } else {
+            // Step, the slab, copy, intersection and cut (each with a join), rename, colour.
+            8 + support_insert_prism_calls(g, o.support_footprint)
+        };
+        if o.finger_notch && plate && g.is_flat() {
+            n += 1;
+        }
+        if !o.pegs {
+            continue;
+        }
+        // The probe that keeps the pegs with material behind them and the join of what they are
+        // made of, and one more probe for where they start (on a curved face, or on a face with no
+        // mesh outline over the stepped layer).
+        n += 2 + usize::from(conformal || (!cuts.by_offset && g.outline.is_empty()));
+        // The most pegs: the face's own layout while the run's peg limit is far off. Near it the
+        // layout depends on how many pegs the earlier faces really got, so what may be left counts.
+        let available = MAX_PEGS.min(peg_budget);
+        let pegs = if conformal {
+            available
+        } else if available == MAX_PEGS {
+            peg_layout(g.lo, g.hi, &g.outline, t, o.peg_length.fraction(), available).0.len()
+        } else {
+            peg_points(g.lo, g.hi, d, MAX_PEGS).len().min(available)
+        };
+        peg_budget -= pegs;
+        n += pegs * peg_calls(o);
+    }
+    n
+}
+
+/// Host calls between the budget check and the layer: the mold's block, and for a stacked layer
+/// over changed supported faces the copy the outlines are read from (copy, move its faces, size,
+/// two calls for its mesh, and two more when it is in a component).
+fn before_layer_calls(o: &Options, cuts: &RunCuts) -> usize {
+    let shifted = !cuts.by_offset && !cuts.support_geom.is_empty() && o.support_offset.abs() > 0.05;
+    1 + if shifted { 7 } else { 0 }
+}
+
+/// Host calls the exact offset layer takes, to the finished silicone body.
+fn offset_layer_calls(o: &Options, cuts: &RunCuts) -> usize {
+    let changing = !cuts.support_geom.is_empty() && o.support_offset.abs() > 0.05;
+    let cavity = if changing && !cuts.conformal() {
+        // Copy, move its faces, cut (with a join if it splits), remove the copy.
+        5
+    } else if changing && o.support_offset > 0.05 {
+        // The cut, then per face: copy, unstitch, thicken, cut (with a join), and the insert's tool.
+        2 + cuts.support_geom.len() * (5 + usize::from(o.support_insert))
+    } else {
+        2
+    };
+    // Step, box, then the mold and the part cut from it, each with a measure and a join if it splits.
+    cavity + 2 + 2 * 3
+}
+
+/// Host calls kept back for everything after the silicone layer is grown: cutting it out of the
+/// mold, the floor, pour holes and vents, inserts and pegs, splitting, doors, keys, the second
+/// parting and framing. Both layer methods' estimates and the outline's slab choice use it, so a
+/// cut added to `make` is added here once.
+fn outline_tail_reserve(o: &Options, cuts: &RunCuts) -> usize {
+    let mut tail = 0;
+    if !cuts.by_offset {
+        // The mold cut by the layer (with a join if it splits), a step, the layer cut by the part
+        // (with a measure and a join), and its rename.
+        tail += 2 + 1 + 3 + 1;
+        if o.exposed.is_some() {
+            // The box the layer is kept inside, and that intersection with its measure and join.
+            tail += 4;
+        }
+        if !cuts.support_geom.is_empty() && o.support_offset.abs() > 0.05 {
+            // The shifted copy is removed.
+            tail += 1;
+        }
+        tail += flatten_run_calls(cuts.support_geom);
     }
     if o.floor.is_some() {
-        tail += 2;
+        // Slab, join, and a join of its own if the mold was in pieces.
+        tail += 3;
     }
-    let changing = o.support_offset.abs() > 0.05;
-    if o.support_insert || changing {
-        let t = support_layer(o);
-        let length = o.peg_length.fraction() * t;
-        let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
-        let per_peg = 1
-            + if matches!(o.peg_lock, PegLock::Ribs | PegLock::Both) { 2 } else { 0 }
-            + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 }
-            + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 };
-        for g in support_geom {
-            let loops = g.outline.len();
-            if !g.is_flat() {
-                // A curved (conformal) insert: face surface tools plus up to the peg cap.
-                if o.support_insert {
-                    tail += 20 + if o.pegs { MAX_PEGS * per_peg + 2 } else { 0 };
-                }
-                continue;
-            }
-            if !o.support_insert {
-                continue;
-            }
-            let pegs = if o.pegs { peg_points(g.lo, g.hi, d, MAX_PEGS).len() } else { 0 };
-            let notch = if o.finger_notch && o.support_style == SupportStyle::Plate { 1 } else { 0 };
-            let probe = if o.pegs { if loops > 0 { 1 } else { 2 } } else { 0 };
-            let prism = support_insert_prism_calls(g, o.support_footprint);
-            let merge = if o.pegs && pegs > 0 { 1 } else { 0 };
-            tail += 9 + notch + probe + prism + merge + pegs * per_peg;
-        }
-        tail += flatten_run_calls(support_geom);
-    }
-    tail += 7 * placed;
+    // The step before the pour hole.
+    tail += 1 + port_calls(o, cuts);
+    tail += insert_calls(o, cuts);
+    // The silicone's volume, a step, the split, the pieces' sizes and two names.
+    tail += 1 + 1 + 4;
+    tail += door_calls(cuts.doors);
     if o.keys.is_some() {
-        tail += 10;
-    }
-    if o.doors {
-        tail += 25;
+        // Step, two probes, and a bump and a socket for each of up to three keys.
+        tail += 9;
     }
     if o.lid {
+        // Step, plate, lip, name, colour.
         tail += 5;
     }
-    if matches!(o.second, Second::Face(_) | Second::Axis(_, _)) {
-        tail += 10;
+    if !matches!(o.second, Second::None) {
+        // A step, then per half: size, split, name, colour, size of the new piece. A picked face is
+        // looked up first.
+        tail += 1 + 5 * if o.second_splits == Splits::Both { 2 } else { 1 };
+        tail += usize::from(matches!(o.second, Second::Face(_)));
     }
-    tail
+    // Three colours, hiding the part, laying out, looking for specks and removing them, the last
+    // step, and selecting and framing what was made.
+    tail + 3 + usize::from(o.hide_part) + usize::from(o.lay_out) + 2 + 1 + 2
+}
+
+/// Host calls the silicone layer may take, with `made` calls behind the budget check: what the
+/// rest of the run leaves of the 256. The estimate and the layer itself both pick their slabs by
+/// this one number, so they pick the same ones.
+fn layer_budget(o: &Options, cuts: &RunCuts, made: usize) -> usize {
+    256usize.saturating_sub(made + before_layer_calls(o, cuts) + outline_tail_reserve(o, cuts))
 }
 
 /// Split smooth sections into runs for multi-section lofts. A run spans at most `max_span` section
@@ -2263,9 +2416,9 @@ fn stepped_slabs(o: &Options, mesh: &Mesh, bounds: &Bounds, count: usize, calls_
 /// are kept. `Method::Loft` refuses
 /// before reaching here when the slabs cannot be lofted within that tolerance, and again here as a
 /// backstop (including the shifted support copy). Stepped: each slab extruded and joined, at
-/// standard or high density. Refuses up front when the host calls it needs would leave too few for
-/// the rest of the run.
-fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: usize) -> Result<(String, bool, bool), PluginError> {
+/// standard or high density. Refuses when it needs more than the `budget` host calls the rest of
+/// the run leaves it (`layer_budget`).
+fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget: usize) -> Result<(String, bool, bool), PluginError> {
     if !outline::resolution_ok(bounds, o.silicone) {
         return Err(PluginError::Unsupported(format!(
             "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer, or set Silicone layer built by to Exact offset",
@@ -2276,11 +2429,10 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     let count = o.outline_density.slabs();
     let want_smooth = o.outline_smooth || o.method == Method::Loft;
     let cell = outline::cell(bounds, o.silicone);
-    let calls_left = 256usize.saturating_sub(host::calls() + tail);
     let (slabs, wider) = if want_smooth {
         (outline::slabs(local, bounds, o.silicone, count), false)
     } else {
-        stepped_slabs(o, local, bounds, count, calls_left)
+        stepped_slabs(o, local, bounds, count, budget)
     };
     let sections = if want_smooth { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
     if want_smooth && sections.is_none() && o.method == Method::Loft {
@@ -2295,7 +2447,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
         let n = sections.len();
         let (runs, _, _, _) = smooth_runs(&sections, cell, 3);
         let cost = smooth_runs_cost(n, runs.len());
-        if host::calls() + cost + tail > 256 {
+        if cost > budget {
             let ways = if o.method == Method::Loft {
                 "pick standard density, choose Stacked outlines without smoothing, or use the exact offset"
             } else {
@@ -2334,7 +2486,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     }
     let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
     let cost = 4 * loops + count + 2;
-    if host::calls() + cost + tail > 256 {
+    if cost > budget {
         let ways = if want_smooth {
             "use standard density, choose Simplified prism, or use the exact offset"
         } else {
@@ -2387,7 +2539,7 @@ fn prism_cost(loops: usize) -> usize {
 /// Gives the body and how many outline points it was built from. One piece and a handful of host
 /// calls, whatever the part's faces; refuses up front when the host calls would leave too few for
 /// the rest of the run.
-fn grown_by_prism(o: &Options, f: Frame, bounds: &Bounds, local: &Mesh, tail: usize) -> Result<(String, usize), PluginError> {
+fn grown_by_prism(o: &Options, f: Frame, bounds: &Bounds, local: &Mesh, budget: usize) -> Result<(String, usize), PluginError> {
     if !outline::resolution_ok(bounds, o.silicone) {
         return Err(PluginError::Unsupported(format!(
             "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer, or set Silicone layer built by to Exact offset",
@@ -2400,7 +2552,7 @@ fn grown_by_prism(o: &Options, f: Frame, bounds: &Bounds, local: &Mesh, tail: us
         return Err(PluginError::Unsupported("the part has no material to grow a layer round".into()));
     }
     let cost = prism_cost(loops.len());
-    if host::calls() + cost + tail > 256 {
+    if cost > budget {
         return Err(PluginError::Unsupported(format!(
             "the simplified prism layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: turn off features the rest of the mold needs (pegs, doors, keys, lid), pick fewer pieces, or choose Stacked outlines"
         )));
@@ -2497,67 +2649,16 @@ fn capped_hole_start(exposed_w: f64) -> f64 {
 }
 
 /// A preflight estimate of the host calls a run will need, made before any edit so an over-budget
-/// combination is refused with suggestions instead of hitting SolidCraft's 256-call limit halfway.
-fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[usize], placed: usize, by_offset: bool, local: &Mesh, bounds: &Bounds) -> Result<usize, PluginError> {
-    // The base 45 covers the run; two more reserve measures of pieces split off the silicone
-    // layer (one per silicone-creation cut, only when a split note lacks volumes).
-    let mut est = 47 + host::placing_calls();
-    est += 6 * o.max_pieces.saturating_sub(2);
-    if o.keys.is_some() {
-        est += 10;
-    }
-    if o.lid {
-        est += 5;
-    }
-    if matches!(o.second, Second::Face(_) | Second::Axis(_, _)) {
-        est += 12;
-    }
-    if o.floor == Some(o.pour_from.as_side()) {
-        est += capped_port_calls(o);
-    }
-    if placed > 0 {
-        est += 6 * placed;
-    }
-    let changing = o.support_offset.abs() > 0.05;
-    if (o.support_insert || changing) && !support_idx.is_empty() {
-        if outline_flattens_support(o, support_idx, by_offset) {
-            est += flatten_run_calls(support_geom);
-        }
-        let t = support_layer(o);
-        let per_peg = 1
-            + if matches!(o.peg_lock, PegLock::Ribs | PegLock::Both) { 2 } else { 0 }
-            + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 }
-            + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 };
-        let mut peg_budget = MAX_PEGS_RUN;
-        for g in support_geom {
-            if !o.support_insert {
-                continue;
-            }
-            let base = if g.fp.is_none() {
-                24
-            } else if by_offset {
-                6
-            } else if !g.outline.is_empty() {
-                10 + support_insert_prism_calls(g, o.support_footprint)
-            } else {
-                9 + support_insert_prism_calls(g, o.support_footprint)
-            };
-            est += base;
-            if o.pegs && peg_budget > 0 {
-                let available = MAX_PEGS.min(peg_budget);
-                let pegs = if let Some(fp) = g.fp.as_ref() {
-                    let (points, _, _) = peg_layout(g.lo, g.hi, &g.outline, t, o.peg_length.fraction(), available);
-                    let _ = fp;
-                    points.len()
-                } else {
-                    available
-                };
-                peg_budget = peg_budget.saturating_sub(pegs);
-                est += pegs * per_peg + 2;
-            }
-        }
-    }
-    if !by_offset {
+/// combination is refused with suggestions instead of hitting SolidCraft's 256-call limit halfway:
+/// the `made` calls before it, the layer, and what comes before and after the layer. Every join a
+/// cut may need is counted, so a run makes no more calls than this. Two things can't be known yet
+/// and are checked when they are: outlines read from a shifted copy (`grown_by_outline` keeps them
+/// to the budget) and loose pieces the parting leaves (`make` checks them against this estimate).
+fn estimate_run_calls(o: &Options, cuts: &RunCuts, made: usize, local: &Mesh, bounds: &Bounds) -> Result<usize, PluginError> {
+    let mut est = made + before_layer_calls(o, cuts) + outline_tail_reserve(o, cuts);
+    if cuts.by_offset {
+        est += offset_layer_calls(o, cuts);
+    } else {
         if !outline::resolution_ok(bounds, o.silicone) {
             return Err(invalid(
                 "silicone_wall",
@@ -2578,11 +2679,11 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
             let count = o.outline_density.slabs();
             let want_smooth = o.outline_smooth || o.method == Method::Loft;
             let cell = outline::cell(bounds, o.silicone);
-            let calls_left = 256usize.saturating_sub(est);
+            let budget = layer_budget(o, cuts, made);
             let (slabs, _) = if want_smooth {
                 (outline::slabs(local, bounds, o.silicone, count), false)
             } else {
-                stepped_slabs(o, local, bounds, count, calls_left)
+                stepped_slabs(o, local, bounds, count, budget)
             };
             let sections = if want_smooth { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
             if o.method == Method::Loft && sections.is_none() {
@@ -2764,7 +2865,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             g.flatten = flatten_footprint(o, &mesh, g, &label)?;
         }
     }
-    let estimate = estimate_run_calls(o, &support_geom, &support_idx, insert_idx.len(), by_offset, &local, &bounds)?;
+    let inserts = insert_idx.len() + if o.support_insert { support_idx.len() } else { 0 };
+    let door_cuts = door_regions(o, &survey, &undercuts, inserts);
+    let cuts = RunCuts {
+        support_geom: &support_geom,
+        placed: insert_idx.len(),
+        doors: door_cuts.as_ref().map(|(_, regions)| regions.len()),
+        by_offset,
+    };
+    let made_before = host::calls();
+    let estimate = estimate_run_calls(o, &cuts, made_before, &local, &bounds)?;
     if estimate > 256 {
         let (field, ways) = if by_offset {
             ("support_faces", "pick fewer supported faces or pegs, use a simpler peg lock or clamped roots, set fewer pieces, turn off doors/keys/lid, or use the exact offset's thinner support options".to_string())
@@ -2931,7 +3041,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         silicone_split.cut(&silicone, json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
         silicone_split.cut(&silicone, json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
     } else {
-        let tail = outline_tail_reserve(o, &support_geom, insert_idx.len());
+        let budget = layer_budget(o, &cuts, made_before);
         let grown = if thickness_changes {
             if support_idx.len() >= list.len() {
                 return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
@@ -2946,17 +3056,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let tloc = tmesh.local(f);
             let (ta, tb) = (f.local(tmin), f.local(tmax));
             let tbounds = Bounds { min: [0, 1, 2].map(|i| ta[i].min(tb[i])), max: [0, 1, 2].map(|i| ta[i].max(tb[i])) };
-            let (g, smooth, wider) = grown_by_outline(o, f, &tloc, &tbounds, tail)?;
+            let (g, smooth, wider) = grown_by_outline(o, f, &tloc, &tbounds, budget)?;
             run("solid.remove", json!({"bodies": [tool]}))?;
             outline_smoothed = smooth;
             outline_wider = wider;
             g
         } else if by_prism {
-            let (g, points) = grown_by_prism(o, f, &bounds, &local, tail)?;
+            let (g, points) = grown_by_prism(o, f, &bounds, &local, budget)?;
             prism_points = points;
             g
         } else {
-            let (g, smooth, wider) = grown_by_outline(o, f, &local, &bounds, tail)?;
+            let (g, smooth, wider) = grown_by_outline(o, f, &local, &bounds, budget)?;
             outline_smoothed = smooth;
             outline_wider = wider;
             g
@@ -3645,6 +3755,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         // the largest piece on each side taking the half's name.
         let mut pieces: Vec<String> = vec![mold.clone()];
         pieces.extend(created);
+        // Pieces beyond the two halves can't be counted before the edit. Each takes three calls more
+        // than the estimate: its size, name and colour.
+        let loose = pieces.len().saturating_sub(2);
+        if estimate + 3 * loose > 256 {
+            return Err(PluginError::Unsupported(format!(
+                "the parting would leave {loose} loose mold piece{} beside the halves, and naming them takes this run to about {} host calls, more than the 256 it may make: pick fewer Faces needing solid support, turn off Retention pegs, Removable doors for undercuts or Registration keys, or move the Parting plane",
+                if loose == 1 { "" } else { "s" },
+                estimate + 3 * loose
+            )));
+        }
         let refs: Vec<&str> = pieces.iter().map(String::as_str).collect();
         let measured = boxes_and_shells(&refs)?;
         let mut top_side: Vec<(String, f64, Option<u64>)> = Vec::new();
@@ -3706,21 +3826,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut door_list: Vec<Value> = Vec::new();
     let mut door_boxes: Vec<Bounds> = insert_boxes.clone();
     let mut top_doors: Vec<String> = Vec::new();
-    let pieces_used = 2 + insert_bodies.len();
-    if o.doors && o.max_pieces > pieces_used {
+    if let Some((locked, regions)) = &door_cuts {
         step(0.8, "Cutting the doors")?;
-        let locked: Vec<(plan::Undercut, f64, f64)> = undercuts
-            .iter()
-            .map(|u| {
-                let (w0, w1) = Survey::gap(&survey.runs[u.column], u.height, u.top);
-                (*u, w0, w1)
-            })
-            .collect();
-        let regions = layout::trapped(&survey.grid, &locked, o.max_pieces - pieces_used);
         let tol = 1e-3 * survey.grid.bounds.size(2).max(1.0);
         let cell = (survey.grid.bounds.size(0) / survey.grid.n as f64, survey.grid.bounds.size(1) / survey.grid.n as f64);
         let reach = (0.02 * survey.grid.bounds.size(2)).max(0.5);
-        for t in &regions {
+        for t in regions {
             let b = &t.bounds;
             let near = f.world(b.mid(0), b.mid(1), b.mid(2)).map(plan::round);
             let travel = |w: &Way| if w.sign > 0.0 { blk.max[w.axis] - b.max[w.axis] } else { b.min[w.axis] - blk.min[w.axis] };
@@ -4147,6 +4258,10 @@ mod tests {
         let empty = geom(Vec::new());
         assert_eq!(support_insert_prism_calls(&empty, SupportFootprint::Tight), 1);
         assert_eq!(support_insert_prism_calls(&empty, SupportFootprint::Plate), 1);
+        // On a tilted face that box is turned to the face too.
+        let (n, e1) = ([0.6, 0.0, 0.8], [0.8, 0.0, -0.6]);
+        let tilted = SupportGeom { fp: Some(FacePlane { c: [0.0; 3], n, e1, e2: [0.0, 1.0, 0.0] }), ..empty };
+        assert_eq!(support_insert_prism_calls(&tilted, SupportFootprint::Tight), 2);
     }
 
     #[test]
@@ -4177,18 +4292,156 @@ mod tests {
         let bounds = Bounds { min: lo, max: hi };
         let delta = support_insert_prism_calls(&studded, SupportFootprint::Tight) - support_insert_prism_calls(&single, SupportFootprint::Tight);
         assert_eq!(delta, 12);
-        let tail = |g: &SupportGeom| outline_tail_reserve(&o, std::slice::from_ref(g), 0);
+        fn one(g: &SupportGeom) -> RunCuts<'_> {
+            RunCuts { support_geom: std::slice::from_ref(g), placed: 0, doors: None, by_offset: false }
+        }
+        let tail = |g: &SupportGeom| outline_tail_reserve(&o, &one(g));
         assert_eq!(tail(&studded) - tail(&single), delta);
-        let estimate = |g: &SupportGeom| estimate_run_calls(&o, std::slice::from_ref(g), &[0], 0, false, &local, &bounds).unwrap();
+        let estimate = |g: &SupportGeom| estimate_run_calls(&o, &one(g), 9, &local, &bounds).unwrap();
         assert_eq!(estimate(&studded) - estimate(&single), delta);
         // The rectangular Plate footprint keeps the single-round slab cost in both budgets.
         let mut plate_o = o.clone();
         plate_o.support_footprint = SupportFootprint::Plate;
         let plate = geom(studded.outline.clone());
-        let plate_tail = outline_tail_reserve(&plate_o, std::slice::from_ref(&plate), 0);
+        let plate_tail = outline_tail_reserve(&plate_o, &one(&plate));
         assert_eq!(plate_tail, tail(&single));
-        let plate_estimate = estimate_run_calls(&plate_o, std::slice::from_ref(&plate), &[0], 0, false, &local, &bounds).unwrap();
+        let plate_estimate = estimate_run_calls(&plate_o, &one(&plate), 9, &local, &bounds).unwrap();
         assert_eq!(plate_estimate, estimate(&single));
+    }
+
+    /// A box part from the origin and its faces as `model.faces` lists a box: +Z, +Y, -X, -Y, +X, -Z.
+    fn box_part(size: [f64; 3]) -> (Mesh, Bounds, Vec<Value>) {
+        let mesh = crate::mesh::tests::cuboid([0.0; 3], size);
+        let faces = [(2, 1.0), (1, 1.0), (0, -1.0), (1, -1.0), (0, 1.0), (2, -1.0)]
+            .into_iter()
+            .map(|(axis, sign): (usize, f64)| {
+                let (mut n, mut c) = ([0.0; 3], size.map(|s| s / 2.0));
+                n[axis] = sign;
+                c[axis] = if sign > 0.0 { size[axis] } else { 0.0 };
+                let (a, b) = across(axis);
+                json!({"surface_type": "plane", "plane_normal": n, "centroid": c, "point": c, "area": size[a] * size[b]})
+            })
+            .collect();
+        (mesh, Bounds { min: [0.0; 3], max: size }, faces)
+    }
+
+    /// The estimate `make` works out for a box part, with the `made` calls it has made by then.
+    fn box_estimate(size: [f64; 3], params: Value, faces: &[usize], by_offset: bool, made: usize) -> usize {
+        let o = Options::read(&params).unwrap();
+        let (mesh, bounds, list) = box_part(size);
+        let mut geoms = support_geoms(&list, faces, &mesh, [0, 1, 2].map(|i| bounds.mid(i))).unwrap();
+        if outline_flattens_support(&o, faces, by_offset) {
+            for g in &mut geoms {
+                g.flatten = flatten_footprint(&o, &mesh, g, "supported face").unwrap();
+            }
+        }
+        let survey = Survey::new(&mesh, bounds, GRID);
+        let undercuts = survey.undercuts(|_, _| size[2] / 2.0);
+        let inserts = if o.support_insert { faces.len() } else { 0 };
+        let doors = door_regions(&o, &survey, &undercuts, inserts).map(|(_, regions)| regions.len());
+        let cuts = RunCuts { support_geom: &geoms, placed: 0, doors, by_offset };
+        let estimate = estimate_run_calls(&o, &cuts, made, &mesh, &bounds).unwrap();
+        if !by_offset {
+            // The layer is built within the same number the estimate was made with.
+            let count = o.outline_density.slabs();
+            let (slabs, _) = stepped_slabs(&o, &mesh, &bounds, count, layer_budget(&o, &cuts, made));
+            assert_eq!(estimate, 256 - layer_budget(&o, &cuts, made) + stepped_cost(&slabs, count));
+        }
+        estimate
+    }
+
+    #[test]
+    fn the_estimate_covers_the_calls_the_same_molds_really_make() {
+        // Each real count is the `host_calls` its case in tests/ pins; the estimate may only add the
+        // joins, measures and speck removal those runs turned out not to need.
+        let near = |estimate: usize, real: usize, most: usize| {
+            assert!((real..=real + most).contains(&estimate), "estimate {estimate}, real {real}");
+        };
+        // silicone-mold-big-block-support-both-locks
+        let offset = json!({"peg_lock": "both", "vents": 8});
+        near(box_estimate([100.0, 90.0, 80.0], offset, &[0, 1, 2], true, 10), 233, 14);
+        // silicone-mold-block-outline-support-notch
+        let outline = json!({"shell_method": "outline", "silicone_wall": 4, "support_style": "plate", "finger_notch": true, "peg_lock": "both"});
+        near(box_estimate([30.0, 20.0, 10.0], outline, &[4], false, 9), 205, 14);
+        // silicone-mold-block-outline-dense-support-doors-off
+        let thick = json!({"shell_method": "outline", "outline_density": "high", "silicone_wall": 4, "support_offset": 1, "support_insert": false, "doors": false});
+        near(box_estimate([30.0, 20.0, 10.0], thick, &[0], false, 9), 224, 14);
+        // silicone-mold-block-outline-dense-floor-max-pieces: the pieces allowed cost nothing when
+        // no door is cut.
+        for pieces in [3, 7, 8] {
+            let capped = json!({
+                "shell_method": "outline", "outline_density": "high", "floor": true, "floor_face": "+Z", "floor_thickness": 4, "max_pieces": pieces
+            });
+            near(box_estimate([30.0, 20.0, 10.0], capped, &[], false, 8), 212, 14);
+        }
+        // silicone-mold-big-block-support-over-budget: the host stopped this run at its 256th call.
+        let over = json!({"peg_lock": "both", "max_pieces": 2, "vents": 8});
+        assert!(box_estimate([100.0, 90.0, 80.0], over, &[0, 1, 2, 3], true, 10) > 256);
+    }
+
+    #[test]
+    fn curved_supported_faces_and_placed_inserts_are_charged_what_they_take() {
+        let curved = SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], outline: Vec::new(), flatten: Vec::new() };
+        let mesh = crate::mesh::tests::cuboid([0.0; 3], [10.0; 3]);
+        let bounds = Bounds { min: [0.0; 3], max: [10.0; 3] };
+        // One curved face with the exact offset layer: (parameters, `host_calls` of the pawn's case).
+        for (params, real) in [
+            (json!({"support_offset": -2, "support_insert": false}), 58),
+            (json!({"support_offset": 2, "vents": 0, "pegs": false}), 58),
+            (json!({"support_offset": -3}), 101),
+        ] {
+            let o = Options::read(&params).unwrap();
+            let cuts = RunCuts { support_geom: std::slice::from_ref(&curved), placed: 0, doors: Some(0), by_offset: true };
+            let estimate = estimate_run_calls(&o, &cuts, 10, &mesh, &bounds).unwrap();
+            assert!(estimate >= real, "{params}: estimate {estimate}, real {real}");
+        }
+        // A placed insert: seven calls, and a join for each of its two cuts.
+        let o = Options::read(&json!({})).unwrap();
+        assert_eq!(insert_calls(&o, &RunCuts { support_geom: &[], placed: 3, doors: None, by_offset: true }), 27);
+    }
+
+    #[test]
+    fn doors_are_charged_for_the_places_that_lock_and_only_with_doors_on() {
+        // An I-beam on its foot, parted half way up: the mold locks in the gap at each side of the web.
+        let mesh = Mesh::merged(&[
+            crate::mesh::tests::cuboid([0.0, 15.0, 8.0], [60.0, 25.0, 32.0]),
+            crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [60.0, 40.0, 8.0]),
+            crate::mesh::tests::cuboid([0.0, 0.0, 32.0], [60.0, 40.0, 40.0]),
+        ]);
+        let survey = Survey::new(&mesh, Bounds { min: [0.0; 3], max: [60.0, 40.0, 40.0] }, GRID);
+        let undercuts = survey.undercuts(|_, _| 20.0);
+        let count = |params: Value, inserts: usize| {
+            let o = Options::read(&params).unwrap();
+            door_regions(&o, &survey, &undercuts, inserts).map(|(_, regions)| regions.len())
+        };
+        let all = count(json!({"max_pieces": 8}), 0).unwrap();
+        assert_eq!(all, 2);
+        assert_eq!(count(json!({"max_pieces": 3}), 0), Some(1));
+        // Inserts use up the pieces allowed, and Doors off cuts none.
+        assert_eq!(count(json!({"max_pieces": 4}), 1), Some(1));
+        assert_eq!(count(json!({"max_pieces": 4}), 2), None);
+        assert_eq!(count(json!({"max_pieces": 8, "doors": false}), 0), None);
+        assert_eq!((door_calls(None), door_calls(Some(0)), door_calls(Some(all))), (0, 1, 17));
+        // Both budgets carry them.
+        let o = Options::read(&json!({"max_pieces": 8})).unwrap();
+        let bounds = Bounds { min: [0.0; 3], max: [60.0, 40.0, 40.0] };
+        let with = |doors: Option<usize>| RunCuts { support_geom: &[], placed: 0, doors, by_offset: true };
+        let estimate = |doors| estimate_run_calls(&o, &with(doors), 9, &mesh, &bounds).unwrap();
+        assert_eq!(estimate(Some(all)) - estimate(None), 17);
+        assert_eq!(outline_tail_reserve(&o, &with(Some(all))) - outline_tail_reserve(&o, &with(None)), 17);
+    }
+
+    #[test]
+    fn vents_and_sketch_picks_are_charged_on_a_closed_pour_side_only() {
+        let calls = |params: Value| port_calls(&Options::read(&params).unwrap(), &RunCuts { support_geom: &[], placed: 0, doors: None, by_offset: true });
+        assert_eq!(calls(json!({"vents": 0})), 3);
+        assert_eq!(calls(json!({"vents": 8})), 11);
+        // Manual vents take the place of the automatic ones; a sketch is read once for them all.
+        let at = |id: &str| json!({"sketch": 4, "id": id});
+        assert_eq!(calls(json!({"vents": 8, "vents_at": [at("a"), at("b")]})), 6);
+        assert_eq!(calls(json!({"vents": 8, "vents_at": [[1, 2, 3]]})), 4);
+        assert_eq!(calls(json!({"vents": 8, "top": "open"})), 3);
+        assert_eq!(calls(json!({"vents": 8, "exposed_face": "+Z"})), 0);
     }
 
     #[test]
