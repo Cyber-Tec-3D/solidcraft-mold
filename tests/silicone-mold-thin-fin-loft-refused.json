@@ -1,0 +1,15 @@
+{
+  "entry": "silicone-mold",
+  "design": "thin-fin.sc",
+  "params": {
+    "shell_method": "loft",
+    "outline_density": "high",
+    "top": "open",
+    "silicone_wall": 4,
+    "keys": false
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "the smooth / loft layer lofts every slab's outline as one loop, and here the slab outlines cannot be lofted within the layer tolerance"
+  }
+}

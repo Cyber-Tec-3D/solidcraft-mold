@@ -1,0 +1,8 @@
+{
+  "entry": "casting-mold",
+  "design": "post-on-2mm-plate.sc",
+  "expect": {
+    "reply": {"result": {"parting_plane": {"origin": [50, 50, 0], "normal": [0, 0, 1]}, "undercuts": []}},
+    "model": {"body_count": 3}
+  }
+}

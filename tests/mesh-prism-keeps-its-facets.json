@@ -1,0 +1,16 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-prism.sc",
+  "params": {"spout": false, "vents": 0, "bolts": false, "keys": false, "parting": "middle"},
+  "expect": {
+    "reply": {"result": {"block_mm": [44, 44, 44]}},
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        {"name": "Mold top", "closed": true, "volume_mm3": 39470.555},
+        {"name": "Mold bottom", "closed": true, "volume_mm3": 39470.555},
+        {"name": "Figure", "closed": true, "volume_mm3": 6242.89, "measured_by": "mesh", "faces": 124}
+      ]
+    }
+  }
+}

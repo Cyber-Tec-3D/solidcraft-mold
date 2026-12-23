@@ -1,0 +1,9 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-edge-cubes.sc",
+  "params": {},
+  "expect": {
+    "error": "unsupported",
+    "message": "touch along an edge"
+  }
+}

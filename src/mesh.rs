@@ -87,7 +87,7 @@ impl Mesh {
 
     /// The separate pieces of material, each as a mesh of its own: one body can hold several. The
     /// skin of a closed hollow is no piece.
-    pub fn pieces(&self) -> Vec<Mesh> {
+    pub fn solids(&self) -> Vec<Mesh> {
         let whole = self.signed_volume();
         self.skins().into_iter().filter(|m| m.signed_volume() * whole > 0.0).collect()
     }
@@ -149,6 +149,45 @@ impl Mesh {
                 dot(a, cross(b, c)) / 6.0
             })
             .sum()
+    }
+
+    /// How many separate surfaces it has: triangles belong together across an edge that just two of
+    /// them share, so surfaces that only touch at a corner or along an edge count apart.
+    pub fn pieces(&self) -> usize {
+        let whole: Vec<[usize; 3]> = self.triangles.iter().copied().filter(|&[a, b, c]| a != b && b != c && c != a).collect();
+        let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (k, t) in whole.iter().enumerate() {
+            for i in 0..3 {
+                let (a, b) = (t[i], t[(i + 1) % 3]);
+                edges.entry((a.min(b), a.max(b))).or_default().push(k);
+            }
+        }
+        let mut next: Vec<Vec<usize>> = vec![Vec::new(); whole.len()];
+        for sharing in edges.values() {
+            if let [a, b] = sharing[..] {
+                next[a].push(b);
+                next[b].push(a);
+            }
+        }
+        let mut seen = vec![false; whole.len()];
+        let mut pieces = 0;
+        for first in 0..whole.len() {
+            if seen[first] {
+                continue;
+            }
+            pieces += 1;
+            seen[first] = true;
+            let mut todo = vec![first];
+            while let Some(k) = todo.pop() {
+                for &n in &next[k] {
+                    if !seen[n] {
+                        seen[n] = true;
+                        todo.push(n);
+                    }
+                }
+            }
+        }
+        pieces
     }
 
     /// The mesh seen in a frame: (u, v, w) points.
@@ -288,13 +327,13 @@ pub fn reach(local: &Mesh, centre: (f64, f64), angle: f64, eps: f64) -> Option<(
     Some((far, near.iter().copied().fold(f64::INFINITY, f64::min), near.iter().copied().fold(f64::NEG_INFINITY, f64::max)))
 }
 
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
@@ -325,13 +364,13 @@ pub mod tests {
     }
 
     #[test]
-    fn pieces_are_the_separate_solids_without_a_hollows_skin() {
+    fn solids_are_the_separate_pieces_without_a_hollows_skin() {
         let mut hollow = cuboid([2.0, 2.0, 2.0], [4.0, 4.0, 4.0]);
         for t in &mut hollow.triangles {
             t.swap(1, 2);
         }
         let m = Mesh::merged(&[cuboid([0.0; 3], [10.0; 3]), hollow, cuboid([20.0, 0.0, 14.0], [25.0, 5.0, 19.0])]);
-        let boxes: Vec<_> = m.pieces().iter().map(Mesh::bounds).collect();
+        let boxes: Vec<_> = m.solids().iter().map(Mesh::bounds).collect();
         assert_eq!(boxes, vec![([0.0; 3], [10.0; 3]), ([20.0, 0.0, 14.0], [25.0, 5.0, 19.0])]);
         let hollows: Vec<_> = m.hollows().iter().map(Mesh::bounds).collect();
         assert_eq!(hollows, vec![([2.0; 3], [4.0; 3])]);
@@ -339,7 +378,32 @@ pub mod tests {
         let b = cuboid([0.0; 3], [10.0; 3]);
         let points = b.triangles.iter().flatten().map(|&i| b.points[i]).collect();
         let loose = Mesh { points, triangles: (0..12).map(|k| [3 * k, 3 * k + 1, 3 * k + 2]).collect(), shift: [0.0; 3] };
-        assert_eq!(loose.pieces().len(), 1);
+        assert_eq!(loose.solids().len(), 1);
+    }
+
+    #[test]
+    fn pieces_counts_surfaces_apart_inside_or_only_touching() {
+        let first = cuboid([0.0; 3], [20.0; 3]);
+        assert_eq!(first.pieces(), 1);
+        let with = |a: [f64; 3], b: [f64; 3]| Mesh::merged(&[first.clone(), cuboid(a, b)]);
+        assert_eq!(with([40.0, 0.0, 0.0], [60.0, 20.0, 20.0]).pieces(), 2);
+        assert_eq!(with([5.0; 3], [15.0; 3]).pieces(), 2);
+        // Touching at a corner, then along an edge, the corners there shared as `model.mesh` does.
+        for (b, shared) in [([40.0, 40.0, 40.0], vec![(8, 7)]), ([40.0, 40.0, 20.0], vec![(8, 3), (12, 7)])] {
+            let mut two = with([20.0, 20.0, b[2] - 20.0], b);
+            for (from, to) in shared {
+                assert_eq!(two.points[from], two.points[to]);
+                two.triangles.iter_mut().flatten().filter(|i| **i == from).for_each(|i| *i = to);
+            }
+            assert_eq!(two.pieces(), 2);
+        }
+    }
+
+    #[test]
+    fn a_triangle_with_no_width_does_not_part_a_surface() {
+        let mut m = cuboid([0.0; 3], [20.0; 3]);
+        m.triangles.push([0, 1, 1]);
+        assert_eq!(m.pieces(), 1);
     }
 
     #[test]

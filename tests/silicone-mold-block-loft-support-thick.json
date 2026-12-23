@@ -1,0 +1,40 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "shell_method": "loft",
+    "silicone_wall": 4,
+    "keys": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      }
+    ],
+    "support_offset": 2
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shell_method": "loft",
+        "host_calls": 188,
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "kind": "support insert",
+            "comes_out": "+Z",
+            "pegs": 8,
+            "silicone_mm": 6.0
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 120219.36178706697
+      }
+    }
+  }
+}
