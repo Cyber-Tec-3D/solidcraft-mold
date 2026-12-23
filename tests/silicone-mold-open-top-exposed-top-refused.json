@@ -1,0 +1,12 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "top": "open",
+    "exposed_face": "+Z"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "leaves no roof"
+  }
+}

@@ -2,8 +2,9 @@
 
 This is a SolidCraft command plugin, written in Rust and built to WebAssembly. It builds molds
 around a part in the open design using SolidCraft's own commands: a casting mold, an injection
-mold's core and cavity inserts, and a silicone pour box. README.md says what they do; the module
-comments say how. Open issues are the work to pick up.
+mold's core and cavity inserts, a silicone pour box, and a silicone mold with a tight layer and
+doors. README.md says what they do; the module comments say how. Open issues are the work to pick
+up.
 
 No host calls, unit tested natively:
 - `src/plan.rs`: layout from numbers (parting height, spout and vent columns, keys, bolt holes,
@@ -19,6 +20,13 @@ No host calls, unit tested natively:
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
 - `src/base.rs`: the mold base's plates and pins.
+- `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
+  outlines, simplification).
+- `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
+  retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
+  `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
+- `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
+  both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
@@ -26,7 +34,8 @@ colour roles (`plugin check` warns about anything outside it). Each ribbon slot 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
-  `src/injection.rs`, `src/silicone.rs`: one entry each.
+  `src/injection.rs`, `src/silicone.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports`
+  entry): one entry each.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
@@ -34,9 +43,11 @@ rely on it until a release has it and `min_host_version` is raised.) So check wh
 and keep the geometry off the edge cases the kernel refuses (faces lying on each other, pieces whose
 edges are a hair apart, specks: `layout::DEBRIS_MM3`).
 
-A run may make at most 256 host calls: the curved split takes 3 per ray (up to 36, shared by a
-family's parts), and `injection::make` budgets the rays from what else the run needs (keep its
-estimate honest when you add steps: the sweep of combinations in the tests runs close to 256). A failed command ends the
+A run may make at most 256 host calls, and a progress step (`host::step`) counts as one too:
+the curved split takes 3 per ray (up to 36, shared by a family's parts), and `injection::make`
+budgets the rays from what else the run needs (keep its estimate honest when you add steps: the
+sweep of combinations in the tests runs close to 256). The stacked-outline layer checks its slab
+count and density against the budget too (`outline_tail_reserve` in `silicone_mold.rs`). A failed command ends the
 run: don't call one to see if it works, and choose anything that can be refused (a mesh's
 fineness) up front.
 
@@ -66,7 +77,8 @@ design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws 
 ## Rules
 
 - **Add a test for what you fix**: a part made by a command script in `tools/parts/` (rebuild the
-  `.sc` files with `tools/make_test_parts.sh`; mesh parts come from `tools/make_mesh_parts.py`) and a `tests/<name>.json` case, or a unit test.
+  `.sc` files with `tools/make_test_parts.sh`; mesh parts come from `tools/make_mesh_parts.py`)
+  and a `tests/<name>.json` case, or a unit test.
   Rebuild (`scripts/build.sh`) before `plugin test`: it tests the package, cases included. Where a volume can be worked out by hand (a box mold with no extras), check it.
 - **SolidCraft quirks**: a body renamed to the name of one a join took away comes out "Body1"
   (so working copies get names never used as final ones); sketches a plugin makes can't be

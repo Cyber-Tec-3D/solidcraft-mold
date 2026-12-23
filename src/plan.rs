@@ -41,6 +41,10 @@ impl Frame {
     pub fn u_axis(self) -> [f64; 3] {
         self.world(1.0, 0.0, 0.0)
     }
+    /// The world unit vector along v.
+    pub fn v_axis(self) -> [f64; 3] {
+        self.world(0.0, 1.0, 0.0)
+    }
     pub fn axis_name(self) -> &'static str {
         ["X", "Y", "Z"][self.w]
     }
@@ -109,12 +113,23 @@ pub enum Parting {
     Height(f64),
 }
 
+/// How far (mm) a base or top may stand from level and still be taken as level: below it, the
+/// difference is the triangles' rounding, not the part.
+pub const LEVEL: f64 = 0.01;
+
 /// The parting height, given how many grid columns hold material at each sample height.
 ///
 /// Widest takes the sample with most material; among equals, the one nearest the middle. A part
 /// widest in its lowest (or highest) slice has a flat base (or top) there, so the mold parts at
 /// that face itself: an open-faced cavity in one half and a flat lid for the other.
-pub fn parting_height(parting: Parting, bounds: &Bounds, heights: &[f64], counts: &[usize]) -> Result<f64, String> {
+///
+/// `base_under(h)` is where the material standing at `h` starts at its highest (the highest of the
+/// bottoms of the columns' runs that reach `h`), and `top_over(h)` where it ends at its lowest: a
+/// widest section that runs down to the part's base parts where all of that base has started, not
+/// at its lowest point. On a level base the two are the same; on a base tilted or crowned a little,
+/// the lowest point is a spot, and a parting there leaves the whole cavity closed in the top half
+/// (#27).
+pub fn parting_height(parting: Parting, bounds: &Bounds, heights: &[f64], counts: &[usize], base_under: impl Fn(f64) -> f64, top_over: impl Fn(f64) -> f64) -> Result<f64, String> {
     let (lo, hi) = (bounds.min[2], bounds.max[2]);
     match parting {
         Parting::Middle => Ok((lo + hi) / 2.0),
@@ -141,13 +156,15 @@ pub fn parting_height(parting: Parting, bounds: &Bounds, heights: &[f64], counts
                 }
             }
             let last = counts.len() - 1;
+            // A base or top within LEVEL of its extreme is level: the difference is the mesh's.
+            let level = |extreme: f64, full: f64| if (full - extreme).abs() < LEVEL { extreme } else { full };
             // Each run's parting height: a run from the bottom slice is a flat base, so the base
             // itself; from the top slice, the top; through both, a prism, so the middle; else the
             // middle of the run, which for a ball is its equator, between two slices.
             let height = |&(a, b): &(usize, usize)| match (a == 0, b == last) {
                 (true, true) => middle,
-                (true, false) => lo,
-                (false, true) => hi,
+                (true, false) => level(lo, base_under(heights[b]).clamp(lo, heights[b])),
+                (false, true) => level(hi, top_over(heights[a]).clamp(heights[a], hi)),
                 (false, false) => (heights[a] + heights[b]) / 2.0,
             };
             Ok(runs.iter().map(height).min_by(|a, b| (a - middle).abs().total_cmp(&(b - middle).abs())).unwrap_or(middle))
@@ -166,15 +183,21 @@ pub struct Undercut {
 }
 
 /// The column to pour into: one of the highest (within a quarter of the part's height of the
-/// top), the nearest of them to the middle of the part's widest section.
+/// top), the nearest of them to the middle of the part's widest section. `allowed` leaves out
+/// columns a port must keep clear of (an insert, say).
 pub fn spout_column(grid: &Grid, tops: &[Option<f64>], centre: (f64, f64)) -> Option<usize> {
-    let highest = tops.iter().flatten().copied().fold(f64::NEG_INFINITY, f64::max);
+    spout_column_allowed(grid, tops, centre, |_| true)
+}
+
+/// [`spout_column`] over the allowed columns only.
+pub fn spout_column_allowed(grid: &Grid, tops: &[Option<f64>], centre: (f64, f64), allowed: impl Fn(usize) -> bool) -> Option<usize> {
+    let highest = (0..tops.len()).filter(|&c| allowed(c)).filter_map(|c| tops[c]).fold(f64::NEG_INFINITY, f64::max);
     if !highest.is_finite() {
         return None;
     }
     let near = highest - grid.bounds.size(2) / 4.0;
     (0..tops.len())
-        .filter(|&c| tops[c].is_some_and(|t| t >= near))
+        .filter(|&c| allowed(c) && tops[c].is_some_and(|t| t >= near))
         .min_by(|&a, &b| distance(grid.column(a), centre).total_cmp(&distance(grid.column(b), centre)))
 }
 
@@ -191,7 +214,12 @@ pub fn centred_spout(column: (f64, f64), top_at_column: Option<f64>, top_at_midd
 /// Columns for `count` air vents: the part's local high points first, highest first, then the
 /// highest of the rest; each at least `spacing` from the spout at `spout` and from the other vents.
 pub fn vent_columns(grid: &Grid, tops: &[Option<f64>], spout: Option<(f64, f64)>, count: usize, spacing: f64) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..tops.len()).filter(|&c| tops[c].is_some()).collect();
+    vent_columns_allowed(grid, tops, spout, count, spacing, |_| true)
+}
+
+/// [`vent_columns`] over the allowed columns only.
+pub fn vent_columns_allowed(grid: &Grid, tops: &[Option<f64>], spout: Option<(f64, f64)>, count: usize, spacing: f64, allowed: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tops.len()).filter(|&c| allowed(c) && tops[c].is_some()).collect();
     let peak = |c: usize| grid.neighbours(c).all(|d| tops[d].is_none_or(|t| t <= tops[c].unwrap_or(f64::NEG_INFINITY) + 1e-9));
     order.sort_by(|&a, &b| peak(b).cmp(&peak(a)).then(tops[b].unwrap_or(0.0).total_cmp(&tops[a].unwrap_or(0.0))).then(a.cmp(&b)));
     let mut taken: Vec<(f64, f64)> = spout.into_iter().collect();
@@ -234,6 +262,20 @@ pub fn key_positions(cavity: &Bounds, wall: f64, free: Side) -> Vec<(f64, f64)> 
         Side::High => (cavity.min[0] - h, vc),
     };
     vec![end, (uc, cavity.min[1] - h), (uc, cavity.max[1] + h)]
+}
+
+/// The four wall-midpoint places a registration key can sit on the parting plane, in the order
+/// (-u, -v, +v, +u): any three of them key the halves one way only, so a wall cut away by an
+/// exposed face or a hole can drop out without leaving only a symmetric pair opposite each other.
+pub fn key_candidates(cavity: &Bounds, wall: f64) -> Vec<(f64, f64)> {
+    let (uc, vc) = (cavity.mid(0), cavity.mid(1));
+    let h = wall / 2.0;
+    vec![
+        (cavity.min[0] - h, vc),
+        (uc, cavity.min[1] - h),
+        (uc, cavity.max[1] + h),
+        (cavity.max[0] + h, vc),
+    ]
 }
 
 /// (u, v) of the clamp bolt holes: one at each corner, in the middle of the wall.
@@ -308,10 +350,10 @@ mod tests {
         let h = sample_heights(&b, 4);
         assert_eq!(h, vec![2.5, 7.5, 12.5, 17.5]);
         // A ball: fullest in the two middle slices, so its equator between them.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 9, 9, 3]).unwrap(), 10.0);
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 5, 9, 3]).unwrap(), 12.5);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 9, 9, 3], |_| 0.0, |_| 20.0).unwrap(), 10.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 5, 9, 3], |_| 0.0, |_| 20.0).unwrap(), 12.5);
         // Two separate widest places: the one nearer the middle.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 9, 3, 9]).unwrap(), 7.5);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 9, 3, 9], |_| 0.0, |_| 20.0).unwrap(), 7.5);
     }
 
     #[test]
@@ -319,19 +361,35 @@ mod tests {
         let b = cube();
         let h = sample_heights(&b, 4);
         // A cone standing on its base.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1]).unwrap(), 0.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1], |_| 0.0, |_| 20.0).unwrap(), 0.0);
         // Upside down.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[1, 3, 6, 9]).unwrap(), 20.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[1, 3, 6, 9], |_| 0.0, |_| 20.0).unwrap(), 20.0);
         // A prism, the same all the way up: the middle.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 9, 9, 9]).unwrap(), 10.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 9, 9, 9], |_| 0.0, |_| 20.0).unwrap(), 10.0);
+    }
+
+    #[test]
+    fn a_base_tilted_or_crowned_a_little_parts_where_all_of_it_has_started() {
+        let b = cube();
+        let h = sample_heights(&b, 4);
+        // A cone whose base rises 0.5 mm from one side to the other (#27): where the base is
+        // highest, not at its lowest spot, where the plane would only touch it.
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1], |_| 0.5, |_| 20.0).unwrap(), 0.5);
+        // Upside down, its top dips 0.5 mm.
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[1, 3, 6, 9], |_| 0.0, |_| 19.5).unwrap(), 19.5);
+        // Within LEVEL of the extreme: level, the rest is the mesh.
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1], |_| 0.004, |_| 20.0).unwrap(), 0.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[1, 3, 6, 9], |_| 0.0, |_| 19.996).unwrap(), 20.0);
+        // Never past the widest stretch's own slices.
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1], |_| 4.0, |_| 20.0).unwrap(), 2.5);
     }
 
     #[test]
     fn a_given_height_is_measured_from_the_base_and_checked() {
         let b = Bounds { min: [0.0, 0.0, 5.0], max: [1.0, 1.0, 25.0] };
-        assert_eq!(parting_height(Parting::Height(4.0), &b, &[], &[]).unwrap(), 9.0);
-        assert!(parting_height(Parting::Height(21.0), &b, &[], &[]).is_err());
-        assert_eq!(parting_height(Parting::Middle, &b, &[], &[]).unwrap(), 15.0);
+        assert_eq!(parting_height(Parting::Height(4.0), &b, &[], &[], |_| 5.0, |_| 25.0).unwrap(), 9.0);
+        assert!(parting_height(Parting::Height(21.0), &b, &[], &[], |_| 5.0, |_| 25.0).is_err());
+        assert_eq!(parting_height(Parting::Middle, &b, &[], &[], |_| 5.0, |_| 25.0).unwrap(), 15.0);
     }
 
     #[test]
@@ -364,6 +422,12 @@ mod tests {
         let shifted = vent_columns(&grid, &tops, Some((5.0, 5.0)), 2, 10.0);
         assert!(!shifted.contains(&0));
         assert!(shifted.iter().all(|&c| distance(grid.column(c), (5.0, 5.0)) >= 10.0));
+        // Allowed columns: a spout moves to the nearest kept high point, and none when all are out.
+        let blocked = spout_column_allowed(&grid, &tops, (25.0, 25.0), |c| c != 12);
+        assert!(blocked.is_some() && blocked != Some(12));
+        assert_eq!(spout_column_allowed(&grid, &tops, (25.0, 25.0), |_| false), None);
+        let kept_out = vent_columns_allowed(&grid, &tops, spout_at, 2, 10.0, |c| c != 0);
+        assert!(!kept_out.contains(&0) && kept_out.contains(&24));
     }
 
     #[test]
@@ -379,6 +443,11 @@ mod tests {
         }
         // Three keys, so the halves go together one way only.
         assert_eq!(key_positions(&c, w, Side::Low).len(), 3);
+        // All four wall centres are offered, and any three are asymmetric.
+        let all = key_candidates(&c, w);
+        assert_eq!(all.len(), 4);
+        assert_eq!(&all[..3], &key_positions(&c, w, Side::High)[..]);
+        assert!(all.iter().all(|&(u, v)| (u < c.min[0] || u > c.max[0]) != (v < c.min[1] || v > c.max[1])));
         // The free side has no key.
         assert!(key_positions(&c, w, Side::Low).iter().all(|k| k.0 > c.min[0]));
         assert!(key_positions(&c, w, Side::High).iter().all(|k| k.0 < c.max[0]));

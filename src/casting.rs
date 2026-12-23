@@ -176,29 +176,49 @@ pub fn local_bounds(prepared: &[Prepared], f: Frame) -> Bounds {
 }
 
 /// Copies each part as its cavity, grown by the shrink allowance about the part's middle, with
-/// its mesh grown the same. A mesh is checked and its copy made into a solid first.
-pub fn prepare(parts: &[String], shrink: f64, meshes: &[MeshPart]) -> Result<Vec<Prepared>, PluginError> {
-    let factor = 1.0 + shrink / 100.0;
-    parts
+/// its mesh grown the same.
+pub fn prepare(parts: &[String], shrink: f64) -> Result<Vec<Prepared>, PluginError> {
+    parts.iter().map(|part| prepare_solid(part, &host::measured(part)?, shrink)).collect()
+}
+
+/// [`prepare`] for parts that can be meshes too: all of them ready to mold, and which are meshes.
+/// Every part is measured first, so a mesh over the limits or not closed is refused before
+/// anything is made.
+fn prepare_any(parts: &[String], shrink: f64) -> Result<(Vec<Prepared>, Vec<MeshPart>), PluginError> {
+    let bodies = parts.iter().map(|part| host::measured(part)).collect::<Result<Vec<_>, _>>()?;
+    let found = parts.iter().zip(&bodies).map(|(part, body)| mesh_part::find(part, body)).collect::<Result<Vec<_>, _>>()?;
+    let prepared = parts
         .iter()
-        .map(|part| {
-            let solid = mesh_part::solid_copy(meshes, part, "Mold cavity")?;
-            let (min, max, volume) = host::solid_box(solid.as_ref().map_or(part, |s| &s.0))?;
-            let (cavity, mesh) = match solid {
-                Some(made) => made,
-                None => {
-                    let mesh = host::part_mesh(part, min, max)?;
-                    (host::copy(part, "Mold cavity")?, mesh)
-                }
-            };
-            let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
-            if shrink > 0.0 {
-                run("solid.scale", json!({"bodies": [cavity], "factor": factor, "origin": centre}))?;
+        .zip(&bodies)
+        .zip(&found)
+        .map(|((part, body), mesh)| match mesh {
+            Some(m) => {
+                let (cavity, mesh) = mesh_part::solid_copy(m, "Mold cavity")?;
+                let size = host::solid_box(&cavity)?;
+                grown(part, cavity, mesh, size, shrink)
             }
-            let grow = |p: [f64; 3]| [0, 1, 2].map(|i| centre[i] + (p[i] - centre[i]) * factor);
-            Ok(Prepared { part: part.clone(), cavity, mesh: mesh.scaled(centre, factor), min: grow(min), max: grow(max), volume: volume * factor.powi(3) })
+            None => prepare_solid(part, body, shrink),
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((prepared, found.into_iter().flatten().collect()))
+}
+
+fn prepare_solid(part: &str, body: &Value, shrink: f64) -> Result<Prepared, PluginError> {
+    let size = host::solid_box_of(part, body)?;
+    let mesh = host::part_mesh(part, size.0, size.1)?;
+    let cavity = host::copy(part, "Mold cavity")?;
+    grown(part, cavity, mesh, size, shrink)
+}
+
+/// A part's cavity and mesh, both the part's size, grown by the shrink allowance.
+fn grown(part: &str, cavity: String, mesh: Mesh, (min, max, volume): ([f64; 3], [f64; 3], f64), shrink: f64) -> Result<Prepared, PluginError> {
+    let factor = 1.0 + shrink / 100.0;
+    let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
+    if shrink > 0.0 {
+        run("solid.scale", json!({"bodies": [cavity], "factor": factor, "origin": centre}))?;
+    }
+    let grow = |p: [f64; 3]| [0, 1, 2].map(|i| centre[i] + (p[i] - centre[i]) * factor);
+    Ok(Prepared { part: part.to_string(), cavity, mesh: mesh.scaled(centre, factor), min: grow(min), max: grow(max), volume: volume * factor.powi(3) })
 }
 
 /// The parting height (w) for the flat choices.
@@ -214,7 +234,32 @@ pub fn flat_height(o_parting: Parting, face: &Option<(String, [f64; 3])>, f: Fra
     }
     let bounds = &survey.grid.bounds;
     let heights = plan::sample_heights(bounds, HEIGHTS);
-    plan::parting_height(o_parting, bounds, &heights, &survey.counts(&heights)).map_err(|e| invalid("parting_height", e))
+    plan::parting_height(o_parting, bounds, &heights, &survey.counts(&heights), |h| survey.base_under(h), |h| survey.top_over(h)).map_err(|e| invalid("parting_height", e))
+}
+
+/// Refuses a casting mold's parting plane that only touches the part, at a spot or an edge (the
+/// lowest point of a tilted base, say): the cavity would be closed inside one half, and the
+/// casting could never come out (#27). The plane has to cut through the part somewhere (a narrow
+/// neck will do), or lie on a flat face of it: one that a good share of the outline stands on.
+fn check_parting_opens(survey: &Survey, h: f64) -> Result<(), PluginError> {
+    let tol = plan::LEVEL;
+    let through = survey.runs.iter().flatten().any(|&(a, b)| a < h - tol && b > h + tol);
+    let on_face = survey.runs.iter().filter(|r| r.iter().any(|&(a, b)| (a - h).abs() <= tol || (b - h).abs() <= tol)).count();
+    let outline = survey.runs.iter().filter(|r| !r.is_empty()).count();
+    if through || on_face * 20 >= outline {
+        return Ok(());
+    }
+    let bounds = &survey.grid.bounds;
+    let heights = plan::sample_heights(bounds, HEIGHTS);
+    let fit = plan::parting_height(Parting::Widest, bounds, &heights, &survey.counts(&heights), |x| survey.base_under(x), |x| survey.top_over(x)).unwrap_or(bounds.mid(2));
+    Err(invalid(
+        "parting_height",
+        format!(
+            "a parting {} mm above the part's base only touches it, so the cavity would be closed inside one half: give a height that cuts through the part, such as {} mm (its widest section)",
+            plan::round(h - bounds.min[2]),
+            plan::round(fit - bounds.min[2])
+        ),
+    ))
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
@@ -225,8 +270,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     let parts = host::parts(&o.bodies, true)?;
     step(0.0, "Reading the parts")?;
-    let meshes = mesh_part::find(&parts)?;
-    let prepared = prepare(&parts, o.shrink, &meshes)?;
+    let (prepared, meshes) = prepare_any(&parts, o.shrink)?;
     let all = Mesh::merged(&prepared.iter().map(|p| p.mesh.clone()).collect::<Vec<_>>());
     let local = all.local(f);
     let bounds = local_bounds(&prepared, f);
@@ -234,6 +278,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.2, "Finding the parting plane")?;
     let survey = Survey::new(&local, bounds, GRID);
     let parting = flat_height(o.parting, &o.parting_face, f, &survey)?;
+    check_parting_opens(&survey, parting)?;
     let undercuts = survey.undercuts(|_, _| parting);
 
     step(0.4, "Making the block")?;
@@ -243,7 +288,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mold = host::block(wmin, wmax, "Mold")?;
 
     // Pouring is by gravity: always down world Z.
-    step(0.55, "Cutting the spouts, vents and bolt holes")?;
+    step(0.55, "Cutting the spouts, vents, bolt holes and cavity")?;
     let pour = Frame::new(2);
     let top_z = wmax[2];
     let (mesh_reply, mut notes) = mesh_part::report(&meshes);
@@ -312,7 +357,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     // The cavities after the holes: each hole cut later would work through all of a detailed
     // part's faces again (measured with a mesh of 5,000 triangles: 22 s that way, 6 s this way).
-    step(0.65, "Cutting the cavity")?;
     let cavities: Vec<&str> = prepared.iter().map(|p| p.cavity.as_str()).collect();
     host::cut(&mold, &cavities)?;
 
@@ -357,13 +401,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
     notes.extend(undercut_note);
     let r = plan::round;
-    Ok(json!({
+    let mut reply = json!({
         "summary": format!(
             "Made {top} and {bottom}, a {} x {} x {} mm block round {}, opening along {}.",
             r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2]), parts.join(", "), f.axis_name()
         ),
         "parts": parts,
-        "meshes": mesh_reply,
         "halves": {"top": top, "bottom": bottom},
         "opens_along": f.axis_name(),
         "parting_plane": {"origin": f.world(r(uc), r(vc), r(parting)).map(r), "normal": f.normal()},
@@ -377,7 +420,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "bolt_holes": bolt_holes,
         "undercuts": undercut_reply,
         "notes": notes,
-    }))
+    });
+    if !mesh_reply.is_empty() {
+        reply["meshes"] = mesh_reply.into();
+    }
+    Ok(reply)
 }
 
 /// Where the sprue meets the runners: the middle of the parts, moved off any part (toward -v)

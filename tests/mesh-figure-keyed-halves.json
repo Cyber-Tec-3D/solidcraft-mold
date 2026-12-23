@@ -31,12 +31,12 @@
         {
           "name": "Mold top",
           "closed": true,
-          "volume_mm3": 118891.86
+          "volume_mm3": 118829.417
         },
         {
           "name": "Mold bottom",
           "closed": true,
-          "volume_mm3": 42980.881
+          "volume_mm3": 43032.332
         },
         {
           "name": "Figure",

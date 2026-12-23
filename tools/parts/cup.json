@@ -1,0 +1,43 @@
+{
+  "commands": [
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "diameter": 40,
+        "height": 30,
+        "base": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "body_name": "Cup"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "diameter": 34,
+        "height": 30,
+        "base": [
+          0,
+          0,
+          -1
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "operation": "cut",
+        "targets": [
+          "Cup"
+        ]
+      }
+    }
+  ]
+}

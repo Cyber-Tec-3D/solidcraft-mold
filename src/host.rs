@@ -11,16 +11,25 @@ use std::cell::Cell;
 thread_local! {
     /// Host commands called so far this run, against the 256 a run may make.
     static CALLS: Cell<usize> = const { Cell::new(0) };
+    /// Those of them that asked where a part's component stands (none for a part at the top).
+    static PLACING: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Starts the count of a run.
 pub fn start_run() {
     CALLS.with(|c| c.set(0));
+    PLACING.with(|c| c.set(0));
 }
 
 /// How many host commands this run has made.
 pub fn calls() -> usize {
     CALLS.with(Cell::get)
+}
+
+/// How many of them asked where a part's component stands: what a run's estimate of its calls has
+/// to add for parts in components.
+pub fn placing_calls() -> usize {
+    PLACING.with(Cell::get)
 }
 
 pub fn run(command: &str, args: Value) -> Result<Value, PluginError> {
@@ -30,6 +39,8 @@ pub fn run(command: &str, args: Value) -> Result<Value, PluginError> {
 }
 
 pub fn step(fraction: f32, message: &str) -> Result<(), PluginError> {
+    // The host counts a progress call against the same budget as a command call.
+    CALLS.with(|c| c.set(c.get() + 1));
     if control::cancelled() {
         return Err(PluginError::Cancelled);
     }
@@ -117,10 +128,19 @@ pub fn parts(picked: &[String], several: bool) -> Result<Vec<String>, PluginErro
     }
 }
 
-/// A part's world box, refusing a body that is not a closed solid.
+/// What SolidCraft measures of a body.
+pub fn measured(part: &str) -> Result<Value, PluginError> {
+    let mut measured = run("inspect.measure", json!({"bodies": [part]}))?;
+    measured["bodies"].get_mut(0).map(Value::take).ok_or_else(|| invalid("body", format!("there is no body `{part}`")))
+}
+
+/// A part's world box and volume, refusing a body that is not a closed solid.
 pub fn solid_box(part: &str) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
-    let measured = run("inspect.measure", json!({"bodies": [part]}))?;
-    let body = measured["bodies"].as_array().and_then(|b| b.first()).ok_or_else(|| invalid("body", format!("there is no body `{part}`")))?;
+    solid_box_of(part, &measured(part)?)
+}
+
+/// [`solid_box`] of a body already [`measured`].
+pub fn solid_box_of(part: &str, body: &Value) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
     let volume = body["volume_mm3"].as_f64().unwrap_or(0.0);
     if body["closed"] != true || volume <= 0.0 {
         return Err(PluginError::Unsupported(format!(
@@ -133,9 +153,38 @@ pub fn solid_box(part: &str) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
     }
 }
 
+/// The placements from the design down to a component, by id, from a compact `component.list`. Of a
+/// component placed several times it is the first: the one whose bodies have their plain names, and
+/// the only one `model.mesh` reads.
+fn path_to(list: &Value, component: u64) -> Option<Vec<u64>> {
+    let components = list["components"].as_array()?;
+    let mut path = Vec::new();
+    let mut at = component;
+    while at != 0 {
+        let first = &components.iter().find(|c| c["id"] == at)?["occurrences"][0];
+        path.insert(0, first["id"].as_u64()?);
+        at = first["parent"].as_u64()?;
+        if path.len() > components.len() {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+/// Where a component stands in the design, turned and moved: three rows of four, the move last.
+fn placement(component: u64) -> Result<[[f64; 4]; 3], PluginError> {
+    let lost = || PluginError::Trap(format!("SolidCraft did not say where component {component} is"));
+    let before = calls();
+    let path = path_to(&run("component.list", json!({"compact": true}))?, component).ok_or_else(lost)?;
+    let reply = run("occurrence.properties", json!({"occurrence": path.last(), "path": path, "descendants": false}))?;
+    PLACING.with(|c| c.set(c.get() + calls() - before));
+    serde_json::from_value(reply["placement"]["world"]["matrix"].clone()).map_err(|_| lost())
+}
+
 /// The part's triangles in world coordinates. The mesh comes in the body's component's own
-/// coordinates: a part in a moved component is shifted to where its box says it is, and one in
-/// a turned component is refused.
+/// coordinates, so for a part in a component SolidCraft is asked how that is turned and moved: its
+/// box can't tell (half a turn keeps the size), nor can a copy (it is made in the active component,
+/// which may be the same one).
 ///
 /// A refused command ends a plugin's run, so the mesh's fineness is chosen up front, by how many
 /// faces the part has, to stay under the transfer limit (16384 triangles).
@@ -159,10 +208,21 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
     }) * (size / 50.0).clamp(1.0, 4.0);
     let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;
     let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;
+    match m["component"].as_u64() {
+        Some(0) => {}
+        Some(component) => mesh.place(&placement(component)?),
+        None => return Err(PluginError::Trap(format!("model.mesh did not say which component `{part}` is in"))),
+    }
     let (a, b) = mesh.bounds();
-    let size_ok = (0..3).all(|i| ((b[i] - a[i]) - (max[i] - min[i])).abs() <= 0.02 * (max[i] - min[i]).max(1.0));
-    if !size_ok {
-        return Err(PluginError::Unsupported(format!("`{part}` is in a turned component: move it to the top of the design (or make a copy there) to mold it")));
+    let fits = (0..3).all(|i| {
+        let size = max[i] - min[i];
+        let most = 0.02 * size.max(1.0);
+        ((b[i] - a[i]) - size).abs() <= most && (a[i] - min[i]).abs() <= most
+    });
+    if !fits {
+        return Err(PluginError::Unsupported(format!(
+            "this tool can't tell how the component of `{part}` is turned and moved: move the part to the top of the design (or make a copy there) to mold it"
+        )));
     }
     let shift = [0, 1, 2].map(|i| min[i] - a[i]);
     if shift.iter().any(|s| s.abs() > 1e-6) {
@@ -181,6 +241,30 @@ pub fn reveal(bodies: &[&str]) -> Result<(), PluginError> {
     run("select.set", json!({"items": items}))?;
     run("view.fit", json!({}))?;
     Ok(())
+}
+
+/// The names of the design's bodies.
+pub fn names() -> Result<Vec<String>, PluginError> {
+    let m = run("inspect.measure", json!({"names_only": true}))?;
+    Ok(m["bodies"].as_array().into_iter().flatten().filter_map(|b| b["name"].as_str().or_else(|| b.as_str()).map(str::to_string)).collect())
+}
+
+/// Removes the bodies made since `before` whose volume is under `least` mm³ and which are not in
+/// `keep`, and gives their names.
+pub fn specks(before: &[String], least: f64, keep: &[&str]) -> Result<Vec<String>, PluginError> {
+    let m = run("inspect.measure", json!({"summary": true}))?;
+    let specks: Vec<String> = m["bodies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| Some((b["name"].as_str()?, b["volume_mm3"].as_f64()?)))
+        .filter(|(n, v)| *v < least && !before.iter().any(|x| x == n) && !keep.contains(n))
+        .map(|(n, _)| n.to_string())
+        .collect();
+    if !specks.is_empty() {
+        run("solid.remove", json!({"bodies": specks}))?;
+    }
+    Ok(specks)
 }
 
 /// Fails, naming the bodies there are, unless each of `bodies` exists: a guard before building
@@ -241,4 +325,25 @@ pub fn hide(bodies: &[&str]) -> Result<(), PluginError> {
 pub fn colour(body: &str, colour: &str) -> Result<(), PluginError> {
     run("appearance.assign", json!({"bodies": [body], "color": colour}))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_path_to_a_component_goes_by_its_first_placement() {
+        let list = json!({"components": [
+            {"id": 0, "occurrences": []},
+            {"id": 1, "occurrences": [{"id": 2, "parent": 0}]},
+            {"id": 3, "occurrences": [{"id": 4, "parent": 1}, {"id": 7, "parent": 0}]}
+        ]});
+        assert_eq!(path_to(&list, 0), Some(vec![]));
+        assert_eq!(path_to(&list, 1), Some(vec![2]));
+        assert_eq!(path_to(&list, 3), Some(vec![2, 4]));
+        assert_eq!(path_to(&list, 9), None);
+        // A reply that goes round in a circle ends too.
+        let round = json!({"components": [{"id": 1, "occurrences": [{"id": 2, "parent": 1}]}]});
+        assert_eq!(path_to(&round, 1), None);
+    }
 }

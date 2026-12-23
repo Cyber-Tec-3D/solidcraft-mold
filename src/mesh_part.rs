@@ -4,7 +4,7 @@
 
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, MESH_LIMIT, run};
-use crate::mesh::{Columns, Mesh};
+use crate::mesh::{Columns, Mesh, cross, dot, sub};
 use crate::plan;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -102,50 +102,28 @@ fn crowded_edges(mesh: &Mesh) -> usize {
     edges.values().filter(|&&n| n > 2).count()
 }
 
-/// Which of the parts are meshes, refusing one that can't be molded.
-pub fn find(parts: &[String]) -> Result<Vec<MeshPart>, PluginError> {
-    let measured = run("inspect.measure", json!({"bodies": parts}))?;
-    let mut found = Vec::new();
-    for body in measured["bodies"].as_array().into_iter().flatten() {
-        if open_mesh(body) {
-            // Only which triangles share an edge counts here, not where the body's component is.
-            let reply = run("model.mesh", json!({"body": body["name"], "tolerance": 0.05}))?;
-            if let (Some(part), Some(mesh)) = (body["name"].as_str(), Mesh::from_reply(&reply)) {
-                no_touching_edges(part, &mesh).map_err(PluginError::Unsupported)?;
-            }
+/// A measured part as a mesh, `None` if it is a solid, refusing a mesh that can't be molded.
+pub fn find(part: &str, body: &Value) -> Result<Option<MeshPart>, PluginError> {
+    if open_mesh(body) {
+        // Only which triangles share an edge counts here, not where the body's component is.
+        let reply = run("model.mesh", json!({"body": part, "tolerance": 0.05}))?;
+        if let Some(mesh) = Mesh::from_reply(&reply) {
+            no_touching_edges(part, &mesh).map_err(PluginError::Unsupported)?;
         }
-        found.extend(read(body).map_err(PluginError::Unsupported)?);
     }
-    Ok(found)
+    read(body).map_err(PluginError::Unsupported)
 }
 
-/// If the part is one of the meshes, its copy made into a solid, and its triangles. The triangles
-/// are checked first: a conversion that fails ends the run with SolidCraft's own message.
-pub fn solid_copy(meshes: &[MeshPart], part: &str, name: &str) -> Result<Option<(String, Mesh)>, PluginError> {
-    if !meshes.iter().any(|m| m.part == part) {
-        return Ok(None);
-    }
-    let copy = host::copy(part, name)?;
-    // The copy's triangles, not the part's: `model.mesh` leaves out how the part's component is
-    // turned and moved, and the size of its box does not tell (half a turn keeps it).
-    let reply = run("model.mesh", json!({"body": copy, "tolerance": 0.05}))?;
-    let mesh = where_it_stands(part, &reply).map_err(PluginError::Unsupported)?;
+/// The part's copy made into a solid, and its triangles in world coordinates. The triangles are
+/// checked first: a conversion that fails ends the run with SolidCraft's own message.
+pub fn solid_copy(m: &MeshPart, name: &str) -> Result<(String, Mesh), PluginError> {
+    let part = m.part.as_str();
+    let mesh = host::part_mesh(part, m.min, m.max)?;
     one_piece(part, &mesh).and_then(|()| some_inside(part, &mesh)).map_err(PluginError::Unsupported)?;
+    let copy = host::copy(part, name)?;
     // `repair` turns inside-out sheets outward and joins corners a hair apart; it moves nothing.
     let reply = run("mesh.convert", json!({"body": copy, "repair": true, "tolerance": FACET_TOLERANCE}))?;
-    Ok(Some((host::created(&reply, "mesh.convert")?, mesh)))
-}
-
-/// The triangles of a part's copy, in world coordinates. The copy is made in the active component,
-/// and only the design itself (component 0) has the world's coordinates; how another one is turned
-/// is not in the reply, so that is refused.
-fn where_it_stands(part: &str, reply: &Value) -> Result<Mesh, String> {
-    if reply["component"] != 0 {
-        return Err(format!(
-            "`{part}` is a mesh and a component is active, so this tool can't tell how the mesh is turned. Activate the design itself (the top of the Browser), then run this again: the mesh can stay in its component, turned or not"
-        ));
-    }
-    Mesh::from_reply(reply).ok_or_else(|| format!("SolidCraft gave no triangles for `{part}`"))
+    Ok((host::created(&reply, "mesh.convert")?, mesh))
 }
 
 /// Refuses a closed mesh with no thickness, such as a sheet with two sides in one place. Its volume
@@ -155,10 +133,8 @@ fn some_inside(part: &str, mesh: &Mesh) -> Result<(), String> {
     let from = mesh.points[mesh.triangles[0][0]];
     let (mut volume, mut area) = (0.0, 0.0);
     for t in &mesh.triangles {
-        let [a, b, c] = t.map(|i| [0, 1, 2].map(|k| mesh.points[i][k] - from[k]));
-        let cross = |p: [f64; 3], q: [f64; 3]| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
-        let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-        let n = cross([0, 1, 2].map(|k| b[k] - a[k]), [0, 1, 2].map(|k| c[k] - a[k]));
+        let [a, b, c] = t.map(|i| sub(mesh.points[i], from));
+        let n = cross(sub(b, a), sub(c, a));
         volume += dot(a, cross(b, c)) / 6.0;
         area += dot(n, n).sqrt() / 2.0;
     }
@@ -278,7 +254,7 @@ mod tests {
         // A tetrahedron with its corners on one plane: level, upright, and slanted.
         for lift in [[0.0, 0.0, 0.0], [0.0, 0.0, 10.0]] {
             let points = vec![[0.0; 3], [20.0, 0.0, lift[2]], [0.0, 20.0, 0.0], [20.0, 20.0, lift[2]]];
-            let mut flat = Mesh { points, triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] };
+            let mut flat = Mesh { points, triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], shift: [0.0; 3] };
             assert!(some_inside("Figure", &flat).unwrap_err().contains("no thickness"));
             flat.points.iter_mut().for_each(|p| p.rotate_left(1));
             assert!(some_inside("Figure", &flat).is_err());
@@ -295,15 +271,6 @@ mod tests {
             }
         }
         assert_eq!(some_inside("Figure", &mixed), Ok(()));
-    }
-
-    #[test]
-    fn triangles_count_only_in_the_designs_own_coordinates() {
-        let reply = |component: u64| json!({"component": component, "positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "triangles": [[0, 1, 2]]});
-        assert_eq!(where_it_stands("Figure", &reply(0)).unwrap().points[1], [1.0, 0.0, 0.0]);
-        assert!(where_it_stands("Figure", &reply(1)).unwrap_err().contains("a component is active"));
-        // A reply that does not say where it is does not count as the world's.
-        assert!(where_it_stands("Figure", &json!({"positions": [[0, 0, 0]], "triangles": [[0, 0, 0]]})).is_err());
     }
 
     #[test]

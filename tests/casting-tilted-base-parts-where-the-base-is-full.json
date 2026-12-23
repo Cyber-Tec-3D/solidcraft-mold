@@ -1,0 +1,9 @@
+{
+  "entry": "casting-mold",
+  "design": "taper-tilted-base.sc",
+  "params": {"keys": false, "vents": 0, "bolts": false},
+  "expect": {
+    "reply": {"result": {"parting_plane": {"origin": [0.052, 0.0, 1.251], "normal": [0.0, 0.0, 1.0]}, "undercuts": []}},
+    "model": {"body_count": 3}
+  }
+}

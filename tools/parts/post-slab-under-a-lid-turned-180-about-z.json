@@ -1,0 +1,12 @@
+{"commands":[
+ {"command":"component.create","params":{"name":"Holder","grounded":false}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":10,"corner":[0,0,0],"body_name":"Part","operation":"new"}},
+ {"command":"solid.box","params":{"length":8,"width":8,"height":30,"corner":[2,2,5],"operation":"join","targets":["Part"]}},
+ {"command":"component.activate.parent","params":{}},
+ {"command":"occurrence.move","params":{"occurrence":"Holder:1","axis":[0,0,1],"angle":"180 deg","origin":[0,0,0]}},
+ {"command":"solid.box","params":{"length":50.00000000000001,"width":50.00000000000001,"height":45,"corner":[-45.00000000000001,-45.0,0.0],"body_name":"Lid"}},
+ {"command":"sketch.create","params":{"plane":{"origin":[0,0,55.0],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Points"}},
+ {"command":"sketch.point","params":{"point":[-6.000000000000001,-5.999999999999999],"id":"pour"}},
+ {"command":"sketch.point","params":{"point":[-30.000000000000004,-29.999999999999996],"id":"vent"}},
+ {"command":"sketch.finish","params":{}}
+]}
