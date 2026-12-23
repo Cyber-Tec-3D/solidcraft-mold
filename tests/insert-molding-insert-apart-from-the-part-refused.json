@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "insert-buried-or-apart.sc",
+  "params": {
+    "body": [
+      "Block"
+    ],
+    "insert": [
+      "Apart"
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "does not touch"
+  }
+}
