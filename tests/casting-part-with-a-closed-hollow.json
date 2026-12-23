@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "closed-hollow.sc",
+  "params": {"parting": "middle", "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {"reply": {"result": {"parting_plane": {"origin": [20, 20, 15], "normal": [0, 0, 1]}}}, "model": {"body_count": 4, "total": {"volume_mm3": 221184}}}
+}

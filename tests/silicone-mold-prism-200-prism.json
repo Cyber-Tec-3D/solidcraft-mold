@@ -1,0 +1,31 @@
+{
+  "entry": "silicone-mold",
+  "design": "prism-200.sc",
+  "params": {
+    "shell_method": "prism",
+    "top": "open",
+    "silicone_wall": 4,
+    "keys": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Prism200, with a 4 mm silicone layer (45.126 ml, about 55 g to mix).",
+        "shell_method": "prism",
+        "host_calls": 37,
+        "silicone": {
+          "ml": 45.126
+        },
+        "prism": {
+          "points": 102
+        }
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 246490.70080000005
+      }
+    }
+  }
+}

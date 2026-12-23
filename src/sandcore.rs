@@ -738,7 +738,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }))?;
     }
     let bolt_holes = match o.bolts {
-        Some(d) => features::bolts(&core_box, f, &bounds, &blk, p.wall, d)?,
+        Some(d) => features::bolts(&[&core_box], f, &bounds, &blk, p.wall, d)?,
         None => 0,
     };
     let reply = run("solid.split_body", json!({"body": core_box, "plane": {"origin": at, "normal": f.normal()}}))?;
