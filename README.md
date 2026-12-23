@@ -120,7 +120,7 @@ The mesh can be in a component, turned or moved any way, and that component can 
   the part to make room; when both won't fit, the slide has no heel and says so). Under an opening
   above the parting, the slide reaches down to the parting, so no ledge of the cavity insert is left
   under it to catch it; where the part is in the way of that, there is no slide and the reply says
-  why. Slides go the
+  why. If the pin is out of the slide before the slide is clear, the reply says so. Slides go the
   shortest clear way (never through the gate's side), and the
   alignment keys move along their sides to keep out of the slides' way. With several cavities
   each gets its own, only out through the layout's outer sides (never through another cavity or

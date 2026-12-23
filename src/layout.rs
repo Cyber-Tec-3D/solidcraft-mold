@@ -288,6 +288,18 @@ pub fn clear(runs: &[(f64, f64)], start: f64, way: Way, tol: f64) -> bool {
     }
 }
 
+/// Whether the boxes together hold all of the column at (u, v) from `w0` to `w1`.
+pub fn covered(boxes: &[([f64; 3], [f64; 3])], at: (f64, f64), w0: f64, w1: f64) -> bool {
+    let mut here: Vec<(f64, f64)> = boxes
+        .iter()
+        .filter(|(min, max)| (min[0]..=max[0]).contains(&at.0) && (min[1]..=max[1]).contains(&at.1))
+        .map(|(min, max)| (min[2], max[2]))
+        .collect();
+    here.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let up = here.iter().fold(w0, |up, r| if r.0 <= up + 0.01 { up.max(r.1) } else { up });
+    up >= w1 - 0.01
+}
+
 /// What a slide above the parting has under its tip, down to the parting. The slide stays on the
 /// core as the cavity insert lifts off, so mold of the cavity insert left under it would catch it.
 #[derive(Clone, Debug, PartialEq)]
@@ -560,5 +572,15 @@ mod tests {
             }
         };
         assert_eq!(foot_in(&wall, 1.0, 4), Err(()));
+    }
+
+    #[test]
+    fn boxes_one_on_the_other_hold_a_column_together() {
+        let (top, under) = (([0.0, 0.0, 5.0], [4.0, 4.0, 9.0]), ([0.0, 2.0, 0.0], [4.0, 4.0, 5.0]));
+        assert!(covered(&[top, under], (1.0, 3.0), 1.0, 8.0));
+        // Beside the lower one, over the top, and with a gap between them.
+        assert!(!covered(&[top, under], (1.0, 1.0), 1.0, 8.0));
+        assert!(!covered(&[top, under], (1.0, 3.0), 1.0, 9.5));
+        assert!(!covered(&[top, ([0.0; 3], [4.0; 3])], (1.0, 3.0), 1.0, 8.0));
     }
 }

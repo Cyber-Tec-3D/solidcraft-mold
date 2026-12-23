@@ -66,6 +66,8 @@ const AFTER_SLIDES: usize = 13;
 /// off the outline, which the loft follows only so closely. Its heel starts at least as far over the
 /// slide's bottom: with its edge in that face, the cut leaves the heel on the slide.
 const FOOT_BELOW: f64 = 0.2;
+/// The steepest angle pin the option takes, degrees.
+const MAX_PIN_ANGLE: f64 = 25.0;
 
 /// How far a slide's tip is grown up and down past the undercut's samples, for a part this high.
 fn tip_grown(height: f64) -> f64 {
@@ -303,7 +305,7 @@ impl Options {
             },
             pin_angle: {
                 let a = num(p, "angle_pin_angle", 15.0);
-                if !(5.0..=25.0).contains(&a) {
+                if !(5.0..=MAX_PIN_ANGLE).contains(&a) {
                     return Err(invalid("angle_pin_angle", "between 5° and 25°"));
                 }
                 a
@@ -1831,11 +1833,11 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
         if here.is_empty() {
             continue;
         }
-        let regions = layout::trapped(&survey.grid, &here, per_cavity);
+        let regions = layout::trapped(&survey.grid, &here, usize::MAX);
         let tol = 1e-3 * survey.grid.bounds.size(2).max(1.0);
         let cell = (survey.grid.bounds.size(0) / survey.grid.n as f64, survey.grid.bounds.size(1) / survey.grid.n as f64);
         let reach_w = tip_grown(survey.grid.bounds.size(2));
-        for t in &regions {
+        for (rank, t) in regions.iter().enumerate() {
             // The ways the part itself lets this region out (on the part, not turned).
             let free = free_ways(&part.local, &t.bounds, tol);
             for (k, s) in slots.iter().enumerate().filter(|(_, s)| s.part == p) {
@@ -1844,8 +1846,18 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                 let cell = if s.turn % 2 == 0 { cell } else { (cell.1, cell.0) };
                 let near = f.world(b.mid(0), b.mid(1), b.mid(2)).map(plan::round);
                 // Out with an earlier slide already: nothing of it is left to cut another from.
-                if taken.iter().any(|(min, max)| (0..3).all(|i| b.min[i] >= min[i] - 0.01 && b.max[i] <= max[i] + 0.01)) {
-                    freed.extend(t.members.iter().map(|&j| index[j]).filter(|&i| locked[i].0 == k));
+                let gone = |&j: &usize| {
+                    let (u, v) = survey.grid.column(here[j].0.column);
+                    let (mu, mv) = s.to_mold(u, v);
+                    layout::covered(&taken, (mu, mv), here[j].1 + s.dw, here[j].2 + s.dw)
+                };
+                let mine: Vec<usize> = t.members.iter().copied().filter(|&j| locked[index[j]].0 == k).collect();
+                if !mine.is_empty() && mine.iter().all(gone) {
+                    freed.extend(mine.iter().map(|&j| index[j]));
+                    continue;
+                }
+                // (Only the largest few get a side action.)
+                if rank >= per_cavity {
                     continue;
                 }
                 // (The feet so far may have used up what was set aside for the last ones.)
@@ -1878,8 +1890,9 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                 let Some((way, foot)) = chosen else {
                     // Inside the part, under the core: a lifter, which rises with the part as it is
                     // pushed off and slides away from the undercut as it goes. (Not for an opening to
-                    // the outside: the cavity insert's part of it would stay locked.)
-                    if ways.is_empty()
+                    // the outside, even where another cavity or the feed is in its way: the cavity
+                    // insert's part of it would stay locked.)
+                    if free.is_empty()
                         && !t.top
                         && let Some(angle) = o.lifters
                         && let Some((lw, travel)) = lifter_way(&part.local, &t.bounds, tol)
@@ -2101,12 +2114,14 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
     let lean = lock.to_radians().tan();
     let mid_c = (bmin[c] + bmax[c]) / 2.0;
     let heel_w = (0.3 * length).clamp(3.0, 10.0);
-    // From the parting's highest point under the heel (any core above it would block the slide).
+    // From the parting's highest point under the heel (any core above it would block the slide), no
+    // further in than the body: there the parting climbs the part's own outline.
+    let inward = (heel_w + 0.5 * (bmax[2] - bmin[2])).min(length - 0.5);
     let mut w_par = bmin[2];
     for i in 0..5 {
         for j in 0..4 {
             let mut pt = [0.0; 2];
-            pt[a] = end - sign * (0.5 + (heel_w + 0.5 * (bmax[2] - bmin[2])) * j as f64 / 3.0);
+            pt[a] = end - sign * (0.5 + inward * j as f64 / 3.0);
             pt[c] = bmin[c] + (bmax[c] - bmin[c]) * i as f64 / 4.0;
             w_par = w_par.max(m.surface.at(pt[0], pt[1]));
         }
@@ -2116,8 +2131,6 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
         w_par += m.surface.margin();
     }
     w_par = w_par.max(bmin[2] + FOOT_BELOW);
-    // Its face at height w.
-    let face = |w: f64| end - sign * (heel_w + (w - w_par) * lean);
     // Where along the way the pin goes (signed by the way, at the body's middle height): its side
     // toward the part clear of the part over the part's heights, its other side short of the
     // heel's face at the body's top; between the two if both fit, else the body's middle.
@@ -2126,7 +2139,15 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
     p0[2] = (pin_low + bmax[2]) / 2.0;
     let edge_t = sign * if sign > 0.0 { cb.max[a] } else { cb.min[a] };
     let lo_t = edge_t + 0.5 + pin / 2.0 + (cb.max[2] - p0[2]) * tan;
-    let hi_t = sign * face(bmax[2]) - 1.0 - pin / 2.0 + (bmax[2] - p0[2]) * tan;
+    // (The heel's face at the body's top, for a heel from `from` up.)
+    let hi_from = |from: f64| sign * end - (heel_w + (bmax[2] - from) * lean) - 1.0 - pin / 2.0 + (bmax[2] - p0[2]) * tan;
+    // Too deep at the top beside the pin: from further up, as long as it still backs all of the body
+    // round the opening.
+    let up = w_par + (lo_t - hi_from(w_par)) / lean + 0.01;
+    if lowered && up > w_par && up <= pin_low + FOOT_BELOW {
+        w_par = up;
+    }
+    let hi_t = hi_from(w_par);
     let tall_enough = bmax[2] - w_par >= 2.0;
     let heel_fits = tall_enough && lo_t <= hi_t;
     let (t_lo, t_hi) = (sign * start + pin / 2.0 + 1.0, sign * end - pin / 2.0 - 1.0);
@@ -2204,6 +2225,7 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
         run("solid.box", json!({"length": fb[0] - fa[0], "width": fb[1] - fa[1], "height": fb[2] - fa[2], "corner": fa, "operation": "join", "targets": [shape]}))?;
     }
     let heel = if !tall_enough {
+        notes.push(format!("side action {made} has no heel: the parting rises nearly to its top where the heel would go (try a thicker wall or a flat parting)"));
         None
     } else if pin_note.is_none() && !heel_fits {
         notes.push(format!("side action {made} has no heel: no room for one beside its angle pin (make the wall thicker)"));
@@ -2264,7 +2286,8 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
     let name = host::rename(&shape, &format!("Side action {made}"))?;
     // Clear of the undercut, and of the wall under it where that reaches further out.
     let tip = if sign > 0.0 { path.0[a] } else { path.1[a] };
-    let travel = b.size(a).max(foot.map_or(0.0, |t| (t.reach - tip) * sign)) + 1.0;
+    let clears = b.size(a).max(foot.map_or(0.0, |t| (t.reach - tip) * sign));
+    let travel = clears + 1.0;
     let mut pin_reply = Value::Null;
     if let Some(n) = pin_note {
         notes.push(n);
@@ -2274,6 +2297,16 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, cb: &Bounds, locks_top: 
         let mut w0 = bmin[2] - 1.0;
         if lowered {
             w0 = w0.max(p0[2] - (t_hi - sign * p0[a]) / tan).min(pin_low - 1.0);
+        }
+        // It drives the slide only until its end is out of the slide's top.
+        let driven = bmax[2] - w0.max(bmin[2]);
+        if driven * tan < clears {
+            let steeper = (clears / driven).atan().to_degrees().ceil();
+            let or = if steeper <= MAX_PIN_ANGLE { format!(", or try a steeper angle pin (about {steeper}°)") } else { String::new() };
+            notes.push(format!(
+                "side action {made}'s angle pin leaves it once the mold is {} mm open, with the slide {} mm out, and it is clear of the part only at {} mm: pull it the rest of the way with a cylinder or a spring{or}",
+                r(driven), r(driven * tan), r(clears)
+            ));
         }
         let len = (top - w0) * (1.0 + tan * tan).sqrt();
         let mut base = p0;

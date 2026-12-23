@@ -12,7 +12,7 @@
           },
           {
             "half": "top",
-            "columns": 2
+            "columns": 1
           }
         ],
         "side_actions": [
@@ -42,6 +42,7 @@
           "side action 1 has no heel: no room for one beside its angle pin (make the wall thicker)",
           "side action 2's body runs through an alignment key or a bolt hole: turn keys off, or move them",
           "side action 2 has no heel: no room for one beside its angle pin (make the wall thicker)",
+          "side action 2's angle pin leaves it once the mold is 12.23 mm open, with the slide 3.277 mm out, and it is clear of the part only at 5.831 mm: pull it the rest of the way with a cylinder or a spring",
           "no side action frees the undercut near [-8.166, 18.216, 26.03]: its slide and side action 1 would run into each other: make the opening narrower, or put the openings further apart",
           "the part has undercuts (bottom half near [-9.422,15.703,38.592]; top half near [-8.166,18.216,20.0]): the part would lock in the mold there. Turn on side actions and lifters, use fewer cavities, try another Opens along or parting, or split the part",
           "75.799% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
