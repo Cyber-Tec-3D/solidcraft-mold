@@ -217,7 +217,8 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   padded for the trace simplification and a margin toward the requested thickness, with
   the loft chord reserve added only on lofted layers; stepped outlines without smoothing pay only
   the simplification padding (when that trace would need too many host calls, as when close-set
-  teeth stay separate instead of merging, it falls back to the wider loft-padded trace), while
+  teeth stay separate instead of merging, it falls back to the wider loft-padded trace and says
+  so in a note), while
   steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
   are filled), which works on any part; **smooth /
   loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host

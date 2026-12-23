@@ -1945,18 +1945,19 @@ fn stepped_cost(slabs: &[crate::outline::Slab], count: usize) -> usize {
 /// Stepped slabs for an unsmoothed layer: the trimmed [`outline::layer_slabs`] unless their outline
 /// loops would need more host calls than `calls_left` allows; then the wider loft-padded
 /// [`outline::slabs`] when it needs fewer calls (close-set teeth can merge under the wider
-/// padding). If neither fits, the cheaper layout is returned so the refusal reports its count.
-fn stepped_slabs(o: &Options, mesh: &Mesh, bounds: &Bounds, count: usize, calls_left: usize) -> Vec<crate::outline::Slab> {
+/// padding). The flag is true when the wider trace was picked. If neither fits, the cheaper
+/// layout is returned so the refusal reports its count.
+fn stepped_slabs(o: &Options, mesh: &Mesh, bounds: &Bounds, count: usize, calls_left: usize) -> (Vec<crate::outline::Slab>, bool) {
     let trimmed = outline::layer_slabs(mesh, bounds, o.silicone, count);
     let trimmed_cost = stepped_cost(&trimmed, count);
     if trimmed_cost <= calls_left {
-        return trimmed;
+        return (trimmed, false);
     }
     let wide = outline::slabs(mesh, bounds, o.silicone, count);
     if stepped_cost(&wide, count) < trimmed_cost {
-        wide
+        (wide, true)
     } else {
-        trimmed
+        (trimmed, false)
     }
 }
 
@@ -1972,7 +1973,7 @@ fn stepped_slabs(o: &Options, mesh: &Mesh, bounds: &Bounds, count: usize, calls_
 /// backstop (including the shifted support copy). Stepped: each slab extruded and joined, at
 /// standard or high density. Refuses up front when the host calls it needs would leave too few for
 /// the rest of the run.
-fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: usize) -> Result<(String, bool), PluginError> {
+fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: usize) -> Result<(String, bool, bool), PluginError> {
     if !outline::resolution_ok(bounds, o.silicone) {
         return Err(PluginError::Unsupported(format!(
             "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer, or set Silicone layer built by to Exact offset",
@@ -1984,8 +1985,8 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     let want_smooth = o.outline_smooth || o.method == Method::Loft;
     let cell = outline::cell(bounds, o.silicone);
     let calls_left = 256usize.saturating_sub(host::calls() + tail);
-    let slabs = if want_smooth {
-        outline::slabs(local, bounds, o.silicone, count)
+    let (slabs, wider) = if want_smooth {
+        (outline::slabs(local, bounds, o.silicone, count), false)
     } else {
         stepped_slabs(o, local, bounds, count, calls_left)
     };
@@ -2037,7 +2038,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
         }
         // The sections' sketches would clutter the design (and a plugin's sketches can't be hidden).
         run("body.remove_history", json!({"body": first}))?;
-        return Ok((first, true));
+        return Ok((first, true, false));
     }
     let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
     let cost = 4 * loops + count + 2;
@@ -2080,7 +2081,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     }
     // The slabs' sketches would clutter the design (and a plugin's sketches can't be hidden).
     run("body.remove_history", json!({"body": first}))?;
-    Ok((first, false))
+    Ok((first, false, wider))
 }
 
 /// Host calls the prism layer takes for `loops` outlines: a progress step, sketch, line, finish and
@@ -2235,8 +2236,8 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
             let want_smooth = o.outline_smooth || o.method == Method::Loft;
             let cell = outline::cell(bounds, o.silicone);
             let calls_left = 256usize.saturating_sub(est);
-            let slabs = if want_smooth {
-                outline::slabs(local, bounds, o.silicone, count)
+            let (slabs, _) = if want_smooth {
+                (outline::slabs(local, bounds, o.silicone, count), false)
             } else {
                 stepped_slabs(o, local, bounds, count, calls_left)
             };
@@ -2542,6 +2543,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let silicone;
     let mut notes: Vec<String> = Vec::new();
     let mut outline_smoothed = false;
+    let mut outline_wider = false;
     let mut prism_points = 0usize;
     // Temporary face surfaces and tools used by the conformal support path, removed before the
     // run finishes; insert tools already thickened for the thicker-silicone case.
@@ -2590,19 +2592,24 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let tloc = tmesh.local(f);
             let (ta, tb) = (f.local(tmin), f.local(tmax));
             let tbounds = Bounds { min: [0, 1, 2].map(|i| ta[i].min(tb[i])), max: [0, 1, 2].map(|i| ta[i].max(tb[i])) };
-            let (g, smooth) = grown_by_outline(o, f, &tloc, &tbounds, tail)?;
+            let (g, smooth, wider) = grown_by_outline(o, f, &tloc, &tbounds, tail)?;
             run("solid.remove", json!({"bodies": [tool]}))?;
             outline_smoothed = smooth;
+            outline_wider = wider;
             g
         } else if by_prism {
             let (g, points) = grown_by_prism(o, f, &bounds, &local, tail)?;
             prism_points = points;
             g
         } else {
-            let (g, smooth) = grown_by_outline(o, f, &local, &bounds, tail)?;
+            let (g, smooth, wider) = grown_by_outline(o, f, &local, &bounds, tail)?;
             outline_smoothed = smooth;
+            outline_wider = wider;
             g
         };
+        if !by_prism && outline_wider {
+            notes.push("the trimmed stepped layer needs too many host calls here: built with the wider padding, which takes more silicone".into());
+        }
         if !by_prism && (o.outline_smooth || o.method == Method::Loft) && !outline_smoothed {
             notes.push("the outline layer could not be lofted smooth (a slab has several loops, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): built as steps instead".into());
         }

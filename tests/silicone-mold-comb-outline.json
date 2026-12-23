@@ -15,7 +15,10 @@
           "density": "standard",
           "slabs": 20,
           "smooth": false
-        }
+        },
+        "notes": [
+          "the trimmed stepped layer needs too many host calls here: built with the wider padding, which takes more silicone"
+        ]
       }
     },
     "model": {
