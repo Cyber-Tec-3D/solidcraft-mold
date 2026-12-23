@@ -138,6 +138,14 @@ The mesh can be in a component, turned or moved any way, and that component can 
 - **Press frame**: inserts of the size you give, centred on the sprue so it lines up with the
   press's nozzle, with a recess for the **locating ring** and a counterbore for a **sprue
   bushing**. A frame too small for the part and its feed is refused with the size it needs.
+- **Insert molding**: pick a metal part (a nut, a disc) as the **Insert**, placed in the part
+  where it goes, and the plastic is molded round it. The mold seats the insert, closes on its bare
+  faces and fills its holes, so plastic stays out of a thread; the shot leaves the metal out. It
+  parts flat, with one cavity, and applies no shrink allowance (the plastic cannot shrink freely
+  onto the metal, and grown pins would no longer fit the insert's holes). An insert closed inside
+  the plastic, which nothing would hold, or one that does not touch the part, is refused. For a
+  round insert it checks the boss round it (at least 1.5 times its diameter) and the plastic
+  under it (at least a sixth), from DuPont's design guide; no limits are claimed for other shapes.
 - **Shot and press numbers**: the plastic a shot takes (parts and feed, in cm³ and grams from
   the plastic's density), the area it presses on seen along the opening direction, and the force
   to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
