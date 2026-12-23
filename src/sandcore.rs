@@ -607,7 +607,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     let hole = hole.exact(wall);
     let p = Plan::new(hole.diameter, hole.depth, o)?;
-    let mesh = host::part_mesh(part, min, max)?;
+    let mut mesh = host::part_mesh(part, min, max)?;
+    // Its box is made to fit the body's, which moves a round part that stands aslant by more than the
+    // checks here allow: the hole is measured on the body, so take the triangles where they really are.
+    mesh.translate(mesh.shift.map(|s| -s));
     check_ends(&hole, part, &mesh)?;
     let mut shortest: Option<(f64, V3)> = None;
     for far in [false, true] {
