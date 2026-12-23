@@ -14,7 +14,7 @@
 
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, run};
-use crate::plan::{Bounds, Frame};
+use crate::plan::{Bounds, Frame, MIN_MATERIAL};
 use serde_json::{Value, json};
 
 /// The holder's sizes, in mm.
@@ -52,24 +52,109 @@ pub struct Plan {
     pub pry: Vec<Bounds>,
 }
 
-/// The two plates round the inserts' block `blk`, meeting at `level`.
-pub fn plan(blk: &Bounds, level: f64, s: &Sizes) -> Result<Plan, String> {
+/// The metal left under a screw head, between its counterbore and the insert: the shoulder the
+/// head bears on, so the screw pulls the insert into its pocket. MoldCraft's least metal round any
+/// hole (`plan::MIN_MATERIAL`, as in the wall check).
+pub const SHOULDER: f64 = MIN_MATERIAL;
+
+/// A screw's counterbore in the back of a plate, for a clearance hole of `d`: (diameter, depth).
+pub fn counterbore(d: f64) -> (f64, f64) {
+    ((1.65 * d * 10.0).round() / 10.0, ((d + 0.5) * 10.0).round() / 10.0)
+}
+
+/// How deep a screw's tapping hole goes into its insert.
+pub fn tap_depth(d: f64) -> f64 {
+    1.5 * d
+}
+
+/// The two plates round the inserts' block `blk`, meeting at `level`. Refused: the field to
+/// change and why.
+pub fn plan(blk: &Bounds, level: f64, s: &Sizes) -> Result<Plan, (&'static str, String)> {
     let need = 2.0 * (s.guide + 6.0);
     let (bu, bv) = (blk.size(0) + 2.0 * s.clearance, blk.size(1) + 2.0 * s.clearance);
     let length = if s.length > 0.0 { s.length } else { bu + 2.0 * s.wall };
     let width = if s.width > 0.0 { s.width } else { bv + 2.0 * s.wall };
     if length < bu + need || width < bv + need {
-        return Err(format!(
-            "the holder must be at least {} x {} mm round inserts of {} x {} mm, for its guide pins",
-            (bu + need).ceil(),
-            (bv + need).ceil(),
-            round(blk.size(0)),
-            round(blk.size(1))
+        return Err((
+            "holder_length",
+            format!(
+                "the holder must be at least {} x {} mm round inserts of {} x {} mm, for its guide pins",
+                (bu + need).ceil(),
+                (bv + need).ceil(),
+                round(blk.size(0)),
+                round(blk.size(1))
+            ),
         ));
     }
     if s.back < 3.0 {
-        return Err("the holder needs at least 3 mm of metal behind each insert".into());
+        return Err(("holder_back", "the holder needs at least 3 mm of metal behind each insert".into()));
     }
+    if s.screw > 0.0 {
+        let (head, deep) = counterbore(s.screw);
+        let at_least = round(deep + SHOULDER);
+        if s.back + 1e-9 < at_least {
+            return Err((
+                "holder_back",
+                format!(
+                    "a {} mm back is too thin for the {} mm screws: their heads sit in a {head} mm counterbore {deep} mm deep, and need a {SHOULDER} mm shoulder under them to bear on, or they press on the insert and do not hold it; make the back at least {at_least} mm, or the screws smaller",
+                    round(s.back),
+                    round(s.screw)
+                ),
+            ));
+        }
+    }
+    let p = layout(blk, level, s, length, width);
+    let metal = guide_metal(&p, s);
+    if metal + 1e-9 < MIN_MATERIAL {
+        // The smallest holder whose guide pins keep clear of the reliefs, in 0.5 mm steps.
+        let fits = (1..=400).map(|k| 0.5 * k as f64).map(|grow| (length + 2.0 * grow, width + 2.0 * grow)).find(|&(l, w)| guide_metal(&layout(blk, level, s, l, w), s) + 1e-9 >= MIN_MATERIAL);
+        let fix = match fits {
+            Some((l, _)) if s.length <= 0.0 && s.width <= 0.0 => format!("make the holder's wall at least {} mm", round(s.wall + (l - length) / 2.0)),
+            Some((l, w)) => format!("make the holder at least {} x {} mm", round(l), round(w)),
+            None => "make the holder bigger".into(),
+        };
+        let near = if metal > 0.0 { format!("come within {} mm of", round(metal)) } else { "break into".into() };
+        return Err((
+            if s.length <= 0.0 && s.width <= 0.0 { "holder_wall" } else { "holder_length" },
+            format!("the guide pins {near} the pocket's corner reliefs, and need {MIN_MATERIAL} mm of metal between: {fix}, or the reliefs or the pins smaller"),
+        ));
+    }
+    Ok(p)
+}
+
+/// The least metal between a guide pin's hole and a pocket corner's relief.
+fn guide_metal(p: &Plan, s: &Sizes) -> f64 {
+    if s.relief <= 0.0 {
+        return f64::INFINITY;
+    }
+    let gap = |(u, v): (f64, f64), (x, y): (f64, f64)| ((u - x).powi(2) + (v - y).powi(2)).sqrt() - s.guide / 2.0 - s.relief;
+    p.guides.iter().flat_map(|&g| p.reliefs.iter().map(move |&r| gap(g, r))).fold(f64::INFINITY, f64::min)
+}
+
+/// What the screws' tapping holes need of the inserts: each goes [`tap_depth`] into its insert from
+/// the back and must stop [`SHOULDER`] short of the parting face. Refused with the injection mold's
+/// `wall` that gives the thinner insert that much.
+pub fn check_taps(blk: &Bounds, level: f64, s: &Sizes, wall: f64) -> Result<(), String> {
+    if s.screw <= 0.0 {
+        return Ok(());
+    }
+    let (cavity, core) = (blk.max[2] - level, level - blk.min[2]);
+    let (which, thick) = if cavity <= core { ("cavity", cavity) } else { ("core", core) };
+    let tap = tap_depth(s.screw);
+    let need = tap + SHOULDER;
+    if thick + 1e-9 < need {
+        return Err(format!(
+            "the {which} insert is {} mm thick behind the holder's screws: their tapping holes go {} mm into it and need {SHOULDER} mm of metal beyond, or they open in the parting face; make the wall at least {} mm, or the screws smaller",
+            round(thick),
+            round(tap),
+            round(wall + need - thick)
+        ));
+    }
+    Ok(())
+}
+
+fn layout(blk: &Bounds, level: f64, s: &Sizes, length: f64, width: f64) -> Plan {
+    let (bu, bv) = (blk.size(0) + 2.0 * s.clearance, blk.size(1) + 2.0 * s.clearance);
     let (mu, mv) = (blk.mid(0), blk.mid(1));
     let (u0, u1, v0, v1) = (mu - length / 2.0, mu + length / 2.0, mv - width / 2.0, mv + width / 2.0);
     let b = |min: [f64; 3], max: [f64; 3]| Bounds { min, max };
@@ -90,7 +175,7 @@ pub fn plan(blk: &Bounds, level: f64, s: &Sizes) -> Result<Plan, String> {
     let w0 = level - s.proud - high;
     let w1 = level + s.proud + high;
     let pry = vec![b([u0 - 1.0, mv - half, w0], [u0 + deep, mv + half, w1]), b([u1 - deep, mv - half, w0], [u1 + 1.0, mv + half, w1])];
-    Ok(Plan { a, b: bp, pocket_a, pocket_b, reliefs, guides, pry })
+    Plan { a, b: bp, pocket_a, pocket_b, reliefs, guides, pry }
 }
 
 /// Where an insert's two screws go, from the back of its plate: one each side along v, else
@@ -147,7 +232,7 @@ pub const CALLS: usize = 34;
 
 /// The plates, cut: (A plate, B plate) names and the reply's `holder`.
 pub fn make(f: Frame, blk: &Bounds, level: f64, s: &Sizes, t: &Through, cavity: &str, core: &str, notes: &mut Vec<String>) -> Result<(String, String, Value), PluginError> {
-    let p = plan(blk, level, s).map_err(|e| crate::invalid("holder_length", e))?;
+    let p = plan(blk, level, s).map_err(|(field, e)| crate::invalid(field, e))?;
     let box_of = |b: &Bounds| {
         let (c0, c1) = (f.world(b.min[0], b.min[1], b.min[2]), f.world(b.max[0], b.max[1], b.max[2]));
         ([0, 1, 2].map(|i| c0[i].min(c1[i])), [0, 1, 2].map(|i| c0[i].max(c1[i])))
@@ -207,8 +292,7 @@ pub fn make(f: Frame, blk: &Bounds, level: f64, s: &Sizes, t: &Through, cavity: 
     let mut screw_at: Vec<Vec<(f64, f64)>> = vec![Vec::new(), Vec::new()];
     if s.screw > 0.0 {
         let d = s.screw;
-        let head = (1.65 * d * 10.0).round() / 10.0;
-        let deep = ((d + 0.5) * 10.0).round() / 10.0;
+        let (head, deep) = counterbore(d);
         let mut common: Vec<((f64, f64), f64)> = t.bolts.iter().map(|&x| (x, t.bolt_d)).collect();
         common.extend(p.guides.iter().map(|&x| (x, s.guide)));
         for (k, (plate, insert)) in [(&a, cavity), (&b, core)].into_iter().enumerate() {
@@ -226,7 +310,7 @@ pub fn make(f: Frame, blk: &Bounds, level: f64, s: &Sizes, t: &Through, cavity: 
                 cyl(d, (u, v), w0 - 1.0, w1 + 0.5, vec![plate])?;
                 let (c0, c1) = if k == 0 { (face - deep, face + 1.0) } else { (face - 1.0, face + deep) };
                 cyl(head, (u, v), c0, c1, vec![plate])?;
-                let tip = into + sign * 1.5 * d;
+                let tip = into + sign * tap_depth(d);
                 let start = into - sign * 0.5;
                 cyl(0.8 * d, (u, v), start.min(tip), start.max(tip), vec![insert])?;
                 // Cooling lines the tapping hole would reach.
@@ -288,8 +372,53 @@ mod tests {
     #[test]
     fn a_holder_too_small_for_its_guide_pins_is_refused_with_the_size_it_needs() {
         let s = Sizes { length: 110.0, width: 100.0, ..sizes() };
-        let e = plan(&blk(), 0.0, &s).unwrap_err();
+        let (field, e) = plan(&blk(), 0.0, &s).unwrap_err();
+        assert_eq!(field, "holder_length");
         assert!(e.contains("at least 124 x 104 mm"), "{e}");
+    }
+
+    #[test]
+    fn a_back_too_thin_for_a_shoulder_under_the_screw_heads_is_refused_with_the_least_that_works() {
+        // 4.5 mm screws: a 5 mm deep counterbore and a 1.5 mm shoulder.
+        let (field, e) = plan(&blk(), 0.0, &Sizes { back: 6.4, ..sizes() }).unwrap_err();
+        assert_eq!(field, "holder_back");
+        assert!(e.contains("at least 6.5 mm") && e.contains("1.5 mm shoulder"), "{e}");
+        assert!(plan(&blk(), 0.0, &Sizes { back: 6.5, ..sizes() }).is_ok());
+        // Bigger screws, a deeper counterbore.
+        let e = plan(&blk(), 0.0, &Sizes { back: 8.0, screw: 6.6, ..sizes() }).unwrap_err().1;
+        assert!(e.contains("at least 8.6 mm"), "{e}");
+        // No screws: only the 3 mm the holder always needs.
+        assert!(plan(&blk(), 0.0, &Sizes { back: 3.0, screw: 0.0, ..sizes() }).is_ok());
+    }
+
+    #[test]
+    fn guide_pins_too_near_the_corner_reliefs_are_refused_with_the_wall_that_clears_them() {
+        // A 12 mm wall is enough for the 6 mm pins' own room, but the pin off the pattern comes
+        // within 0.33 mm of a 3 mm relief.
+        let (field, e) = plan(&blk(), 0.0, &Sizes { wall: 12.0, ..sizes() }).unwrap_err();
+        assert_eq!(field, "holder_wall");
+        assert!(e.contains("within 0.325 mm") && e.contains("wall at least 14 mm"), "{e}");
+        let p = plan(&blk(), 0.0, &Sizes { wall: 14.0, ..sizes() }).unwrap();
+        assert!(guide_metal(&p, &sizes()) >= MIN_MATERIAL);
+        // No reliefs: nothing to clear.
+        assert!(plan(&blk(), 0.0, &Sizes { wall: 12.0, relief: 0.0, ..sizes() }).is_ok());
+        // A bigger relief: the pin would break into it.
+        let e = plan(&blk(), 0.0, &Sizes { wall: 14.0, relief: 5.0, ..sizes() }).unwrap_err().1;
+        assert!(e.contains("break into") && e.contains("at least 17 mm"), "{e}");
+        // A given size names the size.
+        let e = plan(&blk(), 0.0, &Sizes { length: 124.0, width: 104.0, ..sizes() }).unwrap_err().1;
+        assert!(e.contains("at least 128 x 108 mm"), "{e}");
+    }
+
+    #[test]
+    fn tapping_holes_must_stop_short_of_the_parting_face() {
+        // The cavity insert is 25 mm thick, the core 20: room for 6.75 mm and 1.5 mm.
+        assert!(check_taps(&blk(), 0.0, &sizes(), 15.0).is_ok());
+        // Parted 3 mm under the top: the cavity insert is only the 3 mm wall.
+        let e = check_taps(&blk(), 22.0, &sizes(), 3.0).unwrap_err();
+        assert!(e.contains("cavity insert is 3 mm") && e.contains("wall at least 8.25 mm"), "{e}");
+        assert!(check_taps(&blk(), 25.0 - 8.25, &sizes(), 8.25).is_ok());
+        assert!(check_taps(&blk(), 22.0, &Sizes { screw: 0.0, ..sizes() }, 3.0).is_ok());
     }
 
     #[test]

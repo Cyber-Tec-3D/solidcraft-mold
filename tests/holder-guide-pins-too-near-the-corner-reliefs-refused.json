@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "holder_wall": 13.5
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "make the holder's wall at least 14 mm"
+  }
+}

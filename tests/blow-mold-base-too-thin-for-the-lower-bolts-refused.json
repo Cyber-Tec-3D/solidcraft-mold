@@ -1,0 +1,11 @@
+{
+  "entry": "blow-mold",
+  "design": "bottle-round-hollow.sc",
+  "params": {
+    "base_wall": 8.4
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "make it at least 8.5 mm"
+  }
+}
