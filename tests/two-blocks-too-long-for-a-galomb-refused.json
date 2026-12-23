@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "press": "galomb-b-100"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "the blocks are 70 mm along the sprue"
+  }
+}

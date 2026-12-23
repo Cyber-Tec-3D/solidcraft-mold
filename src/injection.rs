@@ -19,6 +19,8 @@
 //! - **Mold base**: plates round the inserts ([`crate::base`]).
 //! - **Press frame**: inserts of a fixed size centred on the sprue, with seats for the press's
 //!   locating ring and sprue bushing.
+//! - **Two plain blocks** ([`crate::two_blocks`]): only the cavity, with the feed in the parting, for
+//!   a hand or bench press.
 //! - **Shot**: the plastic a shot takes, the area it presses on and the force to hold the mold
 //!   shut, against the press's if given.
 
@@ -37,6 +39,7 @@ use crate::plan::{self, Bounds, Frame, Parting};
 use crate::press;
 use crate::slots::Slot;
 use crate::survey::{self, Survey};
+use crate::two_blocks;
 use serde_json::{Value, json};
 use std::f64::consts::PI;
 
@@ -125,6 +128,41 @@ pub struct Options {
     pub insert: Option<String>,
     /// A holder made once round the inserts (#43), with a press frame.
     pub holder: Option<holder::Sizes>,
+    /// Two plain blocks for a hand or bench press (#12) instead of inserts.
+    pub two_blocks: Option<two_blocks::Choice>,
+}
+
+/// Options for two plain blocks: what a pair of sawn blocks can't have is refused if it was asked
+/// for (off by default), or left out if it is on by default.
+fn plain(p: &Value, mut o: Options) -> Result<Options, PluginError> {
+    if !flag(p, "two_blocks", false) {
+        return Ok(o);
+    }
+    for (field, asked, what) in [
+        ("mold_base", o.base.is_some(), "a mold base"),
+        ("press_frame", o.press.is_some(), "a press frame or a holder"),
+        ("insert", o.insert.is_some(), "an insert to mold round"),
+        ("cavities", o.cavities > 1, "more than one cavity"),
+        ("gate", o.gate == Gate::Direct, "a direct gate"),
+    ] {
+        if asked {
+            return Err(invalid(field, format!("two plain blocks can't have {what}: change that, or turn off Two plain blocks")));
+        }
+    }
+    let vent = num(p, "block_vent_depth", 0.02);
+    if !(0.0..=1.0).contains(&vent) {
+        return Err(invalid("block_vent_depth", "between 0 (no vent) and 1 mm"));
+    }
+    o.two_blocks = Some(two_blocks::Choice { pins: o.keys, vent: (vent > 0.0).then_some(vent) });
+    o.flat = o.flat.or(Some((Parting::Widest, None)));
+    (o.ejectors, o.cooling, o.bolts, o.keys, o.side_actions, o.lifters) = (0, None, None, None, false, None);
+    Ok(o)
+}
+
+/// The feed: down a sprue along the opening, or in the parting of two plain blocks.
+enum Feeding {
+    Sprue(FeedPlan),
+    Blocks(two_blocks::Layout),
 }
 
 impl Options {
@@ -182,7 +220,8 @@ impl Options {
         } else {
             None
         };
-        Ok(Options {
+        plain(p, Options {
+            two_blocks: None,
             body: host::picked_bodies(p, "body")?,
             holder: if flag(p, "holder", false) {
                 if !flag(p, "press_frame", false) {
@@ -435,6 +474,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             return Err(invalid("parting", "a picked face parts only its own part: choose another parting for a family mold"));
         }
     }
+    if family && o.two_blocks.is_some() {
+        return Err(invalid("body", "two plain blocks mold one part: pick one, or turn off Two plain blocks"));
+    }
     if o.insert.is_some() {
         if family {
             return Err(invalid("insert", "insert molding takes one part: pick one part, or leave Insert empty"));
@@ -676,13 +718,26 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
 
     // The feed's plan (its geometry is cut once the block is there).
-    let plan = plan_feed(o, &parts, &slots, &lay, &cavity_bounds, base_height, &surface)?;
-    let layout_bounds = union(&all, &plan.reach);
+    let feeding = match o.two_blocks {
+        None => Feeding::Sprue(plan_feed(o, &parts, &slots, &lay, &cavity_bounds, base_height, &surface)?),
+        Some(choice) => {
+            let sizes = two_blocks::Sizes { choice, wall: o.wall, sprue: o.sprue, runner: (o.runner, o.runner_length), gate: [o.gate_width, o.gate_thickness, LAND] };
+            let p = &parts[0];
+            let l = two_blocks::plan(&p.local, &p.pb, base_height, o.gate_side, &sizes).map_err(|(field, e)| invalid(field, e))?;
+            two_blocks::refuse_undercuts(&cavities[0], f, &p.local, &p.survey, base_height)?;
+            Feeding::Blocks(l)
+        }
+    };
+    let layout_bounds = match &feeding {
+        Feeding::Sprue(plan) => union(&all, &plan.reach),
+        Feeding::Blocks(_) => all,
+    };
 
     // The block: the layout and the wall round it, or the press frame centred on the sprue.
-    let blk = match o.press {
-        None => layout_bounds.grown(o.wall),
-        Some(pf) => {
+    let blk = match (&feeding, o.press) {
+        (Feeding::Blocks(l), _) => l.block(),
+        (_, None) => layout_bounds.grown(o.wall),
+        (Feeding::Sprue(plan), Some(pf)) => {
             let (su, sv) = plan.sprue;
             let b = Bounds {
                 min: [su - pf.length / 2.0, sv - pf.width / 2.0, layout_bounds.min[2] - o.wall],
@@ -729,7 +784,27 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
 
     step(0.3, "Cutting the feed")?;
-    let fed = cut_feed(&mold, o, &plan, &blk)?;
+    let fed = match &feeding {
+        Feeding::Sprue(plan) => cut_feed(&mold, o, plan, &blk)?,
+        Feeding::Blocks(l) => {
+            two_blocks::cut(&mold, f, l)?;
+            let (volume, area) = l.feed();
+            let (su, sv) = l.sprue_at();
+            let sprue = l.sprue_cut();
+            if sprue > o.sprue {
+                notes.push(format!("the sprue is {} mm wide, not {} mm: it must be wider than the runner", plan::round(sprue), plan::round(o.sprue)));
+            }
+            Fed {
+                sprue: (su, sv),
+                volume,
+                area,
+                reply: json!({
+                    "gate": "edge", "sprue_at": f.world(su, sv, base_height).map(plan::round), "sprue_diameter": plan::round(sprue),
+                    "runner_diameter": o.runner, "gate_mm": [o.gate_width, o.gate_thickness, LAND], "in_the_parting": true
+                }),
+            }
+        }
+    };
     // The press's seats, round the sprue on top (cut last: they would make the inserts' meshes
     // too fine to read). With a mold base they are in the top clamp plate.
     let seats: Vec<(f64, f64)> = match o.press {
@@ -805,8 +880,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Surface::Follow { outlines, slots, pockets, level } => split_follow(&mold, f, outlines, slots, pockets, *level, &blk)?,
     };
     let (cavity, core) = (split.cavity.clone(), split.core.clone());
-    let cavity = host::rename(&cavity, "Cavity insert")?;
-    let core = host::rename(&core, "Core insert")?;
+    let (upper, lower) = if o.two_blocks.is_some() { ("Top block", "Bottom block") } else { ("Cavity insert", "Core insert") };
+    let cavity = host::rename(&cavity, upper)?;
+    let core = host::rename(&core, lower)?;
     host::ensure(&[&cavity, &core])?;
 
     // Where the side actions will likely run (from the probe, as the turns were chosen): a key
@@ -1110,6 +1186,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     // The press chosen (#12): the mold's outside (the mold base's plates, the holder, or the block)
     // against it, and the opening the part and the angle pins need.
+    if o.two_blocks.is_some() && o.press_check.is_none() {
+        notes.push("no press chosen, so the blocks' size is not checked: pick your press".into());
+    }
+    let mut refused = None;
     let press_reply = o.press_check.as_ref().map_or(Value::Null, |pr| {
         let mut out = plates.as_ref().map_or(blk, |p| p.plan.plates.iter().fold(blk, |a, x| union(&a, &x.bounds)));
         if let (Some(hs), Surface::Flat(level) | Surface::Follow { level, .. }) = (o.holder, &surface)
@@ -1121,11 +1201,25 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         // With a holder or a mold base the shot also fills the sprue on through the plate above the
         // inserts (the shot's total above leaves it out: only the press check counts it).
         let past_inserts = above_inserts(o, plates.as_ref()).map_or(0.0, |(_, thick)| layout::sprue_below_seats_mm3(thick, o.sprue + 1.0, &seats) / 1000.0);
-        let mold = press::Mold { size: [out.size(0), out.size(1), out.size(2)], part_height: all.size(2), pins_opening, shot_cm3: cm3 + past_inserts, clamp_kn: kn };
+        let (size, in_parting) = match &feeding {
+            Feeding::Sprue(_) => ([out.size(0), out.size(1), out.size(2)], false),
+            Feeding::Blocks(l) => (l.size(), true),
+        };
+        let mold = press::Mold { size, in_parting, part_height: all.size(2), pins_opening, shot_cm3: cm3 + past_inserts, clamp_kn: kn };
         let (reply, more) = press::check(pr, &mold);
+        if let Feeding::Blocks(l) = &feeding {
+            // An estimate only gives a hint; the press's real sizes decide before metal is cut.
+            if !more.is_empty() && !matches!(pr.source, press::Source::Estimate(_)) {
+                refused = Some(more.join("; "));
+            }
+            notes.extend(pr.packing(l.bottom()));
+        }
         notes.extend(more);
         reply
     });
+    if let Some(why) = refused {
+        return Err(invalid("press", format!("the two blocks do not fit, so nothing was made. {why}")));
+    }
 
     // Undercuts left, part by part (each read on its own part, where it is).
     let mut undercut_reply: Vec<Value> = Vec::new();
@@ -1165,9 +1259,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     Ok(json!({
         "summary": format!(
-            "Made {cavity} and {core} for {}, {n} cavit{}, a {} x {} x {} mm block, opening along {}.",
-            names.join(", "), if n == 1 { "y" } else { "ies" }, r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2]), f.axis_name()
+            "Made {cavity} and {core} for {}, {n} cavit{}, a {} x {} x {} mm block, opening along {}.{}",
+            names.join(", "), if n == 1 { "y" } else { "ies" }, r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2]), f.axis_name(),
+            if let Feeding::Blocks(l) = &feeding { l.summary() } else { String::new() }
         ),
+        "two_blocks": if let Feeding::Blocks(l) = &feeding { l.sheet(f) } else { Value::Null },
         "part": if family { Value::Null } else { json!(names[0]) },
         "parts": if family { json!(names) } else { Value::Null },
         "turns_deg": if slots.iter().any(|s| s.turn != 0) { json!(slots.iter().map(|s| 90 * s.turn as u32).collect::<Vec<_>>()) } else { Value::Null },

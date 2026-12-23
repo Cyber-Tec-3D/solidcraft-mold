@@ -8,8 +8,9 @@
 //!   largest mold, the gap between the tie bars and the mold heights the press takes; how far it
 //!   opens against what the opening must give (the part's height, and what the angle pins of the
 //!   side actions need); the shot (plastic and feed) against the press's shot; the
-//!   force to hold the mold shut against its clamp force; and whether its nozzle meets a sprue
-//!   that enters along the opening, as this tool makes it.
+//!   force to hold the mold shut against its clamp force; and whether its nozzle meets the sprue:
+//!   along the opening, or in the parting of two plain blocks ([`crate::two_blocks`]), which stand
+//!   with the sprue up to the nozzle.
 //!
 //! No press chosen: nothing here runs, and the mold and its reply are as before.
 
@@ -66,6 +67,10 @@ pub struct Press {
     pub clamp: Option<f64>,
     /// The largest mold, its three sides as the maker gives them (a vise press), any way round.
     pub largest: Option<[f64; 3]>,
+    /// Which of the largest mold's sides runs along the nozzle (0 to 2), for a sprue in the parting.
+    pub nozzle_side: Option<usize>,
+    /// From the vise's backing plate to the nozzle's middle.
+    pub backing: Option<f64>,
     /// The largest mold across the clamp, its two sides (a platen press), either way round.
     pub plan: Option<[f64; 2]>,
     /// The clear gaps between the tie bars, across and front to back.
@@ -89,6 +94,8 @@ fn lns_150a() -> Press {
         shot: Some(1.0 * IN3),
         clamp: None,
         largest: Some([8.0 * IN, 5.0 * IN, 5.0 * IN]),
+        nozzle_side: Some(1),
+        backing: None,
         plan: None,
         tie_bars: None,
         height: [None, None],
@@ -101,7 +108,8 @@ fn lns_150a() -> Press {
 /// <https://injectionmolder.net/wp-content/uploads/2026/01/Model-B-100-brochure-data-sheet.pdf>:
 /// "Injection tube capacity: Volume = 1 cu. inch. (16cc)", "Maximum mold size: 2.50"W x 2.63"H x
 /// 4.00"L", "Sprue center line: 1.25" (32mm) - distance from backing plate to nozzle orifice
-/// center": the nozzle meets the mold's side, in its parting.
+/// center": the nozzle meets the mold's side, in its parting. Page 2's picture has the nozzle coming
+/// straight down over the vise, so the mold's H is along it.
 fn galomb_b100() -> Press {
     Press {
         name: "Galomb B-100",
@@ -109,6 +117,8 @@ fn galomb_b100() -> Press {
         shot: Some(16.0),
         clamp: None,
         largest: Some([2.50 * IN, 2.63 * IN, 4.00 * IN]),
+        nozzle_side: Some(1),
+        backing: Some(1.25 * IN),
         plan: None,
         tie_bars: None,
         height: [None, None],
@@ -131,6 +141,8 @@ fn morgan(name: &'static str, shot_in3: f64) -> Press {
         shot: Some(shot_in3 * IN3),
         clamp: Some(20.0 * US_TON),
         largest: None,
+        nozzle_side: None,
+        backing: None,
         plan: Some([8.0 * IN, 11.0 * IN]),
         tie_bars: Some([8.75 * IN, 8.75 * IN]),
         height: [Some(5.0 * IN), Some(7.5 * IN)],
@@ -150,6 +162,8 @@ fn emco_999() -> Press {
         shot: None,
         clamp: None,
         largest: Some([4.5 * IN, 1.5 * IN, 2.25 * IN]),
+        nozzle_side: Some(2),
+        backing: None,
         plan: None,
         tie_bars: None,
         height: [None, None],
@@ -206,6 +220,8 @@ pub fn read(p: &Value) -> Result<Option<Press>, PluginError> {
                 shot: known("press_shot")?,
                 clamp: known("press_clamp")?,
                 largest: None,
+                nozzle_side: None,
+                backing: None,
                 plan: pair(known("press_mold_length")?, known("press_mold_width")?, f64::INFINITY),
                 tie_bars: pair(known("press_tie_bars_across")?, known("press_tie_bars_front")?, f64::NAN),
                 height,
@@ -220,14 +236,36 @@ pub fn read(p: &Value) -> Result<Option<Press>, PluginError> {
 /// The mold, as the press sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mold {
-    /// The outside: across (two sides) and its height along the opening, mm.
+    /// The outside: across (two sides) and its height along the opening, mm. With the sprue in the
+    /// parting, the first is along the sprue.
     pub size: [f64; 3],
+    /// The sprue lies in the parting, half in each block, instead of along the opening.
+    pub in_parting: bool,
     /// The part's (or the cavities') height along the opening, mm.
     pub part_height: f64,
     /// The most opening an angle pin needs to draw its side action clear, mm; 0: none.
     pub pins_opening: f64,
     pub shot_cm3: f64,
     pub clamp_kn: f64,
+}
+
+impl Press {
+    /// For two blocks in a vise whose nozzle stands a known way from its backing plate: how the
+    /// parting comes under the nozzle, with the bottom block (`bottom` mm to the parting) against
+    /// the plate.
+    pub fn packing(&self, bottom: f64) -> Option<String> {
+        let r = plan::round;
+        let backing = self.backing?;
+        let gap = backing - bottom;
+        let how = if gap.abs() <= TOL {
+            "so the parting is under the nozzle".into()
+        } else if gap > 0.0 {
+            format!("so put {} mm of packing behind it to bring the parting under the nozzle", r(gap))
+        } else {
+            format!("so set the plate back {} mm to bring the parting under the nozzle", r(-gap))
+        };
+        Some(format!("{}: the nozzle's middle is {} mm from the backing plate, and the bottom block is {} mm thick, {how}", self.name, r(backing), r(bottom)))
+    }
 }
 
 /// One comparison: what, the mold's number, the press's, and whether the mold passes.
@@ -289,7 +327,21 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
     let mut unknown: Vec<&str> = Vec::new();
     let across = sorted([m.size[0], m.size[1]]);
     let height = m.size[2];
-    if let Some(box3) = press.largest {
+    if let (Some(box3), Some(k), true) = (press.largest, press.nozzle_side, m.in_parting) {
+        // The sprue has to point at the nozzle, so the blocks turn round it only.
+        let room = sorted([box3[(k + 1) % 3], box3[(k + 2) % 3]]);
+        let mold = sorted([m.size[1], m.size[2]]);
+        checks.push(Check {
+            what: "largest mold",
+            mold: json!([m.size[0], mold[0], mold[1]].map(r)),
+            press: json!([box3[k], room[0], room[1]].map(r)),
+            ok: within(m.size[0], box3[k]) && within(mold[0], room[0]) && within(mold[1], room[1]),
+            why: format!(
+                "the blocks are {} mm along the sprue and {} x {} mm across it, more than the {} mm along the nozzle and {} x {} mm across it that it takes: another gate side, a thinner wall or a shorter runner",
+                r(m.size[0]), r(mold[0]), r(mold[1]), r(box3[k]), r(room[0]), r(room[1])
+            ),
+        });
+    } else if let Some(box3) = press.largest {
         let (mold, room) = (sorted(m.size), sorted(box3));
         checks.push(Check {
             what: "largest mold",
@@ -399,6 +451,20 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
         None => unknown.push("clamp force"),
     }
     match press.feed {
+        Some(Feed::IntoParting) if m.in_parting => checks.push(Check {
+            what: "nozzle",
+            mold: json!("the sprue is in the parting"),
+            press: json!("the nozzle meets the parting line"),
+            ok: true,
+            why: String::new(),
+        }),
+        Some(Feed::AlongClamp) if m.in_parting => checks.push(Check {
+            what: "nozzle",
+            mold: json!("the sprue is in the parting"),
+            press: json!("the nozzle comes in along the opening"),
+            ok: false,
+            why: "its nozzle comes in along the opening, and two plain blocks have the sprue in the parting, from the side, so the press can't fill them: turn off Two plain blocks".into(),
+        }),
         Some(Feed::IntoParting) => checks.push(Check {
             what: "nozzle",
             mold: json!("the sprue enters along the opening"),
@@ -445,7 +511,7 @@ mod tests {
     use super::*;
 
     fn mold(size: [f64; 3], shot: f64, kn: f64) -> Mold {
-        Mold { size, part_height: 20.0, pins_opening: 0.0, shot_cm3: shot, clamp_kn: kn }
+        Mold { size, in_parting: false, part_height: 20.0, pins_opening: 0.0, shot_cm3: shot, clamp_kn: kn }
     }
 
     fn verdict(v: &Value) -> &str {
@@ -492,6 +558,34 @@ mod tests {
         assert_eq!(notes.len(), 1);
         assert!(notes[0].starts_with("LNS 150A: its nozzle meets the mold's parting line"));
         assert_eq!(reply["not_known"], json!(["opening stroke", "clamp force"]));
+    }
+
+    #[test]
+    fn two_blocks_stand_with_the_sprue_up_to_the_nozzle() {
+        let blocks = |size| Mold { in_parting: true, ..mold(size, 5.0, 10.0) };
+        let lns = listed("lns-150a").unwrap();
+        let (reply, notes) = check(&lns, &blocks([127.0, 203.0, 40.0]));
+        assert_eq!(verdict(&reply), "fits", "{notes:?}");
+        assert_eq!(reply["checks"][0]["press"], json!([127.0, 127.0, 203.2]));
+        // Turned any way it would go in, but not with the sprue up.
+        let (reply, notes) = check(&lns, &blocks([140.0, 60.0, 40.0]));
+        assert_eq!(verdict(&reply), "does not fit");
+        assert_eq!(notes, ["LNS 150A: the blocks are 140 mm along the sprue and 40 x 60 mm across it, more than the 127 mm along the nozzle and 127 x 203.2 mm across it that it takes: another gate side, a thinner wall or a shorter runner"]);
+        // A platen press has its nozzle along the opening.
+        let (reply, notes) = check(&listed("morgan-mrg-c1a").unwrap(), &blocks([100.0, 100.0, 140.0]));
+        assert_eq!(verdict(&reply), "does not fit");
+        assert!(notes.len() == 1 && notes[0].contains("turn off Two plain blocks"), "{notes:?}");
+        // An estimate still never fits alone.
+        assert_eq!(verdict(&check(&listed("emco-999").unwrap(), &blocks([50.0, 60.0, 30.0])).0), "fits by our estimate only: measure the press");
+    }
+
+    #[test]
+    fn packing_brings_the_parting_under_the_nozzle() {
+        let g = listed("galomb-b-100").unwrap();
+        assert!(g.packing(20.0).unwrap().contains("put 11.75 mm of packing behind it"));
+        assert!(g.packing(35.0).unwrap().contains("set the plate back 3.25 mm"));
+        assert!(g.packing(31.75).unwrap().ends_with("so the parting is under the nozzle"));
+        assert_eq!(listed("lns-150a").unwrap().packing(20.0), None);
     }
 
     #[test]
@@ -618,7 +712,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let e = 0.0004;
-        let m = Mold { size: [100.0 + e, 90.0 + e, 40.1 - e], part_height: 20.1 + e, pins_opening: 0.0, shot_cm3: 2.1 + e, clamp_kn: 5.3 + e };
+        let m = Mold { size: [100.0 + e, 90.0 + e, 40.1 - e], in_parting: false, part_height: 20.1 + e, pins_opening: 0.0, shot_cm3: 2.1 + e, clamp_kn: 5.3 + e };
         let (reply, notes) = check(&p, &m);
         assert_eq!(verdict(&reply), "fits the sizes typed in", "{notes:?}");
         assert_eq!(reply["checks"].as_array().unwrap().len(), 7);

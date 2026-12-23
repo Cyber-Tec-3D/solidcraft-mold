@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "cavities": 2
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "more than one cavity"
+  }
+}

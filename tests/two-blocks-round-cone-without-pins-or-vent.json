@@ -1,0 +1,24 @@
+{
+  "entry": "injection-mold",
+  "design": "cone.sc",
+  "params": {
+    "two_blocks": true,
+    "keys": false,
+    "block_vent_depth": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "two_blocks": {
+          "drill": {
+            "pin_holes": []
+          }
+        },
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

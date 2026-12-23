@@ -745,6 +745,26 @@
                 "eq": true
               }
             },
+            "two_blocks": {
+              "type": "boolean",
+              "title": "Two plain blocks",
+              "description": "For a hand or bench press whose nozzle meets the parting line: two sawn blocks with the sprue and runner half in each, a gate, a vent, two pry slots, and holes for two loose pins (the Alignment keys' sizes). Parted flat, for one part. No ejector pins, cooling, bolts, side actions or lifters. The reply gives the sizes to saw and drill; pick the press to check that they fit.",
+              "default": false,
+              "x-solidcraft-section": "Two plain blocks"
+            },
+            "block_vent_depth": {
+              "type": "number",
+              "title": "Vent depth",
+              "description": "Opposite the gate, so the air gets out. Too deep, and the plastic runs out too: see your plastic's data. 0 for none.",
+              "default": 0.02,
+              "minimum": 0,
+              "maximum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "two_blocks",
+                "eq": true
+              }
+            },
             "press_frame": {
               "type": "boolean",
               "title": "Fit a press frame",
