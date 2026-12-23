@@ -21,7 +21,8 @@ use crate::survey::Survey;
 use serde_json::{Value, json};
 
 const GRID: usize = 32;
-const HEIGHTS: usize = 48;
+/// Slices to look for the widest section in.
+pub const HEIGHTS: usize = 48;
 /// Columns per part when looking for where to pour and vent.
 const POUR_GRID: usize = 20;
 /// How far below a high point the spout and vents start, so they open into the cavity.
@@ -204,9 +205,10 @@ pub fn flat_height(o_parting: Parting, face: &Option<(String, [f64; 3])>, f: Fra
         }
         return Ok(f.local(*point)[2]);
     }
-    let bounds = &survey.grid.bounds;
-    let heights = plan::sample_heights(bounds, HEIGHTS);
-    plan::parting_height(o_parting, bounds, &heights, &survey.counts(&heights), |h| survey.base_under(h), |h| survey.top_over(h)).map_err(|e| invalid("parting_height", e))
+    if o_parting == Parting::Widest {
+        return Ok(survey.widest(HEIGHTS));
+    }
+    plan::parting_height(o_parting, &survey.grid.bounds, &[], &[], |h| h, |h| h).map_err(|e| invalid("parting_height", e))
 }
 
 /// Refuses a casting mold's parting plane that only touches the part, at a spot or an edge (the
@@ -222,8 +224,7 @@ fn check_parting_opens(survey: &Survey, h: f64) -> Result<(), PluginError> {
         return Ok(());
     }
     let bounds = &survey.grid.bounds;
-    let heights = plan::sample_heights(bounds, HEIGHTS);
-    let fit = plan::parting_height(Parting::Widest, bounds, &heights, &survey.counts(&heights), |x| survey.base_under(x), |x| survey.top_over(x)).unwrap_or(bounds.mid(2));
+    let fit = survey.widest(HEIGHTS);
     Err(invalid(
         "parting_height",
         format!(
