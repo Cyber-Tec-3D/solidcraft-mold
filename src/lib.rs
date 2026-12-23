@@ -1,12 +1,12 @@
 //! MoldCraft: makes molds around a part in the open design.
 //!
-//! A command plugin with seven entries: a two-part casting mold ([`casting::make`]), an
+//! A command plugin with eight entries: a two-part casting mold ([`casting::make`]), an
 //! injection mold's core and cavity inserts ([`injection::make`]), a silicone pour box
 //! ([`silicone::make`]), a mold box planned from a reusable snap-together kit
 //! ([`modular::make`]), a rigid mother mold with a tight silicone layer
 //! ([`silicone_mold::make`]), a stand-alone pour-hole and vent cutter
-//! ([`ports::make_manual`]) and the wooden frames for sand casting ([`flask::make`]).
-//! Everything is built with SolidCraft's own commands (box, combine,
+//! ([`ports::make_manual`]), the wooden frames for sand casting ([`flask::make`]) and a sand core
+//! with its core box ([`sandcore::make`]). Everything is built with SolidCraft's own commands (box, combine,
 //! split, loft, cylinder, ...), so the mold is ordinary bodies in the design, and one run is one
 //! undo step. The casting mold's steps:
 //!
@@ -47,6 +47,7 @@ mod parting;
 mod plan;
 mod ports;
 mod press;
+mod sandcore;
 mod silicone;
 mod silicone_mold;
 mod slots;
@@ -71,6 +72,7 @@ impl Guest for Plugin {
             "mold-ports" => Ok(ports::make_manual(&ports::ManualOptions::read(&params)?)?.to_string()),
             "blow-mold" => Ok(blow::make(&blow::Options::read(&params)?)?.to_string()),
             "sand-frames" => Ok(flask::make(&flask::Options::read(&params)?)?.to_string()),
+            "sand-core" => Ok(sandcore::make(&sandcore::Options::read(&params)?)?.to_string()),
             "color-amounts" => Ok(color::make(&color::Options::read(&params)?)?.to_string()),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }
@@ -95,7 +97,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 9);
+        assert_eq!(entries.len(), 10);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -114,6 +116,7 @@ mod tests {
                 "mold-ports" => format!("{:?}", ports::ManualOptions::read(p)),
                 "blow-mold" => format!("{:?}", blow::Options::read(p)),
                 "sand-frames" => format!("{:?}", flask::Options::read(p)),
+                "sand-core" => format!("{:?}", sandcore::Options::read(p)),
                 "color-amounts" => format!("{:?}", color::Options::read(p)),
                 other => panic!("no entry `{other}` in the test"),
             };

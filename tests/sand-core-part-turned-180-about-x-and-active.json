@@ -1,0 +1,41 @@
+{
+  "entry": "sand-core",
+  "design": "bracket-pipe-turned-180-about-x-and-active.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Pipe",
+        "point": [
+          60.0,
+          12.0,
+          -25.0
+        ]
+      }
+    ],
+    "print_length": 8
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Pipe",
+        "core_volume_cm3": 15.167,
+        "hole_wall_open": false,
+        "hole_mm": {
+          "diameter": 16,
+          "length": 60
+        },
+        "flat_at": [
+          60.0,
+          20.0,
+          13.0
+        ],
+        "keys": 3,
+        "bolt_holes": 4
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"radius":15,"height":60,"base":[0,0,0],"operation":"new","name":"Pipe","body_name":"Pipe"}},
+ {"command":"solid.cylinder","params":{"radius":27,"height":8,"base":[0,0,52],"operation":"join","name":"Flange"}},
+ {"command":"solid.cylinder","params":{"radius":8,"height":62,"base":[0,0,-1],"operation":"cut","name":"Bore"}},
+ {"command":"solid.box","params":{"length":5,"width":4,"height":22,"corner":[-21,-2,59],"operation":"join","targets":["Pipe"],"name":"Support"}},
+ {"command":"solid.box","params":{"length":14,"width":4,"height":5,"corner":[-21,-2,80],"operation":"join","targets":["Pipe"],"name":"Ledge"}}
+]}

@@ -1,0 +1,12 @@
+{
+  "entry": "sand-core",
+  "design": "thin-tube-and-high-shelf.sc",
+  "params": {
+    "hole_face": [{"type": "face", "body": "Thin tube", "point": [-50, 0, 100]}],
+    "print_clearance": 0.05
+  },
+  "expect": {
+    "reply": {"result": {"part": "Thin tube", "hole_wall_open": false, "core_volume_cm3": 3086.187}},
+    "model": {"body_count": 6}
+  }
+}

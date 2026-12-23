@@ -1,0 +1,9 @@
+{
+  "entry": "sand-core",
+  "design": "hole-openings.sc",
+  "params": {
+    "hole_face": [{"type": "face", "body": "Keyway", "point": [192, 0, 15]}],
+    "print_length": 20
+  },
+  "expect": {"error": "invalid_input", "message": "a keyway"}
+}
