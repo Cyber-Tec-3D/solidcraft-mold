@@ -1,0 +1,22 @@
+{
+  "entry": "injection-mold",
+  "design": "tag-with-core-variants.sc",
+  "params": {
+    "body": [
+      "Tag"
+    ],
+    "core_block": true,
+    "core_region": [
+      "Core region"
+    ],
+    "parting": "widest",
+    "cooling": false,
+    "core_variants": [
+      "Tag changed elsewhere"
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "is not the part with only the core region changed"
+  }
+}

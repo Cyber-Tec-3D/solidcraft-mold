@@ -29,6 +29,8 @@ No host calls, unit tested natively:
   sizes, and the check of a mold against a press.
 - `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and
   screw places for inserts in a press frame (`make` cuts them).
+- `src/core_block.rs` (`plan`, `screw_places`): the changeable core's block, flange, pocket and
+  screws (`make` cuts them and the variants' blocks).
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
@@ -43,8 +45,8 @@ colour roles (`plugin check` warns about anything outside it). Each ribbon slot 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
-  `src/injection.rs` (and `src/insert.rs`, its insert molding), `src/silicone.rs`, `src/modular.rs`, `src/silicone_mold.rs`,
-  `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold): one entry each.
+  `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,
+  `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold): one entry each.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
