@@ -1,0 +1,4 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":120,"width":120,"height":50,"corner":[-60,-60,0],"body_name":"Lid"}},
+ {"command":"solid.shell","params":{"faces":[[0,0,0]],"thickness":2,"body":"Lid"}}
+]}

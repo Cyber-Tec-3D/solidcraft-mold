@@ -1,0 +1,9 @@
+{
+  "entry": "shell-mold",
+  "design": "float-hollow.sc",
+  "params": {"keys": false, "bolts": false},
+  "expect": {
+    "reply": {"result": {"hollow_filled": true, "undercuts": []}},
+    "model": {"body_count": 3, "total": {"volume_mm3": 191309.1}}
+  }
+}

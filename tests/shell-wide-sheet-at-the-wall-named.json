@@ -1,0 +1,9 @@
+{
+  "entry": "shell-mold",
+  "design": "sheet-300-x-1-9mm.sc",
+  "params": {"part_wall": 0.9},
+  "expect": {
+    "reply": {"result": {"charge": {"wall_mm": 0.9}}},
+    "model": {"body_count": 3}
+  }
+}

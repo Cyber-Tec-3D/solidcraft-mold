@@ -2,9 +2,10 @@
 
 This is a SolidCraft command plugin, written in Rust and built to WebAssembly. It builds molds
 around a part in the open design using SolidCraft's own commands: a casting mold, an injection
-mold's core and cavity inserts, a silicone pour box, and a silicone mold with a tight layer and
-doors. README.md says what they do; the module comments say how. Open issues are the work to pick
-up.
+mold's core and cavity inserts, a silicone pour box, a box planned from a reusable kit, a
+silicone mold with a tight layer and doors, wooden frames for sand casting, a sand core with its
+core box, and a rotocasting shell. README.md says what they do; the module comments say how. Open
+issues are the work to pick up.
 
 No host calls, unit tested natively:
 - `src/plan.rs`: layout from numbers (parting height, spout and vent columns, keys, bolt holes,
@@ -19,6 +20,10 @@ No host calls, unit tested natively:
   slivers (`SLIVER_MM3`).
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
+- `src/modular.rs`: a mold box planned from a reusable snap-together kit: the kit's pieces and
+  sizes, the smallest box in each direction and the layers for the fill height, and the silicone
+  volume (all pure, unit tested); its `make` then builds the walls and the silicone block with
+  the part cut out by host calls.
 - `src/base.rs`: the mold base's plates and pins.
 - `src/press.rs`: the presses in the list (each number with its source, unknown left out), typed
   sizes, and the check of a mold against a press.
@@ -31,6 +36,7 @@ No host calls, unit tested natively:
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
+- `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
 
@@ -40,8 +46,13 @@ colour roles (`plugin check` warns about anything outside it). Each ribbon slot 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
-  `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports`
-  entry), `src/blow.rs` (the blow mold): one entry each.
+  `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,
+  `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold),
+  `src/shell.rs`: one entry each.
+- `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
+  pure and unit tested; `make` builds the boxes and reads the bodies back.
+- `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
+  checks on the hole are pure and unit tested; `make` builds the bodies and checks their volumes.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
@@ -89,7 +100,9 @@ design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws 
   Rebuild (`scripts/build.sh`) before `plugin test`: it tests the package, cases included. Where a volume can be worked out by hand (a box mold with no extras), check it.
 - **SolidCraft quirks**: a body renamed to the name of one a join took away comes out "Body1"
   (so working copies get names never used as final ones); sketches a plugin makes can't be
-  hidden; faces lying on each other fail booleans (keep surfaces off the part's faces); a loft
+  hidden; faces lying on each other fail booleans (keep surfaces off the part's faces); to grow
+  a body, cut a block with it and `solid.combine`'s `offset` (`solid.shell` and
+  `solid.offset_face` refuse many rounded parts); a loft
   through many sections kinks where neighbouring sections change abruptly (keep their points
   few and their heights smooth); `body.remove_history` refuses bodies sharing steps both ways
   (remove the splitter's history, not the inserts'); an intersection that leaves nothing ends the

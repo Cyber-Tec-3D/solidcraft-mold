@@ -1,0 +1,21 @@
+{
+  "entry": "sand-core",
+  "design": "flanged-pipe.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Pipe",
+        "point": [
+          17.5992,
+          14.8492,
+          4
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "use at most 43.7 mm"
+  }
+}

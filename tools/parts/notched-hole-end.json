@@ -1,0 +1,5 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":140,"width":140,"height":300,"corner":[-70,-70,0],"body_name":"Notched"}},
+ {"command":"solid.cylinder","params":{"diameter":100,"height":302,"base":[0,0,-1],"operation":"cut","targets":["Notched"]}},
+ {"command":"solid.box","params":{"length":6,"width":4,"height":1,"corner":[49,-2,299.92],"operation":"cut","targets":["Notched"]}}
+]}

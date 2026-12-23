@@ -1,0 +1,19 @@
+{
+  "entry": "shell-mold",
+  "design": "block.sc",
+  "params": {"keys": false, "bolts": false},
+  "expect": {
+    "reply": {
+      "result": {
+        "halves": {"top": "Shell top", "bottom": "Shell bottom"},
+        "parting_plane": {"origin": [15, 10, 5], "normal": [0, 0, 1]},
+        "size_mm": [62, 52, 18],
+        "hollow_filled": false,
+        "keys": 0,
+        "bolt_holes": 0,
+        "undercuts": []
+      }
+    },
+    "model": {"body_count": 3, "total": {"volume_mm3": 35473.89}}
+  }
+}

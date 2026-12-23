@@ -1,0 +1,19 @@
+{
+  "entry": "shell-mold",
+  "design": "block.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "charge": {
+          "volume_cm3": 3.5,
+          "weight_g": 3.68,
+          "tolerance_percent": 5
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

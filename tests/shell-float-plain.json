@@ -1,0 +1,11 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {"keys": false, "bolts": false},
+  "expect": {
+    "reply": {
+      "result": {"parting_plane": {"origin": [0, 0, 40], "normal": [0, 0, 1]}, "size_mm": [82, 82, 88], "undercuts": []}
+    },
+    "model": {"body_count": 3, "total": {"volume_mm3": 233720.6}}
+  }
+}

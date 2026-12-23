@@ -1,0 +1,9 @@
+{
+  "entry": "shell-mold",
+  "design": "block.sc",
+  "params": {"keys": false, "bolts": false, "parting": "height", "parting_height": 0},
+  "expect": {
+    "reply": {"result": {"parting_plane": {"origin": [15, 10, 0], "normal": [0, 0, 1]}, "undercuts": []}},
+    "model": {"body_count": 3, "total": {"volume_mm3": 35884.27}}
+  }
+}

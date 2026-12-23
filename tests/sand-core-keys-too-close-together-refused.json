@@ -1,0 +1,26 @@
+{
+  "entry": "sand-core",
+  "design": "holes-to-check.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Plate",
+        "point": [
+          192,
+          0,
+          3
+        ]
+      }
+    ],
+    "print_length": 2,
+    "bolts": false,
+    "wall": 37,
+    "key_diameter": 30,
+    "key_clearance": 2
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "too close together"
+  }
+}

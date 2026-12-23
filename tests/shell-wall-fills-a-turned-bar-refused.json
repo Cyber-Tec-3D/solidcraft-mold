@@ -1,0 +1,11 @@
+{
+  "entry": "shell-mold",
+  "design": "bar-turned.sc",
+  "params": {
+    "part_wall": 6
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "leaves no hollow in this part, or next to none: make it 1.5 mm, which leaves one"
+  }
+}
