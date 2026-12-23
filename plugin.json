@@ -966,6 +966,91 @@
                 "eq": true
               }
             },
+            "core_block": {
+              "type": "boolean",
+              "title": "Changeable core",
+              "description": "Splits the core insert: a core block round one detail (a text, a logo, a hole) drops into a pocket in the fixed core from the back, so the detail changes by swapping the block, not the mold. One part, one cavity, a flat parting. Metal or printed inserts.",
+              "default": false,
+              "x-solidcraft-section": "Changeable core"
+            },
+            "core_region": {
+              "type": "array",
+              "title": "Core region",
+              "description": "A body (a box, say) whose size marks the region round the detail, seen along the opening direction. The core block is the core inside it, from the back up to the parting.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "accept": [
+                  "body"
+                ],
+                "version": 1
+              },
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_variants": {
+              "type": "array",
+              "title": "Variants",
+              "description": "Other versions of the part, drawn where it is and changed only inside the region below the parting: each gets a core block of its own for the same pocket, set out beside the mold. Up to 3. Left empty, one block.",
+              "maxItems": 3,
+              "x-solidcraft-selection": {
+                "accept": [
+                  "body"
+                ],
+                "version": 1
+              },
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_clearance": {
+              "type": "number",
+              "title": "Room round the core block",
+              "description": "Each side, in its pocket. More for a 3D-printed block: measure it from a test print.",
+              "default": 0.05,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_flange": {
+              "type": "number",
+              "title": "Flange",
+              "description": "How far the flange at the block's back reaches past it: twice that on one side, so the block goes in one way only.",
+              "default": 3,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_screws": {
+              "type": "boolean",
+              "title": "Screw holes",
+              "description": "Tapping holes in the block's back, for screws from behind (with the holder, through its B plate).",
+              "default": true,
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_screw_diameter": {
+              "type": "number",
+              "title": "Core block screw diameter",
+              "description": "3 mm for M3 screws: the tapping holes are 0.8 of it, 1.5 times it deep.",
+              "default": 3,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_screws",
+                "eq": true
+              }
+            },
             "mold_base": {
               "type": "boolean",
               "title": "Build a mold base",
@@ -1441,7 +1526,7 @@
             "body": {
               "type": "array",
               "title": "Part",
-              "description": "The part to make a silicone mold of. Left empty, the design's only body.",
+              "description": "The part to make a silicone mold of; it must be one connected solid in its body. Left empty, the design's only body.",
               "maxItems": 1,
               "x-solidcraft-selection": {
                 "version": 1,
@@ -1464,7 +1549,7 @@
             "shell_method": {
               "type": "string",
               "title": "Silicone layer built by",
-              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part; grid cells about r/8 (at least 0.3 mm, capped at r/3 for large parts), padded so the layer is never thinner than the thickness (it can be a couple of cells thicker). Smooth / loft: the stacked outlines lofted smooth in short runs, a few percent fewer host calls than steps; samples convex loops round the part's middle, and concave loops (over 3% under the convex hull) round each loop's centroid or equal arc length round its perimeter; checks every chord and refuses before editing when a slab has several loops or the outline changes too sharply (Stacked outlines gives steps). Prism: one extruded shadow of the part, grown by the layer, with about a quarter of the host calls of steps (37 against 133 on the block case); keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow; takes no picked support or insert faces. Automatic picks the offset when it will take the part (up to 100 faces, no mesh faces or tight hollow curves), else the outline.",
+              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part; grid cells about r/8 (at least 0.3 mm, capped at r/3 for large parts), padded for the trace simplification and a margin toward the requested thickness (stepped outlines without smoothing pay only simplification padding, and when that trace would need too many host calls, as when close-set teeth stay separate instead of merging, they fall back to the wider loft-padded trace and say so in a note; lofted layers add the chord reserve and can be a couple of cells thicker, and steps kept when a smooth request is refused keep the loft-padded slabs); measured part-to-mold minima stay at or above the requested layer on the block, fin, cone, wedge, cup, comb and sweep corner cases, while outline-derived smooth layers can sit up to about a cell under in spots, including plain shoulders and steps as well as curved walls (issue #39). Smooth / loft: the stacked outlines lofted smooth in short runs, usually a few percent fewer host calls than steps; samples convex loops round the part's middle, and concave loops (over 3% under the convex hull) round each loop's centroid or equal arc length round its perimeter; checks every vertex and chord, lightly smooths each ring while the checks pass, and refuses before editing when a slab has several loops, an outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs (Stacked outlines gives steps). Prism: one extruded shadow of the part, grown by the layer, with about a quarter of the host calls of steps (37 against 133 on the block case); traces on a grid up to about twice as fine as the slabs (half the slab cell, at least 0.25 mm, same grid-cell limit) so its contour stays close to the requested thickness, keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow; takes no picked support or insert faces. Automatic picks the offset when it will take the part (up to 100 faces, no mesh faces or tight hollow curves), else the outline.",
               "default": "auto",
               "oneOf": [
                 {
@@ -1518,7 +1603,7 @@
             "outline_smooth": {
               "type": "boolean",
               "title": "Smooth the stacked layer",
-              "description": "Loft the outline layer through slab sections in short runs (up to four sections): convex loops at equal angles round the part's middle, concave loops (over 3% under their convex hull) round each loop's own centroid or at equal arc length round its perimeter. Each ring is aligned to the one below and every chord is checked against the raw slab loop so the layer never gets thinner than requested. Falls back to steps when a slab has several loops or the outline changes too sharply between slabs.",
+              "description": "Loft the outline layer through slab sections in short runs (up to four sections): convex loops at equal angles round the part's middle, concave loops (over 3% under their convex hull) round each loop's own centroid or at equal arc length round its perimeter. Each ring is aligned to the one below, checked at every vertex and chord against the raw slab loop, and lightly smoothed while those checks pass so it stays outside the raw loop within the chord tolerance. Falls back to steps when a slab has several loops, an outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs (the fallback keeps the loft-padded slabs).",
               "default": false,
               "x-solidcraft-section": "Silicone",
               "x-solidcraft-visible-when": {

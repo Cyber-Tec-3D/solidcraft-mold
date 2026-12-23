@@ -147,6 +147,17 @@ The mesh can be in a component, turned or moved any way, and that component can 
   plate; bolts, ejector pins and cooling lines go on through; guide pins join the plates, one off
   the pattern; each insert is held by two screws from the back, and pry slots part the plates.
   What you print the inserts in is up to you. Not yet with side actions.
+- **Changeable core**: the core insert in two, a fixed core and a **core block** round one detail
+  (a text, a logo, a hole or no hole) that drops into a pocket through the fixed core from the
+  back, so the detail changes by swapping the block, not the mold. Pick a body (a box, say) whose
+  size marks the region; the block is the core inside it, from the back up to the parting, with
+  a flange at its back that reaches further one way, so it goes in one way only, and two tapping
+  holes for screws from behind (with the holder, through its B plate). Pick **variants**, other
+  versions of the part drawn where it is and changed only in the region below the parting, and
+  each gets a block of its own for the same pocket, set out beside the mold. One part, one
+  cavity, split flat. Refused, with the fix: a region too near the insert's edge, a cooling line,
+  bolt or key under it, screws that would reach the part, and a variant changed anywhere else.
+  The reply notes where the block's sides meet the part (they leave a fine line there).
 - **Insert molding**: pick a metal part (a nut, a disc) as the **Insert**, placed in the part
   where it goes, and the plastic is molded round it. The mold seats the insert, closes on its bare
   faces and fills its holes, so plastic stays out of a thread; the shot leaves the metal out. It
@@ -223,22 +234,37 @@ design; the inserts keep their own steps.
 ## Silicone mold
 
 A rigid mother mold with a tight silicone layer, for flexible molds that need far less silicone
-than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
+than a pour box (a small curved part takes tens of ml, against hundreds for a pour box).
 
 - **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold; the
   silicone is a body of its own and its volume gives the **ml and grams to mix**.
 - **Layer built by**: SolidCraft's exact **offset** of the part (smooth); **stacked outlines**
   grown from the part's mesh (cells about r/8, at least 0.3 mm, capped at r/3 for large parts;
-  padded so the layer is never thinner than the requested thickness, though it can come out a
-  couple of cells thicker; holes through the part are filled), which works on any part;
-  **smooth / loft**: the stacked outlines lofted smooth in short runs (a few percent fewer host
+  padded for the trace simplification and a margin toward the requested thickness, with
+  the loft chord reserve added only on lofted layers; stepped outlines without smoothing pay only
+  the simplification padding (when that trace would need too many host calls, as when close-set
+  teeth stay separate instead of merging, it falls back to the wider loft-padded trace and says
+  so in a note), while
+  steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
+  are filled), which works on any part; **smooth /
+  loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host
   calls than a step layer: 128 against 133 at standard density on the 30 x 20 x 10 block, 180
   against 193 at high density), refusing before editing when the slab outlines cannot be lofted
-  within tolerance (several loops at one height, or a change too sharp between slabs; use Stacked
-  outlines for steps there); or the **simplified prism**: one extruded shadow of the part, grown by
-  the layer thickness, built from a handful of host calls (37 against 133 for the stacked outlines
-  on that block). The prism keeps the layer at the part's widest silhouette and uses more silicone
-  where the part narrows or is hollow (it takes no picked support or insert faces).
+  within tolerance (several loops at one height, an outline too slender or notched to sample
+  without cutting into the layer, or a change too sharp between slabs; use Stacked outlines for
+  steps there); or the **simplified prism**: one extruded shadow of the part, grown by the layer
+  thickness, built from a handful of host calls (37 against 133 for the stacked outlines on that
+  block). The prism traces its shadow on a grid up to about twice as fine as the slabs (half the
+  slab cell, at least 0.25 mm, same grid-cell limit), keeping its contour close to the requested
+  thickness, and keeps the layer at the part's widest silhouette and uses more silicone where
+  the part narrows or is hollow (it takes no picked support or insert faces).
+  **One connected solid per body**: a body holding several separate solids is refused with a
+  message to join them or split the body and make one mold for each.
+  Measured `inspect.clearance` part-to-mold minima on the block, fin, cone, wedge, cup, comb and
+  sweep corner fixtures stay at or above the requested layer with no overlaps; outline-derived
+  smooth layers can still sit up to about one grid cell under in spots, including plain shoulders
+  and steps as well as curved walls (for example 3.79 mm on the top rim of a Ø38 x 11 mm flange on
+  a Ø20 shaft with 4 mm asked; tracked in issue #39).
   **Automatic** uses the offset unless the part has faces from a mesh, a hollow curve tighter than
   the layer, or more than 100 faces (where the kernel's round offset gets slow or refuses), and then
   uses the stacked outlines. **Stacked slabs density** is **standard** (20 slabs) or **high** (32
@@ -248,8 +274,11 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   round the part's middle for convex loops, and **for concave loops always** (over 3% under the
   convex hull) round each loop's own centroid, or at equal arc length round its perimeter when
   the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned to the one
-  below and every chord is checked against the raw slab loop, so a shape that would be cut
-  inside the layer falls back to the steps with a note.
+  below, every vertex and chord is checked against the raw slab loop, and the ring is lightly
+  smoothed while those checks pass; when a slab has several loops, an outline is too slender or
+  notched to sample without cutting into the layer, or the shape changes too sharply between
+  slabs, it falls back to the steps with a note (the fallback keeps the loft-padded slabs, so it
+  is at least as thick as a straight stacked layer).
 - **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
   curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
@@ -342,7 +371,9 @@ neck up.
   cut out, and those are taken out. Their volume is the bottle's **capacity**, given in the
   reply as drawn (to the top of the neck).
 - **Pinch land and flash pocket** under the base: the land where the halves pinch the parison
-  shut, and a pocket either side of the parting below it, open at the bottom, for the tail.
+  shut, and a pocket either side of the parting below it, open at the bottom, for the tail. It
+  reaches 5 mm past the bottle each side, less where it would come within 1.5 mm of the lower
+  bolt holes.
 - **Vents** (shallow grooves across one half's parting face), **cooling lines** along the bottle
   behind it in each half, **keys** (one way only) and **bolt holes**, and a **shrink allowance**
   (2% by default).
@@ -375,7 +406,8 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
-sand casting and small injection molds.
+sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
+with the settings and the numbers to expect.
 
 ## Limits
 

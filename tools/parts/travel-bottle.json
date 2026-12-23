@@ -1,0 +1,7 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"diameter":44,"height":70,"base":[0,0,0],"body_name":"Travel bottle"}},
+ {"command":"solid.cylinder","params":{"diameter":20,"height":16,"base":[0,0,70],"operation":"join","targets":["Travel bottle"]}},
+ {"command":"solid.fillet","params":{"edges":[[22,0,70]],"radius":10}},
+ {"command":"solid.fillet","params":{"edges":[[22,0,0]],"radius":5}},
+ {"command":"solid.shell","params":{"faces":[[0,0,86]],"thickness":1.5,"body":"Travel bottle"}}
+]}

@@ -1,0 +1,21 @@
+{
+  "entry": "blow-mold",
+  "design": "bottle-round-hollow.sc",
+  "params": {
+    "wall": 8.5,
+    "keys": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "capacity_ml": 58.099,
+        "bolt_holes": 4,
+        "flash_pocket_width_mm": 40.8,
+        "cooling_lines": 0
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
