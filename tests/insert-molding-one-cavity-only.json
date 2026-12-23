@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "knob-on-nut.sc",
+  "params": {
+    "body": [
+      "Knob"
+    ],
+    "insert": [
+      "Nut"
+    ],
+    "cavities": 2
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "one cavity"
+  }
+}

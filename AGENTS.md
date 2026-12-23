@@ -38,7 +38,7 @@ colour roles (`plugin check` warns about anything outside it). Each ribbon slot 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
-  `src/injection.rs`, `src/silicone.rs`, `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs`
+  `src/injection.rs` (and `src/insert.rs`, its insert molding), `src/silicone.rs`, `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs`
   (the `mold-ports` entry): one entry each.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.

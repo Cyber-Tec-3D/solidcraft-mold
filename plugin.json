@@ -491,6 +491,19 @@
                 ]
               }
             },
+            "insert": {
+              "type": "array",
+              "title": "Insert",
+              "description": "Insert molding: a metal part (a nut, a disc) laid in the mold by hand, that the plastic is molded round. Place it in the part where it goes, drawn to its measured size: the mold closes on its bare faces and fills its holes. One part, one cavity. Left empty, no insert.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "accept": [
+                  "body"
+                ],
+                "version": 1
+              },
+              "x-solidcraft-section": "Insert molding"
+            },
             "gate": {
               "type": "string",
               "title": "Gate",
