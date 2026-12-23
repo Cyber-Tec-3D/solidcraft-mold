@@ -1,0 +1,11 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {
+    "part_wall": 25
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "leaves no hollow in this part, or next to none: make it 18.4 mm, which leaves one"
+  }
+}

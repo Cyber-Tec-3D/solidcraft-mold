@@ -1,0 +1,4 @@
+{"commands":[
+ {"command":"solid.cone","params":{"diameter":100,"top_diameter":0,"height":2,"body_name":"Part"}},
+ {"command":"solid.move","params":{"bodies":["Part"],"axis":[0,1,0],"angle":"30 deg","origin":[0,0,0]}}
+]}

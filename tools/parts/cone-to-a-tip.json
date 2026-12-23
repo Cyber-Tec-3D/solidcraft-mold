@@ -1,0 +1,3 @@
+{"commands":[
+ {"command":"solid.cone","params":{"diameter":30,"top_diameter":0,"height":25,"body_name":"Cone"}}
+]}

@@ -1,0 +1,5 @@
+{"commands":[
+ {"command":"solid.cone","params":{"diameter":60.0,"top_diameter":20,"height":100,"base":[0,0,0],"body_name":"Taper"}},
+ {"command":"solid.box","params":{"length":12,"width":3,"height":1.6,"corner":[-6.0,-1.5,-0.6],"body_name":"Mark"}},
+ {"command":"solid.combine","params":{"target":"Taper","tools":["Mark"],"operation":"join"}}
+]}

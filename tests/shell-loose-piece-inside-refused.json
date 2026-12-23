@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "loose-inside.sc",
+  "params": {},
+  "expect": {"error": "unsupported", "message": "loose inside its closed hollow"}
+}

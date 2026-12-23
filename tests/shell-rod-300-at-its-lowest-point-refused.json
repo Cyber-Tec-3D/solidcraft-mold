@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "rod-300-turned.sc",
+  "params": {"part_wall": 0.5, "parting": "height", "parting_height": 0},
+  "expect": {"error": "unsupported", "message": "does not open the cavity"}
+}

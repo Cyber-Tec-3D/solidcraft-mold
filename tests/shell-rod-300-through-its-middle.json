@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "rod-300-turned.sc",
+  "params": {"part_wall": 0.5, "parting": "height", "parting_height": 87.675},
+  "expect": {"reply": {"result": {"keys": 3, "bolt_holes": 4}}, "model": {"body_count": 3}}
+}

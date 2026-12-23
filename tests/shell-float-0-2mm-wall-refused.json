@@ -1,0 +1,9 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {"part_wall": 0.2},
+  "expect": {
+    "error": "invalid_input",
+    "message": "too thin a layer to measure on a part this large or this detailed: make it 0.31 mm, which can be measured and leaves a hollow"
+  }
+}

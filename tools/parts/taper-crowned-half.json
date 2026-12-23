@@ -1,0 +1,5 @@
+{"commands":[
+ {"command":"solid.cone","params":{"diameter":62.0,"top_diameter":20,"height":105,"base":[0,0,-5],"body_name":"Taper"}},
+ {"command":"solid.sphere","params":{"diameter":1800.5,"center":[0,0,899.75],"body_name":"Crown"}},
+ {"command":"solid.combine","params":{"target":"Taper","tools":["Crown"],"operation":"intersect"}}
+]}
