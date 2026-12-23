@@ -3042,6 +3042,25 @@
               "unit": "mm",
               "x-solidcraft-enabled-when": {"field": "bolts", "eq": true}
             },
+            "hardening": {
+              "type": "string",
+              "title": "Core hardening",
+              "description": "How you will harden the core: it decides which sodium silicate works. Type N or plain water glass generally does not set with CO2, so choose air dried for it. Air dried is from one user's experience, not a cited rule: leave the core overnight in a dry place.",
+              "default": "co2",
+              "oneOf": [
+                {"const": "co2", "title": "CO2 (sodium silicate near 2 to 1)"},
+                {"const": "air", "title": "Air dried (any grade, Type N too)"}
+              ],
+              "x-solidcraft-section": "Binder"
+            },
+            "sand_density": {
+              "type": "number",
+              "title": "Packed sand density (g/cm³)",
+              "description": "For the amounts to weigh. The default is our choice: weigh a known volume of your own sand, packed as in the core box.",
+              "default": 1.6,
+              "minimum": 0.5,
+              "maximum": 5
+            },
             "hide_part": {
               "type": "boolean",
               "title": "Hide the part",

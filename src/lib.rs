@@ -28,6 +28,7 @@
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
 mod base;
+mod binder;
 mod blow;
 mod casting;
 mod color;
