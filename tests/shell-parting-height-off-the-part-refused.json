@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {"parting": "height", "parting_height": 90},
+  "expect": {"error": "invalid_input", "message": "between 0 and 80 mm"}
+}

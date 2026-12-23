@@ -1,0 +1,8 @@
+{
+  "entry": "shell-mold",
+  "design": "sheet-0-4mm.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "the part is too thin for a hollow casting"
+  }
+}

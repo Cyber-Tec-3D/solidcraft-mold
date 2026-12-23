@@ -1,7 +1,7 @@
 # Issue #29: support shell for a finished silicone mold — plan and result
 
 Status: **implemented (phases 1-3, polish, and review fixes in this PR).** Claimed by @usulrasolas.
-Base: `main` at `0f0501e` merged in (MoldCraft 0.10.0, SolidCraft 0.68.0 minimum; this PR changes no version, per #61).
+Base: `main` at `8699e31` merged in (MoldCraft 0.10.0, SolidCraft 0.68.0 minimum; this PR changes no version, per #61).
 Related: #2 (silicone mold), #20 (split `silicone_mold.rs`), open drafts #28 and #34.
 
 ## Goal

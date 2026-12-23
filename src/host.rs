@@ -62,18 +62,23 @@ pub fn triple(v: &Value) -> Option<[f64; 3]> {
 
 /// The world box of each named body.
 pub fn boxes(bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> {
-    measured_each(bodies, |b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?)))
+    boxes_in(&run("inspect.measure", json!({"bodies": bodies}))?, bodies)
+}
+
+/// [`boxes`], from a reply of `inspect.measure`.
+pub fn boxes_in(m: &Value, bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> {
+    each_in(m, bodies, |b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?)))
 }
 
 /// The world box of each named body, and how many closed shells bound it: one, and one more for
 /// every space closed inside it.
 pub fn boxes_and_shells(bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3], u64)>, PluginError> {
-    measured_each(bodies, |b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?, b["kernel"]["shells"].as_u64()?)))
+    let m = run("inspect.measure", json!({"bodies": bodies}))?;
+    each_in(&m, bodies, |b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?, b["kernel"]["shells"].as_u64()?)))
 }
 
-/// What `read` takes from the measurement of each named body.
-fn measured_each<T>(bodies: &[&str], read: impl Fn(&Value) -> Option<T>) -> Result<Vec<T>, PluginError> {
-    let m = run("inspect.measure", json!({"bodies": bodies}))?;
+/// What `read` takes from each named body in a reply of `inspect.measure`.
+fn each_in<T>(m: &Value, bodies: &[&str], read: impl Fn(&Value) -> Option<T>) -> Result<Vec<T>, PluginError> {
     bodies
         .iter()
         .map(|name| {

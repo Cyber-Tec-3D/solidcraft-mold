@@ -19,6 +19,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of the
   how much sand to have ready.
 - **Sand core**: the loose sand core that forms a hole in a metal casting, and the two-half box to
   make it in.
+- **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
+  pour in.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -502,6 +504,41 @@ the hole.
 - The result gives the core's volume and its **length to diameter** between the prints. A long thin
   core can bend or break. The tool has no limit to check this against.
 
+## Shell mold
+
+For **cold rotocasting**: a measured charge of resin goes into the closed shell, which is turned until
+the resin has set on its walls and leaves a hollow part. Only the part's outside is molded.
+
+- **The part** is drawn solid, or with a closed hollow, which is ignored (the reply says so). A part
+  that is open, like a cup or a tube, is refused: close its opening or fill it first. So is one with
+  a separate piece loose in its hollow.
+- **The shell**: the part's outside grown by the **shell wall**, its outer edges rounded, split in two
+  at the **parting plane**: where the part is *widest*, or *at a height*. It opens along X, Y or Z.
+  A height that leaves the cavity closed inside one half is refused: choose another one. This is
+  measured on the finished halves. A height that only just cuts into the part is not refused, and
+  opens the cavity only a little.
+- **The flange** stands out round the shell by the width you choose, with **alignment keys** on three
+  sides (the first one square, the rest round, as in the casting mold) and a **bolt hole** at each
+  corner. Each half's flange is as thick as the shell wall, or more where the keys need it (4.7 mm for
+  the 6 mm keys).
+- **No vent or fill hole**: the tool makes neither yet, so the only way into the cavity is between the
+  two halves.
+- **The charge**: how much resin to pour in, in cm³ and grams, for the finished wall thickness and the
+  resin's density. It is measured from the part's shape: everything nearer to the surface than the
+  finished wall. Take it as **within about 5 %** of an even wall. (On 18 shapes worked out by hand, from
+  a 4 mm rod to a 300 mm cube, with walls of 0.5 to 5 mm, the most it was off is 1.2 %.) Places thinner
+  than two finished walls come out solid, and that is counted. It leaves out what stays in the mixing
+  cup. Cast one part, weigh it, and correct from there. A wall that leaves no hollow, or next to none
+  (under 5 % of the resin), is refused. So is a wall too thin to measure on a very large or detailed
+  part: on a 300 mm cube, under 1.45 mm. The message names a wall only when the tool has measured that
+  it works; when a short search finds none, it says which way to go, without a number. It calls the part
+  too thin for a hollow casting only when 0.2 mm, the least you can ask for, was measured to leave no
+  hollow either. The density starts at
+  1.05 g/cm³, the value for Smooth-Cast 65D in Smooth-On's *Technical Reference Chart, Urethane
+  Plastic*: type in your own resin's.
+- **Checks**: undercuts and draft, as for the casting mold. **Lay out for printing** turns the top half
+  over beside the bottom one.
+
 ## Color amounts
 
 A job sheet, not a mold: **Color Amounts** (the `color-amounts` entry, on the Mold tab) measures
@@ -521,7 +558,8 @@ tab (or **Plugins › MoldCraft**).
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
 `solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
-`solidcraft-mold.sand-frames` and `solidcraft-mold.sand-core`; their fields are in `plugin.json`.
+`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core` and `solidcraft-mold.shell-mold`; their
+fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
 sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
@@ -563,6 +601,14 @@ with the settings and the numbers to expect.
 - Undercuts are worked out from the parting surface each insert was cut by, and each one is
   confirmed on the inserts themselves before it gets a side action. Mold base plates are plain plates
   with the holes the mold needs: screws, pins and bushings are bought parts.
+- The shell mold is for cold rotocasting only, not heated rotomolding. It takes one part, splits on a
+  flat plane, and has no feet or frame mounts.
+- The shell mold calls a part open when over a third of the space it takes up is air closed in on
+  most sides. A hollow with even a small opening is refused, and so is a thin ring; a shallow recess
+  is molded as drawn.
+- SolidCraft can refuse to grow an awkward part by the shell wall, which stops the run and
+  changes nothing: try a thinner wall, or simplify the part's smallest details.
+- The charge assumes an even wall. Real ones come out thicker in corners and where the resin pools.
 - A run may make at most 256 steps in SolidCraft, so big combinations (many cavities, a mold base
   and side actions with a parting that follows the outline) can be refused: the message says
   what to drop (a flat parting is the cheapest).

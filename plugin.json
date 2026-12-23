@@ -2,7 +2,7 @@
   "id": "solidcraft-mold",
   "name": "MoldCraft",
   "version": "0.10.0",
-  "description": "Molds round a part: injection mold inserts, casting, blow and modular molds, silicone boxes and molds, a support shell for cured silicones, pour and vent holes, sand-casting frames, and a sand core with its core box.",
+  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, a blow mold, pour and vent holes, sand casting frames, a sand core with its core box, and a rotocasting shell.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -64,7 +64,7 @@
             "body": {
               "type": "array",
               "title": "Parts",
-              "description": "The parts to cast; several go in one mold. A mesh is copied into a solid for the mold, up to 16,384 triangles. Left empty, the design's only body.",
+              "description": "Molds round a part: injection, casting, blow, shell and rotocasting molds, silicone box/mold, modular box, support shell, sand frames/core, pour/vents.",
               "maxItems": 8,
               "x-solidcraft-selection": {
                 "version": 1,
@@ -2548,264 +2548,7 @@
           }
         ]
       },
-      {
-        "name": "support-shell",
-        "effect": "edit",
-        "input_schema": {
-          "x-solidcraft-icon": "assets/icons/support-shell.svg",
-          "type": "object",
-          "x-solidcraft-field-order": "declared",
-          "x-solidcraft-sections": "collapsible",
-          "x-solidcraft-submit-label": "Make Support Shell",
-          "properties": {
-            "body": {
-              "type": "array",
-              "title": "Silicone body",
-              "description": "The finished silicone mold body, for example Silicone from Silicone mold. Left empty, the design's only body.",
-              "maxItems": 1,
-              "x-solidcraft-selection": {
-                "version": 1,
-                "accept": [
-                  "body"
-                ]
-              },
-              "x-solidcraft-section": "Silicone"
-            },
-            "inserts": {
-              "type": "array",
-              "title": "Attached inserts",
-              "description": "Optional rigid pieces that stay attached to the silicone (backing inserts, plates with pegs). The shell fits the silicone and these together as one assembly; nothing picked is changed.",
-              "maxItems": 8,
-              "x-solidcraft-selection": {
-                "version": 1,
-                "accept": [
-                  "body"
-                ]
-              },
-              "x-solidcraft-section": "Silicone"
-            },
-            "pour_from": {
-              "type": "string",
-              "title": "Pour side",
-              "default": "+Z",
-              "description": "The side of the silicone the pour opening faces; the cradle floor is on the opposite side and the rim is open on this side. World +Z by default.",
-              "oneOf": [
-                {
-                  "const": "+Z",
-                  "title": "Top (+Z)"
-                },
-                {
-                  "const": "-Z",
-                  "title": "Bottom (-Z)"
-                },
-                {
-                  "const": "+X",
-                  "title": "Right (+X)"
-                },
-                {
-                  "const": "-X",
-                  "title": "Left (-X)"
-                },
-                {
-                  "const": "+Y",
-                  "title": "Back (+Y)"
-                },
-                {
-                  "const": "-Y",
-                  "title": "Front (-Y)"
-                }
-              ],
-              "x-solidcraft-section": "Silicone"
-            },
-            "fit": {
-              "type": "string",
-              "title": "Fit",
-              "default": "auto",
-              "description": "Automatic tries a one-piece tight pocket when the silicone drops straight in, a one-piece silhouette cradle when that locks, and two form-fit halves when the silhouette would be too loose. Form requires a tight pocket, Silhouette forces the straight-walled cradle (and warns when the bottom has no stable seat), Split makes two keyed halves.",
-              "oneOf": [
-                {
-                  "const": "auto",
-                  "title": "Automatic"
-                },
-                {
-                  "const": "form",
-                  "title": "Tight (form-fit)"
-                },
-                {
-                  "const": "silhouette",
-                  "title": "Silhouette"
-                },
-                {
-                  "const": "split",
-                  "title": "Split halves"
-                }
-              ],
-              "x-solidcraft-section": "Shell"
-            },
-            "outline_density": {
-              "type": "string",
-              "title": "Stacked rings density",
-              "default": "standard",
-              "description": "Standard uses 20 ring slabs; High uses 32 for finer steps (more host calls, checked against the run's 256-call budget).",
-              "oneOf": [
-                {
-                  "const": "standard",
-                  "title": "Standard (20 slabs)"
-                },
-                {
-                  "const": "high",
-                  "title": "High (32 slabs)"
-                }
-              ],
-              "x-solidcraft-section": "Shell"
-            },
-            "clearance": {
-              "type": "number",
-              "title": "Clearance",
-              "default": 0.3,
-              "minimum": 0.1,
-              "maximum": 1,
-              "unit": "mm",
-              "description": "Gap between the silicone and the pocket, so the printed cradle still fits and the silicone lifts out. The reply reports the pocket grid and adds a note when the side gap can be wider.",
-              "x-solidcraft-section": "Shell"
-            },
-            "shell_wall": {
-              "type": "number",
-              "title": "Wall",
-              "default": 3,
-              "minimum": 2,
-              "maximum": 6,
-              "unit": "mm",
-              "description": "Wall thickness of the cradle around the silicone.",
-              "x-solidcraft-section": "Shell"
-            },
-            "base_thickness": {
-              "type": "number",
-              "title": "Base thickness",
-              "default": 3,
-              "minimum": 2,
-              "maximum": 6,
-              "unit": "mm",
-              "description": "Floor thickness under the silicone.",
-              "x-solidcraft-section": "Shell"
-            },
-            "foot_margin": {
-              "type": "number",
-              "title": "Foot flange",
-              "default": 4,
-              "minimum": 0,
-              "maximum": 20,
-              "unit": "mm",
-              "description": "Extra width of the flat foot flange all round the base; 0 leaves it flush with the wall.",
-              "x-solidcraft-section": "Shell"
-            },
-            "finger_notches": {
-              "type": "boolean",
-              "title": "Finger notches",
-              "default": true,
-              "description": "Two opposing round bites (8 mm) in the rim to help lift the silicone out.",
-              "x-solidcraft-section": "Shell"
-            },
-            "ribs": {
-              "type": "string",
-              "title": "Ribs",
-              "default": "auto",
-              "description": "External vertical stiffening ribs. Automatic adds them for heavy assemblies (volume over 150 ml or a span over 120 mm); on and off force them.",
-              "oneOf": [
-                {
-                  "const": "auto",
-                  "title": "Automatic"
-                },
-                {
-                  "const": "on",
-                  "title": "On"
-                },
-                {
-                  "const": "off",
-                  "title": "Off"
-                }
-              ],
-              "x-solidcraft-section": "Shell"
-            },
-            "split_pull": {
-              "type": "string",
-              "title": "Split pull",
-              "default": "auto",
-              "description": "With Split halves: the direction the two halves pull apart. Automatic tries X, Y and Z and picks an axis with no silicone undercut.",
-              "oneOf": [
-                {
-                  "const": "auto",
-                  "title": "Automatic"
-                },
-                {
-                  "const": "X",
-                  "title": "X"
-                },
-                {
-                  "const": "Y",
-                  "title": "Y"
-                },
-                {
-                  "const": "Z",
-                  "title": "Z"
-                }
-              ],
-              "x-solidcraft-section": "Split"
-            },
-            "keys": {
-              "type": "boolean",
-              "title": "Registration keys",
-              "default": true,
-              "description": "Add registration keys across the split seam of the two halves (on the key pads).",
-              "x-solidcraft-section": "Split"
-            },
-            "key_diameter": {
-              "type": "number",
-              "title": "Key size",
-              "default": 5,
-              "minimum": 2,
-              "maximum": 10,
-              "unit": "mm",
-              "description": "Size of the square and round registration keys on the split seam.",
-              "x-solidcraft-section": "Split"
-            },
-            "key_clearance": {
-              "type": "number",
-              "title": "Key clearance",
-              "default": 0.2,
-              "minimum": 0.05,
-              "maximum": 1,
-              "unit": "mm",
-              "description": "Gap around each key's socket so the printed halves still close.",
-              "x-solidcraft-section": "Split"
-            },
-            "bolt_ears": {
-              "type": "boolean",
-              "title": "Bolt ears",
-              "default": true,
-              "description": "Add external pads across the split seam with bolt holes to hold the two halves together.",
-              "x-solidcraft-section": "Split"
-            },
-            "bolt_diameter": {
-              "type": "number",
-              "title": "Bolt hole",
-              "default": 4.5,
-              "minimum": 2,
-              "maximum": 10,
-              "unit": "mm",
-              "description": "Clearance hole through the bolt ears across the split seam (4.5 mm suits an M4 bolt).",
-              "x-solidcraft-section": "Split"
-            }
-          }
-        },
-        "slots": [
-          {
-            "kind": "ribbon",
-            "name": "Mold",
-            "label": "Support Shell"
-          }
-        ]
-      },
+      {"name":"support-shell","effect":"edit","input_schema":{"x-solidcraft-icon":"assets/icons/support-shell.svg","type":"object","x-solidcraft-field-order":"declared","x-solidcraft-sections":"collapsible","x-solidcraft-submit-label":"Make Support Shell","properties":{"body":{"type":"array","title":"Silicone body","maxItems":1,"x-solidcraft-selection":{"version":1,"accept":["body"]},"x-solidcraft-section":"Silicone"},"inserts":{"type":"array","title":"Attached inserts","maxItems":8,"x-solidcraft-selection":{"version":1,"accept":["body"]},"x-solidcraft-section":"Silicone"},"pour_from":{"type":"string","title":"Pour side","default":"+Z","oneOf":[{"const":"+Z","title":"Top (+Z)"},{"const":"-Z","title":"Bottom (-Z)"},{"const":"+X","title":"Right (+X)"},{"const":"-X","title":"Left (-X)"},{"const":"+Y","title":"Back (+Y)"},{"const":"-Y","title":"Front (-Y)"}],"x-solidcraft-section":"Silicone"},"fit":{"type":"string","title":"Fit","default":"auto","description":"Auto: tight, silhouette, split if loose; silhouette warns on an unstable seat.","oneOf":[{"const":"auto","title":"Automatic"},{"const":"form","title":"Tight (form-fit)"},{"const":"silhouette","title":"Silhouette"},{"const":"split","title":"Split halves"}],"x-solidcraft-section":"Shell"},"outline_density":{"type":"string","title":"Stacked rings density","default":"standard","oneOf":[{"const":"standard","title":"Standard (20 slabs)"},{"const":"high","title":"High (32 slabs)"}],"x-solidcraft-section":"Shell"},"clearance":{"type":"number","title":"Clearance","default":0.3,"minimum":0.1,"maximum":1,"unit":"mm","description":"Gap to the silicone; reply reports the grid and any wider side gap.","x-solidcraft-section":"Shell"},"shell_wall":{"type":"number","title":"Wall","default":3,"minimum":2,"maximum":6,"unit":"mm","x-solidcraft-section":"Shell"},"base_thickness":{"type":"number","title":"Base thickness","default":3,"minimum":2,"maximum":6,"unit":"mm","x-solidcraft-section":"Shell"},"foot_margin":{"type":"number","title":"Foot flange","default":4,"minimum":0,"maximum":20,"unit":"mm","x-solidcraft-section":"Shell"},"finger_notches":{"type":"boolean","title":"Finger notches","default":true,"x-solidcraft-section":"Shell"},"ribs":{"type":"string","title":"Ribs","default":"auto","oneOf":[{"const":"auto","title":"Automatic"},{"const":"on","title":"On"},{"const":"off","title":"Off"}],"x-solidcraft-section":"Shell"},"split_pull":{"type":"string","title":"Split pull","default":"auto","oneOf":[{"const":"auto","title":"Automatic"},{"const":"X","title":"X"},{"const":"Y","title":"Y"},{"const":"Z","title":"Z"}],"x-solidcraft-section":"Split"},"keys":{"type":"boolean","title":"Registration keys","default":true,"x-solidcraft-section":"Split"},"key_diameter":{"type":"number","title":"Key size","default":5,"minimum":2,"maximum":10,"unit":"mm","x-solidcraft-section":"Split"},"key_clearance":{"type":"number","title":"Key clearance","default":0.2,"minimum":0.05,"maximum":1,"unit":"mm","x-solidcraft-section":"Split"},"bolt_ears":{"type":"boolean","title":"Bolt ears","default":true,"x-solidcraft-section":"Split"},"bolt_diameter":{"type":"number","title":"Bolt hole","default":4.5,"minimum":2,"maximum":10,"unit":"mm","x-solidcraft-section":"Split"}}},"slots":[{"kind":"ribbon","name":"Mold","label":"Support Shell"}]},
       {
         "name": "blow-mold",
         "effect": "edit",
@@ -3099,7 +2842,7 @@
             },
             "sand_density": {
               "type": "number",
-              "title": "Rammed sand density (g/cm\u00b3)",
+              "title": "Rammed sand density (g/cm³)",
               "description": "For the weight of sand to have ready. The default is our choice: weigh a rammed liter of your own sand.",
               "default": 1.6,
               "minimum": 0.5,
@@ -3200,12 +2943,7 @@
               "title": "Part",
               "description": "The part to cast. Left empty, the part the hole's wall is on.",
               "maxItems": 1,
-              "x-solidcraft-selection": {
-                "version": 1,
-                "accept": [
-                  "body"
-                ]
-              },
+              "x-solidcraft-selection": {"version": 1, "accept": ["body"]},
               "x-solidcraft-section": "Part"
             },
             "hole_face": {
@@ -3213,12 +2951,7 @@
               "title": "Hole's wall",
               "description": "The round wall inside a straight through hole: the core forms that hole.",
               "maxItems": 1,
-              "x-solidcraft-selection": {
-                "version": 1,
-                "accept": [
-                  "face"
-                ]
-              },
+              "x-solidcraft-selection": {"version": 1, "accept": ["face"]},
               "x-solidcraft-section": "Part"
             },
             "taper": {
@@ -3260,10 +2993,7 @@
               "default": 3,
               "minimum": 0.5,
               "unit": "mm",
-              "x-solidcraft-enabled-when": {
-                "field": "vent",
-                "eq": true
-              }
+              "x-solidcraft-enabled-when": {"field": "vent", "eq": true}
             },
             "wall": {
               "type": "number",
@@ -3279,6 +3009,150 @@
               "title": "Alignment keys",
               "description": "The first key is a tetragonal (square) block and the rest are round bumps on the bottom half, with matching sockets in the top, so the halves go together only one way.",
               "default": true
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key diameter",
+              "default": 6,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "description": "Gap between a bump and its socket, so 3D-printed halves still close.",
+              "default": 0.2,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+            },
+            "bolts": {
+              "type": "boolean",
+              "title": "Clamp bolt holes",
+              "description": "A hole through both halves at each corner, to bolt the core box shut.",
+              "default": true
+            },
+            "bolt_diameter": {
+              "type": "number",
+              "title": "Bolt hole diameter",
+              "description": "3.4 mm takes M3 bolts, 4.5 mm M4, 5.5 mm M5.",
+              "default": 3.4,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "bolts", "eq": true}
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "The part stays in the design, hidden, so you can see the core.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Sand Core"
+          }
+        ]
+      },
+      {
+        "name": "shell-mold",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/shell-mold.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Shell",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to cast hollow, drawn solid or with a closed hollow: only its outside counts. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "pull": {
+              "type": "string",
+              "title": "Opens along",
+              "description": "The direction the two halves pull apart. The parting plane is square to it.",
+              "default": "Z",
+              "oneOf": [
+                {
+                  "const": "Z",
+                  "title": "Z (top and bottom)"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y (front and back)"
+                },
+                {
+                  "const": "X",
+                  "title": "X (left and right)"
+                }
+              ]
+            },
+            "parting": {
+              "type": "string",
+              "title": "Parting plane",
+              "description": "Where the shell splits. Widest finds the height where the part is widest across, so both halves pull off.",
+              "default": "widest",
+              "oneOf": [
+                {
+                  "const": "widest",
+                  "title": "At the widest section"
+                },
+                {
+                  "const": "height",
+                  "title": "At a height I give"
+                }
+              ]
+            },
+            "parting_height": {
+              "type": "number",
+              "title": "Height from the part's base",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "height"
+              }
+            },
+            "wall": {
+              "type": "number",
+              "title": "Shell wall",
+              "description": "How thick the mold's shell is round the part.",
+              "default": 4,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-section": "Shell"
+            },
+            "flange": {
+              "type": "number",
+              "title": "Flange width",
+              "description": "How far the flange stands out round the shell at the parting plane. The keys and bolt holes sit in it.",
+              "default": 12,
+              "minimum": 3,
+              "unit": "mm"
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Alignment keys",
+              "description": "The first key is a square block and the rest are round bumps on the bottom half, with matching sockets in the top, on three sides, so the halves go together only one way.",
+              "default": true,
+              "x-solidcraft-section": "Keys"
             },
             "key_diameter": {
               "type": "number",
@@ -3306,9 +3180,10 @@
             },
             "bolts": {
               "type": "boolean",
-              "title": "Clamp bolt holes",
-              "description": "A hole through both halves at each corner, to bolt the core box shut.",
-              "default": true
+              "title": "Bolt holes",
+              "description": "A hole through both flanges at each corner, to bolt the shell shut.",
+              "default": true,
+              "x-solidcraft-section": "Bolts"
             },
             "bolt_diameter": {
               "type": "number",
@@ -3322,12 +3197,51 @@
                 "eq": true
               }
             },
+            "part_wall": {
+              "type": "number",
+              "title": "Finished wall thickness",
+              "description": "How thick you want the cast part's wall, to work out the resin to pour in.",
+              "default": 2,
+              "minimum": 0.2,
+              "unit": "mm",
+              "x-solidcraft-section": "Charge"
+            },
+            "density": {
+              "type": "number",
+              "title": "Resin density (g/cm\u00b3)",
+              "description": "For the charge's weight; it is on the resin's data sheet. The default is Smooth-On's value for Smooth-Cast 65D.",
+              "default": 1.05,
+              "minimum": 0.5,
+              "maximum": 3
+            },
+            "draft_angle": {
+              "type": "number",
+              "title": "Least draft",
+              "description": "Faces sloping less than this to the opening direction are counted in the draft check.",
+              "default": 1,
+              "minimum": 0,
+              "maximum": 30,
+              "unit": "deg",
+              "x-solidcraft-section": "Checks"
+            },
+            "show_draft": {
+              "type": "boolean",
+              "title": "Show draft",
+              "description": "Colours the part by draft along the opening direction (Inspect \u203a Draft).",
+              "default": false
+            },
             "hide_part": {
               "type": "boolean",
               "title": "Hide the part",
-              "description": "The part stays in the design, hidden, so you can see the core.",
+              "description": "The part stays in the design, hidden, so you can see into the mold.",
               "default": true,
               "x-solidcraft-section": "Result"
+            },
+            "lay_out": {
+              "type": "boolean",
+              "title": "Lay out for printing",
+              "description": "Turns the top half over and sets it beside the bottom half, both with the parting face up.",
+              "default": false
             }
           }
         },
@@ -3335,7 +3249,7 @@
           {
             "kind": "ribbon",
             "name": "Mold",
-            "label": "Sand Core"
+            "label": "Shell Mold"
           }
         ]
       },

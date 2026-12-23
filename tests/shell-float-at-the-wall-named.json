@@ -1,0 +1,9 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {"part_wall": 0.31},
+  "expect": {
+    "reply": {"result": {"charge": {"wall_mm": 0.31}}},
+    "model": {"body_count": 3}
+  }
+}

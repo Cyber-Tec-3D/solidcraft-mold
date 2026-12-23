@@ -1,0 +1,8 @@
+{
+  "entry": "shell-mold",
+  "design": "taper-tilted-0-5.sc",
+  "expect": {
+    "reply": {"result": {"parting_plane": {"origin": [0.052, 0, 0.253], "normal": [0, 0, 1]}, "undercuts": []}},
+    "model": {"body_count": 3}
+  }
+}
