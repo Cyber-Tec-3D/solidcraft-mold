@@ -10,34 +10,39 @@ use serde_json::{Value, json};
 /// A pour spout: a cylinder from `start` (just below the part's surface) straight up the frame's
 /// w to past the block's top, with a funnel twice as wide at the top, no deeper than 60% of the
 /// material above `start`.
-pub fn spout(target: &str, f: Frame, u: f64, v: f64, start: f64, top: f64, d: f64) -> Result<(), PluginError> {
+pub fn spout(targets: &[&str], f: Frame, u: f64, v: f64, start: f64, top: f64, d: f64) -> Result<(), PluginError> {
     run("solid.cylinder", json!({
         "diameter": d, "height": top + 1.0 - start, "base": f.world(u, v, start), "axis": f.axis_name(),
-        "operation": "cut", "targets": [target]
+        "operation": "cut", "targets": targets
     }))?;
     let depth = d.min(0.6 * (top - start));
     let r = d / 2.0;
     run("solid.cone", json!({
         "radius": r, "top_radius": r + r * (depth + 1.0) / depth, "height": depth + 1.0,
-        "base": f.world(u, v, top - depth), "axis": f.axis_name(), "operation": "cut", "targets": [target]
+        "base": f.world(u, v, top - depth), "axis": f.axis_name(), "operation": "cut", "targets": targets
     }))?;
     Ok(())
 }
 
 /// A straight hole along the frame's w from `start` to past `top`.
 pub fn hole(target: &str, f: Frame, u: f64, v: f64, start: f64, top: f64, d: f64) -> Result<(), PluginError> {
+    hole_in(&[target], f, u, v, start, top, d)
+}
+
+/// [`hole`] in several bodies at once. One the hole misses is left as it is.
+pub fn hole_in(targets: &[&str], f: Frame, u: f64, v: f64, start: f64, top: f64, d: f64) -> Result<(), PluginError> {
     run("solid.cylinder", json!({
         "diameter": d, "height": top + 1.0 - start, "base": f.world(u, v, start), "axis": f.axis_name(),
-        "operation": "cut", "targets": [target]
+        "operation": "cut", "targets": targets
     }))?;
     Ok(())
 }
 
 /// Clamp bolt holes at the corners, right through the block.
-pub fn bolts(target: &str, f: Frame, cavity: &Bounds, blk: &Bounds, wall: f64, d: f64) -> Result<usize, PluginError> {
+pub fn bolts(targets: &[&str], f: Frame, cavity: &Bounds, blk: &Bounds, wall: f64, d: f64) -> Result<usize, PluginError> {
     let at = plan::bolt_positions(cavity, wall);
     for &(u, v) in &at {
-        hole(target, f, u, v, blk.min[2] - 1.0, blk.max[2], d)?;
+        hole_in(targets, f, u, v, blk.min[2] - 1.0, blk.max[2], d)?;
     }
     Ok(at.len())
 }

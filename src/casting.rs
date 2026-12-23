@@ -5,10 +5,11 @@
 //! 2. read the parts' triangles and find the parting plane (the widest section, halfway, a height,
 //!    or a face picked), and where the halves would lock on the casting (undercuts);
 //! 3. box the cavities in with the wall all round and cut them out;
-//! 4. pour from the top (world Z, whichever way the mold opens): a spout down to each part's
+//! 4. split on the parting plane into a top and a bottom half, and check that neither has a
+//!    cavity closed inside it;
+//! 5. pour from the top (world Z, whichever way the mold opens): a spout down to each part's
 //!    highest point, or one sprue and runners along the parting plane to every part; vents up
 //!    from the other high points; clamp bolt holes at the corners;
-//! 5. split on the parting plane into a top and a bottom half;
 //! 6. registration keys: bumps on the bottom half, matching sockets in the top.
 
 use crate::craft::plugin::types::PluginError;
@@ -209,29 +210,62 @@ pub fn flat_height(o_parting: Parting, face: &Option<(String, [f64; 3])>, f: Fra
     plan::parting_height(o_parting, bounds, &heights, &survey.counts(&heights), |h| survey.base_under(h), |h| survey.top_over(h)).map_err(|e| invalid("parting_height", e))
 }
 
-/// Refuses a casting mold's parting plane that only touches the part, at a spot or an edge (the
-/// lowest point of a tilted base, say): the cavity would be closed inside one half, and the
-/// casting could never come out (#27). The plane has to cut through the part somewhere (a narrow
-/// neck will do), or lie on a flat face of it: one that a good share of the outline stands on.
-fn check_parting_opens(survey: &Survey, h: f64) -> Result<(), PluginError> {
+/// Refuses a casting mold's parting plane that leaves a part's cavity closed inside one half: the
+/// casting could never come out (#27, #31). Each part has to reach both sides of the plane (a
+/// narrow neck will do), or lie on it with a flat face: one that a good share of its outline
+/// stands on. A plane that only touches a part at a spot or an edge (the lowest point of a tilted
+/// base, say) has to be found here: SolidCraft counts the cavity as open there.
+fn check_parting_opens(prepared: &[Prepared], f: Frame, survey: &Survey, h: f64) -> Result<(), PluginError> {
     let tol = plan::LEVEL;
-    let through = survey.runs.iter().flatten().any(|&(a, b)| a < h - tol && b > h + tol);
-    let on_face = survey.runs.iter().filter(|r| r.iter().any(|&(a, b)| (a - h).abs() <= tol || (b - h).abs() <= tol)).count();
-    let outline = survey.runs.iter().filter(|r| !r.is_empty()).count();
-    if through || on_face * 20 >= outline {
-        return Ok(());
+    let (mut missed, mut touched) = (Vec::new(), Vec::new());
+    for p in prepared {
+        let bounds = local_bounds(std::slice::from_ref(p), f);
+        let (lo, hi) = (bounds.min[2], bounds.max[2]);
+        if lo > h + tol || hi < h - tol {
+            missed.push(p.part.as_str());
+        } else if lo >= h - tol || hi <= h + tol {
+            let s = Survey::new(&p.mesh.local(f), bounds, GRID);
+            let on_face = s.runs.iter().filter(|r| r.iter().any(|&(a, b)| (a - h).abs() <= tol || (b - h).abs() <= tol)).count();
+            let outline = s.runs.iter().filter(|r| !r.is_empty()).count();
+            if on_face * 20 < outline {
+                touched.push(p.part.as_str());
+            }
+        }
     }
+    match (missed.is_empty(), touched.is_empty()) {
+        (true, true) => Ok(()),
+        (false, _) => Err(closed_inside(prepared, f, survey, h, "misses", &missed)),
+        (true, false) => Err(closed_inside(prepared, f, survey, h, "only touches", &touched)),
+    }
+}
+
+/// The refusal of a parting at `h` that `fails` the parts `at`, with a height that cuts through
+/// every part, if there is one.
+fn closed_inside(prepared: &[Prepared], f: Frame, survey: &Survey, h: f64, fails: &str, at: &[&str]) -> PluginError {
     let bounds = &survey.grid.bounds;
+    let above = |w: f64| plan::round(w - bounds.min[2]);
     let heights = plan::sample_heights(bounds, HEIGHTS);
-    let fit = plan::parting_height(Parting::Widest, bounds, &heights, &survey.counts(&heights), |x| survey.base_under(x), |x| survey.top_over(x)).unwrap_or(bounds.mid(2));
-    Err(invalid(
-        "parting_height",
-        format!(
-            "a parting {} mm above the part's base only touches it, so the cavity would be closed inside one half: give a height that cuts through the part, such as {} mm (its widest section)",
-            plan::round(h - bounds.min[2]),
-            plan::round(fit - bounds.min[2])
-        ),
-    ))
+    let widest = plan::parting_height(Parting::Widest, bounds, &heights, &survey.counts(&heights), |x| survey.base_under(x), |x| survey.top_over(x)).unwrap_or(bounds.mid(2));
+    if prepared.len() == 1 {
+        return invalid(
+            "parting_height",
+            format!(
+                "a parting {} mm above the part's base {fails} it, so the cavity would be closed inside one half: give a height that cuts through the part, such as {} mm (its widest section)",
+                above(h),
+                above(widest)
+            ),
+        );
+    }
+    // Where every part has material.
+    let (lo, hi) = prepared.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(lo, hi), p| (lo.max(f.local(p.min)[2]), hi.min(f.local(p.max)[2])));
+    let fix = if hi - lo > 2.0 * plan::LEVEL {
+        let fit = if lo + plan::LEVEL < widest && widest < hi - plan::LEVEL { widest } else { (lo + hi) / 2.0 };
+        format!("give a height that cuts through every part, such as {} mm", above(fit))
+    } else {
+        "no height cuts through every part, so set the parts level with each other, or make a mold for each".into()
+    };
+    let at = at.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ");
+    invalid("parting_height", format!("a parting {} mm above the lowest part's base {fails} {at}, so the cavity there would be closed inside one half: {fix}", above(h)))
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
@@ -250,7 +284,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.2, "Finding the parting plane")?;
     let survey = Survey::new(&local, bounds, GRID);
     let parting = flat_height(o.parting, &o.parting_face, f, &survey)?;
-    check_parting_opens(&survey, parting)?;
+    check_parting_opens(&prepared, f, &survey, parting)?;
     let undercuts = survey.undercuts(|_, _| parting);
 
     step(0.4, "Cutting the cavity")?;
@@ -260,6 +294,21 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mold = host::block(wmin, wmax, "Mold")?;
     let cavities: Vec<&str> = prepared.iter().map(|p| p.cavity.as_str()).collect();
     host::cut(&mold, &cavities)?;
+
+    step(0.5, "Splitting the mold")?;
+    let (uc, vc) = (bounds.mid(0), bounds.mid(1));
+    let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, parting), "normal": f.normal()}}))?;
+    let other = host::created(&reply, "solid.split_body")?;
+    let b = host::boxes_and_shells(&[&mold, &other])?;
+    // A body of several pieces can still have one whole in a half. Counted before anything else is
+    // cut: a spout or a vent into a closed cavity would hide it.
+    if b.iter().any(|x| x.2 > 1) {
+        return Err(closed_inside(&prepared, f, &survey, parting, "does not cut every piece of", &parts.iter().map(String::as_str).collect::<Vec<_>>()));
+    }
+    let (top, bottom) = if f.local(b[0].0)[2] > f.local(b[1].0)[2] { (mold, other) } else { (other, mold) };
+    let top = host::rename(&top, "Mold top")?;
+    let bottom = host::rename(&bottom, "Mold bottom")?;
+    let halves = [top.as_str(), bottom.as_str()];
 
     // Pouring is by gravity: always down world Z.
     step(0.55, "Cutting the spouts, vents and bolt holes")?;
@@ -271,7 +320,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let hub = if o.pour == Pour::Runners { Some(sprue_hub(&all, &bounds, parting, o)?) } else { None };
     if let (Some(d), Some(h)) = (o.spout, hub) {
         // The sprue: from the top down to the runners on the parting plane.
-        features::spout(&mold, pour, h.0, h.1, parting - o.runner / 2.0, top_z, d)?;
+        features::spout(&halves, pour, h.0, h.1, parting - o.runner / 2.0, top_z, d)?;
         spouts.push(json!({"sprue": pour.world(h.0, h.1, top_z).map(plan::round), "diameter": d}));
     }
     for p in &prepared {
@@ -294,7 +343,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                             let axis = [(u - h.0) / len, (v - h.1) / len, 0.0];
                             run("solid.cylinder", json!({
                                 "diameter": o.runner, "height": len + o.runner / 2.0, "base": [h.0, h.1, parting], "axis": axis,
-                                "operation": "cut", "targets": [mold]
+                                "operation": "cut", "targets": halves
                             }))?;
                         }
                     }
@@ -305,7 +354,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 Some(c) => {
                     let top_at = |(x, y): (f64, f64)| Columns::new(&p.mesh).runs(x, y).last().map(|r| r.1);
                     let ((u, v), top) = plan::centred_spout(s.grid.column(c), tops[c], top_at(middle), middle);
-                    features::spout(&mold, pour, u, v, top.unwrap_or(pb[2]) - OVERLAP, top_z, d)?;
+                    features::spout(&halves, pour, u, v, top.unwrap_or(pb[2]) - OVERLAP, top_z, d)?;
                     spouts.push(json!({"part": p.part, "at": pour.world(u, v, top_z).map(plan::round), "diameter": d}));
                     spout_at = Some((u, v));
                 }
@@ -317,7 +366,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let vent_cols = plan::vent_columns(&s.grid, &tops, spout_at, o.vents, spacing);
         for &c in &vent_cols {
             let (u, v) = s.grid.column(c);
-            features::hole(&mold, pour, u, v, tops[c].unwrap_or(pb[2]) - OVERLAP, top_z, o.vent_diameter)?;
+            features::hole_in(&halves, pour, u, v, tops[c].unwrap_or(pb[2]) - OVERLAP, top_z, o.vent_diameter)?;
         }
         vents += vent_cols.len();
         if vent_cols.len() < o.vents {
@@ -325,18 +374,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     }
     let bolt_holes = match o.bolts {
-        Some(d) => features::bolts(&mold, f, &bounds, &blk, o.wall, d)?,
+        Some(d) => features::bolts(&halves, f, &bounds, &blk, o.wall, d)?,
         None => 0,
     };
-
-    step(0.75, "Splitting the mold")?;
-    let (uc, vc) = (bounds.mid(0), bounds.mid(1));
-    let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, parting), "normal": f.normal()}}))?;
-    let other = host::created(&reply, "solid.split_body")?;
-    let b = host::boxes(&[&mold, &other])?;
-    let (top, bottom) = if f.local(b[0].0)[2] > f.local(b[1].0)[2] { (mold, other) } else { (other, mold) };
-    let top = host::rename(&top, "Mold top")?;
-    let bottom = host::rename(&bottom, "Mold bottom")?;
 
     let mut key_at = o.keys.map(|_| plan::key_positions(&bounds, o.wall, Side::High)).unwrap_or_default();
     if let (Some(h), Some((d, _))) = (hub, o.keys) {

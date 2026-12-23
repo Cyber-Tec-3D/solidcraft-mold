@@ -62,13 +62,23 @@ pub fn triple(v: &Value) -> Option<[f64; 3]> {
 
 /// The world box of each named body.
 pub fn boxes(bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> {
+    measured(bodies, |b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?)))
+}
+
+/// The world box of each named body, and how many closed shells bound it: one, and one more for
+/// every space closed inside it.
+pub fn boxes_and_shells(bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3], u64)>, PluginError> {
+    measured(bodies, |b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?, b["kernel"]["shells"].as_u64()?)))
+}
+
+/// What `read` takes from the measurement of each named body.
+fn measured<T>(bodies: &[&str], read: impl Fn(&Value) -> Option<T>) -> Result<Vec<T>, PluginError> {
     let m = run("inspect.measure", json!({"bodies": bodies}))?;
     bodies
         .iter()
         .map(|name| {
             let b = m["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == *name);
-            b.and_then(|b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?)))
-                .ok_or_else(|| PluginError::Trap(format!("`{name}` could not be measured")))
+            b.and_then(&read).ok_or_else(|| PluginError::Trap(format!("`{name}` could not be measured")))
         })
         .collect()
 }
