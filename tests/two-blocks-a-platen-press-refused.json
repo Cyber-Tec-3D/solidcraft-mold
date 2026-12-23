@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "press": "morgan-mrg-c1a"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "turn off Two plain blocks"
+  }
+}

@@ -54,6 +54,7 @@ mod silicone;
 mod silicone_mold;
 mod slots;
 mod survey;
+mod two_blocks;
 
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;

@@ -565,7 +565,7 @@
             "sprue_diameter": {
               "type": "number",
               "title": "Sprue diameter at the nozzle",
-              "description": "It widens 1.5\u00b0 a side toward the parting surface, so it pulls out.",
+              "description": "It widens 1.5\u00b0 a side toward the parting surface, so it pulls out. In two plain blocks it is straight.",
               "default": 3.5,
               "minimum": 1,
               "unit": "mm"
@@ -744,6 +744,26 @@
               "unit": "mm",
               "x-solidcraft-enabled-when": {
                 "field": "bolts",
+                "eq": true
+              }
+            },
+            "two_blocks": {
+              "type": "boolean",
+              "title": "Two plain blocks",
+              "description": "For a hand or bench press whose nozzle meets the parting line: two sawn blocks with the sprue and runner half in each, a gate, a vent, two pry slots, and holes for two loose pins (the Alignment keys' sizes). Parted flat, for one part. No ejector pins, cooling, bolts, side actions or lifters. The reply gives the sizes to saw and drill; pick the press to check their size. If the reply says they may fit, measure which way its vise closes first.",
+              "default": false,
+              "x-solidcraft-section": "Two plain blocks"
+            },
+            "block_vent_depth": {
+              "type": "number",
+              "title": "Vent depth",
+              "description": "Opposite the gate, so the air gets out. Too deep, and the plastic runs out too: see your plastic's data. 0 for none.",
+              "default": 0.02,
+              "minimum": 0,
+              "maximum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "two_blocks",
                 "eq": true
               }
             },

@@ -178,6 +178,22 @@ The mesh can be in a component, turned or moved any way, and that component can 
   the plastic, which nothing would hold, or one that does not touch the part, is refused. For a
   round insert it checks the boss round it (at least 1.5 times its diameter) and the plastic
   under it (at least a sixth), from DuPont's design guide; no limits are claimed for other shapes.
+- **Two plain blocks** for a hand or bench press whose nozzle meets the parting line: two sawn
+  blocks, parted flat, for one part. The sprue and the runner are half in each block, the gate is in
+  one block, and a vent runs out opposite it. Two holes for loose pins (the alignment keys' sizes)
+  go through both blocks, drilled with the blocks clamped together, and placed so they close one
+  way only; two pry slots are at the other corners. The reply is the sheet to work from: the blocks
+  to saw, in whole millimetres, and every hole and slot measured from one corner, the same in both
+  blocks. With a press picked or typed in, blocks or a shot too big for it are refused with the
+  numbers (a press known by our estimate only gives a hint). The LNS page and the Galomb data sheet
+  don't say which way the vise closes on their largest mold, so blocks that go in one way only are
+  made, but called "may fit", with what to measure. On the Galomb the packing that brings the parting
+  under the nozzle counts too. For the LNS and the EMCO the distance from the backing plate to the
+  nozzle is not known: the reply lists it and says to measure it. Blocks too low for a typed press,
+  or that need more clamp force or opening than it has, are made with a note. A part with undercuts
+  is refused too: there are no side actions, ejector pins, cooling or bolts here. The vent depth
+  (0.02 mm) is our starting value, not from a manual: check it for your plastic. No mold from this
+  has been cut yet.
 - **Shot and press numbers**: the plastic a shot takes (parts and feed, in cm³ and grams from
   the plastic's density), the area it presses on seen along the opening direction, and the force
   to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
@@ -199,12 +215,13 @@ The mesh can be in a component, turned or moved any way, and that component can 
   | EMCO 999 | estimate, from [our drawing of it](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/12#issuecomment-7961486523) |
 
   The LNS, Galomb and EMCO are hand presses whose nozzle meets the parting line from the side, so
-  they can't fill this mold's sprue: the check says so.
+  they can't fill this mold's sprue: the check says so. Turn on **Two plain blocks** for them.
 
   Known limits: the opening checked is the least the mold needs (the part's height or what the
   angle pins need), with nothing added for the sprue, the runners or taking the part out, so give
   your press some extra. On the LNS, Galomb and EMCO the "largest mold" check turns the mold any
-  way, not only the way the vise closes. The shot counts the sprue through the holder's back or
+  way, not only the way the vise closes; two plain blocks are only turned round the sprue, which has
+  to point at the nozzle, and "fit" only if they pass both ways round. The shot counts the sprue through the holder's back or
   the mold base's top clamp plate as far as the deepest seat; a sprue bushing's own bore is not
   counted, and the shot can come out a little over the plastic really used. The Morgans' mold plan
   area is from the maker's general list and their opening stroke is not known. The EMCO numbers

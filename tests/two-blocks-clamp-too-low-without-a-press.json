@@ -1,0 +1,25 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "press_clamp": 5,
+    "parting": "middle",
+    "shrink": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "notes": [
+          "the sprue is 5 mm wide, not 3.5 mm: it must be wider than the runner",
+          "the mold needs 21.345 kN to stay shut, more than the press's 5 kN: a lower injection pressure",
+          "no press chosen, so the blocks' size is not checked: pick your press",
+          "45.455% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
