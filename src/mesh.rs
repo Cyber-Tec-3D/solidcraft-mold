@@ -288,18 +288,71 @@ impl<'a> Columns<'a> {
     /// in the circle, however thin. Worked out on the triangles, not sampled.
     pub fn level_under(&self, u: f64, v: f64, radius: f64, tol: f64) -> Option<f64> {
         let h = self.runs(u, v).first()?.0;
+        // All of a triangle above the face is behind it. One that reaches the face and leaves it is
+        // where the face ends: the part's skin goes on up or down from there.
+        let level = self.near(u, v, radius).all(|t| heights_in_circle(t, u, v, radius).is_none_or(|(lo, hi)| lo > h + tol || (lo >= h - tol && hi <= h + tol)));
+        level.then_some(h)
+    }
+
+    /// The triangles in the cells that the square of half-side `radius` round (u, v) meets (one in
+    /// several cells comes several times).
+    fn near(&self, u: f64, v: f64, radius: f64) -> impl Iterator<Item = [[f64; 3]; 3]> + '_ {
         let cell = |x: f64, j: usize| (((x - self.min[j]) / self.cell[j]).floor().max(0.0) as usize).min(self.n - 1);
         let (i0, i1) = (cell(u - radius, 0), cell(u + radius, 0));
         let (j0, j1) = (cell(v - radius, 1), cell(v + radius, 1));
-        let level = (i0..=i1).flat_map(|i| (j0..=j1).map(move |j| (i, j))).flat_map(|(i, j)| &self.cells[i * self.n + j]).all(|&k| {
-            let t = self.mesh.triangles[k as usize].map(|i| self.mesh.points[i]);
-            // All of it above the face is behind it. One that reaches the face and leaves it is
-            // where the face ends: the part's skin goes on up or down from there.
-            heights_in_circle(t, u, v, radius).is_none_or(|(lo, hi)| lo > h + tol || (lo >= h - tol && hi <= h + tol))
-        });
-        level.then_some(h)
+        (i0..=i1)
+            .flat_map(move |i| (j0..=j1).map(move |j| (i, j)))
+            .flat_map(|(i, j)| &self.cells[i * self.n + j])
+            .map(|&k| self.mesh.triangles[k as usize].map(|i| self.mesh.points[i]))
+    }
+
+    /// A level place ([`Columns::level_under`]) at (u, v), or beside it: away from the nearest end of
+    /// the face over (u, v) until the circle is clear of it, a few times over (a corner has two
+    /// sides). So a band hardly wider than the circle is found from anywhere under it. Where, and
+    /// the face's height.
+    pub fn level_near(&self, u: f64, v: f64, radius: f64, tol: f64) -> Option<(f64, f64, f64)> {
+        let (mut u, mut v) = (u, v);
+        for _ in 0..4 {
+            if let Some(h) = self.level_under(u, v, radius, tol) {
+                return Some((u, v, h));
+            }
+            let h = self.runs(u, v).first()?.0;
+            let ends = |t: &[[f64; 3]; 3]| {
+                let (lo, hi) = (t[0][2].min(t[1][2]).min(t[2][2]), t[0][2].max(t[1][2]).max(t[2][2]));
+                lo <= h + tol && (lo < h - tol || hi > h + tol)
+            };
+            let (du, dv, dist) = self
+                .near(u, v, radius)
+                .filter(ends)
+                .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+                .map(|(p, q)| {
+                    let (x, y, dx, dy) = (u - p[0], v - p[1], q[0] - p[0], q[1] - p[1]);
+                    let s = ((x * dx + y * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
+                    let (x, y) = (x - s * dx, y - s * dy);
+                    (x, y, (x * x + y * y).sqrt())
+                })
+                .min_by(|a, b| a.2.total_cmp(&b.2))?;
+            if dist < 1e-6 || dist >= radius {
+                return None;
+            }
+            let by = (radius + 1e-6 - dist) / dist;
+            (u, v) = (u + by * du, v + by * dv);
+        }
+        None
+    }
+
+    /// Level places all over the part, looked for from the middles of a grid over it, `step` apart
+    /// (more on a part so large that it would be over [`PLACES`] each way).
+    pub fn level_places(&self, step: f64, radius: f64, tol: f64) -> Vec<(f64, f64, f64)> {
+        let size = self.cell.map(|c| c * self.n as f64);
+        let n = size.map(|s| ((s / step).ceil() as usize).clamp(1, PLACES));
+        let at = |i: usize, j: usize| self.min[j] + (i as f64 + 0.5) * size[j] / n[j] as f64;
+        (0..n[0]).flat_map(|i| (0..n[1]).map(move |j| (i, j))).filter_map(|(i, j)| self.level_near(at(i, 0), at(j, 1), radius, tol)).collect()
     }
 }
+
+/// The most places [`Columns::level_places`] starts from each way.
+const PLACES: usize = 100;
 
 /// The lowest and highest w of the piece of a triangle inside the upright cylinder of `radius`
 /// round (u, v); None if none of it is.
@@ -441,6 +494,38 @@ pub mod tests {
         let sloped = |by: f64| Mesh { points: roof.points.iter().map(|p| [p[0], p[1], p[2] + by * p[0]]).collect(), ..roof.clone() };
         assert_eq!(at(&sloped(0.1), 20.0, 10.0), None);
         assert!(at(&sloped(0.01), 20.0, 10.0).is_some_and(|h| (h - 8.2).abs() < 1e-9));
+    }
+
+    #[test]
+    fn level_places_are_found_in_a_band_hardly_wider_than_the_circle() {
+        // A frame of four walls 100 long, for a circle 5 across.
+        let frame = |wall: f64| {
+            let i = 100.0 - wall;
+            Mesh::merged(&[
+                cuboid([0.0, 0.0, 0.0], [100.0, wall, 10.0]),
+                cuboid([0.0, i, 0.0], [100.0, 100.0, 10.0]),
+                cuboid([0.0, 0.0, 0.0], [wall, 100.0, 10.0]),
+                cuboid([i, 0.0, 0.0], [100.0, 100.0, 10.0]),
+            ])
+        };
+        // One wall alone, 0.01 wider than the circle, from places all across it.
+        let wall = cuboid([0.0, 0.0, 3.0], [100.0, 5.01, 10.0]);
+        let c = Columns::new(&wall);
+        for v in [0.3, 2.0, 2.5, 4.9] {
+            let (u, v, h) = c.level_near(1.0, v, 2.5, 0.1).unwrap();
+            assert!((2.5..2.6).contains(&u) && (2.5..=2.51).contains(&v) && h == 3.0, "{u} {v} {h}");
+        }
+        assert!(Columns::new(&cuboid([0.0; 3], [100.0, 4.99, 10.0])).level_places(1.0, 2.5, 0.1).is_empty());
+        // All four walls of the frame have places, each good.
+        let m = frame(6.0);
+        let c = Columns::new(&m);
+        let places = c.level_places(1.0, 2.5, 0.1);
+        assert!(places.iter().all(|&(u, v, _)| c.level_under(u, v, 2.5, 0.1).is_some()));
+        for side in [|p: &(f64, f64, f64)| p.0 < 6.0, |p: &(f64, f64, f64)| p.0 > 94.0, |p: &(f64, f64, f64)| p.1 < 6.0, |p: &(f64, f64, f64)| p.1 > 94.0] {
+            assert!(places.iter().any(side));
+        }
+        // Beside the part there is none.
+        assert_eq!(c.level_near(50.0, 50.0, 2.5, 0.1), None);
     }
 
     #[test]

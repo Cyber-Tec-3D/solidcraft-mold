@@ -47,8 +47,45 @@
     "model": {
       "body_count": 11,
       "total": {
-        "volume_mm3": 267567.8197
-      }
+        "volume_mm3": 267559.95184
+      },
+      "bodies": [
+        {
+          "name": "Tag"
+        },
+        {
+          "name": "Tag big boss"
+        },
+        {
+          "name": "Tag plain"
+        },
+        {
+          "name": "Tag changed elsewhere"
+        },
+        {
+          "name": "Core region"
+        },
+        {
+          "name": "Core region at the edge"
+        },
+        {
+          "name": "Cavity insert"
+        },
+        {
+          "name": "Core insert"
+        },
+        {
+          "name": "Core block"
+        },
+        {
+          "name": "Core block 2",
+          "volume_mm3": 5256.259389
+        },
+        {
+          "name": "Core block 3",
+          "volume_mm3": 5449.191019
+        }
+      ]
     }
   }
 }

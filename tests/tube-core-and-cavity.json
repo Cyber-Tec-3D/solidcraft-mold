@@ -11,7 +11,7 @@
         },
         "undercuts": [],
         "ejector_pins": 0,
-        "notes": ["0 of 4 ejector pins: each needs a level place 5 mm across under the part, clear of its walls, the sprue, the cooling channels and any lifter, and there is no more room; thinner pins may fit"],
+        "notes": ["0 of 4 ejector pins: each needs a level place 5 mm across under the part, and it has none: its underside is round, sloped or too narrow"],
         "cooling_channels": 4,
         "keys": 3,
         "bolt_holes": 4,

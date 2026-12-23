@@ -50,6 +50,8 @@ const SAMPLES: usize = 8;
 const OVERLAP: f64 = 0.2;
 /// How far an ejector pin keeps from the part's walls, steps and edges (#59).
 const PIN_CLEAR: f64 = 1.0;
+/// The thinnest ejector pin the dialog takes.
+const THINNEST_PIN: f64 = 1.0;
 /// How far a cavity's pocket reaches past its outline, with several cavities.
 const POCKET: f64 = 2.5;
 /// The gate's land: how long its thin part is.
@@ -851,15 +853,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
         }
     }
-    let pin_at = ejector_holes(&mold, o, per_cavity_pins, &parts, &slots, &blk, &cooling_lines, fed.sprue, &lifted, plates.as_ref())?;
+    let pin_at = ejector_holes(&mold, o, per_cavity_pins, &parts, &slots, &blk, &cooling_lines, fed.sprue, &lifted, plates.as_ref(), &mut notes)?;
     let pins = pin_at.len();
-    if pins < per_cavity_pins * n {
-        notes.push(format!(
-            "{pins} of {} ejector pins: each needs a level place {} mm across under the part, clear of its walls, the sprue, the cooling channels and any lifter, and there is no more room; thinner pins may fit",
-            per_cavity_pins * n,
-            plan::round(o.ejector_diameter + 2.0 * PIN_CLEAR)
-        ));
-    }
 
     step(0.6, "Splitting core from cavity")?;
     let split = match &surface {
@@ -1755,46 +1750,65 @@ fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, cavities
 /// whole pin and [`PIN_CLEAR`] round it are under one level face of the part (nearer a wall, the
 /// steel over the pin's edge would stop it), clear of the cooling channels, the sprue and the
 /// lifters' paths (`lifted`), spread out; the same places on every cavity of one part. Where they
-/// were cut (u, v).
+/// were cut (u, v); a note says why when they are fewer than asked.
 #[allow(clippy::too_many_arguments)]
-fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slots: &[Slot], blk: &Bounds, cooling: &[f64], sprue: (f64, f64), lifted: &[([f64; 2], [f64; 2])], plates: Option<&Plates>) -> Result<Vec<(f64, f64)>, PluginError> {
+fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slots: &[Slot], blk: &Bounds, cooling: &[f64], sprue: (f64, f64), lifted: &[([f64; 2], [f64; 2])], plates: Option<&Plates>, notes: &mut Vec<String>) -> Result<Vec<(f64, f64)>, PluginError> {
     if per_cavity == 0 {
         return Ok(Vec::new());
     }
     let f = o.frame;
     let d = o.ejector_diameter;
-    let clear_cooling = o.cooling.unwrap_or(0.0) / 2.0 + d / 2.0 + 1.5;
-    let mut picks: Vec<Vec<usize>> = Vec::with_capacity(parts.len());
+    let mut picks: Vec<Vec<(f64, f64, f64)>> = Vec::with_capacity(parts.len());
+    // What the parts short of pins have: any level place at all, and room for more thinner pins.
+    let (mut level, mut thinner) = (false, false);
     for (p, part) in parts.iter().enumerate() {
-        let survey = &part.survey;
+        let grid = &part.survey.grid;
         let columns = Columns::new(&part.local);
-        let allowed: Vec<usize> = (0..survey.grid.columns())
-            .filter(|&c| {
-                let (u, v) = survey.grid.column(c);
-                columns.level_under(u, v, d / 2.0 + PIN_CLEAR, OVERLAP / 2.0).is_some()
-            })
-            .filter(|&c| {
-                let (u, v) = survey.grid.column(c);
+        let middle = (grid.bounds.mid(0), grid.bounds.mid(1));
+        // The places for pins of diameter `d`, and whether the part has any level place for them.
+        let find = |d: f64| {
+            let r = d / 2.0 + PIN_CLEAR;
+            let clear_cooling = o.cooling.unwrap_or(0.0) / 2.0 + d / 2.0 + 1.5;
+            let clear = |&(u, v, _): &(f64, f64, f64)| {
                 slots.iter().filter(|s| s.part == p).all(|s| {
                     let (mu, mv) = s.to_mold(u, v);
-                    let r = d / 2.0 + PIN_CLEAR;
                     lifted.iter().all(|(a, b)| mu < a[0] - r || mu > b[0] + r || mv < a[1] - r || mv > b[1] + r)
                         && cooling.iter().all(|&line| (mv - line).abs() > clear_cooling)
                         && ((mu - sprue.0).powi(2) + (mv - sprue.1).powi(2)).sqrt() > d + o.sprue
                 })
-            })
-            .collect();
-        let middle = (survey.grid.bounds.mid(0), survey.grid.bounds.mid(1));
-        picks.push(survey::spread(&survey.grid, &allowed, per_cavity, middle, d + 2.0 * PIN_CLEAR));
+            };
+            let take = |found: &[(f64, f64, f64)]| {
+                let free: Vec<_> = found.iter().copied().filter(clear).collect();
+                let at: Vec<_> = free.iter().map(|&(u, v, _)| (u, v)).collect();
+                let taken = survey::spread(&at, per_cavity, middle, 2.0 * r);
+                let apart = survey::nearest_two(&taken.iter().map(|&c| at[c]).collect::<Vec<_>>());
+                (taken.into_iter().map(|c| free[c]).collect::<Vec<_>>(), apart)
+            };
+            // The survey's columns; the closer search where those miss narrow walls, and so give
+            // fewer pins, or pins huddled where the columns happen to hit.
+            let coarse: Vec<_> = (0..grid.columns())
+                .filter_map(|c| {
+                    let (u, v) = grid.column(c);
+                    columns.level_under(u, v, r, OVERLAP / 2.0).map(|h| (u, v, h))
+                })
+                .collect();
+            let fine = columns.level_places(PIN_CLEAR, r, OVERLAP / 2.0);
+            let ((a, a_apart), (b, b_apart)) = (take(&coarse), take(&fine));
+            let closer = b.len() > a.len() || (b.len() == a.len() && b_apart > 2.0 * a_apart);
+            (if closer { b } else { a }, !coarse.is_empty() || !fine.is_empty())
+        };
+        let (found, any) = find(d);
+        if found.len() < per_cavity {
+            level |= any;
+            thinner |= d > THINNEST_PIN && find(THINNEST_PIN).0.len() > found.len();
+        }
+        picks.push(found);
     }
     let mut cut = Vec::new();
     for s in slots {
-        let survey = &parts[s.part].survey;
-        let bottoms = survey.bottoms();
-        for &c in &picks[s.part] {
-            let (u, v) = survey.grid.column(c);
+        for &(u, v, h) in &picks[s.part] {
             let (mu, mv) = s.to_mold(u, v);
-            let end = bottoms[c].unwrap_or(0.0) + s.dw + OVERLAP;
+            let end = h + s.dw + OVERLAP;
             // With a mold base, from the retainer plate up through the support plate too.
             let (start, targets) = match plates {
                 Some(p) => (p.plan.retainer_bottom - 1.0, vec![mold, p.support.as_str(), p.retainer.as_str()]),
@@ -1806,6 +1820,20 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slo
             }))?;
             cut.push((mu, mv));
         }
+    }
+    if cut.len() < per_cavity * slots.len() {
+        notes.push(format!(
+            "{} of {} ejector pins: each needs a level place {} mm across under the part, {}{}",
+            cut.len(),
+            per_cavity * slots.len(),
+            plan::round(d + 2.0 * PIN_CLEAR),
+            if level {
+                "clear of its walls, the sprue, the cooling channels and any lifter, and there is no more room"
+            } else {
+                "and it has none: its underside is round, sloped or too narrow"
+            },
+            if thinner { "; thinner pins may fit" } else { "" }
+        ));
     }
     Ok(cut)
 }

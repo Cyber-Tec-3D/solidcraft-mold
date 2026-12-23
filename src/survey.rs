@@ -80,11 +80,6 @@ impl Survey {
         self.runs.iter().map(|r| r.last().map(|x| x.1)).collect()
     }
 
-    /// Each column's lowest point of material.
-    pub fn bottoms(&self) -> Vec<Option<f64>> {
-        self.runs.iter().map(|r| r.first().map(|x| x.0)).collect()
-    }
-
     /// The columns where a half can't pull straight off, against a parting height per column.
     /// Slivers thinner than 0.3 mm (or 1% of the part's height) are left out: on a surface that
     /// follows the outline they are where it is read between rays, not real undercuts.
@@ -163,33 +158,30 @@ fn levels(local: &Mesh) -> Vec<f64> {
     out
 }
 
-/// `count` columns spread as far apart as they go (each the farthest from those already taken,
-/// starting with the farthest from `centre`), from those `allowed`; fewer when no more are left
-/// at least `apart` from the others.
-pub fn spread(grid: &Grid, allowed: &[usize], count: usize, centre: (f64, f64), apart: f64) -> Vec<usize> {
-    let d = |a: (f64, f64), b: (f64, f64)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+/// `count` of the places `at` spread as far apart as they go (each the farthest from those already
+/// taken, starting with the farthest from `centre`); fewer when no more are left at least `apart`
+/// from the others. Their numbers in `at`.
+pub fn spread(at: &[(f64, f64)], count: usize, centre: (f64, f64), apart: f64) -> Vec<usize> {
     let mut taken: Vec<usize> = Vec::new();
     while taken.len() < count {
-        let next = allowed
-            .iter()
-            .copied()
-            .filter(|&c| taken.iter().all(|&t| t != c && d(grid.column(t), grid.column(c)) >= apart))
-            .max_by(|&a, &b| {
-                let score = |c: usize| {
-                    if taken.is_empty() {
-                        d(grid.column(c), centre)
-                    } else {
-                        taken.iter().map(|&t| d(grid.column(t), grid.column(c))).fold(f64::INFINITY, f64::min)
-                    }
-                };
-                score(a).total_cmp(&score(b)).then(b.cmp(&a))
-            });
+        let near = |c: usize| taken.iter().map(|&t| between(at[t], at[c])).fold(f64::INFINITY, f64::min);
+        let score = |c: usize| if taken.is_empty() { between(at[c], centre) } else { near(c) };
+        let next = (0..at.len()).filter(|c| !taken.contains(c) && near(*c) >= apart).max_by(|&a, &b| score(a).total_cmp(&score(b)).then(b.cmp(&a)));
         match next {
             Some(c) => taken.push(c),
             None => break,
         }
     }
     taken
+}
+
+/// How far apart the nearest two of the places are (infinite with fewer than two).
+pub fn nearest_two(at: &[(f64, f64)]) -> f64 {
+    at.iter().enumerate().flat_map(|(i, &a)| at[..i].iter().map(move |&b| between(a, b))).fold(f64::INFINITY, f64::min)
+}
+
+fn between(a: (f64, f64), b: (f64, f64)) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
 #[cfg(test)]
@@ -269,13 +261,15 @@ mod tests {
     #[test]
     fn spread_takes_far_apart_columns() {
         let grid = Grid { n: 5, bounds: Bounds { min: [0.0, 0.0, 0.0], max: [50.0, 50.0, 1.0] } };
-        let all: Vec<usize> = (0..25).collect();
-        let picks = spread(&grid, &all, 4, (25.0, 25.0), 5.0);
+        let all: Vec<(f64, f64)> = (0..25).map(|c| grid.column(c)).collect();
+        let picks = spread(&all, 4, (25.0, 25.0), 5.0);
         let mut corners = picks.clone();
         corners.sort();
         assert_eq!(corners, vec![0, 4, 20, 24]);
         // Never nearer than asked: after the corners and the middle, the next would be 20 mm off.
-        assert_eq!(spread(&grid, &all, 9, (25.0, 25.0), 25.0).len(), 5);
+        assert_eq!(spread(&all, 9, (25.0, 25.0), 25.0).len(), 5);
+        assert_eq!(nearest_two(&picks.iter().map(|&c| all[c]).collect::<Vec<_>>()), 40.0);
+        assert_eq!(nearest_two(&all[..1]), f64::INFINITY);
     }
 
     #[test]
