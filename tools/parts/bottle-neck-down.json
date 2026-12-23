@@ -1,0 +1,87 @@
+{
+ "commands": [
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 20,
+    "height": 50,
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "axis": "Z",
+    "operation": "new",
+    "body_name": "Bottle"
+   }
+  },
+  {
+   "command": "solid.cone",
+   "params": {
+    "radius": 20,
+    "top_radius": 8,
+    "height": 10,
+    "base": [
+     0,
+     0,
+     50
+    ],
+    "axis": "Z",
+    "operation": "join",
+    "targets": [
+     "Bottle"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 8,
+    "height": 10,
+    "base": [
+     0,
+     0,
+     60
+    ],
+    "axis": "Z",
+    "operation": "join",
+    "targets": [
+     "Bottle"
+    ]
+   }
+  },
+  {
+   "command": "solid.shell",
+   "params": {
+    "faces": [
+     [
+      0,
+      0,
+      70
+     ]
+    ],
+    "thickness": 1.5,
+    "body": "Bottle"
+   }
+  },
+  {
+   "command": "solid.move",
+   "params": {
+    "bodies": [
+     "Bottle"
+    ],
+    "axis": [
+     1,
+     0,
+     0
+    ],
+    "angle": 180,
+    "origin": [
+     0,
+     0,
+     35
+    ]
+   }
+  }
+ ]
+}

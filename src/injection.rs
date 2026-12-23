@@ -26,6 +26,7 @@ use crate::base;
 use crate::casting::{self, flag, num, positive};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
+use crate::holder;
 use crate::insert;
 use crate::host::{self, run, step};
 use crate::invalid;
@@ -122,6 +123,8 @@ pub struct Options {
     pub lay_out: bool,
     /// Insert molding (#24): a metal part laid in the mold, that the plastic is molded round.
     pub insert: Option<String>,
+    /// A holder made once round the inserts (#43), with a press frame.
+    pub holder: Option<holder::Sizes>,
 }
 
 impl Options {
@@ -181,6 +184,30 @@ impl Options {
         };
         Ok(Options {
             body: host::picked_bodies(p, "body")?,
+            holder: if flag(p, "holder", false) {
+                if !flag(p, "press_frame", false) {
+                    return Err(invalid("holder", "the holder is made round inserts of a fixed size: turn on Fit a press frame"));
+                }
+                if flag(p, "mold_base", false) {
+                    return Err(invalid("holder", "a mold base and a holder both hold the inserts: choose one"));
+                }
+                if flag(p, "lay_out", false) {
+                    return Err(invalid("lay_out", "the inserts stay in the holder: turn off Lay out for printing"));
+                }
+                Some(holder::Sizes {
+                    length: num(p, "holder_length", 0.0).max(0.0),
+                    width: num(p, "holder_width", 0.0).max(0.0),
+                    wall: positive(p, "holder_wall", 15.0)?,
+                    back: positive(p, "holder_back", 10.0)?,
+                    proud: num(p, "holder_proud", 0.05).max(0.0),
+                    relief: num(p, "relief_radius", 3.0).max(0.0),
+                    guide: positive(p, "holder_guide_diameter", 6.0)?,
+                    screw: if flag(p, "holder_screws", true) { positive(p, "holder_screw_diameter", 4.5)? } else { 0.0 },
+                    clearance: num(p, "print_clearance", 0.0).max(0.0),
+                })
+            } else {
+                None
+            },
             insert: match host::picked_bodies(p, "insert")?.as_slice() {
                 [] => None,
                 [one] => Some(one.clone()),
@@ -530,7 +557,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Some(b) if b.screw > 0.0 => 16 + 2 * o.bolts.map_or(0, |_| 4),
         _ => 0,
     };
-    let mut base_calls = 90 + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 };
+    let mut base_calls = 90 + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 };
     let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
     let least = if n > 1 { 16 } else { 20 };
     if screws && o.flat.is_none() && (HOST_CALLS.saturating_sub(base_calls + RESERVE) / 3 / np).min(RAYS) / 4 * 4 < least {
@@ -710,9 +737,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             .into_iter()
             .filter(|(_, (d, depth))| *d > 0.0 && *depth > 0.0)
             .map(|(what, (d, depth))| {
-                let room = if plates.is_some() { o.base.map_or(0.0, |b| b.clamp) } else { blk.max[2] - layout_bounds.max[2] };
+                let room = match (&plates, o.holder) {
+                    (Some(_), _) => o.base.map_or(0.0, |b| b.clamp),
+                    (None, Some(h)) => h.back,
+                    (None, None) => blk.max[2] - layout_bounds.max[2],
+                };
                 if depth >= room {
-                    let r#where = if plates.is_some() { "top clamp plate" } else { "insert above the part" };
+                    let r#where = if plates.is_some() { "top clamp plate" } else if o.holder.is_some() { "holder behind the insert" } else { "insert above the part" };
                     return Err(invalid("wall", format!("the {what} seat is deeper than the {where}: make it more than {} mm", plan::round(depth))));
                 }
                 Ok((d, depth))
@@ -983,7 +1014,40 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if o.lay_out {
         features::lay_out(&cavity, f, &blk, pivot)?;
     }
-    for &(d, depth) in &seats {
+    let holder_reply = match o.holder {
+        None => Value::Null,
+        Some(hs) => {
+            if !sliders.is_empty() {
+                return Err(invalid("holder", "the holder's plates are not cut for side actions yet: turn off Side actions, or the holder"));
+            }
+            step(0.93, "Making the holder")?;
+            let level = match &surface {
+                Surface::Flat(h) => *h,
+                Surface::Follow { level, .. } => *level,
+            };
+            let cooling: Vec<(f64, f64, f64)> = match o.cooling {
+                Some(d) if !cooling_lines.is_empty() => {
+                    let gap = d.max(8.0);
+                    cooling_lines.iter().flat_map(|&v| [(v, all.max[2] + gap, d), (v, all.min[2] - gap, d)]).collect()
+                }
+                _ => Vec::new(),
+            };
+            let through = holder::Through {
+                sprue: fed.sprue,
+                sprue_d: o.sprue + 1.0,
+                seats: &seats,
+                bolts: &bolt_at,
+                bolt_d: o.bolts.unwrap_or(0.0),
+                pins: &pin_at,
+                pin_d: o.ejector_diameter,
+                cooling: &cooling,
+                keep_out: layout_bounds,
+            };
+            let (_, _, reply) = holder::make(f, &blk, level, &hs, &through, &cavity, &core, &mut notes)?;
+            reply
+        }
+    };
+    for &(d, depth) in seats.iter().filter(|_| o.holder.is_none()) {
         let (top, target) = match &plates {
             Some(p) => (p.plan.stack.1, p.tcp.clone()),
             None => (blk.max[2], cavity.clone()),
@@ -1116,6 +1180,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "side_actions": sliders,
         "mold_base": base_reply,
         "press": press_reply,
+        "holder": holder_reply,
         "keys": key_at.len(),
         "bolt_holes": bolt_holes,
         "shot": {
