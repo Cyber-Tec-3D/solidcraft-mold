@@ -57,8 +57,8 @@ cup (our choice).
 
 | | One piece | Twelve pieces |
 |---|---|---|
-| Mica, starting amount [1] | 0.02 to 0.03 g, too little for a kitchen scale | 0.2 to 0.35 g |
-| Solid brass, 2 to 1 by weight [3] | 4.5 g resin + 9 g brass powder | 54 g resin + 108 g brass powder |
+| Mica, starting amount [1] | 17 to 29 mg, too little for a kitchen scale | 0.2 to 0.35 g |
+| Solid brass, 2 to 1 by weight [3] | 4.4 g resin + 8.9 g brass powder | 53 g resin + 107 g brass powder |
 
 The brass row allows for the room the powder takes up, so there is less resin than the piece alone
 would hold:
@@ -66,9 +66,42 @@ would hold:
     resin, g = volume, cm³ / (1 / resin density + parts of metal / metal density)
     metal, g = parts of metal x resin, g
 
-The volume here is with the 10 % extra: 5.17 cm³ for one piece. The example takes 1.1 g/cm³ for the
-resin and 8.5 g/cm³ for brass. Both are our choice for the example: use the ones on your own data
-sheets. It is for a solid piece; with a brushed surface coat you need far less metal.
+The volume here is with the 10 % extra: 5.17 cm³ for one piece. The example takes 1.08 g/cm³ for
+the resin, one epoxy's from its data sheet [2, p. 1], and 8.44 g/cm³ for brass (70 % copper, 30 %
+zinc) [23]: use the ones on your own data sheets. It is for a solid piece; with a brushed surface
+coat you need far less metal.
+
+## Color amounts in MoldCraft
+
+**Color Amounts** on the Mold tab works this out for your part. Pick the part, say how many pieces
+and which color, and the reply gives the amounts. It changes nothing in the design.
+
+- **Volume:** the part's volume times the pieces, plus **10 % extra** (our choice; you can change
+  it).
+- **None:** only the resin to mix.
+- **Mica:** 1 g per 6 to 10 fl oz (177 to 296 mL) of mixed epoxy [1], and that as a share of the
+  resin's weight. Amounts under 0.1 g are shown in milligrams, and under 1 mg to two figures
+  (0.030 mg), so a speck never shows as 0.
+- **Small amounts:** for any color, the reply says when the resin or color is under 1 g (too little
+  for a scale that reads in whole grams: use one that reads 0.01 g), under 0.01 g (use one that
+  reads 0.001 g), under 1 mg (use one that reads 0.0001 g) or under 0.1 mg (too little for any
+  scale). From 0.01 g down it also says: or mix a bigger batch and pour only what you need.
+- **Dye, ink or paste:** follow its maker. As a ceiling it shows the most one epoxy sheet allows for
+  its own colors: under 10 % for pastes, inks and glitters and under 20 % for powders [2, p. 2].
+  That sheet does not say of what; the tool takes it of the resin's weight. The limits are "under",
+  so the tool rounds them down.
+- **Metal powder:** the parts by weight from [3], and less resin for the room the powder takes.
+  The metal densities are from [23]: aluminum 2.7, brass 8.44, bronze (90 % copper, 10 % tin)
+  8.78, copper 8.89, steel 7.8 and zinc 7.19 g/cm³. That table has none for nickel silver or
+  stainless steel: give your powder's density from its data sheet.
+- **Resin:** epoxy, polyester or other. It sets the advice on when to add mica [1], and warns
+  that copper powder can make polyester cure too fast to work with [3, p. 1].
+- **Resin density:** 1.08 g/cm³ by default, the middle of one epoxy's two parts mixed 2 to 1 by
+  volume (part A 1.12 to 1.15, part B 0.96 to 0.98) [2, p. 1]. Use your own resin's.
+
+The reply ends with the safety lines for the color you chose: a dust mask for powders [12, p. 5]
+[20, p. 2], and for aluminum powder that it is a flammable solid that reacts with water: in a fire,
+dry sand or dry chemical [21, pp. 2-3]. Read [Safety](#safety) too.
 
 ## Foil flakes
 
@@ -234,3 +267,5 @@ All were opened and checked in December 2026.
     <https://www.smooth-on.com/sds/10006622.pdf>
 22. New Jersey Department of Health, fact sheet on aluminum:
     <https://www.nj.gov/health/eoh/rtkweb/documents/fs/0054.pdf>
+23. Bohnart, Welding: Principles and Practices (2018), Table A-13, Properties of Elements and
+    Metal Compositions, p. 1069. A book, not a web page.

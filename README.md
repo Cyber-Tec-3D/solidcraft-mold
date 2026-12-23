@@ -163,6 +163,34 @@ The mesh can be in a component, turned or moved any way, and that component can 
   the plastic's density), the area it presses on seen along the opening direction, and the force
   to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
   press's shot size and clamp force and it says when the mold needs more.
+- **Press**: pick a press from the list, or type in its sizes, and the reply says whether the
+  mold fits it, or why not: the mold's outside (the mold base, the holder, or the inserts) against
+  the largest mold, the tie bars and the mold heights it takes (a low mold gets the riser it
+  needs, if a riser leaves it no higher than the press takes), the opening against the part and
+  what the angle pins need, the shot and the clamp force, and where the nozzle meets the mold.
+  Only a press with the maker's own numbers can "fit"; ours are marked as estimates, a number
+  nobody gives is left unchecked and listed, and with no size at all it says that nothing was
+  checked.
+
+  | Press | Numbers from |
+  |---|---|
+  | LNS 150A | [maker's page](https://www.techkits.com/products/model-150a) |
+  | Galomb B-100 | [maker's data sheet](https://injectionmolder.net/wp-content/uploads/2026/01/Model-B-100-brochure-data-sheet.pdf) |
+  | Morgan-Press MRG-C1A, MRG-M1A | [maker's page](https://www.made-rite.biz/) and [manual](https://www.made-rite.biz/general-5) |
+  | EMCO 999 | estimate, from [our drawing of it](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/12#issuecomment-7961486523) |
+
+  The LNS, Galomb and EMCO are hand presses whose nozzle meets the parting line from the side, so
+  they can't fill this mold's sprue: the check says so.
+
+  Known limits: the opening checked is the least the mold needs (the part's height or what the
+  angle pins need), with nothing added for the sprue, the runners or taking the part out, so give
+  your press some extra. On the LNS, Galomb and EMCO the "largest mold" check turns the mold any
+  way, not only the way the vise closes. The shot counts the sprue through the holder's back or
+  the mold base's top clamp plate as far as the deepest seat; a sprue bushing's own bore is not
+  counted, and the shot can come out a little over the plastic really used. The Morgans' mold plan
+  area is from the maker's general list and their opening stroke is not known. The EMCO numbers
+  are our estimate. The shot total outside the press check leaves out the sprue through the holder
+  or the top clamp plate.
 - **Ejector pin holes** up through the core to each part's underside, **cooling channels** in
   both inserts, **shrink allowance** (0.5% by default), **alignment keys** and **bolt holes**.
 - **Checks**, read off the inserts as made: undercuts left (where a side action is needed but
@@ -360,6 +388,15 @@ top and bottom, sized round the pattern or part. Up is +Z.
   gives the **cut list** and how much **sand** to have ready, 10% spare included.
 - The frames hold only the sand. **Metal must never touch wood**, so keep enough sand on every
   side; the tool does not check how much a metal needs. Clamp or weight the frames before pouring.
+
+## Color amounts
+
+A job sheet, not a mold: **Color Amounts** (the `color-amounts` entry, on the Mold tab) measures
+the part and says how much resin to mix for a number of pieces, with 10% extra, and how much mica,
+dye or metal powder goes in, with the source of each number. Metal powder takes room the resin
+would fill, so there is less resin. It changes nothing in the design. The help page,
+[Adding color, and mold release](docs/color-and-release.md#color-amounts-in-moldcraft), says how
+to use the color and what is safe; your own resin's data sheet wins.
 
 ## Use it
 

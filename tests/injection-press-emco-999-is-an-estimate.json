@@ -1,0 +1,30 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "press": "emco-999",
+    "cooling": false,
+    "ejectors": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "source": "estimate",
+          "verdict": "does not fit, by our estimate",
+          "not_known": [
+            "opening stroke",
+            "shot",
+            "clamp force"
+          ]
+        },
+        "notes": [
+          "the parting surface following the outline is flat here, so the mold is split flat",
+          "EMCO 999 (estimate): the mold, 72.15 x 50.1 x 40.05 mm, is bigger than the largest it takes, 114.3 x 38.1 x 57.15 mm, turned any way",
+          "EMCO 999 (estimate): its nozzle meets the mold's parting line, from the side, and this mold's sprue enters along the opening, so the press can't fill it: such a press needs the sprue in the parting, half in each block",
+          "45.455% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}

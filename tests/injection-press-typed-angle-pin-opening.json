@@ -1,0 +1,26 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-side-hole.sc",
+  "params": {
+    "walls": "bottom",
+    "angle_pin_angle": 10,
+    "press": "typed",
+    "press_stroke": 13
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "verdict": "does not fit the sizes typed in",
+          "checks": [
+            {"check": "opening", "mold": 16.358, "press": 13.0, "ok": false}
+          ]
+        },
+        "notes": [
+          "the press typed in: it opens 13 mm, less than the 16.358 mm an angle pin needs to draw its side action clear: a steeper angle pin, or a press that opens further",
+          "55.979% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}

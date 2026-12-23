@@ -1,0 +1,23 @@
+{
+  "entry": "blow-mold",
+  "design": "bottle-round-hollow.sc",
+  "params": {
+    "base_wall": 8.5
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "halves": [
+          "Blow mold half A",
+          "Blow mold half B"
+        ],
+        "bolt_holes": 4,
+        "keys": 3,
+        "cooling_lines": 2
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

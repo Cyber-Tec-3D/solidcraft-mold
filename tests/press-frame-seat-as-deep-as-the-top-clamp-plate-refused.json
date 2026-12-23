@@ -1,0 +1,19 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true,
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 110,
+    "ring_diameter": 40,
+    "bushing_diameter": 12,
+    "clamp_thickness": 15.1,
+    "ring_depth": 15.1
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "top clamp plate"
+  }
+}

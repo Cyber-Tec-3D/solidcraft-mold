@@ -1,0 +1,39 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "press": "typed",
+    "press_min_height": 40.5,
+    "press_max_height": 40.52,
+    "cooling": false,
+    "ejectors": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "verdict": "does not fit the sizes typed in",
+          "checks": [
+            {
+              "check": "least mold height",
+              "mold": 40.05,
+              "press": 40.5,
+              "ok": false
+            },
+            {
+              "check": "most mold height",
+              "mold": 40.05,
+              "press": 40.52,
+              "ok": true
+            }
+          ]
+        },
+        "notes": [
+          "the parting surface following the outline is flat here, so the mold is split flat",
+          "the press typed in: the mold is 40.05 mm high, less than the 40.5 mm the press closes to: put a riser of 0.45 to 0.47 mm under it (higher, and the mold is more than the 40.52 mm it takes)",
+          "45.455% of the part's surface has less than 1\u00b0 of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2\u00b0), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}
