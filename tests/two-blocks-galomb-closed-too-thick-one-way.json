@@ -19,7 +19,7 @@
         "notes": [
           "the sprue is 5 mm wide, not 3.5 mm: it must be wider than the runner",
           "Galomb B-100: the maker's data gives 63.5 x 101.6 mm across the nozzle, but not which of them the vise closes along. The blocks, 66 mm closed and 56 mm wide, go in only if it closes along the 101.6 mm and is open for 63.5 mm beside it: measure the vise before you saw",
-          "Galomb B-100: the nozzle's middle is 31.75 mm from the backing plate, and the bottom block is 33 mm thick, so set the plate back 1.25 mm to bring the parting under the nozzle",
+          "Galomb B-100: the nozzle's middle is 31.75 mm from the backing plate, and the bottom block is 33 mm thick, so the plate has to go back 1.25 mm to bring the parting under the nozzle: the maker's data does not say that it can, so check your press before you saw",
           "81.818% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
         ]
       }

@@ -1182,7 +1182,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         notes.push(format!("a shot is {} cm³, more than the press's {} cm³", plan::round(cm3), o.press_shot));
     }
     if o.press_check.is_none() && o.press_clamp > 0.0 && kn > o.press_clamp {
-        notes.push(format!("the mold needs {} kN to stay shut, more than the press's {} kN: fewer cavities, or a lower injection pressure", plan::round(kn), o.press_clamp));
+        let fewer = if o.two_blocks.is_some() { "" } else { "fewer cavities, or " };
+        notes.push(format!("the mold needs {} kN to stay shut, more than the press's {} kN: {fewer}a lower injection pressure", plan::round(kn), o.press_clamp));
     }
     // The press chosen (#12): the mold's outside (the mold base's plates, the holder, or the block)
     // against it, and the opening the part and the angle pins need.
@@ -1201,19 +1202,19 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         // With a holder or a mold base the shot also fills the sprue on through the plate above the
         // inserts (the shot's total above leaves it out: only the press check counts it).
         let past_inserts = above_inserts(o, plates.as_ref()).map_or(0.0, |(_, thick)| layout::sprue_below_seats_mm3(thick, o.sprue + 1.0, &seats) / 1000.0);
-        let (size, in_parting) = match &feeding {
-            Feeding::Sprue(_) => ([out.size(0), out.size(1), out.size(2)], false),
-            Feeding::Blocks(l) => (l.size(), true),
+        let (size, in_parting, bottom) = match &feeding {
+            Feeding::Sprue(_) => ([out.size(0), out.size(1), out.size(2)], false, 0.0),
+            Feeding::Blocks(l) => (l.size(), true, l.bottom()),
         };
-        let mold = press::Mold { size, in_parting, part_height: all.size(2), pins_opening, shot_cm3: cm3 + past_inserts, clamp_kn: kn };
+        let mold = press::Mold { size, in_parting, bottom, part_height: all.size(2), pins_opening, shot_cm3: cm3 + past_inserts, clamp_kn: kn };
         let (reply, more) = press::check(pr, &mold);
-        if let Feeding::Blocks(l) = &feeding {
+        if in_parting {
             // An estimate only gives a hint; the press's real sizes decide before metal is cut.
-            if !more.is_empty() && !matches!(pr.source, press::Source::Estimate(_)) {
+            if press::too_big(&reply) && !matches!(pr.source, press::Source::Estimate(_)) {
                 refused = Some(more.join("; "));
             }
-            notes.extend(pr.closing(size));
-            notes.extend(pr.packing(l.bottom()));
+            notes.extend(pr.closing(&mold));
+            notes.extend(pr.packing(&mold));
         }
         notes.extend(more);
         reply

@@ -11,7 +11,8 @@
 //!   force to hold the mold shut against its clamp force; and whether its nozzle meets the sprue:
 //!   along the opening, or in the parting of two plain blocks ([`crate::two_blocks`]), which stand
 //!   with the sprue up to the nozzle. No source in the list says which side of the largest mold the
-//!   vise closes along, so blocks that pass one way only are not a "fits" ([`Press::closing`]).
+//!   vise closes along, so blocks that pass one way only, with the packing behind them, are not a
+//!   "fits" ([`Press::closing`]).
 //!
 //! No press chosen: nothing here runs, and the mold and its reply are as before.
 
@@ -242,6 +243,8 @@ pub struct Mold {
     pub size: [f64; 3],
     /// The sprue lies in the parting, half in each block, instead of along the opening.
     pub in_parting: bool,
+    /// With the sprue in the parting: from the outside of the bottom block to the parting, mm.
+    pub bottom: f64,
     /// The part's (or the cavities') height along the opening, mm.
     pub part_height: f64,
     /// The most opening an angle pin needs to draw its side action clear, mm; 0: none.
@@ -251,43 +254,81 @@ pub struct Mold {
 }
 
 impl Press {
-    /// For two blocks (`size`: along the sprue, across it, and closed) that go in this vise only if it
-    /// closes along one of the two sides across the nozzle and not the other: which one, since the
-    /// source does not say. None: they go in either way, or not at all.
-    pub fn closing(&self, size: [f64; 3]) -> Option<String> {
-        let r = plan::round;
+    /// Two blocks in a vise whose nozzle stands a known way from its backing plate: whether the bottom
+    /// block goes against the plate (else the top one: they can be turned over round the sprue), and
+    /// how much packing behind it brings the parting under the nozzle. Below 0 both are too thick, and
+    /// the plate would have to go back.
+    fn pack(&self, m: &Mold) -> Option<(bool, f64)> {
+        let backing = self.backing?;
+        let top = m.size[2] - m.bottom;
+        let bottom_first = within(m.bottom, backing) || !within(top, backing);
+        Some((bottom_first, backing - if bottom_first { m.bottom } else { top }))
+    }
+
+    /// How thick the packing behind two blocks is, mm.
+    fn packed(&self, m: &Mold) -> f64 {
+        self.pack(m).map_or(0.0, |(_, gap)| gap.max(0.0))
+    }
+
+    /// The two sides of the largest mold across the nozzle, and whether two blocks with `packing` mm
+    /// behind them go in if the vise closes along the least of them, and along the most. None: not
+    /// known.
+    fn ways(&self, m: &Mold, packing: f64) -> Option<([f64; 2], [bool; 2])> {
         let (box3, k) = (self.largest?, self.nozzle_side?);
-        let [along, wide, closed] = size;
+        let [along, wide, closed] = m.size;
         let [least, most] = sorted([box3[(k + 1) % 3], box3[(k + 2) % 3]]);
-        let goes = |jaws: f64, other: f64| within(along, box3[k]) && within(closed, jaws) && within(wide, other);
-        let (jaws, other) = match (goes(least, most), goes(most, least)) {
-            (true, false) => (least, most),
-            (false, true) => (most, least),
+        let goes = |jaws: f64, other: f64| within(along, box3[k]) && within(closed + packing, jaws) && within(wide, other);
+        Some(([least, most], [goes(least, most), goes(most, least)]))
+    }
+
+    /// For two blocks that, with their packing, go in this vise only if it closes along one of the two
+    /// sides across the nozzle and not the other: which one, since the source does not say. None: they
+    /// go in either way, or not at all.
+    pub fn closing(&self, m: &Mold) -> Option<String> {
+        let r = plan::round;
+        let packing = self.packed(m);
+        let ([least, most], ways) = self.ways(m, packing)?;
+        let (jaws, other) = match ways {
+            [true, false] => (least, most),
+            [false, true] => (most, least),
             _ => return None,
         };
         let whose = if matches!(self.source, Source::Estimate(_)) { " (estimate): our estimate" } else { ": the maker's data" };
+        let with = if packing > TOL { format!(" ({} mm with the packing)", r(m.size[2] + packing)) } else { String::new() };
         Some(format!(
-            "{}{whose} gives {} x {} mm across the nozzle, but not which of them the vise closes along. The blocks, {} mm closed and {} mm wide, go in only if it closes along the {} mm and is open for {} mm beside it: measure the vise before you saw",
-            self.name, r(least), r(most), r(closed), r(wide), r(jaws), r(other)
+            "{}{whose} gives {} x {} mm across the nozzle, but not which of them the vise closes along. The blocks, {} mm closed{with} and {} mm wide, go in only if it closes along the {} mm and is open for {} mm beside it: measure the vise before you saw",
+            self.name, r(least), r(most), r(m.size[2]), r(m.size[1]), r(jaws), r(other)
         ))
     }
 
     /// For two blocks in a vise whose nozzle stands a known way from its backing plate: how the
-    /// parting comes under the nozzle, with the bottom block (`bottom` mm to the parting) against
-    /// the plate.
-    pub fn packing(&self, bottom: f64) -> Option<String> {
+    /// parting comes under the nozzle.
+    pub fn packing(&self, m: &Mold) -> Option<String> {
         let r = plan::round;
-        let backing = self.backing?;
-        let gap = backing - bottom;
+        let (bottom_first, gap) = self.pack(m)?;
+        let (bottom, top) = (r(m.bottom), r(m.size[2] - m.bottom));
+        let block = if bottom_first {
+            format!("the bottom block is {bottom} mm thick")
+        } else {
+            format!("the bottom block, {bottom} mm, is too thick to go against it: put the top one there, {top} mm thick")
+        };
         let how = if gap.abs() <= TOL {
             "so the parting is under the nozzle".into()
         } else if gap > 0.0 {
             format!("so put {} mm of packing behind it to bring the parting under the nozzle", r(gap))
         } else {
-            format!("so set the plate back {} mm to bring the parting under the nozzle", r(-gap))
+            format!("so the plate has to go back {} mm to bring the parting under the nozzle: the maker's data does not say that it can, so check your press before you saw", r(-gap))
         };
-        Some(format!("{}: the nozzle's middle is {} mm from the backing plate, and the bottom block is {} mm thick, {how}", self.name, r(backing), r(bottom)))
+        Some(format!("{}: the nozzle's middle is {} mm from the backing plate, and {block}, {how}", self.name, r(self.backing?)))
     }
+}
+
+/// Whether a check's reply says that the mold or its shot is too big for the press, or that the press
+/// can't fill it. A mold too low (a riser helps), a clamp force or an opening too small only gets a
+/// note, as for any mold.
+pub fn too_big(reply: &Value) -> bool {
+    let only_noted = ["least mold height", "clamp force", "opening"];
+    reply["checks"].as_array().is_some_and(|all| all.iter().any(|c| c["ok"] == false && !only_noted.iter().any(|x| c["check"] == *x)))
 }
 
 /// One comparison: what, the mold's number, the press's, and whether the mold passes.
@@ -349,18 +390,29 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
     let mut unknown: Vec<&str> = Vec::new();
     let across = sorted([m.size[0], m.size[1]]);
     let height = m.size[2];
-    let one_way = m.in_parting && press.closing(m.size).is_some();
-    if let (Some(box3), Some(k), true) = (press.largest, press.nozzle_side, m.in_parting) {
+    let one_way = m.in_parting && press.closing(m).is_some();
+    let packing = press.packed(m);
+    if let (Some(box3), Some(k), Some((room, ways)), true) = (press.largest, press.nozzle_side, press.ways(m, packing), m.in_parting) {
         // The sprue has to point at the nozzle, so the blocks turn round it only.
-        let room = sorted([box3[(k + 1) % 3], box3[(k + 2) % 3]]);
+        let goes = ways.contains(&true);
+        // They would go in, but not with the parting under the nozzle.
+        let by_packing = !goes && press.ways(m, 0.0).is_some_and(|(_, w)| w.contains(&true));
+        let (also, first) = if by_packing {
+            (
+                format!(", {} mm closed, and need {} mm of packing behind them to bring the parting under the nozzle: together", r(height), r(packing)),
+                "a parting nearer the middle of the blocks, ",
+            )
+        } else {
+            (",".to_string(), "")
+        };
         let mold = sorted([m.size[1], m.size[2]]);
         checks.push(Check {
             what: "largest mold",
             mold: json!([m.size[0], mold[0], mold[1]].map(r)),
             press: json!([box3[k], room[0], room[1]].map(r)),
-            ok: within(m.size[0], box3[k]) && within(mold[0], room[0]) && within(mold[1], room[1]),
+            ok: goes,
             why: format!(
-                "the blocks are {} mm along the sprue and {} x {} mm across it, more than the {} mm along the nozzle and {} x {} mm across it that it takes: another gate side, a thinner wall or a shorter runner",
+                "the blocks are {} mm along the sprue and {} x {} mm across it{also} more than the {} mm along the nozzle and {} x {} mm across it that it takes: {first}another gate side, a thinner wall or a shorter runner",
                 r(m.size[0]), r(mold[0]), r(mold[1]), r(box3[k]), r(room[0]), r(room[1])
             ),
         });
@@ -548,7 +600,7 @@ mod tests {
     use super::*;
 
     fn mold(size: [f64; 3], shot: f64, kn: f64) -> Mold {
-        Mold { size, in_parting: false, part_height: 20.0, pins_opening: 0.0, shot_cm3: shot, clamp_kn: kn }
+        Mold { size, in_parting: false, bottom: size[2] / 2.0, part_height: 20.0, pins_opening: 0.0, shot_cm3: shot, clamp_kn: kn }
     }
 
     fn verdict(v: &Value) -> &str {
@@ -617,7 +669,7 @@ mod tests {
         let emco = listed("emco-999").unwrap();
         assert_eq!(verdict(&check(&emco, &blocks([50.0, 35.0, 30.0])).0), "fits by our estimate only: measure the press");
         assert_eq!(verdict(&check(&emco, &blocks([50.0, 60.0, 30.0])).0), "may fit, by our estimate: measure the press");
-        assert!(emco.closing([50.0, 60.0, 30.0]).unwrap().starts_with("EMCO 999 (estimate): our estimate gives 38.1 x 114.3 mm"));
+        assert!(emco.closing(&blocks([50.0, 60.0, 30.0])).unwrap().starts_with("EMCO 999 (estimate): our estimate gives 38.1 x 114.3 mm"));
     }
 
     #[test]
@@ -635,14 +687,14 @@ mod tests {
             assert_eq!(reply["checks"][0]["ok"], Value::Null);
             // Not known to fail, so nothing here refuses the blocks.
             assert!(notes.is_empty(), "{notes:?}");
-            let note = p.closing(size).unwrap();
+            let note = p.closing(&mold(size, 5.0, 10.0)).unwrap();
             assert!(note.contains(&format!("only if it closes along the {jaws} mm")), "{note}");
         }
         let g = listed("galomb-b-100").unwrap();
         // Either way, or neither: nothing to measure.
-        assert_eq!(g.closing([60.0, 60.0, 40.0]), None);
-        assert_eq!(g.closing([60.0, 84.0, 74.0]), None);
-        assert_eq!(g.closing([70.0, 84.0, 30.0]), None);
+        for size in [[60.0, 60.0, 40.0], [60.0, 84.0, 74.0], [70.0, 84.0, 30.0]] {
+            assert_eq!(g.closing(&mold(size, 5.0, 10.0)), None, "{size:?}");
+        }
         // A shot too big still does not fit.
         let (reply, notes) = check(&g, &Mold { in_parting: true, ..mold([44.0, 44.0, 74.0], 20.0, 10.0) });
         assert_eq!(verdict(&reply), "does not fit");
@@ -665,10 +717,60 @@ mod tests {
     #[test]
     fn packing_brings_the_parting_under_the_nozzle() {
         let g = listed("galomb-b-100").unwrap();
-        assert!(g.packing(20.0).unwrap().contains("put 11.75 mm of packing behind it"));
-        assert!(g.packing(35.0).unwrap().contains("set the plate back 3.25 mm"));
-        assert!(g.packing(31.75).unwrap().ends_with("so the parting is under the nozzle"));
-        assert_eq!(listed("lns-150a").unwrap().packing(20.0), None);
+        let note = |bottom, top| g.packing(&blocks(bottom, top, 44.0)).unwrap();
+        assert!(note(20.0, 20.0).contains("the bottom block is 20 mm thick, so put 11.75 mm of packing behind it"));
+        assert!(note(31.75, 20.0).ends_with("so the parting is under the nozzle"));
+        // Too thick for the bottom one: the top one goes against the plate. Both: the plate goes back.
+        assert!(note(35.0, 20.0).contains("put the top one there, 20 mm thick, so put 11.75 mm of packing behind it"));
+        assert!(note(35.0, 40.0).contains("the plate has to go back 3.25 mm"));
+        assert_eq!(listed("lns-150a").unwrap().packing(&blocks(20.0, 20.0, 44.0)), None);
+    }
+
+    /// Two blocks, 49 mm along the sprue.
+    fn blocks(bottom: f64, top: f64, wide: f64) -> Mold {
+        Mold { in_parting: true, bottom, ..mold([49.0, wide, bottom + top], 5.0, 10.0) }
+    }
+
+    #[test]
+    fn the_packing_counts_in_what_the_vise_closes_on() {
+        let g = listed("galomb-b-100").unwrap();
+        // The review's case, either way up: 12 + 37 mm and 19.75 mm of packing are 68.75 mm.
+        for (bottom, top) in [(12.0, 37.0), (37.0, 12.0)] {
+            let m = blocks(bottom, top, 44.0);
+            let (reply, notes) = check(&g, &m);
+            assert_eq!(verdict(&reply), "may fit: measure which way the vise closes");
+            assert_eq!(reply["checks"][0]["ok"], Value::Null);
+            assert!(notes.is_empty(), "{notes:?}");
+            let note = g.closing(&m).unwrap();
+            assert!(note.contains("49 mm closed (68.75 mm with the packing) and 44 mm wide, go in only if it closes along the 101.6 mm"), "{note}");
+        }
+        // With neither block over 31.75 mm the packed blocks are never over 63.5 mm.
+        assert_eq!(verdict(&check(&g, &blocks(12.0, 31.0, 44.0)).0), "fits");
+        // Too wide to turn as well: they go in, but never with the parting under the nozzle.
+        let (reply, notes) = check(&g, &blocks(12.0, 37.0, 84.0));
+        assert_eq!(verdict(&reply), "does not fit");
+        assert!(too_big(&reply));
+        assert_eq!(notes, ["Galomb B-100: the blocks are 49 mm along the sprue and 49 x 84 mm across it, 49 mm closed, and need 19.75 mm of packing behind them to bring the parting under the nozzle: together more than the 66.802 mm along the nozzle and 63.5 x 101.6 mm across it that it takes: a parting nearer the middle of the blocks, another gate side, a thinner wall or a shorter runner"]);
+    }
+
+    #[test]
+    fn only_a_mold_or_a_shot_too_big_is_too_big() {
+        let m = Mold { in_parting: true, ..mold([60.0, 50.0, 40.0], 5.0, 10.0) };
+        let big = |field: &str, x: f64| {
+            let mut p = json!({"press": "typed"});
+            p[field] = json!(x);
+            let (reply, notes) = check(&read(&p).unwrap().unwrap(), &m);
+            assert_eq!(notes.len(), 1, "{field}");
+            too_big(&reply)
+        };
+        // The review's case, a mold too low, needs a riser only.
+        for (field, x) in [("press_min_height", 50.0), ("press_clamp", 5.0), ("press_stroke", 10.0)] {
+            assert!(!big(field, x), "{field}");
+        }
+        for (field, x) in [("press_max_height", 30.0), ("press_shot", 2.0), ("press_mold_width", 40.0), ("press_tie_bars_front", 40.0)] {
+            assert!(big(field, x), "{field}");
+        }
+        assert!(too_big(&check(&listed("morgan-mrg-c1a").unwrap(), &m).0));
     }
 
     #[test]
@@ -795,7 +897,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let e = 0.0004;
-        let m = Mold { size: [100.0 + e, 90.0 + e, 40.1 - e], in_parting: false, part_height: 20.1 + e, pins_opening: 0.0, shot_cm3: 2.1 + e, clamp_kn: 5.3 + e };
+        let m = Mold { size: [100.0 + e, 90.0 + e, 40.1 - e], in_parting: false, bottom: 0.0, part_height: 20.1 + e, pins_opening: 0.0, shot_cm3: 2.1 + e, clamp_kn: 5.3 + e };
         let (reply, notes) = check(&p, &m);
         assert_eq!(verdict(&reply), "fits the sizes typed in", "{notes:?}");
         assert_eq!(reply["checks"].as_array().unwrap().len(), 7);

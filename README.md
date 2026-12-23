@@ -164,7 +164,9 @@ The mesh can be in a component, turned or moved any way, and that component can 
   blocks. With a press picked or typed in, blocks or a shot too big for it are refused with the
   numbers (a press known by our estimate only gives a hint). The LNS page and the Galomb data sheet
   don't say which way the vise closes on their largest mold, so blocks that go in one way only are
-  made, but called "may fit", with what to measure. A part with undercuts is refused too:
+  made, but called "may fit", with what to measure. On the Galomb the packing that brings the parting
+  under the nozzle counts too. Blocks too low for a typed press, or that need more clamp force or
+  opening than it has, are made with a note. A part with undercuts is refused too:
   there are no side actions, ejector pins, cooling or bolts here. The vent depth (0.02 mm) is our
   starting value, not from a manual: check it for your plastic. No mold from this has been cut yet.
 - **Shot and press numbers**: the plastic a shot takes (parts and feed, in cm³ and grams from
