@@ -1,0 +1,28 @@
+{
+  "entry": "silicone-mold",
+  "design": "cone.sc",
+  "params": {
+    "shell_method": "prism",
+    "keys": false,
+    "doors": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Cone, with a 5 mm silicone layer (44.873 ml, about 55 g to mix).",
+        "shell_method": "prism",
+        "host_calls": 39,
+        "outline": null,
+        "silicone": {
+          "ml": 44.873
+        }
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 228983.59096138843
+      }
+    }
+  }
+}

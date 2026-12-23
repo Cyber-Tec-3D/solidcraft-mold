@@ -1,0 +1,20 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "shell_method": "prism",
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      }
+    ],
+    "top": "open",
+    "keys": false
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "the simplified prism layer does not take picked support or insert faces"
+  }
+}
