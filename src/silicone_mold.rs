@@ -60,6 +60,12 @@ const LID_PLATE: f64 = 3.0;
 const LID_LIP: f64 = 2.0;
 /// How far inside an exposed face the silicone's box ends, mm.
 const EXPOSED_HAIR: f64 = 0.01;
+/// Margin beyond a registration key's radius the placement probe checks has material round it,
+/// mm: shared by the key-placement probe and the key-aware support-offset bound.
+const KEY_PROBE_MARGIN: f64 = 0.1;
+/// Extra guard kept beyond the key probe's reach in the suggested support offset, mm, so the
+/// suggestion stays clear of the boundary where the probe drops the key.
+const KEY_BOUND_EXTRA: f64 = 0.1;
 
 /// How the silicone layer is built.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -263,6 +269,9 @@ impl Options {
         if !(shell.is_finite() && shell >= 3.0) {
             return Err(invalid("shell_wall", "must be at least 3 mm"));
         }
+        // The keys are read before the support offset is checked: the offset rules need the key
+        // size and clearance, and a malformed key setting should be reported first.
+        let keys = casting::keys(p, true, 5.0, 0.2)?;
         let support_offset = num(p, "support_offset", 0.0);
         if !(support_offset.is_finite() && (-9.0..=9.0).contains(&support_offset)) {
             return Err(invalid("support_offset", "must be between -9 and 9 mm"));
@@ -276,18 +285,10 @@ impl Options {
                 format!("with a {} mm silicone layer the offset must be between {} and {} mm, so the silicone over supported faces stays between 1 and 20 mm", plan::round(silicone), plan::round(lo), plan::round(hi)),
             ));
         }
-        if support_offset >= shell - 3.0 + 1e-9 {
-            let most = (shell - 3.0).max(0.0);
-            return Err(invalid(
-                "support_offset",
-                format!(
-                    "a {} mm support offset in a {} mm mold wall would leave only {} mm of wall: keep the offset to {} mm or less (at least 3 mm of wall is needed), or make the mold wall thicker",
-                    plan::round(support_offset),
-                    plan::round(shell),
-                    plan::round((shell - support_offset).max(0.0)),
-                    plan::round(most)
-                ),
-            ));
+        // With no keys possible the wall rule needs no face geometry; with keys on, a positive
+        // offset is checked in `make` once the picked faces are known (some can reach the keys).
+        if keys.is_none() && support_offset >= shell - 3.0 + 1e-9 {
+            return Err(wall_offset_error(shell, support_offset));
         }
         let peg_lock = match p.get("peg_lock").and_then(Value::as_str).unwrap_or("ribs") {
             "ribs" => PegLock::Ribs,
@@ -494,7 +495,7 @@ impl Options {
             pour: positive(p, "pour_diameter", 10.0)?,
             vents: vents as usize,
             vent_diameter: positive(p, "vent_diameter", 3.0)?,
-            keys: casting::keys(p, true, 5.0, 0.2)?,
+            keys,
             doors: flag(p, "doors", true),
             max_pieces: max_pieces as usize,
             door_gap: num(p, "door_gap", 0.3).clamp(0.0, 2.0),
@@ -502,6 +503,87 @@ impl Options {
             hide_part: flag(p, "hide_part", true),
             lay_out: flag(p, "lay_out", false),
         })
+    }
+}
+
+/// The wall rule's refusal: at least 3 mm of mold wall must stay behind the silicone over a
+/// supported face. The wording is kept exactly as the options reader gave it before the key check.
+fn wall_offset_error(shell: f64, support_offset: f64) -> PluginError {
+    let most = (shell - 3.0).max(0.0);
+    invalid(
+        "support_offset",
+        format!(
+            "a {} mm support offset in a {} mm mold wall would leave only {} mm of wall: keep the offset to {} mm or less (at least 3 mm of wall is needed), or make the mold wall thicker",
+            plan::round(support_offset),
+            plan::round(shell),
+            plan::round((shell - support_offset).max(0.0)),
+            plan::round(most)
+        ),
+    )
+}
+
+/// The largest support offset, mm, that still leaves room for the registration keys in a `shell`
+/// mm wall: the keys sit at the wall's middle (`shell / 2` from the nominal silicone box), their
+/// top socket reaches `d / 2 + clearance` back from there, the placement probe checks
+/// `KEY_PROBE_MARGIN` beyond that, and `KEY_BOUND_EXTRA` keeps the suggestion off that boundary.
+/// Never negative.
+fn key_offset_bound(shell: f64, d: f64, clearance: f64) -> f64 {
+    (shell / 2.0 - d / 2.0 - clearance - KEY_PROBE_MARGIN - KEY_BOUND_EXTRA).max(0.0)
+}
+
+/// Whether a supported face can reach the registration keys when the silicone over it is made
+/// thicker. Keys sit on the walls across the pull axis, so a curved face, a face with no flat
+/// normal, or a plane whose normal is not parallel to the pull axis (`abs(n . pull) < 0.999`) can;
+/// a flat top or bottom face square to the pull keeps the wall-only limit.
+fn face_key_constrained(face: &Value, pull: [f64; 3]) -> bool {
+    if face["surface_type"] != "plane" {
+        return true;
+    }
+    let Some(n) = host::triple(&face["plane_normal"]).and_then(unit) else {
+        return true;
+    };
+    dot(n, pull).abs() < 0.999
+}
+
+/// The key-aware refusal: a positive offset on a face that can reach the keys would eat into
+/// their wall room. Says which constraint sets the limit, names the key-aware bound and suggests
+/// turning Keys off or making the wall thicker.
+fn key_offset_error(shell: f64, support_offset: f64, bound: f64, wall_too: bool) -> PluginError {
+    let left = plan::round((shell - support_offset).max(0.0));
+    let wall = if wall_too { format!(" and leave only {left} mm of wall") } else { String::new() };
+    let bound = plan::round(bound);
+    invalid(
+        "support_offset",
+        format!(
+            "a {} mm support offset on this face would reach the registration keys in the {} mm mold wall{wall} (keys sit in the wall; on this face keep the offset to {} mm or less): keep the offset to {} mm or less, turn Keys off, or make the mold wall thicker",
+            plan::round(support_offset),
+            plan::round(shell),
+            bound,
+            bound
+        ),
+    )
+}
+
+/// Checks a support offset before any edit: the mold wall needs 3 mm behind the support layer,
+/// and on a picked face that can reach the keys (see `face_key_constrained`) a positive offset
+/// must stay within `key_offset_bound`. When the keys set the tighter limit the refusal names the
+/// key-aware bound; otherwise the wall rule's wording is kept. Pure so the rules are unit tested.
+fn check_support_offset(o: &Options, list: &[Value], support_idx: &[usize]) -> Result<(), PluginError> {
+    let wall_bound = (o.shell - 3.0).max(0.0);
+    let wall_hit = o.support_offset >= o.shell - 3.0 + 1e-9;
+    let key_bound = if o.support_offset > 0.0
+        && o.keys.is_some()
+        && support_idx.iter().any(|&i| list.get(i).is_some_and(|f| face_key_constrained(f, o.frame.normal())))
+    {
+        o.keys.map(|(d, clearance)| key_offset_bound(o.shell, d, clearance))
+    } else {
+        None
+    };
+    let key_hit = key_bound.is_some_and(|b| o.support_offset > b + 1e-9);
+    match (wall_hit, key_hit, key_bound) {
+        (_, true, Some(bound)) if !wall_hit || bound < wall_bound => Err(key_offset_error(o.shell, o.support_offset, bound, wall_hit)),
+        (true, _, _) => Err(wall_offset_error(o.shell, o.support_offset)),
+        _ => Ok(()),
     }
 }
 
@@ -2403,6 +2485,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     let support_idx = pick_indices(&o.support, &list, "support_faces")?;
     let insert_idx = pick_indices(&o.insert_faces, &list, "insert_faces")?;
+    // Face-aware support-offset checks before any edit: the wall behind the supported faces and,
+    // on faces that can reach the registration keys, the keys' room in that wall.
+    check_support_offset(o, &list, &support_idx)?;
     // Curved supported faces are backed and shaped by tools that follow the face; flat ones keep
     // the original square-cut slab. Check the method and face count before any edit.
     let thickness_changes = !support_idx.is_empty() && o.support_offset.abs() > 0.05;
@@ -3484,9 +3569,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
             pts
         };
-        let probe_margin = 0.1;
-        let rb = d / 2.0 + probe_margin;
-        let rt = d / 2.0 + clearance + probe_margin;
+        let rb = d / 2.0 + KEY_PROBE_MARGIN;
+        let rt = d / 2.0 + clearance + KEY_PROBE_MARGIN;
         let per = 30usize;
         let mut top_pts: Vec<[f64; 3]> = Vec::with_capacity(per * key_candidates.len());
         let mut bot_pts: Vec<[f64; 3]> = Vec::with_capacity(per * key_candidates.len());
@@ -4033,5 +4117,118 @@ mod tests {
         // A silicone layer is open with a face exposed (1 shell) and encloses the part cavity otherwise (2).
         assert_eq!(normal_silicone_shells(true), 1);
         assert_eq!(normal_silicone_shells(false), 2);
+    }
+
+    #[test]
+    fn the_key_offset_bound_leaves_room_beyond_the_key_probe() {
+        // Defaults: 10 mm wall, 5 mm keys, 0.2 mm clearance -> 2.1 mm suggested limit.
+        assert!((key_offset_bound(10.0, 5.0, 0.2) - 2.1).abs() < 1e-9, "{}", key_offset_bound(10.0, 5.0, 0.2));
+        // No clearance lets the offset go a little further.
+        assert!((key_offset_bound(10.0, 5.0, 0.0) - 2.3).abs() < 1e-9);
+        // Small keys in a thick wall leave more room; large keys in the same wall leave less.
+        assert!((key_offset_bound(20.0, 2.0, 0.2) - 8.6).abs() < 1e-9);
+        assert!((key_offset_bound(20.0, 12.0, 0.5) - 3.3).abs() < 1e-9);
+        // At the thinnest wall `check_wall` allows, the bound is 1.3 mm for any key and clearance.
+        for (d, c) in [(5.0, 0.2), (2.0, 0.0), (8.0, 1.0)] {
+            let shell = d + 2.0 * c + 2.0 * plan::MIN_MATERIAL;
+            assert!(plan::check_wall(shell, Some((d, c)), None).is_ok());
+            assert!((key_offset_bound(shell, d, c) - 1.3).abs() < 1e-9, "d={d} c={c}");
+        }
+        // A wall too thin for the keys clamps at zero instead of going negative.
+        assert_eq!(key_offset_bound(5.0, 5.0, 0.2), 0.0);
+        assert_eq!(key_offset_bound(3.0, 8.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn the_key_constraint_only_applies_to_faces_that_can_reach_the_key_walls() {
+        let pull = Frame::new(2).normal();
+        let plane = |n: Value| json!({"surface_type": "plane", "plane_normal": n});
+        // Top and bottom faces square to the pull keep the wall-only rule.
+        assert!(!face_key_constrained(&plane(json!([0.0, 0.0, 1.0])), pull));
+        assert!(!face_key_constrained(&plane(json!([0.0, 0.0, -1.0])), pull));
+        // Side faces across the pull reach the walls the keys sit in.
+        assert!(face_key_constrained(&plane(json!([-1.0, 0.0, 0.0])), pull));
+        assert!(face_key_constrained(&plane(json!([0.0, 1.0, 0.0])), pull));
+        // A tilted plane is not parallel to the pull either.
+        assert!(face_key_constrained(&plane(json!([0.1, 0.0, 0.9949])), pull));
+        assert!(!face_key_constrained(&plane(json!([0.01, 0.0, 0.9999])), pull));
+        // Curved faces and faces without a plane normal are treated as able to reach the keys.
+        assert!(face_key_constrained(&json!({"surface_type": "cylinder"}), pull));
+        assert!(face_key_constrained(&json!({"surface_type": "other"}), pull));
+        assert!(face_key_constrained(&json!({"surface_type": "plane"}), pull));
+        assert!(face_key_constrained(&json!({"surface_type": "plane", "plane_normal": null}), pull));
+        // The pull axis turns with the frame: a +Z face is a side wall when pulling along X.
+        assert!(face_key_constrained(&plane(json!([0.0, 0.0, 1.0])), Frame::new(0).normal()));
+        assert!(!face_key_constrained(&plane(json!([1.0, 0.0, 0.0])), Frame::new(0).normal()));
+    }
+
+    #[test]
+    fn the_support_offset_refusal_uses_the_key_bound_only_on_keyed_side_faces() {
+        let face = |t: &str, n: Value| json!({"surface_type": t, "plane_normal": n});
+        let top = vec![face("plane", json!([0.0, 0.0, 1.0]))];
+        let side = vec![face("plane", json!([-1.0, 0.0, 0.0]))];
+        let curved = vec![face("cylinder", Value::Null)];
+        let tilted = vec![face("plane", json!([0.2, 0.0, 0.9797958971132712]))];
+
+        // +Z top face, 10 mm wall, 8 mm offset, keys on: the wall rule still binds and suggests 7.
+        let o = Options::read(&json!({"support_offset": 8.0, "shell_wall": 10.0})).unwrap();
+        let e = format!("{:?}", check_support_offset(&o, &top, &[0]).unwrap_err());
+        assert!(e.contains("support_offset") && e.contains("would leave only 2 mm of wall"), "{e}");
+        assert!(e.contains("7 mm or less") && !e.contains("keys"), "{e}");
+
+        // -X side face, same numbers: the key-aware limit is tighter and replaces 7.
+        let e = format!("{:?}", check_support_offset(&o, &side, &[0]).unwrap_err());
+        assert!(e.contains("support_offset"), "{e}");
+        assert!(e.contains("would reach the registration keys in the 10 mm mold wall"), "{e}");
+        assert!(e.contains("leave only 2 mm of wall"), "{e}");
+        assert!(e.contains("2.1 mm or less") && e.contains("keys"), "{e}");
+        assert!(!e.contains("7 mm or less"), "{e}");
+
+        // Only the key bound applies on a side face whose offset leaves more than 3 mm of wall.
+        let o3 = Options::read(&json!({"support_offset": 3.0, "shell_wall": 10.0})).unwrap();
+        let e = format!("{:?}", check_support_offset(&o3, &side, &[0]).unwrap_err());
+        assert!(e.contains("2.1 mm or less") && e.contains("keys"), "{e}");
+        assert!(!e.contains("would leave only") && !e.contains("7 mm or less"), "{e}");
+
+        // The suggested bound itself passes; anything above it is refused.
+        let at = Options::read(&json!({"support_offset": 2.1, "shell_wall": 10.0})).unwrap();
+        assert!(check_support_offset(&at, &side, &[0]).is_ok());
+        let over = Options::read(&json!({"support_offset": 2.11, "shell_wall": 10.0})).unwrap();
+        assert!(check_support_offset(&over, &side, &[0]).is_err());
+
+        // Keys off, a non-positive offset, or a top face: the key bound does not apply.
+        let mut no_keys = o3.clone();
+        no_keys.keys = None;
+        assert!(check_support_offset(&no_keys, &side, &[0]).is_ok());
+        let mut thinner = o3.clone();
+        thinner.support_offset = -1.0;
+        assert!(check_support_offset(&thinner, &side, &[0]).is_ok());
+        assert!(check_support_offset(&o3, &top, &[0]).is_ok());
+        // Curved and tilted faces are key-constrained like side planes.
+        for faces in [&curved, &tilted] {
+            let e = format!("{:?}", check_support_offset(&o3, faces, &[0]).unwrap_err());
+            assert!(e.contains("2.1 mm or less") && e.contains("keys"), "{e}");
+        }
+
+        // With tiny keys in a thin wall the wall limit can be tighter than the key limit: the
+        // refusal suggests the smaller limit and says it is the wall.
+        let tiny = Options::read(&json!({"support_offset": 1.4, "shell_wall": 4.0, "key_diameter": 0.5, "key_clearance": 0.2})).unwrap();
+        let e = format!("{:?}", check_support_offset(&tiny, &side, &[0]).unwrap_err());
+        assert!(e.contains("would leave only 2.6 mm of wall") && e.contains("keep the offset to 1 mm or less"), "{e}");
+        assert!(!e.contains("keys"), "{e}");
+    }
+
+    #[test]
+    fn key_settings_are_read_before_the_support_offset() {
+        // A bad key setting is reported even when the support offset would also be refused.
+        let e = format!("{:?}", Options::read(&json!({"support_offset": -5.0, "key_diameter": -1.0})).unwrap_err());
+        assert!(e.contains("key_diameter") && !e.contains("support_offset"), "{e}");
+        // Keys off still skips key checks, and the wall rule is kept for keys-off runs up front.
+        assert!(Options::read(&json!({"keys": false, "key_diameter": -1.0, "key_clearance": 9.0})).is_ok());
+        let e = format!("{:?}", Options::read(&json!({"keys": false, "support_offset": 8.0, "shell_wall": 10.0})).unwrap_err());
+        assert!(e.contains("support_offset") && e.contains("would leave only 2 mm of wall") && e.contains("7 mm or less"), "{e}");
+        // With keys on, a positive wall-violating offset waits for the face-aware check in make.
+        let o = Options::read(&json!({"support_offset": 8.0, "shell_wall": 10.0})).unwrap();
+        assert_eq!(o.keys, Some((5.0, 0.2)));
     }
 }
