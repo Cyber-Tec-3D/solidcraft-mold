@@ -565,7 +565,7 @@
             "sprue_diameter": {
               "type": "number",
               "title": "Sprue diameter at the nozzle",
-              "description": "It widens 1.5\u00b0 a side toward the parting surface, so it pulls out.",
+              "description": "It widens 1.5\u00b0 a side toward the parting surface, so it pulls out. In two plain blocks it is straight.",
               "default": 3.5,
               "minimum": 1,
               "unit": "mm"
