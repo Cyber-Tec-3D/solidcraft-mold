@@ -1232,6 +1232,17 @@ fn support_insert_footprint(g: &SupportGeom, footprint: SupportFootprint) -> (Ve
     }
 }
 
+/// Host calls the backing insert's slab takes: the outline prism draws and extrudes every region
+/// on its own and a line per loop (`4 * regions + loops`), and an empty footprint (no mesh
+/// outline) is boxed directly by `oriented_slab_span` in one call.
+fn support_insert_prism_calls(g: &SupportGeom, footprint: SupportFootprint) -> usize {
+    let (loops, _, _) = support_insert_footprint(g, footprint);
+    if loops.is_empty() {
+        return 1;
+    }
+    4 * keepout::grouped(&loops).len() + loops.len()
+}
+
 /// Where the stacked-outline layer over a flat supported face is made flat: the insert's footprint
 /// (on the rectangular plate, with a thin halo round it, so the pocket's clearance offset never
 /// meets a stair step just outside the plate corner), less the silicone layer's reach round any of
@@ -2106,7 +2117,7 @@ fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize
             let pegs = if o.pegs { peg_points(g.lo, g.hi, d, MAX_PEGS).len() } else { 0 };
             let notch = if o.finger_notch && o.support_style == SupportStyle::Plate { 1 } else { 0 };
             let probe = if o.pegs { if loops > 0 { 1 } else { 2 } } else { 0 };
-            let prism = 5;
+            let prism = support_insert_prism_calls(g, o.support_footprint);
             let merge = if o.pegs && pegs > 0 { 1 } else { 0 };
             tail += 9 + notch + probe + prism + merge + pegs * per_peg;
         }
@@ -2338,9 +2349,9 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
             } else if by_offset {
                 6
             } else if !g.outline.is_empty() {
-                15
+                10 + support_insert_prism_calls(g, o.support_footprint)
             } else {
-                10
+                9 + support_insert_prism_calls(g, o.support_footprint)
             };
             est += base;
             if o.pegs && peg_budget > 0 {
@@ -3820,6 +3831,82 @@ mod tests {
         assert_eq!(plate, vec![vec![(-1.0, -2.0), (3.0, -2.0), (3.0, 4.0), (-1.0, 4.0)]]);
         let (tight, _, _) = support_insert_footprint(&g, SupportFootprint::Tight);
         assert_eq!(tight, outline);
+    }
+
+    #[test]
+    fn the_insert_slab_budget_prices_every_outline_loop_and_region() {
+        let fp = Some(FacePlane { c: [0.0; 3], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] });
+        let square = |u: f64, v: f64| vec![(u, v), (u + 1.0, v), (u + 1.0, v + 1.0), (u, v + 1.0)];
+        let geom = |outline: Vec<Vec<(f64, f64)>>| SupportGeom { fp, lo: [0.0; 2], hi: [80.0, 5.0], outline, flatten: Vec::new() };
+        // One outer loop: sketch create, one line, finish, extrude and history clean-up.
+        let single = geom(vec![square(0.0, 0.0)]);
+        assert_eq!(support_insert_prism_calls(&single, SupportFootprint::Tight), 5);
+        // Outer loop with one hole: one region, two lines.
+        let ring = geom(vec![vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)], vec![(3.0, 3.0), (3.0, 7.0), (7.0, 7.0), (7.0, 3.0)]]);
+        assert_eq!(support_insert_prism_calls(&ring, SupportFootprint::Tight), 6);
+        // Two disjoint outer loops: two regions, each with its own sketch/extrusion/history.
+        let split = geom(vec![square(0.0, 0.0), square(5.0, 0.0)]);
+        assert_eq!(support_insert_prism_calls(&split, SupportFootprint::Tight), 4 * 2 + 2);
+        // A 12-pin face: outer plus 12 hole loops, one region: 4 + 13 calls (17, not 5).
+        let pins: Vec<_> = (0..12)
+            .map(|k| {
+                let u = k as f64 * 5.0 + 1.0;
+                vec![(u, 1.0), (u, 2.0), (u + 1.0, 2.0), (u + 1.0, 1.0)]
+            })
+            .collect();
+        let mut studded = vec![vec![(0.0, 0.0), (80.0, 0.0), (80.0, 5.0), (0.0, 5.0)]];
+        studded.extend(pins);
+        let studded = geom(studded);
+        assert_eq!((studded.outline.len(), keepout::grouped(&studded.outline).len()), (13, 1));
+        assert_eq!(support_insert_prism_calls(&studded, SupportFootprint::Tight), 17);
+        // The Plate footprint is always one bounding rectangle loop.
+        assert_eq!(support_insert_prism_calls(&studded, SupportFootprint::Plate), 5);
+        // No mesh outline: the slab is cut as one box.
+        let empty = geom(Vec::new());
+        assert_eq!(support_insert_prism_calls(&empty, SupportFootprint::Tight), 1);
+        assert_eq!(support_insert_prism_calls(&empty, SupportFootprint::Plate), 1);
+    }
+
+    #[test]
+    fn both_call_budgets_follow_the_multi_loop_insert_slab_cost() {
+        let o = Options::read(&json!({
+            "shell_method": "outline",
+            "silicone_wall": 4,
+            "keys": false,
+            "doors": false,
+            "pegs": false
+        }))
+        .unwrap();
+        let fp = Some(FacePlane { c: [15.0, 10.0, 10.0], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] });
+        let geom = |outline: Vec<Vec<(f64, f64)>>| SupportGeom { fp, lo: [-15.0, -10.0], hi: [15.0, 10.0], outline, flatten: Vec::new() };
+        let single = geom(vec![vec![(-15.0, -10.0), (15.0, -10.0), (15.0, 10.0), (-15.0, 10.0)]]);
+        let pins: Vec<_> = (0..12)
+            .map(|k| {
+                let u = k as f64 * 2.0 - 12.0;
+                vec![(u, -1.0), (u + 0.5, -1.0), (u + 0.5, 1.0), (u, 1.0)]
+            })
+            .collect();
+        let mut studded = vec![vec![(-15.0, -10.0), (15.0, -10.0), (15.0, 10.0), (-15.0, 10.0)]];
+        studded.extend(pins);
+        let studded = geom(studded);
+        let mesh = crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [30.0, 20.0, 10.0]);
+        let local = mesh.local(o.frame);
+        let (lo, hi) = local.bounds();
+        let bounds = Bounds { min: lo, max: hi };
+        let delta = support_insert_prism_calls(&studded, SupportFootprint::Tight) - support_insert_prism_calls(&single, SupportFootprint::Tight);
+        assert_eq!(delta, 12);
+        let tail = |g: &SupportGeom| outline_tail_reserve(&o, std::slice::from_ref(g), 0);
+        assert_eq!(tail(&studded) - tail(&single), delta);
+        let estimate = |g: &SupportGeom| estimate_run_calls(&o, std::slice::from_ref(g), &[0], 0, false, &local, &bounds).unwrap();
+        assert_eq!(estimate(&studded) - estimate(&single), delta);
+        // The rectangular Plate footprint keeps the single-round slab cost in both budgets.
+        let mut plate_o = o.clone();
+        plate_o.support_footprint = SupportFootprint::Plate;
+        let plate = geom(studded.outline.clone());
+        let plate_tail = outline_tail_reserve(&plate_o, std::slice::from_ref(&plate), 0);
+        assert_eq!(plate_tail, tail(&single));
+        let plate_estimate = estimate_run_calls(&plate_o, std::slice::from_ref(&plate), &[0], 0, false, &local, &bounds).unwrap();
+        assert_eq!(plate_estimate, estimate(&single));
     }
 
     #[test]
