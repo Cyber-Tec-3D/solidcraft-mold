@@ -1,0 +1,37 @@
+{
+  "entry": "silicone-mold",
+  "design": "wedge.sc",
+  "params": {
+    "silicone_wall": 4,
+    "keys": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Wedge",
+        "index": 0
+      }
+    ],
+    "peg_length": "short"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "kind": "support insert",
+            "comes_out": "-Z",
+            "pegs": 12,
+            "silicone_mm": 4.0
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 103714.4652237706
+      }
+    }
+  }
+}

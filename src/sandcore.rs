@@ -20,7 +20,7 @@ use crate::craft::plugin::types::PluginError;
 use crate::features;
 use crate::host::{self, run, step};
 use crate::invalid;
-use crate::mesh::Mesh;
+use crate::mesh::{Mesh, cross, dot, sub};
 use crate::plan::{self, Bounds, Frame, MIN_MATERIAL, Side};
 use serde_json::{Value, json};
 use std::f64::consts::{PI, TAU};
@@ -313,9 +313,11 @@ fn least_print(diameter: f64, hole: f64, o: &Options) -> f64 {
         if let Some(b) = o.bolts {
             length = length.max(4.0 * (d / 2.0 + clearance + b / 2.0 + MIN_MATERIAL));
         }
-        let (apart, across) = (d + MIN_MATERIAL + 2.0 * clearance, (diameter + o.wall) / 2.0);
+        // The end's key is the square one: from its socket's side or corner to the round socket.
+        let socket = d / 2.0 + clearance;
+        let (apart, across) = (socket + MIN_MATERIAL, ((diameter + o.wall) / 2.0 - socket).max(0.0));
         if o.vent.is_none() && apart > across {
-            length = length.max((apart * apart - across * across).sqrt() / 0.75);
+            length = length.max((socket + (apart * apart - across * across).sqrt()) / 0.75);
         }
     }
     let least = flat_print(o.clearance).max((length - hole) / 2.0);
@@ -410,8 +412,8 @@ impl Plan {
     fn block(&self) -> Bounds {
         plan::block(&self.bounds(), self.wall)
     }
-    /// The keys: the casting mold's three, none at the open end, with the two along the sides moved
-    /// off the middle, towards the open end. Turned round, the closed end's key goes into the open
+    /// The keys, the square one first: the casting mold's three, none at the open end, with the two
+    /// along the sides moved off the middle, towards the open end. Turned round, the closed end's key goes into the open
     /// cavity, so it is the side ones that stop the top half. A vent's rod comes out where the closed
     /// end's key would be, so then only those two.
     fn keys(&self) -> Vec<(f64, f64)> {
@@ -431,12 +433,15 @@ impl Plan {
     fn largest_key(&self, clearance: f64, bolts: Option<f64>) -> [f64; 3] {
         let gap = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
         let at = self.keys();
-        let keys = at.iter().enumerate().flat_map(|(i, &a)| at[i + 1..].iter().map(move |&b| gap(a, b))).fold(f64::INFINITY, f64::min);
+        // The first key is square, the others round; those are level with each other, a side each.
+        let square = at[1..].iter().map(|b| square_and_round((b.0 - at[0].0).abs(), (b.1 - at[0].1).abs())).fold(f64::INFINITY, f64::min);
+        let round = at[1..].iter().enumerate().flat_map(|(i, &a)| at[i + 2..].iter().map(move |&b| (gap(a, b) - MIN_MATERIAL) / 2.0)).fold(f64::INFINITY, f64::min);
+        // A square one is in line with the bolt holes nearest it, so its side counts there, not its corner.
         let holes = plan::bolt_positions(&self.bounds(), self.wall);
         let beside = at.iter().flat_map(|&k| holes.iter().map(move |&b| gap(k, b))).fold(f64::INFINITY, f64::min);
         [
             self.wall - 2.0 * (MIN_MATERIAL + clearance),
-            keys - MIN_MATERIAL - 2.0 * clearance,
+            2.0 * (square.min(round) - clearance),
             bolts.map_or(f64::INFINITY, |bolt| 2.0 * (beside - clearance - bolt / 2.0 - MIN_MATERIAL)),
         ]
     }
@@ -519,13 +524,24 @@ impl Plan {
     /// Both halves of the box.
     pub fn box_volume(&self, keys: Option<(f64, f64)>, bolts: Option<f64>) -> f64 {
         let b = self.block();
-        let ball = |d: f64| PI * d.powi(3) / 12.0; // half a ball
+        // Half of each: the first is square, the others are balls.
+        let half = |k: usize, d: f64| if k == 0 { d.powi(3) / 2.0 } else { PI * d.powi(3) / 12.0 };
         b.size(0) * b.size(1) * b.size(2)
             - self.solid_volume()
             - self.vent.map_or(0.0, |d| disc(d / 2.0) * self.wall)
             - bolts.map_or(0.0, |d| 4.0 * disc(d / 2.0) * b.size(2))
-            + keys.map_or(0.0, |(d, c)| self.keys().len() as f64 * (ball(d) - ball(d + 2.0 * c)))
+            + keys.map_or(0.0, |(d, c)| (0..self.keys().len()).map(|k| half(k, d) - half(k, d + 2.0 * c)).sum())
     }
+}
+
+/// Half the size of the largest square socket and round one, both that big, with [`MIN_MATERIAL`]
+/// between them: their middles are `a` and `b` apart along the square's two sides.
+fn square_and_round(a: f64, b: f64) -> f64 {
+    // From the square's corner: hypot(a - h, b - h) = h + MIN_MATERIAL.
+    let s = a + b + MIN_MATERIAL;
+    let corner = s - (s * s - (a * a + b * b - MIN_MATERIAL * MIN_MATERIAL)).sqrt();
+    // Wider than the smaller way, the round one is beside the square's side, not its corner.
+    if corner <= a.min(b) { corner } else { (a.max(b) - MIN_MATERIAL) / 2.0 }
 }
 
 fn disc(r: f64) -> f64 {
@@ -824,15 +840,6 @@ fn volumes(bodies: &[&str]) -> Result<Vec<f64>, PluginError> {
         .collect()
 }
 
-fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn dot(a: V3, b: V3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
 fn unit(a: V3) -> V3 {
     let len = dot(a, a).sqrt();
     a.map(|x| x / len)
@@ -887,8 +894,9 @@ mod tests {
         near(p.box_volume(None, None), 159377.49, 0.01);
         // Four 3.4 mm holes 40 mm deep: 4 · 9.0792 · 40 = 1452.67.
         near(p.box_volume(None, Some(3.4)), 157924.82, 0.01);
-        // Three keys: half a 6 mm ball is 56.5487, half a 6.4 mm socket 68.6291.
-        near(p.box_volume(Some((6.0, 0.2)), None), 159377.49 - 3.0 * 12.0804, 0.01);
+        // Three keys. The square one: half a 6 mm cube is 108, half a 6.4 mm socket 131.072. Two
+        // round ones: half a 6 mm ball is 56.5487, half a 6.4 mm socket 68.6291.
+        near(p.box_volume(Some((6.0, 0.2)), None), 159377.49 - 23.072 - 2.0 * 12.0804, 0.01);
     }
 
     #[test]
@@ -944,17 +952,19 @@ mod tests {
         assert!(refusal(Plan::new(16.0, 6.0, &options(json!({"print_length": 2, "vent": true})))).starts_with("key_diameter"));
     }
 
-    /// 30 mm keys with 34 mm sockets round a 10 mm core: the end key is 7.5 mm along and 26.5 mm
-    /// across from the side ones, 27.54 mm away, and the sockets need 35.5 mm.
+    /// 30 mm keys with 34 mm sockets round a 10 mm core: the end's square key is 7.5 mm along and
+    /// 26.5 mm across from the round side ones, so they are beside its side: 26.5 mm for two half
+    /// sockets and 1.5 mm, a socket of 25 mm, a key of 21.
     #[test]
     fn keys_that_run_into_each_other_are_refused_without_bolts_too() {
         let plan = |print: f64, key: f64| {
             Plan::new(16.0, 6.0, &options(json!({"print_length": print, "bolts": false, "wall": 37, "key_diameter": key, "key_clearance": 2})))
         };
         let e = refusal(plan(2.0, 30.0));
-        assert!(e.starts_with("key_diameter") && e.contains("too close together") && e.contains("the keys at most 22.04 mm"), "{e}");
-        assert!(plan(2.0, 22.04).is_ok());
-        // Longer prints move them apart: 36 of 48 mm along, 44.7 mm away.
+        assert!(e.starts_with("key_diameter") && e.contains("too close together") && e.contains("the keys at most 21 mm"), "{e}");
+        assert!(plan(2.0, 21.0).is_ok());
+        // Longer prints move them apart: 36 of 48 mm along, so the corner is 19 and 9.5 mm from the
+        // round one's middle, 21.2 mm away.
         assert!(plan(21.0, 30.0).is_ok());
         // 1 mm keys in 5 mm sockets, 5.83 mm apart: no key is small enough, so it names none.
         let tiny = json!({"print_length": 1, "print_clearance": 0.05, "bolts": false, "wall": 8, "key_diameter": 1, "key_clearance": 2});
@@ -1275,7 +1285,7 @@ mod tests {
             })
             .collect();
         let triangles = (0..sides).flat_map(|i| { let j = (i + 1) % sides; [[i, j, sides + j], [i, sides + j, sides + i]] }).collect();
-        Mesh { points, triangles }
+        Mesh { points, triangles, shift: [0.0; 3] }
     }
 
     /// Openings that lie between the points looked at, or are tiny against the hole.

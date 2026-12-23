@@ -1,0 +1,47 @@
+{
+  "entry": "silicone-mold",
+  "design": "tube.sc",
+  "params": {
+    "silicone_wall": 3
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Tube, with a 3 mm silicone layer (9.193 ml, about 12 g to mix).",
+        "doors": [
+          {
+            "body": "Door 1",
+            "in": "bottom half",
+            "pulls": "-u"
+          },
+          {
+            "body": "Door 2",
+            "in": "bottom half",
+            "pulls": "-u"
+          },
+          {
+            "body": "Door 3",
+            "in": "top half",
+            "pulls": "+u"
+          },
+          {
+            "body": "Door 4",
+            "in": "top half",
+            "pulls": "+u"
+          }
+        ],
+        "notes": [
+          "a door that closes round an undercut may catch on the flexible silicone as it slides out: ease it free or flex the silicone",
+          "a key left out where a door is",
+          "the part has undercuts (bottom half near [-20.857,-4.75,0.299]; top half near [7.401,7.75,0.299]): the flexible silicone can pull past them, but the rigid mother mold can lock there: try another Opens along or parting, turn on Doors, or split the part"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 8,
+      "total": {
+        "volume_mm3": 155589.4157456515
+      }
+    }
+  }
+}

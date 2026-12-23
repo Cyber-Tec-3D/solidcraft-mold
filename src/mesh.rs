@@ -10,6 +10,9 @@ use serde_json::Value;
 pub struct Mesh {
     pub points: Vec<[f64; 3]>,
     pub triangles: Vec<[usize; 3]>,
+    /// Uniform shift `host::part_mesh` applied to bring the tessellation's bounding box in line
+    /// with the body's exact box; true model coordinates are `points - shift`.
+    pub shift: [f64; 3],
 }
 
 impl Mesh {
@@ -27,7 +30,7 @@ impl Mesh {
                 a.iter().all(|&i| i < points.len()).then_some(a)
             })
             .collect::<Option<_>>()?;
-        (!triangles.is_empty()).then_some(Mesh { points, triangles })
+        (!triangles.is_empty()).then_some(Mesh { points, triangles, shift: [0.0; 3] })
     }
 
     pub fn bounds(&self) -> ([f64; 3], [f64; 3]) {
@@ -48,6 +51,17 @@ impl Mesh {
                 p[i] += by[i];
             }
         }
+        for i in 0..3 {
+            self.shift[i] += by[i];
+        }
+    }
+
+    /// Turns and moves the mesh by a placement: three rows of four, the move last. The points are
+    /// then the true ones, so this is no `shift`.
+    pub fn place(&mut self, by: &[[f64; 4]; 3]) {
+        for p in &mut self.points {
+            *p = by.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+        }
     }
 
     /// The mesh grown by `factor` about `centre` (the shrink allowance).
@@ -55,12 +69,13 @@ impl Mesh {
         Mesh {
             points: self.points.iter().map(|p| [0, 1, 2].map(|i| centre[i] + (p[i] - centre[i]) * factor)).collect(),
             triangles: self.triangles.clone(),
+            shift: [0.0; 3],
         }
     }
 
     /// Several meshes as one (several parts in one mold).
     pub fn merged(meshes: &[Mesh]) -> Mesh {
-        let mut out = Mesh { points: Vec::new(), triangles: Vec::new() };
+        let mut out = Mesh { points: Vec::new(), triangles: Vec::new(), shift: [0.0; 3] };
         for m in meshes {
             let base = out.points.len();
             out.points.extend_from_slice(&m.points);
@@ -71,7 +86,7 @@ impl Mesh {
 
     /// The mesh seen in a frame: (u, v, w) points.
     pub fn local(&self, frame: Frame) -> Mesh {
-        Mesh { points: self.points.iter().map(|&p| frame.local(p)).collect(), triangles: self.triangles.clone() }
+        Mesh { points: self.points.iter().map(|&p| frame.local(p)).collect(), triangles: self.triangles.clone(), shift: [0.0; 3] }
     }
 
     /// Area of the faces whose slope to the pull direction is less than `angle` degrees (walls
@@ -206,13 +221,13 @@ pub fn reach(local: &Mesh, centre: (f64, f64), angle: f64, eps: f64) -> Option<(
     Some((far, near.iter().copied().fold(f64::INFINITY, f64::min), near.iter().copied().fold(f64::NEG_INFINITY, f64::max)))
 }
 
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
@@ -226,7 +241,7 @@ pub mod tests {
         let points = (0..8).map(p).collect();
         let quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
         let triangles = quads.iter().flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect();
-        Mesh { points, triangles }
+        Mesh { points, triangles, shift: [0.0; 3] }
     }
 
     #[test]
@@ -240,6 +255,15 @@ pub mod tests {
         // Two boxes stacked with a gap: two runs.
         let two = Mesh::merged(&[m.clone(), cuboid([0.0, 0.0, 9.0], [10.0, 4.0, 10.0])]);
         assert_eq!(Columns::new(&two).runs(1.0, 1.0), vec![(2.0, 7.0), (9.0, 10.0)]);
+    }
+
+    #[test]
+    fn placing_turns_a_mesh_then_moves_it() {
+        let mut m = cuboid([0.0, 0.0, 0.0], [10.0, 4.0, 7.0]);
+        // A quarter turn about Z (x to y), then 100 along x.
+        m.place(&[[0.0, -1.0, 0.0, 100.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]);
+        assert_eq!(m.bounds(), ([96.0, 0.0, 0.0], [100.0, 10.0, 7.0]));
+        assert_eq!(m.shift, [0.0; 3]);
     }
 
     #[test]

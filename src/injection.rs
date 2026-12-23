@@ -281,6 +281,7 @@ fn side_edge(local: &Mesh, axis: usize, across: f64, w: f64, high: bool) -> Opti
     let along = Mesh {
         points: local.points.iter().map(|p| if axis == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
         triangles: local.triangles.clone(),
+        shift: [0.0; 3],
     };
     let columns = Columns::new(&along);
     // At the height asked, or just inside it (a parting on the part's top or bottom face).
@@ -318,7 +319,7 @@ fn angle_of(w: Way) -> f64 {
 
 /// The ways a block from `b` (a box on the part) can pull out sideways with nothing of the part
 /// beyond it, on the part as it is (not turned).
-fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
+pub(crate) fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
     Way::ALL
         .into_iter()
         .filter(|way| {
@@ -327,6 +328,7 @@ fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
             let along = Mesh {
                 points: local.points.iter().map(|p| if a == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
                 triangles: local.triangles.clone(),
+                shift: [0.0; 3],
             };
             let cols = Columns::new(&along);
             let start = if way.sign > 0.0 { b.min[a] } else { b.max[a] };
@@ -417,7 +419,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         .map(|p| {
             let probe = Survey::new(&p.local, p.pb, 16);
             let heights = plan::sample_heights(&p.pb, 24);
-            let h = plan::parting_height(Parting::Widest, &p.pb, &heights, &probe.counts(&heights)).unwrap_or(p.pb.mid(2));
+            let h = plan::parting_height(Parting::Widest, &p.pb, &heights, &probe.counts(&heights), |h| probe.base_under(h), |h| probe.top_over(h)).unwrap_or(p.pb.mid(2));
             let trapped = |survey: &Survey, x: plan::Undercut, at: f64| {
                 let (w0, w1) = Survey::gap(&survey.runs[x.column], at, x.top);
                 (x, w0, w1)
@@ -495,7 +497,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Some(b) if b.screw > 0.0 => 16 + 2 * o.bolts.map_or(0, |_| 4),
         _ => 0,
     };
-    let mut base_calls = 90 + n * (7 + per_cavity_pins) + (np - 1) * 6 + if o.base.is_some() { 26 + screw_calls } else { 0 };
+    let mut base_calls = 90 + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 };
     let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
     let least = if n > 1 { 16 } else { 20 };
     if screws && o.flat.is_none() && (HOST_CALLS.saturating_sub(base_calls + RESERVE) / 3 / np).min(RAYS) / 4 * 4 < least {
@@ -1897,6 +1899,7 @@ fn lifter_way(local: &Mesh, b: &Bounds, tol: f64) -> Option<(Way, f64)> {
             let along = Mesh {
                 points: local.points.iter().map(|p| if a == 0 { [p[1], p[2], p[0]] } else { [p[0], p[2], p[1]] }).collect(),
                 triangles: local.triangles.clone(),
+                shift: [0.0; 3],
             };
             let cols = Columns::new(&along);
             // From the region's middle (its box, on the grid's columns, can graze the wall behind
