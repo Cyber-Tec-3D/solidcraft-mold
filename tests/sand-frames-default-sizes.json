@@ -1,0 +1,39 @@
+{
+  "entry": "sand-frames",
+  "design": "plaque.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "inside_mm": [279.4, 279.4],
+        "parting_z": 12.7,
+        "drag": {"body": "Drag", "board": "1 x 4", "volume_mm3": 2076445.847},
+        "cope": {"body": "Cope", "board": "1 x 4", "volume_mm3": 2076568.75},
+        "sand_ready": {"kg": 23.4, "liters_rammed": 14.6, "allowance_percent": 10},
+        "checked": {
+          "overlap": false,
+          "open": [
+            "Drag top opening",
+            "Drag bottom opening",
+            "Drag sand groove 1",
+            "Drag sand groove 2",
+            "Drag lock slot 1",
+            "Drag lock slot 2",
+            "Cope top opening",
+            "Cope bottom opening",
+            "Cope sand groove 1",
+            "Cope sand groove 2"
+          ]
+        }
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        {"name": "Plaque", "volume_mm3": 802966.136},
+        {"name": "Drag", "volume_mm3": 2076445.847, "bbox": {"min": [-88.9, -69.85, -76.2], "max": [266.7, 247.65, 12.7]}},
+        {"name": "Cope", "volume_mm3": 2076568.75, "bbox": {"min": [-88.9, -69.85, -38.1], "max": [266.7, 247.65, 101.6]}}
+      ]
+    }
+  }
+}

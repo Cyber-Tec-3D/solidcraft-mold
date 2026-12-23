@@ -1,0 +1,25 @@
+{
+  "entry": "sand-frames",
+  "design": "plate-with-25-balls.sc",
+  "params": {"parting": "middle"},
+  "expect": {
+    "reply": {
+      "result": {
+        "inside_mm": [254, 254],
+        "parting_z": 10,
+        "drag": {"body": "Drag", "board": "1 x 4", "volume_mm3": 1912575.207},
+        "cope": {"body": "Cope", "board": "1 x 4", "volume_mm3": 1912698.11},
+        "sand_ready": {"kg": 19.8, "liters_rammed": 12.4, "allowance_percent": 10},
+        "checked": {"overlap": false}
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        {"name": "Plate", "volume_mm3": 405301.238},
+        {"name": "Drag", "volume_mm3": 1912575.207},
+        {"name": "Cope", "volume_mm3": 1912698.11}
+      ]
+    }
+  }
+}

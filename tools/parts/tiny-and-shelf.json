@@ -1,0 +1,8 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":10,"width":10,"height":5,"corner":[-5,-5,0],"body_name":"Tiny"}},
+ {"command":"solid.cylinder","params":{"diameter":0.6,"height":7,"base":[0,0,-1],"operation":"cut","targets":["Tiny"]}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":30,"corner":[80,-20,0],"body_name":"Shelf"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":32,"base":[100,0,-1],"operation":"cut","targets":["Shelf"]}},
+ {"command":"solid.box","params":{"length":4,"width":40,"height":36,"corner":[119,-20,1],"operation":"join","targets":["Shelf"]}},
+ {"command":"solid.box","params":{"length":43,"width":40,"height":4,"corner":[80,-20,33],"operation":"join","targets":["Shelf"]}}
+]}

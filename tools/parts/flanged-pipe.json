@@ -1,0 +1,10 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"radius":15,"height":60,"base":[0,0,0],"operation":"new","name":"Pipe","body_name":"Pipe"}},
+ {"command":"solid.cylinder","params":{"radius":27,"height":8,"base":[0,0,0],"operation":"join","name":"Flange 1"}},
+ {"command":"solid.cylinder","params":{"radius":27,"height":8,"base":[0,0,52],"operation":"join","name":"Flange 2"}},
+ {"command":"solid.cylinder","params":{"radius":8,"height":60,"base":[0,0,0],"operation":"cut","name":"Bore"}},
+ {"command":"solid.cylinder","params":{"radius":2.75,"height":60,"base":[14.8492,14.8492,0],"operation":"cut","name":"Bolt hole 1"}},
+ {"command":"solid.cylinder","params":{"radius":2.75,"height":60,"base":[-14.8492,14.8492,0],"operation":"cut","name":"Bolt hole 2"}},
+ {"command":"solid.cylinder","params":{"radius":2.75,"height":60,"base":[-14.8492,-14.8492,0],"operation":"cut","name":"Bolt hole 3"}},
+ {"command":"solid.cylinder","params":{"radius":2.75,"height":60,"base":[14.8492,-14.8492,0],"operation":"cut","name":"Bolt hole 4"}}
+]}

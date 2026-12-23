@@ -1,0 +1,8 @@
+{"commands":[
+ {"command":"sketch.create","params":{"plane":"XY","name":"Casting profile"}},
+ {"command":"sketch.line","params":{"points":[[-84.1375,0],[-84.1375,82.55],[-63.5,82.55],[-63.5,39.6875],[63.5,39.6875],[63.5,82.55],[84.1375,82.55],[84.1375,0]],"closed":true}},
+ {"command":"sketch.finish","params":{}},
+ {"command":"solid.revolve","params":{"axis":"x","angle":360,"name":"Casting","body_name":"Casting","operation":"new"}},
+ {"command":"solid.fillet","params":{"edges":[[63.5,39.6875,0],[-63.5,39.6875,0]],"radius":6.35,"name":"Fillets"}},
+ {"command":"solid.cylinder","params":{"radius":31.75,"height":193.675,"base":[-96.8375,0,0],"axis":"X","operation":"cut","targets":["Casting"],"name":"Bore"}}
+]}

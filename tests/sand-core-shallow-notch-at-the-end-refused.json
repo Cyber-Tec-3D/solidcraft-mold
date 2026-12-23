@@ -1,0 +1,8 @@
+{
+  "entry": "sand-core",
+  "design": "notched-hole-end.sc",
+  "params": {
+    "hole_face": [{"type": "face", "body": "Notched", "point": [-50, 0, 150]}]
+  },
+  "expect": {"error": "invalid_input", "message": "right up to both ends"}
+}
