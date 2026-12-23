@@ -1,0 +1,18 @@
+{"commands":[
+  {"command":"component.create","params":{"name":"First"}},
+  {"command":"file.insert_mesh","params":{"path":"target/mesh-parts/mesh-cube.obj"}},
+  {"command":"body.rename","params":{"body":"Figure","name":"Low"}},
+  {"command":"component.activate","params":{"component":"root"}},
+
+  {"command":"component.create","params":{"name":"Second"}},
+  {"command":"file.insert_mesh","params":{"path":"target/mesh-parts/mesh-cube.obj"}},
+  {"command":"body.rename","params":{"body":"Figure","name":"High"}},
+  {"command":"component.activate","params":{"component":"root"}},
+  {"command":"occurrence.move","params":{"occurrence":"Second","translate":[40,0,20],"move_grounded":true}},
+
+  {"command":"component.create","params":{"name":"Third"}},
+  {"command":"file.insert_mesh","params":{"path":"target/mesh-parts/mesh-cube.obj"}},
+  {"command":"body.rename","params":{"body":"Figure","name":"Sunk in"}},
+  {"command":"component.activate","params":{"component":"root"}},
+  {"command":"occurrence.move","params":{"occurrence":"Third","translate":[5,5,15],"move_grounded":true}}
+]}

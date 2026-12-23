@@ -1,0 +1,46 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-figure-800.sc",
+  "params": {
+    "spout": false,
+    "vents": 0,
+    "bolts": false,
+    "keys": false,
+    "shrink": 2,
+    "parting": "height",
+    "parting_height": 3
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "block_mm": [
+          54.599,
+          54.599,
+          61.74
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        {
+          "name": "Mold top",
+          "closed": true,
+          "volume_mm3": 123361.484
+        },
+        {
+          "name": "Mold bottom",
+          "closed": true,
+          "volume_mm3": 43751.129
+        },
+        {
+          "name": "Figure",
+          "closed": true,
+          "volume_mm3": 15960.047,
+          "measured_by": "mesh",
+          "faces": 800
+        }
+      ]
+    }
+  }
+}

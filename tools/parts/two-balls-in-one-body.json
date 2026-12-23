@@ -1,0 +1,4 @@
+{"commands":[
+ {"command":"solid.sphere","params":{"diameter":16,"center":[-15,0,8],"body_name":"Part"}},
+ {"command":"solid.sphere","params":{"diameter":12,"center":[15,5,22],"operation":"join","targets":["Part"]}}
+]}

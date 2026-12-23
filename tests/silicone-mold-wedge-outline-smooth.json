@@ -1,0 +1,29 @@
+{
+  "entry": "silicone-mold",
+  "design": "wedge.sc",
+  "params": {
+    "shell_method": "outline",
+    "outline_smooth": true,
+    "silicone_wall": 4,
+    "keys": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Wedge, with a 4 mm silicone layer (16.981 ml, about 21 g to mix).",
+        "outline": {
+          "density": "standard",
+          "slabs": 20,
+          "smooth": true
+        },
+        "notes": []
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 120029.19978340124
+      }
+    }
+  }
+}

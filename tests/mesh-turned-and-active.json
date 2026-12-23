@@ -1,0 +1,51 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-turned-and-active.sc",
+  "params": {
+    "body": [
+      "Turned Z"
+    ],
+    "vents": 0,
+    "bolts": false,
+    "keys": false,
+    "parting": "middle"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "block_mm": [
+          64,
+          54,
+          74
+        ],
+        "spout": {
+          "part": "Turned Z",
+          "at": [
+            283,
+            -12.75,
+            62
+          ]
+        }
+      }
+    },
+    "model": {
+      "bodies": [
+        {
+          "name": "Mold top",
+          "closed": true,
+          "volume_mm3": 123667.518
+        },
+        {
+          "name": "Mold bottom",
+          "closed": true,
+          "volume_mm3": 110372
+        },
+        {
+          "name": "Turned Z",
+          "volume_mm3": 20000,
+          "measured_by": "mesh"
+        }
+      ]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of five tools on the
+A SolidCraft plugin that makes molds around a part. Pick the part and one of six tools on the
 **Mold** ribbon tab:
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
@@ -8,6 +8,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of fiv
   follows the part's outline (the SolidWorks Mold Tools kind), several cavities, side actions,
   sprue, runners, gates, ejector pins, cooling, a press frame, and the shot and clamp force.
 - **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
+- **Modular box**: a mold box planned from a reusable, snap-together kit: the pieces, the layers,
+  the kits, and the silicone to mix.
 - **Silicone mold**: a rigid mother mold that hugs the part with a thin layer of silicone
   between them, in two halves with doors for undercuts, so it takes a fraction of the silicone
   a box does.
@@ -37,7 +39,43 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   and vents clear of the key places too.
 - **Checks**: where the halves would lock on the casting (**undercuts**, with which half and
   where), and how much of the part has too little **draft**. *Show draft* colours the part.
+  A parting that would leave a part's cavity closed inside one half is refused.
 - **Lay out for printing** turns the top half over beside the bottom one.
+
+### A mesh as the part
+
+A mesh body (an inserted STL, OBJ or 3MF) can be picked like any other part. The mold is cut with a
+copy of it made into a solid with the same flat facets; the mesh stays as it is, and the result says
+it was a mesh, with its triangles and size: check the size if the file had no units.
+
+Measured with SolidCraft 0.68.0 on one computer busy with other work, with our own test mesh (a sphere
+on a foot, 30 x 30 x 37 mm) and the default settings. A preview takes as long as the run.
+
+| Triangles | What happens |
+|---|---|
+| 800 | made in 1 s |
+| 5,000 | made in 6 s |
+| 9,800 | made in 13 s |
+| 16,380 | made in 34 s |
+| 20,000 | refused at once, nothing is changed |
+
+The limit is what SolidCraft hands a plugin of one body: 16,384 triangles and 8,192 corners. A closed
+mesh in one piece with no hole through it reaches the corners first, at 16,380 triangles. Over the
+limit, two commands get the mesh ready:
+
+1. **Reduce Mesh** (`mesh.reduce`), to 8,000 triangles (our choice: about half the limit, so a run
+   takes about 10 s). It makes a new body, `<name> Reduced`, and leaves the full mesh. Look the
+   reduced one over: fine detail can go.
+2. **Convert Mesh** (`mesh.convert`) on `<name> Reduced`, which makes it a solid. Pick that.
+
+Also refused: a mesh that is not closed (Convert Mesh with Repair on closes its holes), one whose
+parts only touch along an edge (repairing that one can lose volume: join the parts or move them apart
+in a mesh editor), one with no thickness (thicken it in a mesh editor), and one of several separate
+surfaces, apart or one inside another: the mold has one spout a part, so the other pieces would be
+sealed in. Join them in a mesh editor, or insert each as its own file and pick them all. A figure
+nearly always has undercuts, and two rigid halves lock on them: read the undercut note.
+
+The mesh can be in a component, turned or moved any way, and that component can be the active one.
 
 ## Injection mold
 
@@ -124,6 +162,33 @@ design; the inserts keep their own steps.
   two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
+## Modular box
+
+A box planned from a reusable, snap-together mold box kit, instead of a printed one. The first
+preset is the BBDINO adjustable mold housing kit (the preset data is one table, so a second kit
+can be added beside it).
+
+- The part stands **on the base plate**, the open side of the mold down, up is +Z.
+- **Silicone thickness** round and over the part (12.7 mm by default). The tool picks the
+  smallest box in each direction from the kit's pieces, and the number of layers for the fill
+  height.
+- It makes the box walls as **plain bodies** (no snap ridges) and the **silicone block with the
+  part cut out**. The reply gives the pieces ("8 corners, 8 two-inch blocks"), the layers, the
+  kits, and the silicone in ml and grams (**density** a setting, 1.1 by default).
+- It warns that the box has **no bottom** (seal tape, film or a board well), that degassing the
+  silicone in the box needs a box **twice the height** of the silicone, and says how much
+  silicone the box holds round the part.
+- **Estimate the filler** (off by default) says how much of the silicone is in the box's corners
+  and sides, farther from the part than the thickness you chose: **fillers** there save silicone.
+  Silicone in a notch of the part's outline is not counted. The estimate reads the part's
+  triangles, and more than 16,384 of them stop the run: on a very detailed part, turn this off.
+- A **hollow under the part**, open only onto the base plate, and a **cavity sealed inside** the
+  part stay empty: the tool says so and leaves both out of the amount to mix.
+
+The kit is the BBDINO Adjustable & Stackable Mold Housing Kit Mold Box. MoldCraft is **not
+affiliated with BBDINO**; the maker's page:
+<https://bbdino.com/products/bbdino-adjustable-mold-housing-kit-for-silicone-mold-making-plastic-silicone-mold-housing-kit-free-combination-mold-housing-kit-ideal-for-silicone-molds-soap-molds-wax-and-candle-molds-making>
+
 ## Silicone mold
 
 A rigid mother mold with a tight silicone layer, for flexible molds that need far less silicone
@@ -131,16 +196,29 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
 
 - **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold; the
   silicone is a body of its own and its volume gives the **ml and grams to mix**.
-- **Layer built by**: SolidCraft's exact **offset** of the part (smooth), or **stacked outlines**
-  grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
-  through the part are filled), which works on any part. **Automatic** uses the offset unless the part
-  has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
-  **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
-  more of the run's 256 host calls and is checked against them, refusing with the fix if too few would
-  remain). **Smooth the stacked layer** lofts each band between slab sections resampled at equal
-  angles round the part's middle (a simple two-section loft per band, joined), turning the steps into
-  a smooth skin; a slab with several loops or a loop that is not star-shaped around the middle falls
-  back to the steps with a note.
+- **Layer built by**: SolidCraft's exact **offset** of the part (smooth); **stacked outlines**
+  grown from the part's mesh (cells about r/8, at least 0.3 mm, capped at r/3 for large parts;
+  padded so the layer is never thinner than the requested thickness, though it can come out a
+  couple of cells thicker; holes through the part are filled), which works on any part;
+  **smooth / loft**: the stacked outlines lofted smooth in short runs (a few percent fewer host
+  calls than a step layer: 128 against 133 at standard density on the 30 x 20 x 10 block, 180
+  against 193 at high density), refusing before editing when the slab outlines cannot be lofted
+  within tolerance (several loops at one height, or a change too sharp between slabs; use Stacked
+  outlines for steps there); or the **simplified prism**: one extruded shadow of the part, grown by
+  the layer thickness, built from a handful of host calls (37 against 133 for the stacked outlines
+  on that block). The prism keeps the layer at the part's widest silhouette and uses more silicone
+  where the part narrows or is hollow (it takes no picked support or insert faces).
+  **Automatic** uses the offset unless the part has faces from a mesh, a hollow curve tighter than
+  the layer, or more than 100 faces (where the kernel's round offset gets slow or refuses), and then
+  uses the stacked outlines. **Stacked slabs density** is **standard** (20 slabs) or **high** (32
+  slabs, finer steps; it costs more of the run's 256 host calls and is checked against them, refusing
+  with the fix if too few would remain). **Smooth the stacked layer** on Stacked outlines does the
+  same lofting; it samples the slab sections at equal angles in short runs of up to four sections
+  round the part's middle for convex loops, and **for concave loops always** (over 3% under the
+  convex hull) round each loop's own centroid, or at equal arc length round its perimeter when
+  the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned to the one
+  below and every chord is checked against the raw slab loop, so a shape that would be cut
+  inside the layer falls back to the steps with a note.
 - **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
   curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
@@ -248,7 +326,7 @@ tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
-`solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports` and
+`solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports` and
 `solidcraft-mold.sand-frames`; their fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
@@ -256,6 +334,11 @@ sand casting and small injection molds.
 
 ## Limits
 
+- The modular box uses one kit per layer (each layer needs its own four corners) and the blocks
+  go in pairs: one layer of the BBDINO kit makes sides of up to 177.2 mm square (or longer
+  rectangles), so a bigger part is refused with what to do instead. The walls are plain bodies of
+  the right size, not printable copies of the kit's pieces. A part with about a thousand separate
+  hollows underneath (961 worked, 1,024 did not) stops the run: SolidCraft can't cut it out.
 - Several cavities are copies of one part (or one each of up to 4 parts), gated on their -v sides
   (-Y opening along Z). Side actions leave by the layout's outer sides only.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed
@@ -265,6 +348,7 @@ sand casting and small injection molds.
   are yours to make in the sand.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
+- Only the casting mold makes a mesh into a solid. For the other tools, run Convert Mesh first.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
   thin features can be missed.
 - Slides have an angle pin hole and a heel, but no wear plates or gib rails; lifters sit in a

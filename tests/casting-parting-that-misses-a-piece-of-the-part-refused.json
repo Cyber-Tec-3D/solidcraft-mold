@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "two-pieces.sc",
+  "params": {"parting": "height", "parting_height": 10},
+  "expect": {"error": "invalid_input", "message": "misses a piece of it, so the cavity there would be closed inside one half: give a height that opens every piece, such as 16.667 mm"}
+}

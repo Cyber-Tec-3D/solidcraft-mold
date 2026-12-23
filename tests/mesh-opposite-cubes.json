@@ -1,0 +1,12 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-opposite-cubes.sc",
+  "params": {
+    "parting": "middle",
+    "vents": 0
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "`Figure` is a mesh of 2 separate closed surfaces"
+  }
+}

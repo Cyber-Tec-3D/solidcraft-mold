@@ -1,8 +1,9 @@
 //! MoldCraft: makes molds around a part in the open design.
 //!
-//! A command plugin with six entries: a two-part casting mold ([`casting::make`]), an
+//! A command plugin with seven entries: a two-part casting mold ([`casting::make`]), an
 //! injection mold's core and cavity inserts ([`injection::make`]), a silicone pour box
-//! ([`silicone::make`]), a rigid mother mold with a tight silicone layer
+//! ([`silicone::make`]), a mold box planned from a reusable snap-together kit
+//! ([`modular::make`]), a rigid mother mold with a tight silicone layer
 //! ([`silicone_mold::make`]), a stand-alone pour-hole and vent cutter
 //! ([`ports::make_manual`]) and the wooden frames for sand casting ([`flask::make`]).
 //! Everything is built with SolidCraft's own commands (box, combine,
@@ -11,9 +12,9 @@
 //!
 //! 1. copy the part (grown by the shrink allowance) as the cavity;
 //! 2. find the parting plane by sampling the part's cross-section along the pull direction;
-//! 3. box the cavity in with the wall all round and cut the cavity out;
+//! 3. box the cavity in with the wall all round;
 //! 4. cut the pour spout (with a funnel) and air vents up from the part's high points, and the
-//!    clamp bolt holes at the corners;
+//!    clamp bolt holes at the corners, then cut the cavity out;
 //! 5. split the block on the parting plane into a top and a bottom half;
 //! 6. add the registration keys: bumps on the bottom half, matching sockets in the top.
 //!
@@ -34,6 +35,8 @@ mod host;
 mod injection;
 mod layout;
 mod mesh;
+mod mesh_part;
+mod modular;
 mod outline;
 mod parting;
 mod plan;
@@ -57,6 +60,7 @@ impl Guest for Plugin {
             "casting-mold" => Ok(casting::make(&casting::Options::read(&params)?)?.to_string()),
             "injection-mold" => Ok(injection::make(&injection::Options::read(&params)?)?.to_string()),
             "silicone-box" => Ok(silicone::make(&silicone::Options::read(&params)?)?.to_string()),
+            "modular-box" => Ok(modular::make(&modular::Options::read(&params)?)?.to_string()),
             "silicone-mold" => Ok(silicone_mold::make(&silicone_mold::Options::read(&params)?)?.to_string()),
             "mold-ports" => Ok(ports::make_manual(&ports::ManualOptions::read(&params)?)?.to_string()),
             "sand-frames" => Ok(flask::make(&flask::Options::read(&params)?)?.to_string()),
@@ -83,7 +87,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 6);
+        assert_eq!(entries.len(), 7);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -97,6 +101,7 @@ mod tests {
                 "casting-mold" => format!("{:?}", casting::Options::read(p)),
                 "injection-mold" => format!("{:?}", injection::Options::read(p)),
                 "silicone-box" => format!("{:?}", silicone::Options::read(p)),
+                "modular-box" => format!("{:?}", modular::Options::read(p)),
                 "silicone-mold" => format!("{:?}", silicone_mold::Options::read(p)),
                 "mold-ports" => format!("{:?}", ports::ManualOptions::read(p)),
                 "sand-frames" => format!("{:?}", flask::Options::read(p)),

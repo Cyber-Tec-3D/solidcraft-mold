@@ -1,0 +1,51 @@
+{
+  "entry": "modular-box",
+  "design": "plate.sc",
+  "params": {
+    "gap": 2,
+    "estimate_filler": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "kit": "BBDINO adjustable mold housing kit",
+        "part": "Plate",
+        "inside_mm": [
+          126.7,
+          50.8,
+          63.5
+        ],
+        "fill_to": 12,
+        "layers": 1,
+        "pieces": {
+          "corners": 4,
+          "two_inch_blocks": 2,
+          "one_inch_blocks": 2,
+          "kits": 1
+        },
+        "silicone_ml": 57.2,
+        "silicone_g": 63,
+        "corner_ml": 47.3,
+        "summary": "Made a 126.7 x 50.8 mm box, 1 layer (63.5 mm high), round Plate: 4 corners, 2 two-inch blocks, 2 one-inch blocks, 1 kit; mix 63 ml (10 % extra) of silicone",
+        "notes": [
+          "57.2 ml in the box (about 63 g); mix 63 ml, about 69 g (10 % extra), and pour it to 2 mm above the part",
+          "the box holds 57.2 ml of silicone round a 20 ml part",
+          "the box has no bottom: set it on tape, film or a board, sealed well, before you pour",
+          "about 47 ml of the silicone is in the box's corners and sides, more than 2 mm from the part: fillers there save silicone, if they stay at least that far from the part"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        { "name": "Plate" },
+        { "name": "Mold box" },
+        {
+          "name": "Silicone",
+          "volume_mm3": 57236.32,
+          "bbox": { "min": [-63.35, -25.4, 0.0], "max": [63.35, 25.4, 12] }
+        }
+      ]
+    }
+  }
+}

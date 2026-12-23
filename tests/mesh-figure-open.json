@@ -1,0 +1,9 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-figure-open.sc",
+  "params": {},
+  "expect": {
+    "error": "unsupported",
+    "message": "Convert Mesh (mesh.convert) with Repair on"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "commands": [
+    {"command":"solid.box","params":{"length":30,"width":10,"height":4,"corner":[0,0,0],"body_name":"Two legs"}},
+    {"command":"solid.box","params":{"length":6,"width":10,"height":14,"corner":[0,0,4],"operation":"join","targets":["Two legs"]}},
+    {"command":"solid.box","params":{"length":6,"width":10,"height":14,"corner":[24,0,4],"operation":"join","targets":["Two legs"]}}
+  ]
+}

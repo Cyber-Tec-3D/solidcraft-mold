@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-cubes-at-two-heights.sc",
+  "params": {"body": [{"type": "body", "name": "Low"}, {"type": "body", "name": "High"}], "parting": "height", "parting_height": 10},
+  "expect": {"error": "invalid_input", "message": "a parting 10 mm above the lowest part's base misses `High`, so the cavity there would be closed inside one half: give a height that opens every part, such as 20 mm"}
+}
