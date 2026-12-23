@@ -173,9 +173,10 @@ silhouette). The previously refused smoothed and tapered bodies now split:
 | two-legs fallback | smoothed | Y near the centre (auto escalates to split) |
 | pawn | offset | X near the centre (auto escalates); explicit Z splits at 21% near the base |
 
-Auto results: tight one-piece for the prism/offset/tight-fitting bodies and cone/block steps;
-one-piece silhouette for block outline/smooth (silhouette fill share >= 90%) and `Body6 (1)`;
-split for the smoothed/tapered bodies above and any body whose silhouette fill is below 90%.
+Auto results: tight one-piece for the prism/offset/tight-fitting bodies, cone (prism/steps),
+sweep corner steps, ringblock, lid and block outline; one-piece silhouette for block steps and
+block smooth (their narrowest slices fill 90.2-90.4% of the outline) and `Body6 (1)`; split for
+the smoothed/tapered bodies above and any body whose silhouette fill is below 90%.
 
 Commands run before committing (SolidCraft CLI 0.69.1, host minimum 0.68.0):
 `cargo test`, `scripts\build.ps1`, `solidcraft-cli plugin check dist/solidcraft-mold`,
