@@ -37,6 +37,41 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   where), and how much of the part has too little **draft**. *Show draft* colours the part.
 - **Lay out for printing** turns the top half over beside the bottom one.
 
+### A mesh as the part
+
+A mesh body (an inserted STL, OBJ or 3MF) can be picked like any other part. The mold is cut with a
+copy of it made into a solid with the same flat facets; the mesh stays as it is, and the result says
+it was a mesh, with its triangles and size: check the size if the file had no units.
+
+Measured with SolidCraft 0.68.0 on one computer busy with other work, with our own test mesh (a sphere
+on a foot, 30 x 30 x 37 mm) and the default settings. A preview takes as long as the run.
+
+| Triangles | What happens |
+|---|---|
+| 800 | made in 1 s |
+| 5,000 | made in 6 s |
+| 9,800 | made in 13 s |
+| 16,380 | made in 34 s |
+| 20,000 | refused at once, nothing is changed |
+
+The limit is what SolidCraft hands a plugin of one body: 16,384 triangles and 8,192 corners. A closed
+mesh in one piece with no hole through it reaches the corners first, at 16,380 triangles. Over the
+limit, two commands get the mesh ready:
+
+1. **Reduce Mesh** (`mesh.reduce`), to 8,000 triangles (our choice: about half the limit, so a run
+   takes about 10 s). It makes a new body, `<name> Reduced`, and leaves the full mesh. Look the
+   reduced one over: fine detail can go.
+2. **Convert Mesh** (`mesh.convert`) on `<name> Reduced`, which makes it a solid. Pick that.
+
+Also refused: a mesh that is not closed (Convert Mesh with Repair on closes its holes), one whose
+parts only touch along an edge (repairing that one can lose volume: join the parts or move them apart
+in a mesh editor), one with no thickness (thicken it in a mesh editor), and one of several separate
+surfaces, apart or one inside another: the mold has one spout a part, so the other pieces would be
+sealed in. Join them in a mesh editor, or insert each as its own file and pick them all. A figure
+nearly always has undercuts, and two rigid halves lock on them: read the undercut note.
+
+The mesh can be in a component, turned or moved any way, and that component can be the active one.
+
 ## Injection mold
 
 ![Four cavities of a lid, parted at their rims, fed from one sprue: the core insert seen from above](docs/four-cavities.png)
@@ -240,6 +275,7 @@ sand casting and small injection molds.
   roughly. Check the undercut report.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
+- Only the casting mold makes a mesh into a solid. For the other tools, run Convert Mesh first.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
   thin features can be missed.
 - Slides have an angle pin hole and a heel, but no wear plates or gib rails; lifters sit in a

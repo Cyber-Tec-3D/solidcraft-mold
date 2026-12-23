@@ -1,13 +1,14 @@
 //! The two-part casting mold: a block around the part (or parts), split on a flat parting plane,
 //! to pour resin, plaster or wax into.
 //!
-//! 1. copy each part (grown by the shrink allowance) as its cavity;
+//! 1. copy each part (grown by the shrink allowance) as its cavity, made into a solid if it is a
+//!    mesh ([`mesh_part`]);
 //! 2. read the parts' triangles and find the parting plane (the widest section, halfway, a height,
 //!    or a face picked), and where the halves would lock on the casting (undercuts);
-//! 3. box the cavities in with the wall all round and cut them out;
+//! 3. box the cavities in with the wall all round;
 //! 4. pour from the top (world Z, whichever way the mold opens): a spout down to each part's
 //!    highest point, or one sprue and runners along the parting plane to every part; vents up
-//!    from the other high points; clamp bolt holes at the corners;
+//!    from the other high points; clamp bolt holes at the corners; then the cavities are cut out;
 //! 5. split on the parting plane into a top and a bottom half;
 //! 6. registration keys: bumps on the bottom half, matching sockets in the top.
 
@@ -16,6 +17,7 @@ use crate::features;
 use crate::host::{self, run, step};
 use crate::invalid;
 use crate::mesh::{Columns, Mesh};
+use crate::mesh_part::{self, MeshPart};
 use crate::plan::{self, Bounds, Frame, Parting, Side};
 use crate::survey::Survey;
 use serde_json::{Value, json};
@@ -177,21 +179,47 @@ pub fn local_bounds(prepared: &[Prepared], f: Frame) -> Bounds {
 /// Copies each part as its cavity, grown by the shrink allowance about the part's middle, with
 /// its mesh grown the same.
 pub fn prepare(parts: &[String], shrink: f64) -> Result<Vec<Prepared>, PluginError> {
-    let factor = 1.0 + shrink / 100.0;
-    parts
+    parts.iter().map(|part| prepare_solid(part, &host::measured(part)?, shrink)).collect()
+}
+
+/// [`prepare`] for parts that can be meshes too: all of them ready to mold, and which are meshes.
+/// Every part is measured first, so a mesh over the limits or not closed is refused before
+/// anything is made.
+fn prepare_any(parts: &[String], shrink: f64) -> Result<(Vec<Prepared>, Vec<MeshPart>), PluginError> {
+    let bodies = parts.iter().map(|part| host::measured(part)).collect::<Result<Vec<_>, _>>()?;
+    let found = parts.iter().zip(&bodies).map(|(part, body)| mesh_part::find(part, body)).collect::<Result<Vec<_>, _>>()?;
+    let prepared = parts
         .iter()
-        .map(|part| {
-            let (min, max, volume) = host::solid_box(part)?;
-            let mesh = host::part_mesh(part, min, max)?;
-            let cavity = host::copy(part, "Mold cavity")?;
-            let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
-            if shrink > 0.0 {
-                run("solid.scale", json!({"bodies": [cavity], "factor": factor, "origin": centre}))?;
+        .zip(&bodies)
+        .zip(&found)
+        .map(|((part, body), mesh)| match mesh {
+            Some(m) => {
+                let (cavity, mesh) = mesh_part::solid_copy(m, "Mold cavity")?;
+                let size = host::solid_box(&cavity)?;
+                grown(part, cavity, mesh, size, shrink)
             }
-            let grow = |p: [f64; 3]| [0, 1, 2].map(|i| centre[i] + (p[i] - centre[i]) * factor);
-            Ok(Prepared { part: part.clone(), cavity, mesh: mesh.scaled(centre, factor), min: grow(min), max: grow(max), volume: volume * factor.powi(3) })
+            None => prepare_solid(part, body, shrink),
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((prepared, found.into_iter().flatten().collect()))
+}
+
+fn prepare_solid(part: &str, body: &Value, shrink: f64) -> Result<Prepared, PluginError> {
+    let size = host::solid_box_of(part, body)?;
+    let mesh = host::part_mesh(part, size.0, size.1)?;
+    let cavity = host::copy(part, "Mold cavity")?;
+    grown(part, cavity, mesh, size, shrink)
+}
+
+/// A part's cavity and mesh, both the part's size, grown by the shrink allowance.
+fn grown(part: &str, cavity: String, mesh: Mesh, (min, max, volume): ([f64; 3], [f64; 3], f64), shrink: f64) -> Result<Prepared, PluginError> {
+    let factor = 1.0 + shrink / 100.0;
+    let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
+    if shrink > 0.0 {
+        run("solid.scale", json!({"bodies": [cavity], "factor": factor, "origin": centre}))?;
+    }
+    let grow = |p: [f64; 3]| [0, 1, 2].map(|i| centre[i] + (p[i] - centre[i]) * factor);
+    Ok(Prepared { part: part.to_string(), cavity, mesh: mesh.scaled(centre, factor), min: grow(min), max: grow(max), volume: volume * factor.powi(3) })
 }
 
 /// The parting height (w) for the flat choices.
@@ -243,7 +271,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     let parts = host::parts(&o.bodies, true)?;
     step(0.0, "Reading the parts")?;
-    let prepared = prepare(&parts, o.shrink)?;
+    let (prepared, meshes) = prepare_any(&parts, o.shrink)?;
     let all = Mesh::merged(&prepared.iter().map(|p| p.mesh.clone()).collect::<Vec<_>>());
     let local = all.local(f);
     let bounds = local_bounds(&prepared, f);
@@ -254,19 +282,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     check_parting_opens(&survey, parting)?;
     let undercuts = survey.undercuts(|_, _| parting);
 
-    step(0.4, "Cutting the cavity")?;
+    step(0.4, "Making the block")?;
     let blk = plan::block(&bounds, o.wall);
     let (bmin, bmax) = (f.world(blk.min[0], blk.min[1], blk.min[2]), f.world(blk.max[0], blk.max[1], blk.max[2]));
     let (wmin, wmax) = ([0, 1, 2].map(|i| bmin[i].min(bmax[i])), [0, 1, 2].map(|i| bmin[i].max(bmax[i])));
     let mold = host::block(wmin, wmax, "Mold")?;
-    let cavities: Vec<&str> = prepared.iter().map(|p| p.cavity.as_str()).collect();
-    host::cut(&mold, &cavities)?;
 
     // Pouring is by gravity: always down world Z.
-    step(0.55, "Cutting the spouts, vents and bolt holes")?;
+    step(0.55, "Cutting the spouts, vents, bolt holes and cavity")?;
     let pour = Frame::new(2);
     let top_z = wmax[2];
-    let mut notes: Vec<String> = Vec::new();
+    let (mesh_reply, mut notes) = mesh_part::report(&meshes);
     let mut spouts: Vec<Value> = Vec::new();
     let mut vents = 0;
     let hub = if o.pour == Pour::Runners { Some(sprue_hub(&all, &bounds, parting, o)?) } else { None };
@@ -330,6 +356,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         None => 0,
     };
 
+    // The cavities after the holes: each hole cut later would work through all of a detailed
+    // part's faces again (measured with a mesh of 5,000 triangles: 22 s that way, 6 s this way).
+    let cavities: Vec<&str> = prepared.iter().map(|p| p.cavity.as_str()).collect();
+    host::cut(&mold, &cavities)?;
+
     step(0.75, "Splitting the mold")?;
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));
     let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, parting), "normal": f.normal()}}))?;
@@ -371,7 +402,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let (undercut_reply, undercut_note) = features::undercut_report(&survey.grid, f, &undercuts);
     notes.extend(undercut_note);
     let r = plan::round;
-    Ok(json!({
+    let mut reply = json!({
         "summary": format!(
             "Made {top} and {bottom}, a {} x {} x {} mm block round {}, opening along {}.",
             r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2]), parts.join(", "), f.axis_name()
@@ -390,7 +421,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "bolt_holes": bolt_holes,
         "undercuts": undercut_reply,
         "notes": notes,
-    }))
+    });
+    if !mesh_reply.is_empty() {
+        reply["meshes"] = mesh_reply.into();
+    }
+    Ok(reply)
 }
 
 /// Where the sprue meets the runners: the middle of the parts, moved off any part (toward -v)

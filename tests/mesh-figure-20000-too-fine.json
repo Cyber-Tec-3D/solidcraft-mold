@@ -1,0 +1,9 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-figure-20000.sc",
+  "params": {},
+  "expect": {
+    "error": "unsupported",
+    "message": "Two commands fix it: 1. Reduce Mesh (mesh.reduce) on `Figure`"
+  }
+}

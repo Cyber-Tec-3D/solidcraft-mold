@@ -128,10 +128,19 @@ pub fn parts(picked: &[String], several: bool) -> Result<Vec<String>, PluginErro
     }
 }
 
-/// A part's world box, refusing a body that is not a closed solid.
+/// What SolidCraft measures of a body.
+pub fn measured(part: &str) -> Result<Value, PluginError> {
+    let mut measured = run("inspect.measure", json!({"bodies": [part]}))?;
+    measured["bodies"].get_mut(0).map(Value::take).ok_or_else(|| invalid("body", format!("there is no body `{part}`")))
+}
+
+/// A part's world box and volume, refusing a body that is not a closed solid.
 pub fn solid_box(part: &str) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
-    let measured = run("inspect.measure", json!({"bodies": [part]}))?;
-    let body = measured["bodies"].as_array().and_then(|b| b.first()).ok_or_else(|| invalid("body", format!("there is no body `{part}`")))?;
+    solid_box_of(part, &measured(part)?)
+}
+
+/// [`solid_box`] of a body already [`measured`].
+pub fn solid_box_of(part: &str, body: &Value) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
     let volume = body["volume_mm3"].as_f64().unwrap_or(0.0);
     if body["closed"] != true || volume <= 0.0 {
         return Err(PluginError::Unsupported(format!(

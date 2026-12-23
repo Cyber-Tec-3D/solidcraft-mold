@@ -32,7 +32,8 @@ Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's 
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
-- `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/casting.rs`,
+- `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
+  (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs`, `src/silicone.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports`
   entry): one entry each.
 
@@ -76,7 +77,8 @@ design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws 
 ## Rules
 
 - **Add a test for what you fix**: a part made by a command script in `tools/parts/` (rebuild the
-  `.sc` files with `tools/make_test_parts.sh`) and a `tests/<name>.json` case, or a unit test.
+  `.sc` files with `tools/make_test_parts.sh`; mesh parts come from `tools/make_mesh_parts.py`)
+  and a `tests/<name>.json` case, or a unit test.
   Rebuild (`scripts/build.sh`) before `plugin test`: it tests the package, cases included. Where a volume can be worked out by hand (a box mold with no extras), check it.
 - **SolidCraft quirks**: a body renamed to the name of one a join took away comes out "Body1"
   (so working copies get names never used as final ones); sketches a plugin makes can't be
