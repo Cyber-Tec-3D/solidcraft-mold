@@ -1,0 +1,19 @@
+{
+  "entry": "injection-mold",
+  "design": "tag-with-core-variants.sc",
+  "params": {
+    "body": [
+      "Tag"
+    ],
+    "core_block": true,
+    "core_region": [
+      "Core region at the edge"
+    ],
+    "parting": "widest",
+    "cooling": false
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "make the region smaller or move it in"
+  }
+}

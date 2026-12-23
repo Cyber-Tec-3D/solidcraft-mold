@@ -1,0 +1,11 @@
+{
+  "entry": "silicone-mold",
+  "design": "raw-sweep-corner.sc",
+  "params": {
+    "shell_method": "offset"
+  },
+  "expect": {
+    "error": "command_failed",
+    "message": "the offset could not be built"
+  }
+}

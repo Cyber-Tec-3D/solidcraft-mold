@@ -1,0 +1,9 @@
+{
+  "entry": "color-amounts",
+  "design": "checkers-piece.sc",
+  "params": {"pieces": 12, "color": "metal", "metal": "brass"},
+  "expect": {
+    "reply": {"result": {"pieces": 12, "mix_cm3": 61.85, "metal": "brass", "metal_ratio": 2, "metal_density": 8.44, "resin_g": 53.19, "metal_g": 106.37}},
+    "model": {"body_count": 1}
+  }
+}

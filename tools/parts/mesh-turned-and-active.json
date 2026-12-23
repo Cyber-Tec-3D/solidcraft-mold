@@ -1,0 +1,8 @@
+{"commands":[
+  {"command":"component.create","params":{"name":"About Z"}},
+  {"command":"file.insert_mesh","params":{"path":"target/mesh-parts/mesh-pyramid.obj"}},
+  {"command":"body.rename","params":{"body":"Figure","name":"Turned Z"}},
+  {"command":"component.activate","params":{"component":"root"}},
+  {"command":"occurrence.move","params":{"occurrence":"About Z","axis":[0,0,1],"angle":"180 deg","translate":[300,0,0],"move_grounded":true}},
+  {"command":"component.activate","params":{"component":"About Z"}}
+]}

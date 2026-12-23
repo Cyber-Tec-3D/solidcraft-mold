@@ -1,0 +1,22 @@
+{
+  "entry": "sand-core",
+  "design": "holes-to-check.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Post",
+        "point": [
+          -8,
+          0,
+          15
+        ]
+      }
+    ],
+    "print_length": 20
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "sticks into the hole"
+  }
+}

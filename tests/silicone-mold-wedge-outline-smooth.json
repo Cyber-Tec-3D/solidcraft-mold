@@ -10,21 +10,19 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Mold top and Mold bottom round Wedge, with a 4 mm silicone layer (11.774 ml, about 15 g to mix).",
+        "summary": "Made Mold top and Mold bottom round Wedge, with a 4 mm silicone layer (16.92 ml, about 21 g to mix).",
         "outline": {
           "density": "standard",
           "slabs": 20,
-          "smooth": false
+          "smooth": true
         },
-        "notes": [
-          "the outline layer could not be lofted smooth (a slab has several loops, or a loop is not star-shaped around the part's middle): built as steps instead"
-        ]
+        "notes": []
       }
     },
     "model": {
       "body_count": 4,
       "total": {
-        "volume_mm3": 113219.59978340133
+        "volume_mm3": 120029.19978340127
       }
     }
   }

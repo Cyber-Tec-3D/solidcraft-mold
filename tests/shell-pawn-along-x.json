@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "pawn.sc",
+  "params": {"pull": "X"},
+  "expect": {"reply": {"result": {"opens_along": "X", "undercuts": []}}, "model": {"body_count": 3}}
+}

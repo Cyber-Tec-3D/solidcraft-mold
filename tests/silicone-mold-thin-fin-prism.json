@@ -1,0 +1,29 @@
+{
+  "entry": "silicone-mold",
+  "design": "thin-fin.sc",
+  "params": {
+    "shell_method": "prism",
+    "top": "open",
+    "silicone_wall": 4,
+    "keys": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Fin block, with a 4 mm silicone layer (13.767 ml, about 17 g to mix).",
+        "shell_method": "prism",
+        "host_calls": 37,
+        "outline": null,
+        "silicone": {
+          "ml": 13.767
+        }
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 108282.72
+      }
+    }
+  }
+}

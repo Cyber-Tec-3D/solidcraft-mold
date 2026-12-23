@@ -1,0 +1,11 @@
+{"commands":[
+ {"command":"component.create","params":{"name":"Holder","grounded":false}},
+ {"command":"solid.cylinder","params":{"diameter":30,"height":60,"base":[0,0,0],"body_name":"Pipe","operation":"new"}},
+ {"command":"solid.box","params":{"length":6,"width":10,"height":36,"corner":[13,-5,40],"operation":"join","targets":["Pipe"]}},
+ {"command":"solid.box","params":{"length":29,"width":10,"height":4,"corner":[-10,-5,72],"operation":"join","targets":["Pipe"]}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":62,"base":[0,0,-1],"operation":"cut","targets":["Pipe"]}},
+ {"command":"component.activate.parent","params":{}},
+ {"command":"occurrence.move","params":{"occurrence":"Holder:1","axis":[1,0,0],"angle":"180 deg","origin":[0,0,0]}},
+ {"command":"occurrence.move","params":{"occurrence":"Holder:1","translate":[60,20,5],"space":"world"}},
+ {"command":"component.activate","params":{"component":"Holder"}}
+]}

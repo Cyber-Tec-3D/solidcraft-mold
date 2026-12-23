@@ -53,6 +53,19 @@ jobs:
           tar -xzf "$name.tar.gz" --strip-components=1 "$name/solidcraft-cli"
           rm "$name.tar.gz"
 
+      # The workshop listing must give the same version and SolidCraft as plugin.json (AGENTS.md,
+      # Versions and releases).
+      - name: Check the versions agree
+        run: |
+          for pair in 'version version' 'min_host_version min_app_version'; do
+            set -- $pair
+            a=$(jq -r ".$1" plugin.json); b=$(jq -r ".$2" solidcraft-workshop.json)
+            if [ "$a" != "$b" ]; then
+              echo "::error::plugin.json's $1 is $a but solidcraft-workshop.json's $2 is $b: make them the same."
+              exit 1
+            fi
+          done
+
       - name: Check
         run: ./solidcraft-cli plugin check "dist/$PLUGIN_ID"
 
@@ -60,10 +73,11 @@ jobs:
       - name: Check the dialogs
         run: python3 tools/dialog_check.py plugin.json
 
-      # Runs every case in tests/. An entry without a case runs with its defaults; one whose
+      # Runs every case in tests/, in batches of at most 200 (the CLI takes 256 at most), each
+      # with a case for every entry. An entry without a case runs with its defaults; one whose
       # defaults are not enough fails the run.
       - name: Test
-        run: ./solidcraft-cli plugin test "dist/$PLUGIN_ID" --require-cases
+        run: scripts/test.sh ./solidcraft-cli
 
 
       - uses: actions/upload-artifact@v4

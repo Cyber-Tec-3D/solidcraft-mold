@@ -1,0 +1,35 @@
+{"commands":[
+  {"command":"component.create","params":{"name":"About X"}},
+  {"command":"file.insert_mesh","params":{"path":"target/mesh-parts/mesh-pyramid.obj"}},
+  {"command":"body.rename","params":{"body":"Figure","name":"Turned X"}},
+  {"command":"component.activate","params":{"component":"root"}},
+  {"command":"occurrence.move","params":{"occurrence":"About X","axis":[1,0,0],"angle":"180 deg","move_grounded":true}},
+
+  {"command":"component.create","params":{"name":"About Y"}},
+  {"command":"file.insert_mesh","params":{"path":"target/mesh-parts/mesh-pyramid.obj"}},
+  {"command":"body.rename","params":{"body":"Figure","name":"Turned Y"}},
+  {"command":"component.activate","params":{"component":"root"}},
+  {"command":"occurrence.move","params":{"occurrence":"About Y","axis":[0,1,0],"angle":"180 deg","translate":[200,0,0],"move_grounded":true}},
+
+  {"command":"component.create","params":{"name":"About Z"}},
+  {"command":"file.insert_mesh","params":{"path":"target/mesh-parts/mesh-pyramid.obj"}},
+  {"command":"body.rename","params":{"body":"Figure","name":"Turned Z"}},
+  {"command":"component.activate","params":{"component":"root"}},
+  {"command":"occurrence.move","params":{"occurrence":"About Z","axis":[0,0,1],"angle":"180 deg","translate":[300,0,0],"move_grounded":true}},
+
+  {"command":"component.create","params":{"name":"Outer"}},
+  {"command":"component.create","params":{"name":"Inner"}},
+  {"command":"file.insert_mesh","params":{"path":"target/mesh-parts/mesh-pyramid.obj"}},
+  {"command":"body.rename","params":{"body":"Figure","name":"Turned twice"}},
+  {"command":"component.activate","params":{"component":"root"}},
+  {"command":"occurrence.move","params":{"occurrence":"Inner","axis":[0,0,1],"angle":"180 deg","translate":[5,0,0],"move_grounded":true}},
+  {"command":"occurrence.move","params":{"occurrence":"Outer","axis":[1,0,0],"angle":"180 deg","translate":[400,0,0],"move_grounded":true}},
+
+  {"command":"component.create","params":{"name":"Outer 2"}},
+  {"command":"component.create","params":{"name":"Inner 2"}},
+  {"command":"file.insert_mesh","params":{"path":"target/mesh-parts/mesh-pyramid.obj"}},
+  {"command":"body.rename","params":{"body":"Figure","name":"Turned a quarter"}},
+  {"command":"component.activate","params":{"component":"root"}},
+  {"command":"occurrence.move","params":{"occurrence":"Inner 2","axis":[0,0,1],"angle":"90 deg","move_grounded":true}},
+  {"command":"occurrence.move","params":{"occurrence":"Outer 2","axis":[1,0,0],"angle":"180 deg","translate":[500,0,0],"move_grounded":true}}
+]}

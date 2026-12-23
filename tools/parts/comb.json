@@ -1,0 +1,7 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":50,"width":10,"height":4,"corner":[0,0,0],"body_name":"Comb"}},
+ {"command":"solid.box","params":{"length":5,"width":10,"height":31,"corner":[0,0,3],"operation":"join","targets":["Comb"]}},
+ {"command":"solid.box","params":{"length":5,"width":10,"height":31,"corner":[15,0,3],"operation":"join","targets":["Comb"]}},
+ {"command":"solid.box","params":{"length":5,"width":10,"height":31,"corner":[30,0,3],"operation":"join","targets":["Comb"]}},
+ {"command":"solid.box","params":{"length":5,"width":10,"height":31,"corner":[45,0,3],"operation":"join","targets":["Comb"]}}
+]}

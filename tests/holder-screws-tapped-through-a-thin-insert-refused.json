@@ -1,0 +1,18 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "wall": 8.2,
+    "keys": false,
+    "bolts": false
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "make the wall at least 8.25 mm"
+  }
+}

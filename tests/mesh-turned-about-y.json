@@ -1,0 +1,71 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-turned.sc",
+  "params": {
+    "body": [
+      "Turned Y"
+    ],
+    "vents": 0,
+    "bolts": false,
+    "keys": false,
+    "parting": "middle"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "block_mm": [
+          64,
+          54,
+          74
+        ],
+        "spout": {
+          "part": "Turned Y",
+          "at": [
+            180,
+            15,
+            12
+          ]
+        }
+      }
+    },
+    "model": {
+      "bodies": [
+        {
+          "name": "Mold top",
+          "closed": true,
+          "volume_mm3": 109278.223
+        },
+        {
+          "name": "Mold bottom",
+          "closed": true,
+          "volume_mm3": 125372
+        },
+        {
+          "name": "Turned a quarter",
+          "volume_mm3": 20000,
+          "measured_by": "mesh"
+        },
+        {
+          "name": "Turned twice",
+          "volume_mm3": 20000,
+          "measured_by": "mesh"
+        },
+        {
+          "name": "Turned Z",
+          "volume_mm3": 20000,
+          "measured_by": "mesh"
+        },
+        {
+          "name": "Turned Y",
+          "volume_mm3": 20000,
+          "measured_by": "mesh"
+        },
+        {
+          "name": "Turned X",
+          "volume_mm3": 20000,
+          "measured_by": "mesh"
+        }
+      ]
+    }
+  }
+}

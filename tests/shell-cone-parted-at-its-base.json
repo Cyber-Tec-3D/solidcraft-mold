@@ -1,0 +1,9 @@
+{
+  "entry": "shell-mold",
+  "design": "cone.sc",
+  "params": {"wall": 5},
+  "expect": {
+    "reply": {"result": {"parting_plane": {"origin": [0, 0, 0], "normal": [0, 0, 1]}, "undercuts": []}},
+    "model": {"body_count": 3}
+  }
+}

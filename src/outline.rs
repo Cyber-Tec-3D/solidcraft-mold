@@ -1,19 +1,28 @@
 //! The silicone layer without the kernel's offset, for parts the offset refuses (a part made from a
 //! mesh, or with curves tighter than the layer).
 //!
-//! The layer is the part grown by `r` in every direction. It is built from the part's triangles:
-//! the part is cut into slabs along w, and for each slab the cells across (u, v) that lie within
-//! `r` of the part's material in that slab are found, their outer boundary traced and simplified
-//! to a polygon. Each polygon is extruded over its slab, and the slabs, which overlap a little,
-//! are joined. The result is a stack of thin steps rather than a smooth skin, but it is never
-//! off from `r` by more than a grid cell (about r/8, at least 0.3 mm) and it does not depend on the
-//! part's faces being clean.
+//! The layer is the part grown by `r` or more in every direction. It is built from the part's
+//! mesh: the part is cut into slabs along w, and for each slab the cells across (u, v) whose
+//! squares lie within the reach of the part's material cells in that slab are found, their outer
+//! boundary traced and simplified to a polygon. Each polygon is extruded over its slab, and the
+//! slabs, which overlap a little, are joined. Vertical faces and mesh edges mark the cells they
+//! pass through (so fins thinner than a cell are kept), and the reach is padded by the
+//! simplification tolerance (plus the loft-chord tolerance only for layer slabs that will be
+//! lofted), so the grown polygon never comes closer to the part than `r`. Stepped outlines built
+//! without smoothing and the prism skip the loft reserve; the prism traces up to about twice as
+//! fine (never under 0.25 mm, never coarser than the slabs), so its contour stays close to the
+//! requested thickness. Because cells are whole grid blocks, layers can still be up to a couple
+//! of cells thicker. Slab cells are about r/8 (at least 0.3 mm), capped at r/3 for large parts and
+//! coarser only when the grid limit forces it. It does not depend on the part's faces being clean.
 //!
 //! Holes through the part are filled: only the outer boundary of each slab is kept.
 //!
-//! For a smoother layer, [`smooth_sections`] samples the single star-shaped loop of each slab at
-//! equal angles round the part's middle and gives sections for lofts between neighbouring slabs;
-//! `silicone_mold::grown_by_outline` joins those two-section lofts into the layer.
+//! For a smoother layer, [`smooth_sections`] samples each slab's single loop at equal angles
+//! round the part's middle (convex loops) or each loop's centroid, or at equal arc length round
+//! its perimeter as the last resort, checks every vertex and chord against the raw loop and the
+//! pairing against the slab below, lightly smooths the rings (1-2-1 filter, kept only while the
+//! checks pass), and `silicone_mold` lofts the accepted sections in short runs; a loop that
+//! cannot be sampled without cutting into the layer stays stepped instead of being lofted.
 
 use crate::mesh::{Columns, Mesh};
 use crate::plan::Bounds;
@@ -27,41 +36,110 @@ pub struct Slab {
     pub loops: Vec<Vec<(f64, f64)>>,
 }
 
-/// The cell size across (u, v) for the outline grid.
+/// The cell size across (u, v) for the outline grid: about r/8 (at least 0.3 mm) for small and
+/// middle parts, never more than r/3 across (so a large part keeps the layer's accuracy), and
+/// coarsened beyond that only when the grid would pass about 160,000 cells, to stay inside the
+/// guest limits.
 pub fn cell(bounds: &Bounds, r: f64) -> f64 {
     let size = bounds.size(0).max(bounds.size(1));
-    (size / 100.0).max(r / 8.0).max(0.3)
+    let mut c = (size / 100.0).max(r / 8.0).min((r / 3.0).max(0.3)).max(0.3);
+    let cells = |c: f64| ((bounds.size(0) + 4.0 * r) / c + 2.0) * ((bounds.size(1) + 4.0 * r) / c + 2.0);
+    if cells(c) > 160_000.0 {
+        c *= (cells(c) / 160_000.0).sqrt();
+    }
+    c
 }
 
-/// The farthest the grown outline reaches across (u, v) beyond the part's bounds: the sampling
-/// reach plus the cell edge.
+/// Extra reach beyond `r` for a **lofted** layer, in cells: the simplification tolerance (`0.75`),
+/// the loft chord tolerance (`1.0`) and a small safety margin, so a grid cell's guaranteed
+/// clearance minus both still leaves the layer at least `r` thick.
+const REACH_CELLS: f64 = 1.8;
+
+/// Extra reach beyond `r` for a **stepped outline or prism** layer, in cells: these are extruded
+/// from the simplified trace without lofting, so only the simplification tolerance (`0.75`) and a
+/// small margin are needed. Padding them for a loft chord made simple shapes about a cell thicker
+/// than necessary (17% more silicone on a plain block).
+const LAYER_PAD_CELLS: f64 = 0.95;
+
+/// Douglas-Peucker tolerance for the traced outlines, in cells: collapses grid staircases along
+/// curves and corners to straight runs while keeping the layer outside `r` (see `REACH_CELLS`
+/// and `LAYER_PAD_CELLS`).
+const SIMPLIFY_CELLS: f64 = 0.75;
+
+/// The most a loft chord may cut inside its raw slab loop, in cells.
+const CHORD_CELLS: f64 = 1.0;
+
+/// The farthest the grown outline reaches across (u, v) beyond the part's bounds: the material
+/// cell edge, the sampling reach, and the occupied cell edge.
 pub fn extent(bounds: &Bounds, r: f64) -> f64 {
     let c = cell(bounds, r);
-    r + 1.2 * c + c
+    r + REACH_CELLS * c + 2.0 * c
 }
 
-/// The grown part in `count` slabs from `r` below the part to `r` above it. `mesh` is in the frame's
-/// (u, v, w) coordinates.
-pub fn slabs(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize) -> Vec<Slab> {
-    // The part is sampled at cell centres, up to a cell inside its surface, and a cell's edge is half
-    // a cell from its centre: the reach allows for it, so the layer comes out within a cell of `r`.
-    let c = cell(bounds, r);
-    let reach = r + 1.2 * c;
-    let (u0, v0) = (bounds.min[0] - reach - c, bounds.min[1] - reach - c);
-    let nx = ((bounds.size(0) + 2.0 * (reach + c)) / c).ceil() as usize + 1;
-    let ny = ((bounds.size(1) + 2.0 * (reach + c)) / c).ceil() as usize + 1;
-    let columns = Columns::new(mesh);
-    let runs: Vec<Vec<(f64, f64)>> = (0..nx * ny).map(|k| columns.runs(u0 + ((k / ny) as f64 + 0.5) * c, v0 + ((k % ny) as f64 + 0.5) * c)).collect();
-    let steps = (reach / c).floor() as i64;
+/// Whether the outline grid is fine enough for a layer that keeps its accuracy: cells no larger
+/// than half the layer thickness. Larger parts can still use the exact offset or a thicker layer.
+pub fn resolution_ok(bounds: &Bounds, r: f64) -> bool {
+    cell(bounds, r) <= 0.5 * r + 1e-9
+}
+
+/// The prism uses a grid up to about twice as fine as the slabs: its shadow is one flat
+/// extrusion, so a finer contour is cheap (only boundary material cells are stamped) and keeps
+/// the conservative padding and whole-cell footprint overshoot small on simple shapes. Never finer
+/// than 0.25 mm or coarser than the slab grid, and coarsened only when the grid would pass about
+/// 160,000 cells.
+pub fn prism_cell(bounds: &Bounds, r: f64) -> f64 {
+    let mut c = (cell(bounds, r) * 0.5).max(0.25);
+    let e = extent(bounds, r);
+    let cells = |c: f64| ((bounds.size(0) + 2.0 * e) / c + 2.0) * ((bounds.size(1) + 2.0 * e) / c + 2.0);
+    if cells(c) > 160_000.0 {
+        c *= (cells(c) / 160_000.0).sqrt();
+    }
+    c.min(cell(bounds, r))
+}
+
+/// A helper: the offsets (in cells) of grid cells whose square is within `reach` of the material
+/// cell's square, with the vertical reach left at that horizontal separation. Distance is between
+/// the cell squares, not their centres, so a cell next to a material cell covers its full reach
+/// (no half-cell or diagonal slip at corners).
+fn near_offsets(reach: f64, c: f64) -> Vec<(i64, i64, f64)> {
+    let lim = (reach / c).floor() as i64 + 1;
     let mut near: Vec<(i64, i64, f64)> = Vec::new();
-    for di in -steps..=steps {
-        for dj in -steps..=steps {
-            let d2 = ((di * di + dj * dj) as f64) * c * c;
-            if d2 <= reach * reach {
-                near.push((di, dj, (reach * reach - d2).sqrt()));
+    for di in -lim..=lim {
+        for dj in -lim..=lim {
+            let gx = (di.abs() - 1).max(0) as f64 * c;
+            let gy = (dj.abs() - 1).max(0) as f64 * c;
+            let d2 = gx * gx + gy * gy;
+            if d2 <= reach * reach + 1e-12 {
+                near.push((di, dj, (reach * reach - d2).max(0.0).sqrt()));
             }
         }
     }
+    near
+}
+
+/// The grown part in `count` slabs from `r` below the part to `r` above it, padded for a lofted
+/// layer (simplification + loft chord). `mesh` is in the frame's (u, v, w) coordinates.
+pub fn slabs(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize) -> Vec<Slab> {
+    slabs_with_pad(mesh, bounds, r, count, REACH_CELLS)
+}
+
+/// The grown part in `count` stepped slabs, padded only for the trace simplification (no loft
+/// chord reserve): the smaller conservative layer for Stacked outlines without smoothing. Steps
+/// kept when a smooth sampling is refused keep the loft-padded [`slabs`] (so the fallback is the
+/// same thickness as before the request, not thinner). When the trimmed trace would need more
+/// host calls than the run allows, `silicone_mold` falls back to [`slabs`] if that merges loops.
+pub fn layer_slabs(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize) -> Vec<Slab> {
+    slabs_with_pad(mesh, bounds, r, count, LAYER_PAD_CELLS)
+}
+
+fn slabs_with_pad(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize, pad: f64) -> Vec<Slab> {
+    let c = cell(bounds, r);
+    let reach = r + pad * c;
+    let (u0, v0) = (bounds.min[0] - extent(bounds, r), bounds.min[1] - extent(bounds, r));
+    let nx = ((bounds.size(0) + 2.0 * extent(bounds, r)) / c).ceil() as usize + 1;
+    let ny = ((bounds.size(1) + 2.0 * extent(bounds, r)) / c).ceil() as usize + 1;
+    let runs = material_runs(mesh, u0, v0, c, nx, ny);
+    let near = near_offsets(reach, c);
     let (w_lo, w_hi) = (bounds.min[2] - r, bounds.max[2] + r);
     let dz = (w_hi - w_lo) / count.max(1) as f64;
     let any_material = runs.iter().any(|r| !r.is_empty());
@@ -84,23 +162,230 @@ pub fn slabs(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize) -> Vec<Slab> {
         .collect()
 }
 
-/// Smooth sections for a lofted layer: the slabs must each have one loop, star-shaped around the
-/// part's middle, and every loop is sampled at the same `samples` angles round that middle. Gives
-/// (w, loop) from the bottom of the layer to its top: a cap at each end and one section at the
-/// middle of each slab. `None` when the slabs cannot be matched point for point (several loops in
-/// a slab, or a loop a ray from the middle meets more than once), so the caller keeps the steps.
-pub fn smooth_sections(slabs: &[Slab], bounds: &Bounds, samples: usize) -> Option<Vec<(f64, Vec<(f64, f64)>)>> {
+/// The part's shadow across (u, v), grown by `r` all round, as its outer outlines: the prism
+/// method's one-piece layer. A cell is occupied when its square is within `reach` of a material
+/// cell's square; the same cell marking and trace as [`slabs`], taken over the whole height at
+/// once instead of slab by slab, on the finer [`prism_cell`] grid and with the smaller
+/// stepped-layer pad (no loft chord). Holes are filled, and the prism runs from `r` below the part
+/// to `r` above it, so the layer keeps at least `r` at the widest silhouette and uses more
+/// silicone where the part narrows.
+pub fn prism(mesh: &Mesh, bounds: &Bounds, r: f64) -> Vec<Vec<(f64, f64)>> {
+    let c = prism_cell(bounds, r);
+    let reach = r + LAYER_PAD_CELLS * c;
+    let (u0, v0) = (bounds.min[0] - extent(bounds, r), bounds.min[1] - extent(bounds, r));
+    let nx = ((bounds.size(0) + 2.0 * extent(bounds, r)) / c).ceil() as usize + 1;
+    let ny = ((bounds.size(1) + 2.0 * extent(bounds, r)) / c).ceil() as usize + 1;
+    let runs = material_runs(mesh, u0, v0, c, nx, ny);
+    let material: Vec<bool> = runs.iter().map(|r| !r.is_empty()).collect();
+    let near = near_offsets(reach, c);
+    // Every material cell is occupied; a cell outside gets marked by the nearest material cells,
+    // which sit on the material boundary, so only boundary material cells need to stamp offsets.
+    let mut occupied = material.clone();
+    if material.iter().any(|&m| m) {
+        let at = |i: i64, j: i64| i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < ny && material[i as usize * ny + j as usize];
+        for i in 0..nx as i64 {
+            for j in 0..ny as i64 {
+                if !at(i, j) || (at(i - 1, j) && at(i + 1, j) && at(i, j - 1) && at(i, j + 1)) {
+                    continue;
+                }
+                for &(di, dj, _) in &near {
+                    let (a, b) = (i + di, j + dj);
+                    if a >= 0 && b >= 0 && (a as usize) < nx && (b as usize) < ny {
+                        occupied[a as usize * ny + b as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    trace(&occupied, nx, ny, (u0, v0), c)
+}
+
+/// The part's material along w in every grid cell: a vertical column at each cell's centre gives
+/// exact runs, and every cell a mesh edge touches (even where no centre column hits it, as for a
+/// fin thinner than a cell) gets that edge's w range; vertical triangles give their full w span.
+/// Runs are sorted and overlapping ones merged.
+fn material_runs(mesh: &Mesh, u0: f64, v0: f64, c: f64, nx: usize, ny: usize) -> Vec<Vec<(f64, f64)>> {
+    let columns = Columns::new(mesh);
+    let mut runs: Vec<Vec<(f64, f64)>> = (0..nx * ny).map(|k| columns.runs(u0 + ((k / ny) as f64 + 0.5) * c, v0 + ((k % ny) as f64 + 0.5) * c)).collect();
+    for t in &mesh.triangles {
+        let [a, b, d] = t.map(|i| mesh.points[i]);
+        mark_triangle(&mut runs, u0, v0, c, nx, ny, a, b, d);
+    }
+    for cell_runs in &mut runs {
+        if cell_runs.len() > 1 {
+            cell_runs.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.total_cmp(&q.1)));
+            let mut merged: Vec<(f64, f64)> = Vec::with_capacity(cell_runs.len());
+            for &(lo, hi) in cell_runs.iter() {
+                if let Some(last) = merged.last_mut() && lo <= last.1 + 1e-9 {
+                    last.1 = last.1.max(hi);
+                } else {
+                    merged.push((lo, hi));
+                }
+            }
+            *cell_runs = merged;
+        }
+    }
+    runs
+}
+
+/// Marks the grid cells a triangle's edges pass through; a vertical wall (projected to a line)
+/// marks its cells with the triangle's whole w span, so a thin wall thinner than a cell is never
+/// skipped, while any other triangle marks each edge's cells with the edge's w range in that
+/// cell (its projected interior cells hold centre columns that see the part already). Keeping
+/// the edge range, rather than the triangle's full span, avoids swelling slanted walls (a cone's
+/// side) into their whole projected wedge.
+fn mark_triangle(runs: &mut [Vec<(f64, f64)>], u0: f64, v0: f64, c: f64, nx: usize, ny: usize, a: [f64; 3], b: [f64; 3], d: [f64; 3]) {
+    let area2 = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
+    let span = if area2.abs() <= 1e-12 {
+        Some((a[2].min(b[2]).min(d[2]), a[2].max(b[2]).max(d[2])))
+    } else {
+        None
+    };
+    for (p, q) in [(a, b), (b, d), (d, a)] {
+        mark_segment(runs, u0, v0, c, nx, ny, p, q, span);
+    }
+}
+
+/// Marks the cells that a 2D segment passes through, with the w range the segment has inside each
+/// (or `span` when the caller gives the range to use).
+fn mark_segment(runs: &mut [Vec<(f64, f64)>], u0: f64, v0: f64, c: f64, nx: usize, ny: usize, p: [f64; 3], q: [f64; 3], span: Option<(f64, f64)>) {
+    let (u_min, u_max) = (p[0].min(q[0]), p[0].max(q[0]));
+    let (v_min, v_max) = (p[1].min(q[1]), p[1].max(q[1]));
+    if u_max < u0 || v_max < v0 || u_min > u0 + nx as f64 * c || v_min > v0 + ny as f64 * c {
+        return;
+    }
+    let i0 = (((u_min - u0) / c).floor() as i64).clamp(0, nx as i64 - 1);
+    let i1 = (((u_max - u0) / c).floor() as i64).clamp(0, nx as i64 - 1);
+    let j0 = (((v_min - v0) / c).floor() as i64).clamp(0, ny as i64 - 1);
+    let j1 = (((v_max - v0) / c).floor() as i64).clamp(0, ny as i64 - 1);
+    for i in i0..=i1 {
+        for j in j0..=j1 {
+            if let Some((t0, t1)) = clip_segment_to_cell(p, q, u0 + i as f64 * c, v0 + j as f64 * c, c) {
+                let (lo, hi) = match span {
+                    Some(s) => s,
+                    None => {
+                        let z0 = p[2] + (q[2] - p[2]) * t0;
+                        let z1 = p[2] + (q[2] - p[2]) * t1;
+                        (z0.min(z1), z0.max(z1))
+                    }
+                };
+                runs[i as usize * ny + j as usize].push((lo, hi));
+            }
+        }
+    }
+}
+
+/// Liang-Barsky: the parameter range [t0, t1] of the 2D segment p-q inside the square
+/// [x0, x0 + c] x [y0, y0 + c] (touching counts), or `None`.
+fn clip_segment_to_cell(p: [f64; 3], q: [f64; 3], x0: f64, y0: f64, c: f64) -> Option<(f64, f64)> {
+    let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+    let eps = 1e-12;
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+    let edges = [(-dx, p[0] - x0), (dx, x0 + c - p[0]), (-dy, p[1] - y0), (dy, y0 + c - p[1])];
+    for (pk, qk) in edges {
+        if pk.abs() < 1e-15 {
+            if qk < -eps {
+                return None;
+            }
+        } else {
+            let r = qk / pk;
+            if pk < 0.0 {
+                if r > t1 + eps {
+                    return None;
+                }
+                t0 = t0.max(r);
+            } else {
+                if r < t0 - eps {
+                    return None;
+                }
+                t1 = t1.min(r);
+            }
+        }
+    }
+    if t0 <= t1 + 1e-9 {
+        Some((t0.clamp(0.0, 1.0), t1.clamp(0.0, 1.0)))
+    } else {
+        None
+    }
+}
+
+/// Smooth sections for a lofted layer: the slabs must each have one loop, and every loop is
+/// sampled at the same `samples` equal angles around one centre. Convex loops are sampled round
+/// the bounds' middle first (one shared centre keeps the points paired from slab to slab), then
+/// round each slab's own area centroid, then at equal arc length round each loop's perimeter from
+/// its lowest-x vertex; concave loops (a sweep corner, tabs, notches; over 3% under their convex
+/// hull) skip the bounds middle. Each trial's rings are aligned to the one below by the cyclic
+/// shift that pairs their points best, then checked against the raw slab loop (vertices and
+/// chords; a chord that cuts into the layer by more than `CHORD_CELLS * cell`, or a paired jump
+/// over 20 cells between neighbouring sections, rejects that sampling). The accepted rings are
+/// passed through a 1-2-1 cyclic filter that removes grid staircase ripple while the same checks
+/// still hold. `None` when the slabs cannot be matched point for point (several loops in a slab)
+/// or no sampling passes, so the caller keeps the steps or refuses.
+pub fn smooth_sections(slabs: &[Slab], bounds: &Bounds, samples: usize, cell: f64) -> Option<Vec<(f64, Vec<(f64, f64)>)>> {
     if slabs.len() < 3 || samples < 8 || slabs.iter().any(|s| s.loops.len() != 1) {
         return None;
     }
+    let tol = CHORD_CELLS * cell;
+    let max_jump = 20.0 * cell;
     let centre = (bounds.mid(0), bounds.mid(1));
-    let mut loops: Vec<Vec<(f64, f64)>> = Vec::with_capacity(slabs.len());
-    for s in slabs {
-        let mut poly = s.loops[0].clone();
-        if signed_area(&poly) < 0.0 {
-            poly.reverse();
+    let polys: Vec<Vec<(f64, f64)>> = slabs.iter().map(|s| oriented(&s.loops[0])).collect();
+    let concave = polys.iter().any(|p| is_concave(p));
+    let validate = |mut rings: Vec<Vec<(f64, f64)>>| -> Option<Vec<Vec<(f64, f64)>>> {
+        if rings.len() != slabs.len() {
+            return None;
         }
-        loops.push(resample_star(&poly, centre, samples)?);
+        let m = rings.first()?.len();
+        if m < 3 || rings.iter().any(|r| r.len() != m) {
+            return None;
+        }
+        align_rings(&mut rings);
+        for (k, ring) in rings.iter().enumerate() {
+            if ring_cut(ring, &polys[k]) > tol {
+                return None;
+            }
+        }
+        for k in 1..rings.len() {
+            let mut far = 0.0f64;
+            for j in 0..m {
+                let (p, q) = (rings[k - 1][j], rings[k][j]);
+                far = far.max((q.0 - p.0).hypot(q.1 - p.1));
+            }
+            if far > max_jump {
+                return None;
+            }
+        }
+        Some(rings)
+    };
+    let try_perimeters = || -> Option<Vec<Vec<(f64, f64)>>> {
+        let mut count = samples;
+        while count <= 384 {
+            if let Some(rings) = resample_perimeters(slabs, count).and_then(&validate) {
+                return Some(rings);
+            }
+            count *= 2;
+        }
+        None
+    };
+    let raw_loops = if !concave {
+        resample_around(slabs, centre, samples)
+            .and_then(&validate)
+            .or_else(|| resample_centroids(slabs, samples).and_then(&validate))
+            .or_else(try_perimeters)?
+    } else {
+        resample_centroids(slabs, samples)
+            .and_then(&validate)
+            .or_else(try_perimeters)?
+    };
+    // Laplacian smoothing of the sampled rings removes the grid staircase ripple. Keep the most
+    // smoothing that still passes the inward-cut and paired-jump checks against the raw loops.
+    let mut loops = raw_loops;
+    for passes in [2usize, 1] {
+        let smoothed: Vec<Vec<(f64, f64)>> = loops.iter().map(|r| smooth_ring(r, passes)).collect();
+        if let Some(ok) = validate(smoothed.clone()) {
+            loops = ok;
+            break;
+        }
     }
     let mut out: Vec<(f64, Vec<(f64, f64)>)> = Vec::with_capacity(slabs.len() + 2);
     out.push((slabs[0].w0, loops[0].clone()));
@@ -109,6 +394,287 @@ pub fn smooth_sections(slabs: &[Slab], bounds: &Bounds, samples: usize) -> Optio
     }
     out.push((slabs[slabs.len() - 1].w1, loops[loops.len() - 1].clone()));
     Some(out)
+}
+
+/// Rotates every ring to the cyclic shift that pairs its points best with the ring before it, so a
+/// sampling start that jumps between slabs (a tab moving the lowest-x vertex) cannot twist the loft.
+fn align_rings(rings: &mut [Vec<(f64, f64)>]) {
+    let m = rings.first().map_or(0, Vec::len);
+    if m < 3 || rings.iter().any(|r| r.len() != m) {
+        return;
+    }
+    for k in 1..rings.len() {
+        let (head, tail) = rings.split_at_mut(k);
+        let prev = &head[k - 1];
+        let cur = &mut tail[0];
+        let mut best = 0usize;
+        let mut far = f64::INFINITY;
+        for s in 0..m {
+            let mut d = 0.0f64;
+            for j in 0..m {
+                let q = cur[(j + s) % m];
+                let p = prev[j];
+                d += (q.0 - p.0).powi(2) + (q.1 - p.1).powi(2);
+            }
+            if d < far {
+                far = d;
+                best = s;
+            }
+        }
+        cur.rotate_left(best);
+    }
+}
+
+/// The deepest a ring cuts inside the raw loop `poly`: its chords and its own vertices (0 when
+/// they stay outside or on the raw loop).
+fn ring_cut(ring: &[(f64, f64)], poly: &[(f64, f64)]) -> f64 {
+    let mut worst = chord_cut(ring, poly);
+    for &p in ring {
+        if point_in_polygon(p, poly) {
+            worst = worst.max(distance_to_polygon(p, poly));
+        }
+    }
+    worst
+}
+
+/// One closed ring smoothed by `passes` cycles of a 1-2-1 (binomial) filter, which removes the
+/// high-frequency grid staircase while keeping the ring clockwise/anticlockwise and its points
+/// paired around the loop.
+fn smooth_ring(ring: &[(f64, f64)], passes: usize) -> Vec<(f64, f64)> {
+    let m = ring.len();
+    if m < 3 {
+        return ring.to_vec();
+    }
+    let mut cur = ring.to_vec();
+    for _ in 0..passes {
+        let mut next = Vec::with_capacity(m);
+        for j in 0..m {
+            let a = cur[(j + m - 1) % m];
+            let b = cur[j];
+            let c = cur[(j + 1) % m];
+            next.push(((a.0 + 2.0 * b.0 + c.0) * 0.25, (a.1 + 2.0 * b.1 + c.1) * 0.25));
+        }
+        cur = next;
+    }
+    cur
+}
+
+/// The deepest a chord of `ring` cuts inside the raw loop `poly` (0 when every chord stays outside
+/// or on the raw loop).
+fn chord_cut(ring: &[(f64, f64)], poly: &[(f64, f64)]) -> f64 {
+    let m = ring.len();
+    let mut worst = 0.0f64;
+    for j in 0..m {
+        let (a, b) = (ring[j], ring[(j + 1) % m]);
+        for t in [0.25, 0.5, 0.75] {
+            let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            if point_in_polygon(p, poly) {
+                worst = worst.max(distance_to_polygon(p, poly));
+            }
+        }
+    }
+    worst
+}
+
+/// Ray casting: is `p` inside the closed polygon `poly`?
+fn point_in_polygon(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Distance from `p` to the nearest edge of the polygon `poly`.
+fn distance_to_polygon(p: (f64, f64), poly: &[(f64, f64)]) -> f64 {
+    let n = poly.len();
+    let mut best = f64::INFINITY;
+    for k in 0..n {
+        let (a, b) = (poly[k], poly[(k + 1) % n]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 1e-18 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        best = best.min((p.0 - (a.0 + dx * t)).hypot(p.1 - (a.1 + dy * t)));
+    }
+    best
+}
+
+/// True when the loop is meaningfully concave: its convex hull is larger than the loop by more
+/// than 3% of the hull's area. Small staircase steps left by the grid trace on a convex part stay
+/// under that, so only real notches, corners and arcs count.
+fn is_concave(poly: &[(f64, f64)]) -> bool {
+    let hull = convex_hull(poly);
+    if hull.len() < 3 {
+        return false;
+    }
+    let hull_area = signed_area(&hull).abs();
+    let area = signed_area(poly).abs();
+    hull_area > 1e-12 && hull_area - area > 0.03 * hull_area
+}
+
+/// Andrew's monotone chain: the convex hull of a set of points, counter-clockwise.
+fn convex_hull(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut pts = points.to_vec();
+    pts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12);
+    if pts.len() < 3 {
+        return pts;
+    }
+    let mut lower: Vec<(f64, f64)> = Vec::new();
+    for &p in &pts {
+        while lower.len() >= 2 {
+            let (a, b) = (lower[lower.len() - 2], lower[lower.len() - 1]);
+            if (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0) <= 0.0 {
+                lower.pop();
+            } else {
+                break;
+            }
+        }
+        lower.push(p);
+    }
+    let mut upper: Vec<(f64, f64)> = Vec::new();
+    for &p in pts.iter().rev() {
+        while upper.len() >= 2 {
+            let (a, b) = (upper[upper.len() - 2], upper[upper.len() - 1]);
+            if (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0) <= 0.0 {
+                upper.pop();
+            } else {
+                break;
+            }
+        }
+        upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+/// A loop made counter-clockwise.
+fn oriented(ring: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut poly = ring.to_vec();
+    if signed_area(&poly) < 0.0 {
+        poly.reverse();
+    }
+    poly
+}
+
+/// The equal-angle and equal-arc-length sampling directions.
+fn uniform_angles(samples: usize) -> Vec<f64> {
+    let tau = 2.0 * std::f64::consts::PI;
+    (0..samples).map(|j| tau * j as f64 / samples as f64).collect()
+}
+
+/// Every slab's single loop resampled around one shared `centre` at equal angles.
+fn resample_around(slabs: &[Slab], centre: (f64, f64), samples: usize) -> Option<Vec<Vec<(f64, f64)>>> {
+    let angles = uniform_angles(samples);
+    slabs
+        .iter()
+        .map(|s| resample_star_angles(&oriented(&s.loops[0]), centre, &angles))
+        .collect()
+}
+
+/// Every slab's single loop resampled around its own area centroid (moving with the shape) at
+/// equal angles: for concave loops the part's middle lies outside of (a sweep corner).
+fn resample_centroids(slabs: &[Slab], samples: usize) -> Option<Vec<Vec<(f64, f64)>>> {
+    let angles = uniform_angles(samples);
+    let mut out: Vec<Vec<(f64, f64)>> = Vec::with_capacity(slabs.len());
+    for s in slabs {
+        let poly = oriented(&s.loops[0]);
+        let c = area_centroid(&poly)?;
+        out.push(resample_star_angles(&poly, c, &angles)?);
+    }
+    Some(out)
+}
+
+/// Every slab's single loop resampled at equal arc length from its lowest-x (then lowest-y) vertex,
+/// counter-clockwise: the last fallback for loops with notches or tabs that no single centre sees
+/// whole. Consecutive loops keep their points in perimeter order.
+fn resample_perimeters(slabs: &[Slab], samples: usize) -> Option<Vec<Vec<(f64, f64)>>> {
+    let mut out: Vec<Vec<(f64, f64)>> = Vec::with_capacity(slabs.len());
+    for s in slabs {
+        let poly = oriented(&s.loops[0]);
+        out.push(resample_loop(&poly, samples, loop_start(&poly))?);
+    }
+    Some(out)
+}
+
+/// Index of the loop vertex with the lowest x, then the lowest y: the same start for every slab
+/// while the outline keeps its left side, so the sections stay paired in perimeter order.
+fn loop_start(poly: &[(f64, f64)]) -> usize {
+    let mut start = 0usize;
+    for k in 1..poly.len() {
+        let (a, b) = (poly[k], poly[start]);
+        if a.0 < b.0 - 1e-12 || ((a.0 - b.0).abs() <= 1e-12 && a.1 < b.1 - 1e-12) {
+            start = k;
+        }
+    }
+    start
+}
+
+/// Samples a closed counter-clockwise loop at `samples` equal arc-length steps from vertex `start`.
+fn resample_loop(poly: &[(f64, f64)], samples: usize, start: usize) -> Option<Vec<(f64, f64)>> {
+    let n = poly.len();
+    if n < 3 || samples < 3 {
+        return None;
+    }
+    let start = start % n;
+    let mut seg: Vec<f64> = Vec::with_capacity(n);
+    let mut per = 0.0;
+    for k in 0..n {
+        let a = poly[(start + k) % n];
+        let b = poly[(start + k + 1) % n];
+        let l = (b.0 - a.0).hypot(b.1 - a.1);
+        seg.push(l);
+        per += l;
+    }
+    if per <= 1e-9 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(samples);
+    let mut k = 0usize;
+    let mut acc = 0.0f64;
+    for j in 0..samples {
+        let target = per * j as f64 / samples as f64;
+        while k + 1 < n && acc + seg[k] < target {
+            acc += seg[k];
+            k += 1;
+        }
+        let a = poly[(start + k) % n];
+        let b = poly[(start + k + 1) % n];
+        let t = if seg[k] > 1e-12 { ((target - acc) / seg[k]).clamp(0.0, 1.0) } else { 0.0 };
+        out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+    }
+    Some(out)
+}
+
+/// The area centroid of a counter-clockwise simple polygon; `None` when its area is zero.
+fn area_centroid(poly: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let n = poly.len();
+    let mut a = 0.0;
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for k in 0..n {
+        let p = poly[k];
+        let q = poly[(k + 1) % n];
+        let cross = p.0 * q.1 - q.0 * p.1;
+        a += cross;
+        cx += (p.0 + q.0) * cross;
+        cy += (p.1 + q.1) * cross;
+    }
+    if a.abs() < 1e-12 {
+        return None;
+    }
+    Some((cx / (3.0 * a), cy / (3.0 * a)))
 }
 
 fn signed_area(p: &[(f64, f64)]) -> f64 {
@@ -120,16 +686,16 @@ fn cross2(a: (f64, f64), b: (f64, f64)) -> f64 {
     a.0 * b.1 - a.1 * b.0
 }
 
-/// Samples a simple polygon star-shaped around `centre` at `samples` equal angles, starting from +u.
-/// A ray that misses the boundary, or meets it at two different distances, gives `None`.
-fn resample_star(poly: &[(f64, f64)], centre: (f64, f64), samples: usize) -> Option<Vec<(f64, f64)>> {
+/// Samples a simple polygon star-shaped around `centre` at the given directions (ascending),
+/// starting from +u. A ray that misses the boundary, or meets it at two different distances,
+/// gives `None`.
+fn resample_star_angles(poly: &[(f64, f64)], centre: (f64, f64), angles: &[f64]) -> Option<Vec<(f64, f64)>> {
     let n = poly.len();
-    if n < 3 {
+    if n < 3 || angles.len() < 3 {
         return None;
     }
-    let mut out = Vec::with_capacity(samples);
-    for j in 0..samples {
-        let angle = 2.0 * std::f64::consts::PI * j as f64 / samples as f64;
+    let mut out = Vec::with_capacity(angles.len());
+    for &angle in angles {
         let dir = (angle.cos(), angle.sin());
         let mut hits: Vec<f64> = Vec::new();
         for k in 0..n {
@@ -148,7 +714,7 @@ fn resample_star(poly: &[(f64, f64)], centre: (f64, f64), samples: usize) -> Opt
             }
         }
         hits.sort_by(f64::total_cmp);
-        hits.dedup_by(|x, y| (*x - *y).abs() < 1e-6);
+        hits.dedup_by(|x, y| (*x - *y).abs() <= 1e-7 * x.abs().max(y.abs()).max(1.0));
         if hits.len() != 1 {
             return None;
         }
@@ -156,6 +722,16 @@ fn resample_star(poly: &[(f64, f64)], centre: (f64, f64), samples: usize) -> Opt
         out.push((centre.0 + r * dir.0, centre.1 + r * dir.1));
     }
     Some(out)
+}
+
+/// Samples a simple polygon star-shaped around `centre` at `samples` equal angles (starting from
+/// +u); used by the unit tests and the simple checks.
+#[cfg(test)]
+fn resample_star(poly: &[(f64, f64)], centre: (f64, f64), samples: usize) -> Option<Vec<(f64, f64)>> {
+    let angles: Vec<f64> = (0..samples)
+        .map(|j| 2.0 * std::f64::consts::PI * j as f64 / samples as f64)
+        .collect();
+    resample_star_angles(poly, centre, &angles)
 }
 
 type Vertex = (i64, i64);
@@ -210,7 +786,7 @@ fn trace(occupied: &[bool], nx: usize, ny: usize, origin: (f64, f64), c: f64) ->
         };
         // Counter-clockwise rings are outlines; clockwise ones are holes, which are filled.
         if closed && ring.len() >= 4 && area(&ring) > 0.0 {
-            let pts = simplify(&ring, 0.3);
+            let pts = simplify(&ring, SIMPLIFY_CELLS);
             if pts.len() >= 3 {
                 out.push(pts.iter().map(|&(x, y)| (origin.0 + x as f64 * c, origin.1 + y as f64 * c)).collect());
             }
@@ -288,6 +864,63 @@ mod tests {
         (0..n).map(|k| l[k].0 * l[(k + 1) % n].1 - l[(k + 1) % n].0 * l[k].1).sum::<f64>() / 2.0
     }
 
+    /// Distance from a point to a rectangle (footprint or section) in (u, v).
+    fn dist2_to_rect(p: (f64, f64), min: [f64; 2], max: [f64; 2]) -> f64 {
+        let dx = (min[0] - p.0).max(0.0).max(p.0 - max[0]);
+        let dy = (min[1] - p.1).max(0.0).max(p.1 - max[1]);
+        dx.hypot(dy)
+    }
+
+    /// Smallest distance from a closed root polygon's boundary to a rectangle, sampled along each
+    /// edge (the polygons here are straight-edged, so this catches a chord cutting a corner).
+    fn boundary_distance(ring: &[(f64, f64)], min: [f64; 2], max: [f64; 2]) -> f64 {
+        let n = ring.len();
+        let mut best = f64::INFINITY;
+        for k in 0..n {
+            let (a, b) = (ring[k], ring[(k + 1) % n]);
+            for j in 0..=16 {
+                let t = j as f64 / 16.0;
+                let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                best = best.min(dist2_to_rect(p, min, max));
+            }
+        }
+        best
+    }
+
+    /// Smallest distance from a closed ring's boundary to a union of rectangles (min over them,
+    /// valid outside both; the boxes overlap here).
+    fn boundary_distance_to_rects(ring: &[(f64, f64)], rects: &[([f64; 2], [f64; 2])]) -> f64 {
+        let n = ring.len();
+        let mut best = f64::INFINITY;
+        for k in 0..n {
+            let (a, b) = (ring[k], ring[(k + 1) % n]);
+            for j in 0..=16 {
+                let t = j as f64 / 16.0;
+                let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                for &(min, max) in rects {
+                    best = best.min(dist2_to_rect(p, min, max));
+                }
+            }
+        }
+        best
+    }
+
+    /// Smallest 3D distance from the boundary of a slab's outline (at either end of its w span) to
+    /// the part's bounds.
+    fn slab_clearance(slab: &Slab, bounds: &Bounds) -> f64 {
+        let min2 = [bounds.min[0], bounds.min[1]];
+        let max2 = [bounds.max[0], bounds.max[1]];
+        let mut best = f64::INFINITY;
+        for w in [slab.w0, slab.w1] {
+            let dz = (bounds.min[2] - w).max(0.0).max(w - bounds.max[2]);
+            for ring in &slab.loops {
+                let d2 = boundary_distance(ring, min2, max2);
+                best = best.min(d2.hypot(dz));
+            }
+        }
+        best
+    }
+
     #[test]
     fn a_box_grows_to_a_rounded_box_within_a_cell_of_the_layer() {
         let mesh = cuboid([0.0, 0.0, 0.0], [20.0, 10.0, 6.0]);
@@ -296,18 +929,20 @@ mod tests {
         let s = slabs(&mesh, &bounds, r, 6);
         assert_eq!(s.len(), 6);
         assert!((s[0].w0 + 3.0).abs() < 1e-9 && (s[5].w1 - 9.0).abs() < 1e-9);
-        // A slab level with the middle of the box: the box's footprint grown by r, corners rounded
-        // (26 x 16 less 4 corners of (1 - pi/4) r^2 = 7.7), and on the safe side by under a cell.
+        // A slab level with the middle of the box: the box's footprint grown by at least r, with
+        // square grid corners and the padding kept on the safe side.
         let mid = &s[2];
         assert_eq!(mid.loops.len(), 1);
         let a = polygon_area(&mid.loops[0]);
-        assert!(a > 26.0 * 16.0 - 7.7 - 25.0 && a < 26.0 * 16.0 + 50.0, "area {a}");
-        let (lo, hi) = mid.loops[0].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |acc, p| (acc.0.min(p.0), acc.1.max(p.0)));
-        // Within about a cell (0.375 mm here) of the layer, on either side.
-        assert!((-3.0 - 1.2..=-3.0 + 0.4).contains(&lo) && (23.0 - 0.4..23.0 + 1.2).contains(&hi), "u from {lo} to {hi}");
-        // The declared extent contains the traced outline.
         let e = extent(&bounds, r);
-        assert!(lo >= -e - 1e-9 && hi <= 20.0 + e + 1e-9, "u from {lo} to {hi} outside extent {e}");
+        assert!(a >= 26.0 * 16.0 && a < (20.0 + 2.0 * e) * (10.0 + 2.0 * e), "area {a}");
+        let (lo, hi) = mid.loops[0].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |acc, p| (acc.0.min(p.0), acc.1.max(p.0)));
+        assert!(lo <= -r + 1e-9 && lo >= -extent(&bounds, r) - 1e-9 && hi >= 20.0 + r - 1e-9 && hi <= 20.0 + extent(&bounds, r) + 1e-9, "u from {lo} to {hi}");
+        // Every slab's grown outline stays at least r from the box, bottom and top caps included.
+        for slab in &s {
+            let d = slab_clearance(slab, &bounds);
+            assert!(d >= r - 1e-6, "slab clearance {d} < {r}");
+        }
         // The slab below the box (inside the layer's reach) is smaller than the middle ones, and
         // the one at the very bottom still exists.
         let bottom = polygon_area(&s[0].loops[0]);
@@ -335,7 +970,28 @@ mod tests {
         let s = slabs(&m, &bounds, 3.0, 3);
         assert_eq!(s[1].loops.len(), 2);
         // Two loops in a slab cannot be lofted point for point: no smooth sections.
-        assert!(smooth_sections(&s, &bounds, 32).is_none());
+        assert!(smooth_sections(&s, &bounds, 32, 0.5).is_none());
+    }
+
+    #[test]
+    fn a_thin_fin_is_kept_in_the_prism_and_falls_back_to_steps_when_lofting_cannot_pair() {
+        // A 21 x 0.2 x 6 fin from x = 19 to 40 on a 20 x 20 x 10 block: thinner than a cell, so the
+        // old centre-column shadow missed it. Its grown shadow keeps the fin, while a loft would
+        // have to introduce a long thin tongue in a single slab (perimeter pairing jumps far past
+        // the tolerance), so smooth sections are refused and the outline stays stepped.
+        let mesh = Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [20.0, 20.0, 10.0]), cuboid([19.0, 5.3, 2.0], [40.0, 5.5, 8.0])]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [40.0, 20.0, 10.0] };
+        let r = 4.0;
+        let p = prism(&mesh, &bounds, r);
+        assert_eq!(p.len(), 1);
+        let d = boundary_distance_to_rects(&p[0], &[([0.0, 0.0], [20.0, 20.0]), ([19.0, 5.3], [40.0, 5.5])]);
+        assert!(d >= r - 1e-6, "prism clearance round the fin {d} < {r}");
+        let hi = p[0].iter().map(|q| q.0).fold(f64::NEG_INFINITY, f64::max);
+        assert!(hi >= 40.0 + r - 1e-6, "fin tip reaches past 44 mm, got {hi}");
+        let cell = cell(&bounds, r);
+        let s = slabs(&mesh, &bounds, r, 32);
+        assert!(s.iter().all(|slab| slab.loops.len() == 1));
+        assert!(smooth_sections(&s, &bounds, 96, cell).is_none());
     }
 
     #[test]
@@ -343,11 +999,11 @@ mod tests {
         let mesh = cuboid([0.0, 0.0, 0.0], [20.0, 10.0, 6.0]);
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [20.0, 10.0, 6.0] };
         let s = slabs(&mesh, &bounds, 3.0, 6);
-        let sec = smooth_sections(&s, &bounds, 32).unwrap();
+        let sec = smooth_sections(&s, &bounds, 32, 0.5).unwrap();
         assert_eq!(sec.len(), s.len() + 2);
         assert!((sec[0].0 - s[0].w0).abs() < 1e-12 && (sec[sec.len() - 1].0 - s[5].w1).abs() < 1e-12);
         for (_, loop_) in &sec {
-            assert_eq!(loop_.len(), 32);
+            assert!(loop_.len() >= 32, "smooth ring has {} points", loop_.len());
             // Counter-clockwise around the middle, every point outside the part's footprint.
             assert!(signed_area(loop_) > 0.0);
             let c = (bounds.mid(0), bounds.mid(1));
@@ -358,11 +1014,299 @@ mod tests {
     }
 
     #[test]
-    fn a_loop_not_star_shaped_around_the_middle_has_no_smooth_sections() {
-        // A C-shaped loop: a ray from the middle through the opening meets it twice.
+    fn a_c_shaped_loop_gets_sections_by_perimeter() {
+        // A C-shaped loop: rays from the middle and round its centroid meet it more than once, so
+        // it is sampled at equal arc length instead (finer than 24 points to meet the chord check).
         let loop_ = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 2.0), (2.0, 2.0), (2.0, 8.0), (10.0, 8.0), (10.0, 10.0), (0.0, 10.0)];
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 10.0, 9.0] };
+        let poly = oriented(&loop_);
+        assert!(resample_star(&poly, (5.0, 5.0), 24).is_none());
+        let centroid = area_centroid(&poly).expect("centroid");
+        assert!(resample_star(&poly, centroid, 24).is_none(), "centroid rays meet the C twice");
         let s: Vec<Slab> = (0..5).map(|k| Slab { w0: k as f64, w1: k as f64 + 1.0, loops: vec![loop_.clone()] }).collect();
-        assert!(smooth_sections(&s, &bounds, 24).is_none());
+        let sec = smooth_sections(&s, &bounds, 24, 0.5).expect("perimeter sampling gives sections");
+        assert_eq!(sec.len(), s.len() + 2);
+        for (_, ring) in &sec {
+            assert!((24..=96).contains(&ring.len()), "perimeter ring of {} points", ring.len());
+            assert!(signed_area(ring) > 0.0);
+            assert!(ring.iter().any(|&p| p.0.hypot(p.1) < 1e-9), "the lowest-left corner is sampled");
+        }
+    }
+
+    #[test]
+    fn a_concave_loop_off_the_bounds_middle_samples_round_its_own_centroid() {
+        // A sweep-corner-like wedge at the top-right of its bounds, its hypotenuse bowed toward the
+        // corner: the bounds' middle lies outside it, but the loop is star-shaped round its centroid.
+        let loop_ = vec![(-5.0, 10.0), (10.0, 10.0), (10.0, -5.0), (7.0, 0.0), (4.0, 4.0), (0.0, 7.0)];
+        let bounds = Bounds { min: [-5.0, -5.0, 0.0], max: [10.0, 10.0, 4.0] };
+        let mid = (bounds.mid(0), bounds.mid(1));
+        assert!(resample_star(&oriented(&loop_), mid, 16).is_none());
+        let s: Vec<Slab> = (0..4).map(|k| Slab { w0: k as f64, w1: k as f64 + 1.0, loops: vec![loop_.clone()] }).collect();
+        let sec = smooth_sections(&s, &bounds, 24, 0.5).expect("centroid fallback gives sections");
+        assert_eq!(sec.len(), s.len() + 2);
+        for (_, ring) in &sec {
+            assert!((24..=96).contains(&ring.len()));
+            assert!(signed_area(ring) > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_concave_loop_star_shaped_round_the_middle_still_samples_round_its_centroid() {
+        // An L shape (square minus its top-right 3 x 3 corner): star-shaped round the bounds'
+        // middle (5, 5) and 4.7% under its hull, so it counts as concave and is enforced round its
+        // area centroid (423.5 / 91 = 4.6538).
+        let loop_ = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 7.0), (7.0, 7.0), (7.0, 10.0), (0.0, 10.0)];
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 10.0, 4.0] };
+        let mid = (bounds.mid(0), bounds.mid(1));
+        assert!(resample_star(&oriented(&loop_), mid, 16).is_some());
+        assert!(is_concave(&oriented(&loop_)));
+        let s: Vec<Slab> = (0..4).map(|k| Slab { w0: k as f64, w1: k as f64 + 1.0, loops: vec![loop_.clone()] }).collect();
+        let sec = smooth_sections(&s, &bounds, 24, 0.5).expect("concave sections");
+        let ring = &sec[2].1;
+        // The +u sample sits on x = 10 at the centroid's y (4.6538), not at the middle's y (5).
+        assert!(ring.iter().any(|&p| (p.0 - 10.0).abs() < 1e-6 && (p.1 - 423.5 / 91.0).abs() < 1e-6), "no centroid +u sample in {ring:?}");
+        // Every sampled point lies on the raw loop's boundary (rays from the centroid), and the
+        // ring stays counter-clockwise.
+        for &p in ring {
+            assert!(distance_to_polygon(p, &oriented(&loop_)) < 1e-6, "sample {p:?} is off the raw loop");
+        }
+    }
+
+    #[test]
+    fn the_concavity_threshold_is_three_percent_under_the_hull_and_ignores_grid_steps() {
+        // 10 x 10 square with a 1-deep notch along the top: 2.9% of the hull is a convex staircase
+        // step and stays on the shared-middle sampling; 3.1% is concave.
+        let notch = |width: f64| vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (5.0 + width / 2.0, 10.0), (5.0 + width / 2.0, 9.0), (5.0 - width / 2.0, 9.0), (5.0 - width / 2.0, 10.0), (0.0, 10.0)];
+        assert!(!is_concave(&notch(2.9)));
+        assert!(is_concave(&notch(3.1)));
+        // A square clipped by a single corner (2% under its hull) is a convex pentagon; a staircase
+        // along its side (under 1% under its hull) is still convex enough for the shared middle.
+        assert!(!is_concave(&[(0.0, 0.0), (10.0, 0.0), (10.0, 9.0), (9.0, 10.0), (0.0, 10.0)]));
+        let mut stair = vec![(0.0, 0.0), (10.0, 0.0)];
+        for k in 0..10 {
+            let y = (k + 1) as f64;
+            stair.push((10.0 - if k % 2 == 0 { 0.1 } else { 0.0 }, y));
+        }
+        stair.push((0.0, 10.0));
+        assert!(!is_concave(&stair), "small staircase steps stay under 3% of the hull");
+    }
+
+    #[test]
+    fn a_slender_box_keeps_its_layer_through_smooth_and_prism() {
+        // A 300 x 6 x 10 bar: the layer padding keeps the end corners wide enough for equal rays
+        // and the chord check accepts them only because the chords stay outside the layer; every
+        // chord of the smooth sections must keep at least r from the part.
+        let mesh = cuboid([0.0, 0.0, 0.0], [300.0, 6.0, 10.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [300.0, 6.0, 10.0] };
+        let r = 4.0;
+        let s = slabs(&mesh, &bounds, r, 8);
+        for slab in &s {
+            assert!(slab_clearance(slab, &bounds) >= r - 1e-6);
+        }
+        let cell = cell(&bounds, r);
+        assert!(resolution_ok(&bounds, r), "305 mm bar uses cell {cell}");
+        let sec = smooth_sections(&s, &bounds, 96, cell).expect("the padded bar smooths safely");
+        let min2 = [bounds.min[0], bounds.min[1]];
+        let max2 = [bounds.max[0], bounds.max[1]];
+        for (w, ring) in &sec {
+            let dz = (bounds.min[2] - w).max(0.0).max(w - bounds.max[2]);
+            let n = ring.len();
+            let mut best = f64::INFINITY;
+            for k in 0..n {
+                let (a, b) = (ring[k], ring[(k + 1) % n]);
+                for j in 0..=8 {
+                    let t = j as f64 / 8.0;
+                    let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                    best = best.min(dist2_to_rect(p, min2, max2).hypot(dz));
+                }
+            }
+            assert!(best >= r - 1e-6, "smooth section clearance {best} at w {w}");
+        }
+        // The prism outline keeps the layer clear all round the bar too.
+        let p = prism(&mesh, &bounds, r);
+        let d = boundary_distance(&p[0], [0.0, 0.0], [300.0, 6.0]);
+        assert!(d >= r - 1e-6, "prism clearance {d} < {r}");
+    }
+
+    #[test]
+    fn a_left_tab_is_aligned_so_sections_never_twist() {
+        // A C-shaped loop whose left side gains a tab from slab 3 on: the perimeter start jumps to
+        // the new lowest-left vertex. Alignment rotates the rings back; the paired jump stays small
+        // (or the sampling is refused, which falls back to steps).
+        let base = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 2.0), (2.0, 2.0), (2.0, 8.0), (10.0, 8.0), (10.0, 10.0), (0.0, 10.0)];
+        let tabbed = vec![(-5.0, 4.0), (0.0, 4.0), (0.0, 0.0), (10.0, 0.0), (10.0, 2.0), (2.0, 2.0), (2.0, 8.0), (10.0, 8.0), (10.0, 10.0), (0.0, 10.0), (0.0, 6.0), (-5.0, 6.0)];
+        let bounds = Bounds { min: [-5.0, 0.0, 0.0], max: [10.0, 10.0, 6.0] };
+        let s: Vec<Slab> = (0..6)
+            .map(|k| Slab { w0: k as f64, w1: k as f64 + 1.0, loops: vec![if k < 3 { base.clone() } else { tabbed.clone() }] })
+            .collect();
+        let out = smooth_sections(&s, &bounds, 48, 0.5);
+        if let Some(sec) = out {
+            assert_eq!(sec.len(), s.len() + 2);
+            for (_, ring) in &sec {
+                assert!(signed_area(ring) > 0.0);
+            }
+            for k in 1..sec.len() {
+                let m = sec[k].1.len();
+                let mut far = 0.0f64;
+                for j in 0..m {
+                    let (a, b) = (sec[k - 1].1[j], sec[k].1[j]);
+                    far = far.max((a.0 - b.0).hypot(a.1 - b.1));
+                }
+                assert!(far <= 20.0 * 0.5 + 1e-9, "paired jump {far} > 20 cells");
+            }
+        }
+    }
+
+    #[test]
+    fn ring_cut_checks_vertices_that_the_chords_miss() {
+        let raw = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        // A small inward spike between two margin samples: the chord samples all stay outside the
+        // raw loop, but the spike vertex itself is 0.01 inside it.
+        let ring = vec![
+            (-1.0, -1.0),
+            (11.0, -1.0),
+            (11.0, 11.0),
+            (-1.0, 11.0),
+            (-1.0, 5.1),
+            (0.01, 5.0),
+            (-1.0, 4.9),
+        ];
+        assert_eq!(chord_cut(&ring, &raw), 0.0);
+        assert!((ring_cut(&ring, &raw) - 0.01).abs() < 1e-9);
+        assert_eq!(ring_cut(&raw, &raw), 0.0, "the raw loop itself cuts nothing");
+        assert!(!point_in_polygon((0.0, 0.0), &[]));
+    }
+
+    #[test]
+    fn smooth_ring_averages_each_point_with_its_neighbours() {
+        let ring = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
+        let once = smooth_ring(&ring, 1);
+        // (2, 2) becomes (2, 0)/4 + 2*(2, 2)/4 + (0, 2)/4 = (1.5, 1.5).
+        assert!((once[2].0 - 1.5).abs() < 1e-12 && (once[2].1 - 1.5).abs() < 1e-12);
+        assert_eq!(smooth_ring(&ring[..2], 2), ring[..2].to_vec());
+    }
+
+    #[test]
+    fn the_prism_grid_is_never_coarser_than_the_slab_grid() {
+        for r in [3.0, 4.0, 5.0, 10.0] {
+            for size in [20.0, 300.0, 780.0, 1500.0, 3000.0] {
+                let b = Bounds { min: [0.0, 0.0, 0.0], max: [size, size, 10.0] };
+                let pc = prism_cell(&b, r);
+                let c = cell(&b, r);
+                assert!(pc <= c * (1.0 + 1e-12), "prism cell {pc} > slab cell {c} at {size} mm, r {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_part_is_refused_when_the_grid_would_be_too_coarse() {
+        let ok = Bounds { min: [0.0, 0.0, 0.0], max: [305.0, 305.0, 10.0] };
+        assert!(resolution_ok(&ok, 4.0));
+        let c = cell(&ok, 4.0);
+        assert!(c <= 4.0 / 3.0 + 1e-9, "cell {c} should cap at r/3 for a big part");
+        let huge = Bounds { min: [0.0, 0.0, 0.0], max: [3000.0, 3000.0, 10.0] };
+        assert!(!resolution_ok(&huge, 4.0), "a 3 m part cannot hold a 4 mm layer on the outline grid");
+    }
+
+    #[test]
+    fn a_large_square_keeps_the_layer_clear_all_round() {
+        // The review's 305 mm square, r = 4: the old size/100 cell (3.05 mm) let the corners come
+        // 2.2 mm from the part; the capped grid and square-distance reach keep at least r.
+        let mesh = cuboid([0.0, 0.0, 0.0], [305.0, 305.0, 10.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [305.0, 305.0, 10.0] };
+        let r = 4.0;
+        let p = prism(&mesh, &bounds, r);
+        assert_eq!(p.len(), 1);
+        let d = boundary_distance(&p[0], [0.0, 0.0], [305.0, 305.0]);
+        assert!(d >= r - 1e-6, "prism boundary clearance {d} < {r}");
+    }
+
+    #[test]
+    fn a_tab_on_the_left_starts_at_its_lowest_left_vertex() {
+        // The perimeter sampling starts every loop at its lowest-x, then lowest-y vertex: a later
+        // tab further left moves the start, which is the known trade-off (see issue #39).
+        let tabbed = vec![
+            (-5.0, 4.0),
+            (0.0, 4.0),
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 6.0),
+            (-5.0, 6.0),
+        ];
+        let slabs = vec![Slab { w0: 0.0, w1: 1.0, loops: vec![tabbed.clone()] }];
+        let rings = resample_perimeters(&slabs, 16).expect("perimeter ring");
+        assert!((rings[0][0].0 + 5.0).abs() < 1e-9 && (rings[0][0].1 - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_stepped_layer_uses_a_finer_prism_grid_and_less_padding_than_the_loft_layer() {
+        let mesh = cuboid([0.0, 0.0, 0.0], [20.0, 20.0, 10.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [20.0, 20.0, 10.0] };
+        let r = 4.0;
+        let loft = slabs(&mesh, &bounds, r, 6);
+        let stepped = layer_slabs(&mesh, &bounds, r, 6);
+        for slab in loft.iter().chain(&stepped) {
+            let d = slab_clearance(slab, &bounds);
+            assert!(d >= r - 1e-6, "slab clearance {d} < {r}");
+        }
+        // The stepped layout has the smaller padding: its mid-slab area is smaller, while both
+        // stay outside the layer.
+        let mid = 2;
+        assert_eq!(loft[mid].loops.len(), 1);
+        assert_eq!(stepped[mid].loops.len(), 1);
+        let a_loft = polygon_area(&loft[mid].loops[0]);
+        let a_step = polygon_area(&stepped[mid].loops[0]);
+        assert!(a_step < a_loft, "stepped area {a_step} should be smaller than loft area {a_loft}");
+        // The prism's own grid is finer (r/16 here, at least 0.25 mm) and its outline clears r.
+        let pc = prism_cell(&bounds, r);
+        assert!(pc < cell(&bounds, r), "prism cell {pc} should be finer than {}", cell(&bounds, r));
+        let p = prism(&mesh, &bounds, r);
+        assert_eq!(p.len(), 1);
+        let d = boundary_distance(&p[0], [0.0, 0.0], [20.0, 20.0]);
+        assert!(d >= r - 1e-6, "prism clearance {d} < {r}");
+    }
+
+    #[test]
+    fn a_box_gives_one_prism_outline_grown_by_the_layer_within_a_cell() {
+        let mesh = cuboid([0.0, 0.0, 0.0], [20.0, 10.0, 6.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [20.0, 10.0, 6.0] };
+        let r = 3.0;
+        let p = prism(&mesh, &bounds, r);
+        assert_eq!(p.len(), 1);
+        let a = polygon_area(&p[0]);
+        assert!(signed_area(&p[0]) > 0.0);
+        // The box's footprint grown by at least r all round, square from the grid.
+        let e = extent(&bounds, r);
+        assert!(a >= 26.0 * 16.0 && a < (20.0 + 2.0 * e) * (10.0 + 2.0 * e), "area {a}");
+        let (lo, hi) = p[0].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |acc, q| (acc.0.min(q.0), acc.1.max(q.0)));
+        assert!(lo <= -r + 1e-9 && hi >= 20.0 + r - 1e-9, "u from {lo} to {hi}");
+        let (vlo, vhi) = p[0].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |acc, q| (acc.0.min(q.1), acc.1.max(q.1)));
+        assert!(vlo <= -r + 1e-9 && vhi >= 10.0 + r - 1e-9, "v from {vlo} to {vhi}");
+        // The grown outline never comes closer to the part than the layer thickness.
+        let e = extent(&bounds, r);
+        assert!(lo >= -e - 1e-9 && hi <= 20.0 + e + 1e-9 && vlo >= -e - 1e-9 && vhi <= 10.0 + e + 1e-9);
+        let d = boundary_distance(&p[0], [0.0, 0.0], [20.0, 10.0]);
+        assert!(d >= r - 1e-6, "prism clearance {d} < {r}");
+    }
+
+    #[test]
+    fn a_prism_fills_a_hole_and_keeps_two_parts_apart() {
+        // A frame round a 4 x 4 hole: one outline, the hole filled.
+        let frame = Mesh::merged(&[
+            cuboid([0.0, 0.0, 0.0], [12.0, 4.0, 4.0]),
+            cuboid([0.0, 8.0, 0.0], [12.0, 12.0, 4.0]),
+            cuboid([0.0, 4.0, 0.0], [4.0, 8.0, 4.0]),
+            cuboid([8.0, 4.0, 0.0], [12.0, 8.0, 4.0]),
+        ]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [12.0, 12.0, 4.0] };
+        let p = prism(&frame, &bounds, 3.0);
+        assert_eq!(p.len(), 1);
+        // Two parts further apart than twice the reach keep two prism outlines.
+        let apart = Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [5.0, 5.0, 5.0]), cuboid([40.0, 0.0, 0.0], [45.0, 5.0, 5.0])]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [45.0, 5.0, 5.0] };
+        let p = prism(&apart, &bounds, 3.0);
+        assert_eq!(p.len(), 2);
     }
 }

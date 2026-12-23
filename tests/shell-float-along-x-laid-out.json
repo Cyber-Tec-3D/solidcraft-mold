@@ -1,0 +1,15 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {"pull": "X", "lay_out": true},
+  "expect": {
+    "reply": {
+      "result": {
+        "opens_along": "X",
+        "parting_plane": {"origin": [0.521, 0, 40], "normal": [1, 0, 0]},
+        "undercuts": []
+      }
+    },
+    "model": {"body_count": 3}
+  }
+}

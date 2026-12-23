@@ -1,18 +1,20 @@
 //! MoldCraft: makes molds around a part in the open design.
 //!
-//! A command plugin with five entries: a two-part casting mold ([`casting::make`]), an
+//! A command plugin with nine entries: a two-part casting mold ([`casting::make`]), an
 //! injection mold's core and cavity inserts ([`injection::make`]), a silicone pour box
-//! ([`silicone::make`]), a rigid mother mold with a tight silicone layer
-//! ([`silicone_mold::make`]) and a stand-alone pour-hole and vent cutter
-//! ([`ports::make_manual`]). Everything is built with SolidCraft's own commands (box, combine,
-//! split, loft, cylinder, ...), so the mold is ordinary bodies in the design, and one run is one
-//! undo step. The casting mold's steps:
+//! ([`silicone::make`]), a mold box planned from a reusable snap-together kit
+//! ([`modular::make`]), a rigid mother mold with a tight silicone layer
+//! ([`silicone_mold::make`]), a stand-alone pour-hole and vent cutter
+//! ([`ports::make_manual`]), the wooden frames for sand casting ([`flask::make`]), a sand core
+//! with its core box ([`sandcore::make`]) and a rotocasting shell ([`shell::make`]). Everything is
+//! built with SolidCraft's own commands (box, combine, split, loft, cylinder, ...), so the mold is
+//! ordinary bodies in the design, and one run is one undo step. The casting mold's steps:
 //!
 //! 1. copy the part (grown by the shrink allowance) as the cavity;
 //! 2. find the parting plane by sampling the part's cross-section along the pull direction;
-//! 3. box the cavity in with the wall all round and cut the cavity out;
+//! 3. box the cavity in with the wall all round;
 //! 4. cut the pour spout (with a funnel) and air vents up from the part's high points, and the
-//!    clamp bolt holes at the corners;
+//!    clamp bolt holes at the corners, then cut the cavity out;
 //! 5. split the block on the parting plane into a top and a bottom half;
 //! 6. add the registration keys: bumps on the bottom half, matching sockets in the top.
 //!
@@ -26,18 +28,30 @@
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
 mod base;
+mod blow;
 mod casting;
+mod color;
+mod core_block;
 mod features;
+mod flask;
 mod host;
+mod holder;
 mod injection;
+mod insert;
 mod keepout;
 mod layout;
 mod mesh;
+mod mesh_part;
+mod modular;
 mod outline;
 mod parting;
 mod plan;
 mod ports;
+mod press;
 mod ring;
+mod sandcore;
+mod shell;
+mod shell_charge;
 mod silicone;
 mod silicone_mold;
 mod slots;
@@ -57,8 +71,14 @@ impl Guest for Plugin {
             "casting-mold" => Ok(casting::make(&casting::Options::read(&params)?)?.to_string()),
             "injection-mold" => Ok(injection::make(&injection::Options::read(&params)?)?.to_string()),
             "silicone-box" => Ok(silicone::make(&silicone::Options::read(&params)?)?.to_string()),
+            "modular-box" => Ok(modular::make(&modular::Options::read(&params)?)?.to_string()),
             "silicone-mold" => Ok(silicone_mold::make(&silicone_mold::Options::read(&params)?)?.to_string()),
             "mold-ports" => Ok(ports::make_manual(&ports::ManualOptions::read(&params)?)?.to_string()),
+            "blow-mold" => Ok(blow::make(&blow::Options::read(&params)?)?.to_string()),
+            "sand-frames" => Ok(flask::make(&flask::Options::read(&params)?)?.to_string()),
+            "sand-core" => Ok(sandcore::make(&sandcore::Options::read(&params)?)?.to_string()),
+            "shell-mold" => Ok(shell::make(&shell::Options::read(&params)?)?.to_string()),
+            "color-amounts" => Ok(color::make(&color::Options::read(&params)?)?.to_string()),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }
     }
@@ -82,7 +102,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 5);
+        assert_eq!(entries.len(), 11);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -96,8 +116,14 @@ mod tests {
                 "casting-mold" => format!("{:?}", casting::Options::read(p)),
                 "injection-mold" => format!("{:?}", injection::Options::read(p)),
                 "silicone-box" => format!("{:?}", silicone::Options::read(p)),
+                "modular-box" => format!("{:?}", modular::Options::read(p)),
                 "silicone-mold" => format!("{:?}", silicone_mold::Options::read(p)),
                 "mold-ports" => format!("{:?}", ports::ManualOptions::read(p)),
+                "blow-mold" => format!("{:?}", blow::Options::read(p)),
+                "sand-frames" => format!("{:?}", flask::Options::read(p)),
+                "sand-core" => format!("{:?}", sandcore::Options::read(p)),
+                "shell-mold" => format!("{:?}", shell::Options::read(p)),
+                "color-amounts" => format!("{:?}", color::Options::read(p)),
                 other => panic!("no entry `{other}` in the test"),
             };
             assert_eq!(read(&bare), read(&full), "`{name}` reads different defaults than its schema declares");

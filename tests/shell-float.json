@@ -1,0 +1,18 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {"part_wall": 3, "density": 1.1},
+  "expect": {
+    "reply": {
+      "result": {
+        "opens_along": "Z",
+        "keys": 3,
+        "bolt_holes": 4,
+        "undercuts": [],
+        "flange_mm": {"width": 12, "thickness_each_half": 4.7},
+        "charge": {"estimate": true, "wall_mm": 3, "density_g_cm3": 1.1}
+      }
+    },
+    "model": {"body_count": 3}
+  }
+}

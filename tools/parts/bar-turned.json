@@ -1,0 +1,5 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":100,"width":4,"height":4,"body_name":"Bar"}},
+ {"command":"solid.move","params":{"bodies":["Bar"],"axis":[0,1,0],"angle":"-35 deg","origin":[0,0,0]}},
+ {"command":"solid.move","params":{"bodies":["Bar"],"axis":[0,0,1],"angle":"45 deg","origin":[0,0,0]}}
+]}

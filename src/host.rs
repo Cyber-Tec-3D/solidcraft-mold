@@ -62,13 +62,28 @@ pub fn triple(v: &Value) -> Option<[f64; 3]> {
 
 /// The world box of each named body.
 pub fn boxes(bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> {
+    boxes_in(&run("inspect.measure", json!({"bodies": bodies}))?, bodies)
+}
+
+/// [`boxes`], from a reply of `inspect.measure`.
+pub fn boxes_in(m: &Value, bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3])>, PluginError> {
+    each_in(m, bodies, |b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?)))
+}
+
+/// The world box of each named body, and how many closed shells bound it: one, and one more for
+/// every space closed inside it.
+pub fn boxes_and_shells(bodies: &[&str]) -> Result<Vec<([f64; 3], [f64; 3], u64)>, PluginError> {
     let m = run("inspect.measure", json!({"bodies": bodies}))?;
+    each_in(&m, bodies, |b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?, b["kernel"]["shells"].as_u64()?)))
+}
+
+/// What `read` takes from each named body in a reply of `inspect.measure`.
+fn each_in<T>(m: &Value, bodies: &[&str], read: impl Fn(&Value) -> Option<T>) -> Result<Vec<T>, PluginError> {
     bodies
         .iter()
         .map(|name| {
             let b = m["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == *name);
-            b.and_then(|b| Some((triple(&b["bbox"]["min"])?, triple(&b["bbox"]["max"])?)))
-                .ok_or_else(|| PluginError::Trap(format!("`{name}` could not be measured")))
+            b.and_then(&read).ok_or_else(|| PluginError::Trap(format!("`{name}` could not be measured")))
         })
         .collect()
 }
@@ -128,10 +143,19 @@ pub fn parts(picked: &[String], several: bool) -> Result<Vec<String>, PluginErro
     }
 }
 
-/// A part's world box, refusing a body that is not a closed solid.
+/// What SolidCraft measures of a body.
+pub fn measured(part: &str) -> Result<Value, PluginError> {
+    let mut measured = run("inspect.measure", json!({"bodies": [part]}))?;
+    measured["bodies"].get_mut(0).map(Value::take).ok_or_else(|| invalid("body", format!("there is no body `{part}`")))
+}
+
+/// A part's world box and volume, refusing a body that is not a closed solid.
 pub fn solid_box(part: &str) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
-    let measured = run("inspect.measure", json!({"bodies": [part]}))?;
-    let body = measured["bodies"].as_array().and_then(|b| b.first()).ok_or_else(|| invalid("body", format!("there is no body `{part}`")))?;
+    solid_box_of(part, &measured(part)?)
+}
+
+/// [`solid_box`] of a body already [`measured`].
+pub fn solid_box_of(part: &str, body: &Value) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
     let volume = body["volume_mm3"].as_f64().unwrap_or(0.0);
     if body["closed"] != true || volume <= 0.0 {
         return Err(PluginError::Unsupported(format!(
@@ -172,6 +196,19 @@ fn placement(component: u64) -> Result<[[f64; 4]; 3], PluginError> {
     serde_json::from_value(reply["placement"]["world"]["matrix"].clone()).map_err(|_| lost())
 }
 
+/// The coarsest mesh [`part_mesh`] asks for, mm, before [`coarser`].
+const COARSEST: f64 = 0.6;
+
+/// How much coarser the mesh of a big part is.
+fn coarser(size: f64) -> f64 {
+    (size / 50.0).clamp(1.0, 4.0)
+}
+
+/// The most the mesh of a part of this size can fall short of its curved faces, mm.
+pub fn mesh_sag(size: f64) -> f64 {
+    COARSEST * coarser(size)
+}
+
 /// The part's triangles in world coordinates. The mesh comes in the body's component's own
 /// coordinates, so for a part in a component SolidCraft is asked how that is turned and moved: its
 /// box can't tell (half a turn keeps the size), nor can a copy (it is made in the active component,
@@ -195,8 +232,8 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
         0..=60 => 0.05,
         61..=250 => 0.12,
         251..=800 => 0.3,
-        _ => 0.6,
-    }) * (size / 50.0).clamp(1.0, 4.0);
+        _ => COARSEST,
+    }) * coarser(size);
     let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;
     let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;
     match m["component"].as_u64() {

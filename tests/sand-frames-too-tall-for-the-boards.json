@@ -1,0 +1,6 @@
+{
+  "entry": "sand-frames",
+  "design": "post-named-drag.sc",
+  "params": {"parting": "height", "parting_height": 0, "sand_above": 170},
+  "expect": {"error": "invalid_input", "message": "the cope needs 290 mm of height"}
+}

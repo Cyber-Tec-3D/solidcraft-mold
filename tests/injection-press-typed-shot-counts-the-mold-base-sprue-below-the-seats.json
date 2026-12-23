@@ -1,0 +1,35 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true,
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 110,
+    "ring_diameter": 40,
+    "bushing_diameter": 12,
+    "press": "typed",
+    "press_shot": 6.1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shot": {
+          "total_cm3": 6.047
+        },
+        "press": {
+          "verdict": "does not fit the sizes typed in",
+          "checks": [
+            {
+              "check": "shot",
+              "mold": 6.127,
+              "press": 6.1,
+              "ok": false
+            }
+          ]
+        }
+      }
+    }
+  }
+}

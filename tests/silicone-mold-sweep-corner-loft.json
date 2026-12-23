@@ -1,0 +1,31 @@
+{
+  "entry": "silicone-mold",
+  "design": "sweep-corner.sc",
+  "params": {
+    "shell_method": "loft",
+    "top": "open",
+    "silicone_wall": 4,
+    "keys": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Sweep corner, with a 4 mm silicone layer (7.812 ml, about 10 g to mix).",
+        "shell_method": "loft",
+        "host_calls": 128,
+        "outline": {
+          "density": "standard",
+          "slabs": 20,
+          "smooth": true
+        },
+        "notes": []
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 68651.199999999983
+      }
+    }
+  }
+}

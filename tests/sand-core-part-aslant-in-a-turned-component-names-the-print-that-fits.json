@@ -1,0 +1,21 @@
+{
+  "entry": "sand-core",
+  "design": "bracket-pipe-aslant-in-a-turned-component.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Pipe",
+        "point": [
+          57.819927,
+          31.639853,
+          33.701239
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "near [71.34, 42.68, 59.378]: use at most 11.7 mm"
+  }
+}

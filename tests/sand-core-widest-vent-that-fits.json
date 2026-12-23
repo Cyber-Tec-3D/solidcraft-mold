@@ -1,0 +1,14 @@
+{
+  "entry": "sand-core",
+  "design": "flanged-pipe.sc",
+  "params": {
+    "print_length": 20,
+    "vent": true,
+    "vent_diameter": 8.2,
+    "hole_face": [{"type": "face", "body": "Pipe", "point": [0, 8, 20]}]
+  },
+  "expect": {
+    "reply": {"result": {"part": "Pipe", "core_volume_cm3": 14.541, "vent_diameter_mm": 8.2, "keys": 2, "bolt_holes": 4}},
+    "model": {"body_count": 5}
+  }
+}

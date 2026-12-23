@@ -1,0 +1,19 @@
+{
+  "entry": "shell-mold",
+  "design": "cube-300.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "charge": {
+          "volume_cm3": 1065.3,
+          "weight_g": 1118.5,
+          "tolerance_percent": 5
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

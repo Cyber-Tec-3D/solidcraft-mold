@@ -1,0 +1,35 @@
+{
+  "entry": "silicone-mold",
+  "design": "thin-fin.sc",
+  "params": {
+    "shell_method": "outline",
+    "outline_smooth": true,
+    "outline_density": "high",
+    "top": "open",
+    "silicone_wall": 4,
+    "keys": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Fin block, with a 4 mm silicone layer (15.004 ml, about 19 g to mix).",
+        "shell_method": "outline",
+        "host_calls": 193,
+        "outline": {
+          "density": "high",
+          "slabs": 32,
+          "smooth": false
+        },
+        "notes": [
+          "the outline layer could not be lofted smooth (a slab has several loops, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): built as steps instead"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 108282.72
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "entry": "sand-core",
+  "design": "tiny-and-shelf.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Shelf",
+        "point": [
+          108,
+          0,
+          15
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "use at most 2.7 mm"
+  }
+}
