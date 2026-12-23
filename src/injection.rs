@@ -1121,7 +1121,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             out = union(&union(&out, &h.a), &h.b);
         }
         let pins_opening = sliders.iter().filter_map(|x| x["angle_pin"]["opening_mm"].as_f64()).fold(0.0, f64::max);
-        let mold = press::Mold { size: [out.size(0), out.size(1), out.size(2)], part_height: all.size(2), pins_opening, shot_cm3: cm3, clamp_kn: kn };
+        // With a holder the shot also fills the sprue on through its back (the shot's total above
+        // leaves it out: only the press check counts it).
+        let through_holder = o.holder.map_or(0.0, |hs| holder::sprue_mm3(hs.back, o.sprue + 1.0, &seats) / 1000.0);
+        let mold = press::Mold { size: [out.size(0), out.size(1), out.size(2)], part_height: all.size(2), pins_opening, shot_cm3: cm3 + through_holder, clamp_kn: kn };
         let (reply, more) = press::check(pr, &mold);
         notes.extend(more);
         reply

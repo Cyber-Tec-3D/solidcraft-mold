@@ -255,29 +255,31 @@ fn mm(x: f64) -> Value {
 }
 
 /// What to do about a mold lower than the press closes to: a riser under it, when one leaves the
-/// raised mold no higher than the press takes, or else that no riser helps.
+/// raised mold no higher than the press takes, or else that no riser to a hundredth of a mm helps.
 fn riser(height: f64, lo: f64, hi: Option<f64>) -> String {
     let r = plan::round;
     let low = format!("the mold is {} mm high, less than the {} mm the press closes to", r(height), r(lo));
     let need = lo - height;
     let room = hi.map_or(f64::INFINITY, |hi| hi - height);
-    // A whole millimetre if that still fits, else to a tenth, rounded towards the range (give or
-    // take TOL, so 40.45 - 40.05 is a riser of 0.4 mm, not 0.5).
+    // A whole millimetre if that still fits, else to a tenth, else to a hundredth, rounded towards
+    // the range (give or take TOL, so 40.45 - 40.05 is a riser of 0.4 mm, not 0.5, and 40.5 -
+    // 40.05 one of 0.45 mm).
     let whole = (need - TOL).ceil();
     if within(whole, room) {
         return format!("{low}: put a riser of at least {} mm under it", r(whole));
     }
-    let (from, to) = (((need - TOL) * 10.0).ceil() / 10.0, ((room + TOL) * 10.0).floor() / 10.0);
-    if !within(to, from) {
-        format!("{low}: put a riser of {} to {} mm under it (higher, and the mold is more than the {} mm it takes)", r(from), r(to), side(height + room))
-    } else if within(from, to) {
-        format!("{low}: put a riser of {} mm under it (higher, and the mold is more than the {} mm it takes)", r(from), side(height + room))
-    } else {
-        format!(
-            "{low}, and the press takes no more than {} mm: no riser helps, so make the mold between {} and {} mm high (a thicker base or wall)",
-            side(height + room), r(lo), side(height + room)
-        )
+    for step in [10.0, 100.0] {
+        let (from, to) = (((need - TOL) * step).ceil() / step, ((room + TOL) * step).floor() / step);
+        if !within(to, from) {
+            return format!("{low}: put a riser of {} to {} mm under it (higher, and the mold is more than the {} mm it takes)", r(from), r(to), side(height + room));
+        } else if within(from, to) {
+            return format!("{low}: put a riser of {} mm under it (higher, and the mold is more than the {} mm it takes)", r(from), side(height + room));
+        }
     }
+    format!(
+        "{low}, and the press takes no more than {} mm: no riser to a hundredth of a mm helps, so make the mold between {} and {} mm high (a thicker base or wall)",
+        side(height + room), r(lo), side(height + room)
+    )
 }
 
 /// Checks the mold against the press: the reply's `press` and the notes for what fails.
@@ -547,9 +549,14 @@ mod tests {
         let n = riser(40.05, 40.5, Some(40.6));
         assert!(n.ends_with("put a riser of 0.5 mm under it (higher, and the mold is more than the 40.6 mm it takes)"), "{n}");
         assert!(riser(40.05, 40.5, Some(40.7)).contains("a riser of 0.5 to 0.6 mm"));
-        // No riser to a tenth fits between 40.45 and 40.48 mm.
-        let n = riser(40.0, 40.45, Some(40.48));
-        assert!(n.ends_with("and the press takes no more than 40.48 mm: no riser helps, so make the mold between 40.45 and 40.48 mm high (a thicker base or wall)"), "{n}");
+        // No riser to a tenth fits between 40.45 and 40.48 mm: one to a hundredth does.
+        assert!(riser(40.0, 40.45, Some(40.48)).contains("a riser of 0.45 to 0.48 mm"));
+        // The review's case: 0.45 mm brings 40.05 mm exactly to the least, 40.5 mm.
+        let n = riser(40.05, 40.5, Some(40.52));
+        assert!(n.contains("put a riser of 0.45 to 0.47 mm under it"), "{n}");
+        // Between 40.503 and 40.507 mm no hundredth fits: 0.45 leaves it low, 0.46 too high.
+        let n = riser(40.05, 40.503, Some(40.507));
+        assert!(n.ends_with("and the press takes no more than 40.507 mm: no riser to a hundredth of a mm helps, so make the mold between 40.503 and 40.507 mm high (a thicker base or wall)"), "{n}");
         assert!(!n.contains("put a riser"));
     }
 
