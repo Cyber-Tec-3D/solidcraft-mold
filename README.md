@@ -360,7 +360,8 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
-sand casting and small injection molds.
+sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
+with the settings and the numbers to expect.
 
 ## Limits
 

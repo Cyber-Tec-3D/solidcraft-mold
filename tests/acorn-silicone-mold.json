@@ -1,0 +1,40 @@
+{
+  "entry": "silicone-mold",
+  "design": "acorn.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "block_mm": [
+          64,
+          64,
+          76
+        ],
+        "shell_method": "offset",
+        "silicone": {
+          "layer_mm": 5,
+          "ml": 26.849,
+          "mix_g": 33
+        },
+        "pour_hole": {
+          "at": [
+            0,
+            0,
+            61
+          ],
+          "diameter": 10
+        },
+        "vents": 2,
+        "doors": [],
+        "undercuts": [],
+        "notes": []
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 309524.459457
+      }
+    }
+  }
+}

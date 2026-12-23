@@ -1,0 +1,53 @@
+{
+  "entry": "injection-mold",
+  "design": "sensor-housing.sc",
+  "params": {
+    "walls": "bottom",
+    "lay_out": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "block_mm": [
+          102.454,
+          70.2,
+          50.1
+        ],
+        "keys": 3,
+        "bolt_holes": 4,
+        "ejector_pins": 4,
+        "cooling_channels": 4,
+        "side_actions": [
+          {
+            "body": "Side action 1",
+            "kind": "slide",
+            "pulls": [
+              0,
+              1,
+              0
+            ],
+            "travel_mm": 3.513,
+            "angle_pin": {
+              "diameter": 4,
+              "opening_mm": 13.109
+            }
+          }
+        ],
+        "shot": {
+          "parts_cm3": 11.041,
+          "total_cm3": 11.872,
+          "weight_g": 12.466,
+          "clamp_kn": 73.013
+        },
+        "draft": {
+          "share_percent": 0.212
+        },
+        "undercuts": [],
+        "notes": []
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}
