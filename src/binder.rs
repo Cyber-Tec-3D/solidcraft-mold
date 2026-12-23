@@ -85,23 +85,29 @@ pub fn sheet(core_cm3: f64, density: f64, hardening: Hardening, slender: f64, ve
         Hardening::Co2 => "The amounts were written for the 1.9 to 1 grade",
         Hardening::Air => "The amounts were written for the 1.9 to 1 grade and CO2, and there is no source for another grade dried in the air: judge by the test core",
     };
+    let harden = match hardening {
+        Hardening::Co2 => "Pack the core box, then gas the core as the data sheet of your own binder says",
+        Hardening::Air => "Pack the core box, then leave the core overnight in a dry place",
+    };
     let vented = if vent { "this core has its vent channel" } else { "the Vent channel setting makes one" };
     let lines = vec![
         "SAFETY. Fine silica dust damages the lungs: wear a proper respirator when you handle dry sand, break out a core or clean up".into(),
         "SAFETY. Sodium silicate is alkaline: wear gloves and eye protection".into(),
+        "SAFETY. Do not mix or store sodium silicate in aluminum, galvanized or tinned containers: it gives off hydrogen, which can explode (from a maker's safety data sheet)".into(),
         match hardening {
             Hardening::Co2 => "SAFETY. CO2 can displace the air in a closed room: use it outside or with strong ventilation".into(),
             Hardening::Air => "SAFETY. If you use CO2 after all, it can displace the air in a closed room".into(),
         },
         "SAFETY. A damp core can make molten metal erupt: if you are not sure that it is dry right through, do not pour".into(),
         buy.into(),
-        format!("Weigh: {weigh}. That is 100 parts of sand to {ALUMINUM_PARTS:.1} or {BRASS_PARTS:.1} by weight (p. 216), with {SPARE_PERCENT}% spare (our choice) and sand at {density} g/cm³ packed (weigh your own). {grade}. The data sheet of your own binder wins"),
+        format!("Weigh: {weigh}. That is 100 parts of sand to {ALUMINUM_PARTS:.1} or {BRASS_PARTS:.1} by weight (p. 216), with {SPARE_PERCENT}% spare (our choice) and sand at {density} g/cm³ packed (weigh your own). {grade}. They are for mixing by machine: mixing by hand takes more binder (p. 214). The data sheet of your own binder wins"),
         "Sand: clean and cold, with no clay and less than 1/2 percent moisture. More moisture makes a weak core, and warm sand hardens too early. Finer sand gives a smoother surface (p. 215)".into(),
         "Mix: 2 to 4 minutes, only what you need, and keep it covered. If it gets hot, throw it away (p. 216)".into(),
-        "Sugar syrup in the binder helps the core break up after casting (p. 216)".into(),
+        "Sugar syrup in the binder helps the core break up after casting (p. 216). The manual gives no amount, so buy a binder that already has it. When you pour, the sugar can form carbon monoxide, a poisonous gas: pour outside or with strong ventilation".into(),
+        harden.into(),
         "Make a small test core first, and harden it the same way".into(),
         format!("A long or thin core needs a wire or rod through it for strength (p. 213) and a vent (p. 218): this one is {slender} times as long as it is thick between its prints, and {vented}"),
-        "Pages are of US Navy, Molder 3 & 2, NAVPERS 10584-C (1969)".into(),
+        "Pages are of US Navy, Molder 3 & 2, NAVPERS 10584-C (1969). The help page, docs/sand-core-binder.md, has the other sources and more on safety".into(),
     ];
     Sheet {
         figures: json!({
@@ -145,7 +151,7 @@ mod tests {
         assert!(air.contains("Type N too") && air.contains("one user's experience, not a cited rule"), "{air}");
         assert!(air.contains("no source for another grade"), "{air}");
         for sheet in [co2, air] {
-            for must in ["silica dust", "respirator", "gloves and eye protection", "displace the air", "molten metal erupt", "1.9 to 1", "test core", "wire or rod"] {
+            for must in ["silica dust", "respirator", "gloves and eye protection", "displace the air", "molten metal erupt", "1.9 to 1", "by hand takes more binder", "hydrogen", "carbon monoxide", "Pack the core box", "test core", "wire or rod"] {
                 assert!(sheet.contains(must), "{must}: {sheet}");
             }
         }
