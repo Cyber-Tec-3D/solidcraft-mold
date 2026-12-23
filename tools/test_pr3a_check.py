@@ -298,35 +298,57 @@ class InterferenceTests(unittest.TestCase):
 
 
 class StagingTests(unittest.TestCase):
-    def test_stage_package_includes_entry_coverage_cases(self) -> None:
+    def _staged_files(self, entries: list[str], cases: dict[str, tuple[str, str]], spec_name: str) -> set[str]:
+        """Stages a package whose manifest lists `entries` from fixtures `{name: (entry, design)}`."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             pkg = root / "pkg_src"
             tests = root / "tests_src"
             work = root / "work"
-            pkg.mkdir()
-            tests.mkdir()
-            work.mkdir()
-            (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+            for folder in (pkg, tests, work):
+                folder.mkdir()
+            manifest = {"runtime": {"entries": [{"name": name} for name in entries]}}
+            (pkg / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
             (pkg / "plugin.wasm").write_bytes(b"wasm")
-
-            needed_designs = {
-                "silicone-mold-cup-exposed-floor": "cup.sc",
-                "block-plain": "block.sc",
-                "angle-pin-angle-out-of-range": "lid-side-hole.sc",
-                "pawn-silicone-box": "pawn.sc",
-                "mold-ports-face-points": "ports-block.sc",
-            }
-            for case_name, design in needed_designs.items():
-                (tests / f"{case_name}.json").write_text(json.dumps({"design": design}), encoding="utf-8")
+            for case_name, (entry, design) in cases.items():
+                (tests / f"{case_name}.json").write_text(json.dumps({"entry": entry, "design": design}), encoding="utf-8")
                 (tests / design).write_bytes(b"sc")
-
-            spec = chk.CaseSpec("silicone-mold-cup-exposed-floor", "sm14", "Cup", expect_split_silicone=True)
+            spec = chk.CaseSpec(spec_name, "sm14", "Cup", expect_split_silicone=True)
             staged = chk.stage_package(pkg, tests, [spec], work)
-            staged_files = {p.name for p in (staged / "tests").iterdir()}
-            for case_name, design in needed_designs.items():
-                self.assertIn(f"{case_name}.json", staged_files)
-                self.assertIn(design, staged_files)
+            return {p.name for p in (staged / "tests").iterdir()}
+
+    def test_stage_package_covers_every_manifest_entry(self) -> None:
+        cases = {
+            "silicone-mold-another": ("silicone-mold", "other.sc"),
+            "silicone-mold-cup-exposed-floor": ("silicone-mold", "cup.sc"),
+            "block-plain": ("casting-mold", "block.sc"),
+            "cup-plain": ("casting-mold", "cup-plain.sc"),
+            "pawn-silicone-box": ("silicone-box", "pawn.sc"),
+            "new-entry-case": ("new-entry", "new.sc"),
+        }
+        entries = ["casting-mold", "silicone-box", "silicone-mold", "new-entry"]
+        staged = self._staged_files(entries, cases, "silicone-mold-cup-exposed-floor")
+        # The selected case covers its own entry; each other entry gets its first fixture and design.
+        self.assertEqual(
+            staged,
+            {
+                "silicone-mold-cup-exposed-floor.json", "cup.sc",
+                "block-plain.json", "block.sc",
+                "pawn-silicone-box.json", "pawn.sc",
+                "new-entry-case.json", "new.sc",
+            },
+        )
+
+    def test_stage_package_refuses_an_entry_without_a_fixture(self) -> None:
+        cases = {"silicone-mold-cup-exposed-floor": ("silicone-mold", "cup.sc")}
+        with self.assertRaisesRegex(chk.CheckError, "press-mold"):
+            self._staged_files(["silicone-mold", "press-mold"], cases, "silicone-mold-cup-exposed-floor")
+
+    def test_the_real_manifest_and_fixtures_cover_every_entry(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        manifest = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
+        cover = chk.entry_coverage_cases(manifest, root / "tests", ["silicone-mold-cup-exposed-floor"])
+        self.assertEqual(len(cover), len(manifest["runtime"]["entries"]) - 1)
 
 
 class MeshAndGeometryTests(unittest.TestCase):

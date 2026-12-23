@@ -76,14 +76,6 @@ DIRECTIONS_16: tuple[tuple[float, float], ...] = (
 
 KNOWN_TIGHT_UNCHECKED = frozenset({"Silicone", "Support insert 1"})
 
-# One passing fixture per non-silicone-mold entry so staged packages satisfy `--require-cases`.
-ENTRY_COVERAGE_CASES: tuple[str, ...] = (
-    "block-plain",
-    "angle-pin-angle-out-of-range",
-    "pawn-silicone-box",
-    "mold-ports-face-points",
-)
-
 ANALYTIC_PART_VOLUMES: dict[str, float] = {
     "Block": 30.0 * 20.0 * 10.0,
     "Disc": math.pi * 15.0 * 15.0 * 10.0,
@@ -897,6 +889,26 @@ def classify_batched(
     return out
 
 
+def entry_coverage_cases(manifest: dict[str, Any], tests_dir: Path, selected: list[str]) -> list[str]:
+    """One fixture (the first by name) for each `runtime.entries` entry of the manifest that no
+    selected case runs, so the staged package satisfies `--require-cases`."""
+    entries = [e["name"] for e in manifest.get("runtime", {}).get("entries", [])]
+    if not entries:
+        raise CheckError("plugin.json lists no runtime.entries")
+    by_entry: dict[str, list[str]] = {}
+    for path in sorted(tests_dir.glob("*.json")):
+        by_entry.setdefault(json.loads(path.read_text(encoding="utf-8")).get("entry"), []).append(path.stem)
+    chosen = set(selected)
+    cover: list[str] = []
+    for entry in entries:
+        cases = by_entry.get(entry, [])
+        if not cases:
+            raise CheckError(f"no fixture in {tests_dir} for entry {entry}")
+        if chosen.isdisjoint(cases):
+            cover.append(cases[0])
+    return cover
+
+
 def stage_package(pkg: Path, tests_dir: Path, specs: list[CaseSpec], work_dir: Path) -> Path:
     staged = work_dir / "pkg"
     staged_tests = staged / "tests"
@@ -911,7 +923,9 @@ def stage_package(pkg: Path, tests_dir: Path, specs: list[CaseSpec], work_dir: P
         shutil.copytree(assets, staged / "assets", dirs_exist_ok=True)
 
     designs: set[str] = set()
-    case_names = list(dict.fromkeys([*(spec.name for spec in specs), *ENTRY_COVERAGE_CASES]))
+    selected = list(dict.fromkeys(spec.name for spec in specs))
+    manifest = json.loads((staged / "plugin.json").read_text(encoding="utf-8"))
+    case_names = [*selected, *entry_coverage_cases(manifest, tests_dir, selected)]
     for case_name in case_names:
         src_case = tests_dir / f"{case_name}.json"
         if not src_case.is_file():
