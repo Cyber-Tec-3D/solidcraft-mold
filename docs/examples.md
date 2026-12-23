@@ -136,6 +136,9 @@ at the parting line. As the mold opens, the angle pin pulls it out sideways.
 
 **If you try your own part:** the tool does not warn about the first two of these.
 
+- **Move the ejector pins before you cut this mold.** The tool places them by the outline. Here two of the
+  four end half under the wall and cannot move, and the other two cut a groove into the inside corners of the
+  walls ([#59](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/59)). Put them under the flat roof, clear of the walls.
 - **Put a side opening right at the parting line.** With the slot 3 mm higher, a small ledge of the
   cavity insert stays under the slide's tip. It catches the slide, and the mold cannot open.
 - **Do not choose *Flat, at the widest section*** for a box that is open underneath. That goes by the most
