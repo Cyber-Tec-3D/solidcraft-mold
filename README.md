@@ -327,7 +327,9 @@ neck up.
   cut out, and those are taken out. Their volume is the bottle's **capacity**, given in the
   reply as drawn (to the top of the neck).
 - **Pinch land and flash pocket** under the base: the land where the halves pinch the parison
-  shut, and a pocket either side of the parting below it, open at the bottom, for the tail.
+  shut, and a pocket either side of the parting below it, open at the bottom, for the tail. It
+  reaches 5 mm past the bottle each side, less where it would come within 1.5 mm of the lower
+  bolt holes.
 - **Vents** (shallow grooves across one half's parting face), **cooling lines** along the bottle
   behind it in each half, **keys** (one way only) and **bolt holes**, and a **shrink allowance**
   (2% by default).
