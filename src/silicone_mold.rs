@@ -1935,6 +1935,31 @@ fn smooth_runs_cost(sections: usize, runs: usize) -> usize {
     4 * sections + runs + usize::from(runs > 1) + 1
 }
 
+/// The host calls a stepped outline layout takes: four per loop (step, sketch, line, finish,
+/// extrude less the shared step accounting), one per slab, and the history clean-up.
+fn stepped_cost(slabs: &[crate::outline::Slab], count: usize) -> usize {
+    let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
+    4 * loops + count + 2
+}
+
+/// Stepped slabs for an unsmoothed layer: the trimmed [`outline::layer_slabs`] unless their outline
+/// loops would need more host calls than `calls_left` allows; then the wider loft-padded
+/// [`outline::slabs`] when it needs fewer calls (close-set teeth can merge under the wider
+/// padding). If neither fits, the cheaper layout is returned so the refusal reports its count.
+fn stepped_slabs(o: &Options, mesh: &Mesh, bounds: &Bounds, count: usize, calls_left: usize) -> Vec<crate::outline::Slab> {
+    let trimmed = outline::layer_slabs(mesh, bounds, o.silicone, count);
+    let trimmed_cost = stepped_cost(&trimmed, count);
+    if trimmed_cost <= calls_left {
+        return trimmed;
+    }
+    let wide = outline::slabs(mesh, bounds, o.silicone, count);
+    if stepped_cost(&wide, count) < trimmed_cost {
+        wide
+    } else {
+        trimmed
+    }
+}
+
 /// The grown part as a body, by the outline method. Gives the body and whether it was lofted
 /// smooth. Smooth: guarded multi-section lofts between the slab sections (short runs of up to four
 /// sections, a ring jump over six cells isolated), resampled round the part's middle for convex
@@ -1958,10 +1983,11 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     let count = o.outline_density.slabs();
     let want_smooth = o.outline_smooth || o.method == Method::Loft;
     let cell = outline::cell(bounds, o.silicone);
+    let calls_left = 256usize.saturating_sub(host::calls() + tail);
     let slabs = if want_smooth {
         outline::slabs(local, bounds, o.silicone, count)
     } else {
-        outline::layer_slabs(local, bounds, o.silicone, count)
+        stepped_slabs(o, local, bounds, count, calls_left)
     };
     let sections = if want_smooth { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
     if want_smooth && sections.is_none() && o.method == Method::Loft {
@@ -2148,48 +2174,6 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
     if placed > 0 {
         est += 6 * placed;
     }
-    if !by_offset {
-        if !outline::resolution_ok(bounds, o.silicone) {
-            return Err(invalid(
-                "silicone_wall",
-                format!(
-                    "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer, or set Silicone layer built by to Exact offset",
-                    plan::round(o.silicone),
-                    plan::round(outline::cell(bounds, o.silicone))
-                ),
-            ));
-        }
-        let cost = if o.method == Method::Prism {
-            let loops = outline::prism(local, bounds, o.silicone);
-            if loops.is_empty() {
-                return Err(PluginError::Unsupported("the part has no material to grow a layer round".into()));
-            }
-            prism_cost(loops.len())
-        } else {
-            let count = o.outline_density.slabs();
-            let want_smooth = o.outline_smooth || o.method == Method::Loft;
-            let slabs = if want_smooth {
-                outline::slabs(local, bounds, o.silicone, count)
-            } else {
-                outline::layer_slabs(local, bounds, o.silicone, count)
-            };
-            let cell = outline::cell(bounds, o.silicone);
-            let sections = if want_smooth { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
-            if o.method == Method::Loft && sections.is_none() {
-                return Err(PluginError::Unsupported(
-                    "the smooth / loft layer lofts every slab's outline as one loop, and here the slab outlines cannot be lofted within the layer tolerance (a slab has several loops at that height, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): pick Stacked outlines for a stepped layer, Simplified prism, or Exact offset".into(),
-                ));
-            }
-            if let Some(sections) = sections {
-                let (runs, _, _, _) = smooth_runs(&sections, cell, 3);
-                smooth_runs_cost(sections.len(), runs.len())
-            } else {
-                let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
-                4 * loops + count + 2
-            }
-        };
-        est += cost;
-    }
     let changing = o.support_offset.abs() > 0.05;
     if (o.support_insert || changing) && !support_idx.is_empty() {
         let t = support_layer(o);
@@ -2228,6 +2212,48 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
                 est += pegs * per_peg + 2;
             }
         }
+    }
+    if !by_offset {
+        if !outline::resolution_ok(bounds, o.silicone) {
+            return Err(invalid(
+                "silicone_wall",
+                format!(
+                    "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer, or set Silicone layer built by to Exact offset",
+                    plan::round(o.silicone),
+                    plan::round(outline::cell(bounds, o.silicone))
+                ),
+            ));
+        }
+        let cost = if o.method == Method::Prism {
+            let loops = outline::prism(local, bounds, o.silicone);
+            if loops.is_empty() {
+                return Err(PluginError::Unsupported("the part has no material to grow a layer round".into()));
+            }
+            prism_cost(loops.len())
+        } else {
+            let count = o.outline_density.slabs();
+            let want_smooth = o.outline_smooth || o.method == Method::Loft;
+            let cell = outline::cell(bounds, o.silicone);
+            let calls_left = 256usize.saturating_sub(est);
+            let slabs = if want_smooth {
+                outline::slabs(local, bounds, o.silicone, count)
+            } else {
+                stepped_slabs(o, local, bounds, count, calls_left)
+            };
+            let sections = if want_smooth { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
+            if o.method == Method::Loft && sections.is_none() {
+                return Err(PluginError::Unsupported(
+                    "the smooth / loft layer lofts every slab's outline as one loop, and here the slab outlines cannot be lofted within the layer tolerance (a slab has several loops at that height, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): pick Stacked outlines for a stepped layer, Simplified prism, or Exact offset".into(),
+                ));
+            }
+            if let Some(sections) = sections {
+                let (runs, _, _, _) = smooth_runs(&sections, cell, 3);
+                smooth_runs_cost(sections.len(), runs.len())
+            } else {
+                stepped_cost(&slabs, count)
+            }
+        };
+        est += cost;
     }
     Ok(est)
 }

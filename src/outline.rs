@@ -126,7 +126,8 @@ pub fn slabs(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize) -> Vec<Slab> {
 /// The grown part in `count` stepped slabs, padded only for the trace simplification (no loft
 /// chord reserve): the smaller conservative layer for Stacked outlines without smoothing. Steps
 /// kept when a smooth sampling is refused keep the loft-padded [`slabs`] (so the fallback is the
-/// same thickness as before the request, not thinner).
+/// same thickness as before the request, not thinner). When the trimmed trace would need more
+/// host calls than the run allows, `silicone_mold` falls back to [`slabs`] if that merges loops.
 pub fn layer_slabs(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize) -> Vec<Slab> {
     slabs_with_pad(mesh, bounds, r, count, LAYER_PAD_CELLS)
 }

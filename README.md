@@ -214,10 +214,12 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   silicone is a body of its own and its volume gives the **ml and grams to mix**.
 - **Layer built by**: SolidCraft's exact **offset** of the part (smooth); **stacked outlines**
   grown from the part's mesh (cells about r/8, at least 0.3 mm, capped at r/3 for large parts;
-  padded for the trace simplification and a margin to keep at least the requested thickness, with
+  padded for the trace simplification and a margin toward the requested thickness, with
   the loft chord reserve added only on lofted layers; stepped outlines without smoothing pay only
-  the simplification padding, while steps kept when a smooth request is refused keep the
-  loft-padded slabs; holes through the part are filled), which works on any part; **smooth /
+  the simplification padding (when that trace would need too many host calls, as when close-set
+  teeth stay separate instead of merging, it falls back to the wider loft-padded trace), while
+  steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
+  are filled), which works on any part; **smooth /
   loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host
   calls than a step layer: 128 against 133 at standard density on the 30 x 20 x 10 block, 180
   against 193 at high density), refusing before editing when the slab outlines cannot be lofted
@@ -231,9 +233,11 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   the part narrows or is hollow (it takes no picked support or insert faces).
   **One connected solid per body**: a body holding several separate solids is refused with a
   message to join them or split the body and make one mold for each.
-  Measured `inspect.clearance` part-to-mold minima on the block, fin, cone, wedge, cup and sweep
-  corner fixtures stay at or above the requested layer with no overlaps; outline-derived layers
-  can still sit up to about one grid cell under in spots on curved walls (tracked in issue #39).
+  Measured `inspect.clearance` part-to-mold minima on the block, fin, cone, wedge, cup, comb and
+  sweep corner fixtures stay at or above the requested layer with no overlaps; outline-derived
+  smooth layers can still sit up to about one grid cell under in spots, including plain shoulders
+  and steps as well as curved walls (for example 3.79 mm on the top rim of a Ø38 x 11 mm flange on
+  a Ø20 shaft with 4 mm asked; tracked in issue #39).
   **Automatic** uses the offset unless the part has faces from a mesh, a hollow curve tighter than
   the layer, or more than 100 faces (where the kernel's round offset gets slow or refuses), and then
   uses the stacked outlines. **Stacked slabs density** is **standard** (20 slabs) or **high** (32
