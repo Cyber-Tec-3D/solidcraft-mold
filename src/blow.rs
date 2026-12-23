@@ -112,6 +112,20 @@ fn check_base(base: f64, bolt: Option<f64>) -> Result<(), String> {
     Ok(())
 }
 
+/// How far the flash pocket reaches past the bottle each side across the mold: 5 mm, but short
+/// of the lower bolt holes (in the wall's middle) by `plan::MIN_MATERIAL`, so flash can't run
+/// into a hole (#51), and never past the bottle's edge inwards.
+fn pocket_reach(wall: f64, bolt: Option<f64>) -> f64 {
+    let mut reach = POCKET_REACH;
+    if let Some(d) = bolt {
+        reach = reach.min(wall / 2.0 - d / 2.0 - plan::MIN_MATERIAL);
+    }
+    reach.max(0.0)
+}
+
+/// How far the flash pocket reaches past the bottle each side when nothing is in the way.
+const POCKET_REACH: f64 = 5.0;
+
 /// Where, in a local frame, world axis `a` is (0 u, 1 v, 2 w).
 fn local_index(f: Frame, a: usize) -> usize {
     let mut e = [0.0; 3];
@@ -214,8 +228,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut pocket = Bounds { min: [0.0; 3], max: [0.0; 3] };
     pocket.min[la] = blk.min[la] - 1.0;
     pocket.max[la] = lb.min[la] - o.land;
-    pocket.min[lc] = (lb.min[lc] - 5.0).max(blk.min[lc] + 3.0);
-    pocket.max[lc] = (lb.max[lc] + 5.0).min(blk.max[lc] - 3.0);
+    let reach = pocket_reach(o.wall, o.bolts);
+    pocket.min[lc] = (lb.min[lc] - reach).max(blk.min[lc] + 3.0);
+    pocket.max[lc] = (lb.max[lc] + reach).min(blk.max[lc] - 3.0);
     pocket.min[2] = parting - o.flash;
     pocket.max[2] = parting + o.flash;
     let (p0, p1) = world_box(&pocket);
@@ -328,6 +343,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "blow_up_ratio": r(ratio),
         "pinch_land_mm": o.land,
         "flash_pocket_depth_mm": o.flash,
+        "flash_pocket_width_mm": r(pocket.size(lc)),
         "shrink_percent": o.shrink,
         "keys": key_at.len(),
         "bolt_holes": bolts,
@@ -341,6 +357,23 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_flash_pocket_stops_short_of_the_lower_bolt_holes() {
+        // Defaults: a 15 mm wall, 5.5 mm bolts in its middle: the hole starts 4.75 mm out, so
+        // the pocket stops at 3.25, leaving 1.5 mm of metal (#51).
+        assert!((pocket_reach(15.0, Some(5.5)) - 3.25).abs() < 1e-9);
+        // A thin wall: the pocket keeps to the bottle's edge rather than run into the holes.
+        assert!((pocket_reach(8.5, Some(5.5)) - 0.0).abs() < 1e-9);
+        // A thick wall or no bolts: the full 5 mm.
+        assert!((pocket_reach(30.0, Some(5.5)) - 5.0).abs() < 1e-9);
+        assert!((pocket_reach(15.0, None) - 5.0).abs() < 1e-9);
+        // Every reach keeps the metal between pocket and hole.
+        for wall in [8.5, 10.0, 15.0, 20.0] {
+            let hole_edge = wall / 2.0 - 5.5 / 2.0;
+            assert!(hole_edge - pocket_reach(wall, Some(5.5)) >= plan::MIN_MATERIAL - 1e-9);
+        }
+    }
 
     #[test]
     fn the_base_holds_the_lower_bolt_holes_with_metal_either_side() {

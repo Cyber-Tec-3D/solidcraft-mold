@@ -1,0 +1,9 @@
+{"commands":[
+ {"command":"sketch.create","params":{"name":"Profile","plane":{"x_dir":[1,0,0],"y_dir":[0,0,1]}}},
+ {"command":"sketch.arc.three_point","params":{"start":[0,0],"through":[9.1923882,3.8076118],"end":[12.9505311,11.8669753]}},
+ {"command":"sketch.line","params":{"points":[[12.9505311,11.8669753],[13.8370532,22],[17,22]]}},
+ {"command":"sketch.arc.three_point","params":{"start":[17,22],"through":[12.0208153,34.0208153],"end":[4,38.5227116]}},
+ {"command":"sketch.line","params":{"points":[[4,38.5227116],[3.5,46],[0,46],[0,0]]}},
+ {"command":"sketch.finish"},
+ {"command":"solid.revolve","params":{"sketch":"Profile","axis":"y","body_name":"Acorn"}}
+]}
