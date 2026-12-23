@@ -1,6 +1,6 @@
 # PR3 step briefing: complex parts, honest limits, bounded budgets, lean calls
 
-Status: **PR3a implemented on `pr3-complex-parts`** (SM-18, SM-12, SM-14 minimum, SM-15, SM-13 regression fixtures and `tools/pr3a_check.py`); **PR3b not started**. See the PR body and `.local-notes/sdd/pr3a/progress.md` for task evidence.
+Status: **PR3a implemented on `pr3-complex-parts`** (SM-18, SM-12, SM-14 minimum, SM-15, SM-13 regression fixtures and `tools/pr3a_check.py`); **PR3b not started**. See the PR body for task evidence and checks.
 
 Base: `main` at `f48209d` (MoldCraft 0.8.1, including PR #2 silicone mold, PR #26 component placement and the #27 tilted/crowned base fix for the casting mold).
 Host target: SolidCraft **0.68.0** (`min_host_version` stays `0.68.0`).

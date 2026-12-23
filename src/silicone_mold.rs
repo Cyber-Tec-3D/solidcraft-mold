@@ -1291,6 +1291,14 @@ fn flatten_run_calls(support_geom: &[SupportGeom]) -> usize {
     if faces > 0 { faces + FLATTEN_SHARED_CALLS } else { 0 }
 }
 
+/// Whether an outline run flattens the layer over its picked flat supported faces: only when a
+/// support offset changes the layer thickness or a backing insert is made, and only on the outline
+/// method. A no-op `support_faces` pick (zero offset, no insert) leaves the grown layer alone and
+/// never works out a flatten footprint (which can refuse an unbuildable mask).
+fn outline_flattens_support(o: &Options, support_idx: &[usize], by_offset: bool) -> bool {
+    !by_offset && !support_idx.is_empty() && (o.support_offset.abs() > 0.05 || o.support_insert)
+}
+
 /// Flattens the stacked-outline layer over each flat supported face to the nominal support plane
 /// `support_layer`: trims the staircase peaks beyond it and fills the valleys up to it, within the
 /// face's `flatten_footprint`. The silicone then has the exact requested thickness over the face and
@@ -2312,7 +2320,7 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
     }
     let changing = o.support_offset.abs() > 0.05;
     if (o.support_insert || changing) && !support_idx.is_empty() {
-        if !by_offset {
+        if outline_flattens_support(o, support_idx, by_offset) {
             est += flatten_run_calls(support_geom);
         }
         let t = support_layer(o);
@@ -2492,7 +2500,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // the original square-cut slab. Check the method and face count before any edit.
     let thickness_changes = !support_idx.is_empty() && o.support_offset.abs() > 0.05;
     let mut support_geom = support_geoms(&list, &support_idx, &mesh, centre)?;
-    if !by_offset {
+    let flattens_support = outline_flattens_support(o, &support_idx, by_offset);
+    if flattens_support {
         for (k, g) in support_geom.iter_mut().enumerate() {
             let label = format!("supported face {}", k + 1);
             g.flatten = flatten_footprint(o, &mesh, g, &label)?;
@@ -2672,7 +2681,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         // Supported flat faces: make the layer over each face a true flat contact plane at the
         // requested support thickness, so the backing insert is a clean prism in full contact with
         // the silicone over its footprint instead of a stair-notched piece cut by the slab steps.
-        let flattened = if thickness_changes || (o.support_insert && !support_idx.is_empty()) {
+        let flattened = if flattens_support {
             flatten_support_faces(o, f, &support_geom, wmin, wmax, &grown)?
         } else {
             false
@@ -3888,6 +3897,25 @@ mod tests {
         let msg = format!("{refused:?}");
         assert!(msg.contains("supported face 2"), "{msg}");
         assert!(msg.contains("cannot be flattened cleanly") && msg.contains("exact offset"), "{msg}");
+    }
+
+    #[test]
+    fn a_no_op_support_pick_on_outline_does_not_work_out_flattening() {
+        let no_op = Options::read(&json!({"silicone_wall": 4, "shell_method": "outline", "support_insert": false})).unwrap();
+        assert!(!outline_flattens_support(&no_op, &[0], false));
+        assert!(!outline_flattens_support(&no_op, &[], false));
+        let insert = Options::read(&json!({"silicone_wall": 4, "shell_method": "outline"})).unwrap();
+        assert!(outline_flattens_support(&insert, &[0], false));
+        let thicker = Options::read(&json!({"silicone_wall": 4, "shell_method": "outline", "support_offset": 2, "support_insert": false})).unwrap();
+        assert!(outline_flattens_support(&thicker, &[0], false));
+        let thinner = Options::read(&json!({"silicone_wall": 4, "shell_method": "outline", "support_offset": -1, "support_insert": false})).unwrap();
+        assert!(outline_flattens_support(&thinner, &[0], false));
+        // Offsets within the 0.05 mm dead band count as no thickness change.
+        let tiny = Options::read(&json!({"silicone_wall": 4, "shell_method": "outline", "support_offset": 0.04, "support_insert": false})).unwrap();
+        assert!(!outline_flattens_support(&tiny, &[0], false));
+        // The exact-offset method never flattens the stacked outline.
+        assert!(!outline_flattens_support(&insert, &[0], true));
+        assert!(!outline_flattens_support(&thicker, &[0], true));
     }
 
     #[test]
