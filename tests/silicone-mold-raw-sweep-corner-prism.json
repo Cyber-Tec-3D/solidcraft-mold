@@ -1,0 +1,23 @@
+{
+  "entry": "silicone-mold",
+  "design": "raw-sweep-corner.sc",
+  "params": {
+    "shell_method": "prism"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round RawSweepCorner, with a 5 mm silicone layer (95.686 ml, about 116 g to mix).",
+        "shell_method": "prism",
+        "host_calls": 51,
+        "outline": null
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 581535.6417768744
+      }
+    }
+  }
+}

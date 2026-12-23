@@ -92,6 +92,12 @@ impl Mesh {
         self.skins().into_iter().filter(|m| m.signed_volume() * whole > 0.0).collect()
     }
 
+    /// How many separate solid pieces it bounds: the connected material pieces, not a hollow
+    /// cavity's inward skin (two separate solids in one body count two).
+    pub fn solid_pieces(&self) -> usize {
+        self.solids().len()
+    }
+
     /// The skins of the closed hollows, each as a mesh of its own: in a mold not yet split, its
     /// cavities. Those that run into each other are one.
     pub fn hollows(&self) -> Vec<Mesh> {
@@ -404,6 +410,30 @@ pub mod tests {
         let mut m = cuboid([0.0; 3], [20.0; 3]);
         m.triangles.push([0, 1, 1]);
         assert_eq!(m.pieces(), 1);
+    }
+
+    #[test]
+    fn solid_pieces_ignores_an_inner_cavity_but_counts_separate_solids() {
+        let first = cuboid([0.0; 3], [20.0; 3]);
+        assert_eq!(first.solid_pieces(), 1);
+        let two = Mesh::merged(&[first.clone(), cuboid([40.0, 0.0, 0.0], [60.0, 20.0, 20.0])]);
+        assert_eq!(two.pieces(), 2);
+        assert_eq!(two.solid_pieces(), 2);
+        // A hollow box: the inner surface faces into the cavity, so it is part of the same solid.
+        let mut inner = cuboid([5.0; 3], [15.0; 3]);
+        for t in &mut inner.triangles {
+            t.swap(1, 2);
+        }
+        let hollow = Mesh::merged(&[first.clone(), inner]);
+        assert_eq!(hollow.pieces(), 2);
+        assert_eq!(hollow.solid_pieces(), 1);
+        // A solid island inside another solid is two solid pieces.
+        let island = Mesh::merged(&[first, cuboid([5.0; 3], [15.0; 3])]);
+        assert_eq!(island.solid_pieces(), 2);
+        // Placed far from the origin, signed volume is measured from a vertex of the mesh.
+        let mut far = cuboid([0.0; 3], [1.0; 3]);
+        far.place(&[[1.0, 0.0, 0.0, 1.0e5], [0.0, 1.0, 0.0, 3.0e3], [0.0, 0.0, 1.0, 5.0e3]]);
+        assert_eq!(far.solid_pieces(), 1);
     }
 
     #[test]

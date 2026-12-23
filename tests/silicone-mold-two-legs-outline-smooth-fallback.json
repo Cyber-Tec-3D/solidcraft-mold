@@ -19,7 +19,7 @@
           "smooth": false
         },
         "notes": [
-          "the outline layer could not be lofted smooth (a slab has several loops, or the outline changes too sharply between slabs): built as steps instead"
+          "the outline layer could not be lofted smooth (a slab has several loops, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): built as steps instead"
         ]
       }
     },
