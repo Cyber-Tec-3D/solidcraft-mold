@@ -1111,10 +1111,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if o.press_check.is_none() && o.press_clamp > 0.0 && kn > o.press_clamp {
         notes.push(format!("the mold needs {} kN to stay shut, more than the press's {} kN: fewer cavities, or a lower injection pressure", plan::round(kn), o.press_clamp));
     }
-    // The press chosen (#12): the mold's outside (the mold base's plates, or the block) against it.
+    // The press chosen (#12): the mold's outside (the mold base's plates, the holder, or the block)
+    // against it, and the opening the part and the angle pins need.
     let press_reply = o.press_check.as_ref().map_or(Value::Null, |pr| {
-        let out = plates.as_ref().map_or(blk, |p| p.plan.plates.iter().fold(blk, |a, x| union(&a, &x.bounds)));
-        let mold = press::Mold { size: [out.size(0), out.size(1), out.size(2)], part_height: all.size(2), shot_cm3: cm3, clamp_kn: kn };
+        let mut out = plates.as_ref().map_or(blk, |p| p.plan.plates.iter().fold(blk, |a, x| union(&a, &x.bounds)));
+        if let (Some(hs), Surface::Flat(level) | Surface::Follow { level, .. }) = (o.holder, &surface)
+            && let Ok(h) = holder::plan(&blk, *level, &hs)
+        {
+            out = union(&union(&out, &h.a), &h.b);
+        }
+        let pins_opening = sliders.iter().filter_map(|x| x["angle_pin"]["opening_mm"].as_f64()).fold(0.0, f64::max);
+        let mold = press::Mold { size: [out.size(0), out.size(1), out.size(2)], part_height: all.size(2), pins_opening, shot_cm3: cm3, clamp_kn: kn };
         let (reply, more) = press::check(pr, &mold);
         notes.extend(more);
         reply

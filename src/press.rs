@@ -4,9 +4,10 @@
 //! - **The list**: each number is the maker's, from a page or manual named next to it, or it is
 //!   left out (unknown, never guessed). A press whose numbers are our own estimate says so, and
 //!   only a press with the maker's data gives a plain "fits".
-//! - **The check**: the mold's outside (the block, or the mold base's plates) against the
+//! - **The check**: the mold's outside (the block, the mold base's plates, or the holder) against the
 //!   largest mold, the gap between the tie bars and the mold heights the press takes; how far it
-//!   opens against the part's height; the shot (plastic and feed) against the press's shot; the
+//!   opens against what the opening must give (the part's height, and what the angle pins of the
+//!   side actions need); the shot (plastic and feed) against the press's shot; the
 //!   force to hold the mold shut against its clamp force; and whether its nozzle meets a sprue
 //!   that enters along the opening, as this tool makes it.
 //!
@@ -22,6 +23,16 @@ use serde_json::{Value, json};
 const IN: f64 = 25.4;
 /// Cubic centimetres in a cubic inch (25.4³ mm³).
 const IN3: f64 = 16.387064;
+/// How far a mold may be over a press's number and still pass (mm, cm³ or kN): leaves out the
+/// rounding of numbers worked out from inches or from each other. Every check goes through
+/// [`within`].
+pub const TOL: f64 = 0.001;
+
+/// Whether `x` is no more than `limit`, give or take [`TOL`].
+fn within(x: f64, limit: f64) -> bool {
+    x <= limit + TOL
+}
+
 /// Kilonewtons in a US (short) ton-force, 2000 lbf of 4.4482216152605 N each: US makers' "ton".
 const US_TON: f64 = 8.896443230521;
 
@@ -147,7 +158,8 @@ fn emco_999() -> Press {
     }
 }
 
-/// The dialog's choices, in its order.
+/// The dialog's choices, in its order (plugin.json's): a test holds [`listed`] to them.
+#[cfg(test)]
 pub const CHOICES: [&str; 7] = ["none", "lns-150a", "galomb-b-100", "morgan-mrg-c1a", "morgan-mrg-m1a", "emco-999", "typed"];
 
 /// A press from the list by its choice.
@@ -176,15 +188,15 @@ pub fn read(p: &Value) -> Result<Option<Press>, PluginError> {
                 }
                 Ok((x > 0.0).then_some(x))
             };
-            // One side typed: the other is open for the mold (no limit), but no gap for the tie bars.
+            // One side typed: it stays in its own slot, and the other is open for the mold (no
+            // limit), but no gap for the tie bars.
             let pair = |a: Option<f64>, b: Option<f64>, open: f64| match (a, b) {
-                (Some(a), Some(b)) => Some([a, b]),
-                (Some(a), None) | (None, Some(a)) => Some([a, open]),
                 (None, None) => None,
+                _ => Some([a.unwrap_or(open), b.unwrap_or(open)]),
             };
             let height = [known("press_min_height")?, known("press_max_height")?];
             if let [Some(lo), Some(hi)] = height
-                && lo > hi
+                && !within(lo, hi)
             {
                 return Err(invalid("press_min_height", "the least mold height is more than the most"));
             }
@@ -212,6 +224,8 @@ pub struct Mold {
     pub size: [f64; 3],
     /// The part's (or the cavities') height along the opening, mm.
     pub part_height: f64,
+    /// The most opening an angle pin needs to draw its side action clear, mm; 0: none.
+    pub pins_opening: f64,
     pub shot_cm3: f64,
     pub clamp_kn: f64,
 }
@@ -247,15 +261,16 @@ fn riser(height: f64, lo: f64, hi: Option<f64>) -> String {
     let low = format!("the mold is {} mm high, less than the {} mm the press closes to", r(height), r(lo));
     let need = lo - height;
     let room = hi.map_or(f64::INFINITY, |hi| hi - height);
-    // A whole millimetre if that still fits, else to a tenth, rounded towards the range.
-    let whole = need.ceil();
-    if whole <= room {
+    // A whole millimetre if that still fits, else to a tenth, rounded towards the range (give or
+    // take TOL, so 40.45 - 40.05 is a riser of 0.4 mm, not 0.5).
+    let whole = (need - TOL).ceil();
+    if within(whole, room) {
         return format!("{low}: put a riser of at least {} mm under it", r(whole));
     }
-    let (from, to) = ((need * 10.0).ceil() / 10.0, (room * 10.0).floor() / 10.0);
-    if from < to {
+    let (from, to) = (((need - TOL) * 10.0).ceil() / 10.0, ((room + TOL) * 10.0).floor() / 10.0);
+    if !within(to, from) {
         format!("{low}: put a riser of {} to {} mm under it (higher, and the mold is more than the {} mm it takes)", r(from), r(to), side(height + room))
-    } else if from == to {
+    } else if within(from, to) {
         format!("{low}: put a riser of {} mm under it (higher, and the mold is more than the {} mm it takes)", r(from), side(height + room))
     } else {
         format!(
@@ -278,7 +293,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
             what: "largest mold",
             mold: json!(mold.map(r)),
             press: json!(box3.map(r)),
-            ok: (0..3).all(|i| mold[i] <= room[i]),
+            ok: (0..3).all(|i| within(mold[i], room[i])),
             why: format!(
                 "the mold, {} x {} x {} mm, is bigger than the largest it takes, {} x {} x {} mm, turned any way",
                 r(m.size[0]), r(m.size[1]), r(height), r(box3[0]), r(box3[1]), r(box3[2])
@@ -291,28 +306,32 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
             what: "mold across the clamp",
             mold: json!(across.map(r)),
             press: json!(plan.map(mm)),
-            ok: across[0] <= room[0] && across[1] <= room[1],
+            ok: within(across[0], room[0]) && within(across[1], room[1]),
             why: format!("the mold is {} x {} mm across, more than the {} x {} mm it takes", r(across[0]), r(across[1]), side(plan[0]), side(plan[1])),
         });
     } else if press.largest.is_none() {
         unknown.push("largest mold");
     }
     match press.tie_bars {
-        // The mold goes in between one pair of tie bars, its narrower side first (max and min
-        // pass over a gap not typed in, NaN).
-        Some(gap) => checks.push(Check {
-            what: "between the tie bars",
-            mold: json!(r(across[0])),
-            press: json!(gap.map(mm)),
-            ok: across[0] <= gap[0].max(gap[1]),
-            // It fails only when it is wider than the widest gap, so that is the one to name.
-            why: format!(
-                "the mold's narrower side, {} mm, doesn't pass between the tie bars: the {}gap is {} mm",
-                r(across[0]),
-                if gap[0].is_finite() && gap[1].is_finite() && gap[0] != gap[1] { "widest " } else { "" },
-                side(gap[0].max(gap[1]))
-            ),
-        }),
+        // The mold goes in between one pair of tie bars, its narrower side first (max passes over
+        // a gap not typed in, NaN).
+        Some(gap) => {
+            let widest = gap[0].max(gap[1]);
+            let two = gap[0].is_finite() && gap[1].is_finite() && !(within(gap[0], gap[1]) && within(gap[1], gap[0]));
+            checks.push(Check {
+                what: "between the tie bars",
+                mold: json!(r(across[0])),
+                press: json!(gap.map(mm)),
+                ok: within(across[0], widest),
+                // It fails only when it is wider than the widest gap, so that is the one to name.
+                why: format!(
+                    "the mold's narrower side, {} mm, doesn't pass between the tie bars: the {}gap is {} mm",
+                    r(across[0]),
+                    if two { "widest " } else { "" },
+                    side(widest)
+                ),
+            })
+        }
         None if press.largest.is_none() => unknown.push("tie bars"),
         None => {}
     }
@@ -324,7 +343,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
                     what: "least mold height",
                     mold: json!(r(height)),
                     press: json!(r(lo)),
-                    ok: height >= lo,
+                    ok: within(lo, height),
                     why: riser(height, lo, hi),
                 });
             }
@@ -333,20 +352,27 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
                     what: "most mold height",
                     mold: json!(r(height)),
                     press: json!(r(hi)),
-                    ok: height <= hi,
+                    ok: within(height, hi),
                     why: format!("the mold is {} mm high, more than the {} mm the press takes: a thinner wall or base", r(height), r(hi)),
                 });
             }
         }
     }
     match press.stroke {
-        Some(s) => checks.push(Check {
-            what: "opening",
-            mold: json!(r(m.part_height)),
-            press: json!(r(s)),
-            ok: s >= m.part_height,
-            why: format!("it opens {} mm, less than the part is high, {} mm: the part can't come out", r(s), r(m.part_height)),
-        }),
+        // The opening must let the part out and draw every side action clear on its angle pin.
+        Some(s) => {
+            let need = m.part_height.max(m.pins_opening);
+            let why = if !within(m.pins_opening, m.part_height) {
+                format!(
+                    "it opens {} mm, less than the {} mm an angle pin needs to draw its side action clear: a steeper angle pin, or a press that opens further",
+                    r(s),
+                    r(m.pins_opening)
+                )
+            } else {
+                format!("it opens {} mm, less than the part is high, {} mm: the part can't come out", r(s), r(m.part_height))
+            };
+            checks.push(Check { what: "opening", mold: json!(r(need)), press: json!(r(s)), ok: within(need, s), why })
+        }
         // The most mold height is not how far it opens: unknown unless the stroke is given.
         None => unknown.push("opening stroke"),
     }
@@ -355,7 +381,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
             what: "shot",
             mold: json!(r(m.shot_cm3)),
             press: json!(r(s)),
-            ok: m.shot_cm3 <= s,
+            ok: within(m.shot_cm3, s),
             why: format!("a shot is {} cm³ (the parts and the feed), more than the press's {} cm³: fewer cavities, or a smaller feed", r(m.shot_cm3), r(s)),
         }),
         None => unknown.push("shot"),
@@ -365,7 +391,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
             what: "clamp force",
             mold: json!(r(m.clamp_kn)),
             press: json!(r(c)),
-            ok: m.clamp_kn <= c,
+            ok: within(m.clamp_kn, c),
             why: format!("the mold needs {} kN to stay shut, more than the press's {} kN: fewer cavities, or a lower injection pressure", r(m.clamp_kn), r(c)),
         }),
         None => unknown.push("clamp force"),
@@ -417,7 +443,7 @@ mod tests {
     use super::*;
 
     fn mold(size: [f64; 3], shot: f64, kn: f64) -> Mold {
-        Mold { size, part_height: 20.0, shot_cm3: shot, clamp_kn: kn }
+        Mold { size, part_height: 20.0, pins_opening: 0.0, shot_cm3: shot, clamp_kn: kn }
     }
 
     fn verdict(v: &Value) -> &str {
@@ -548,6 +574,75 @@ mod tests {
         assert_eq!(notes, ["the press typed in: the mold's narrower side, 50 mm, doesn't pass between the tie bars: the widest gap is 45 mm"]);
         let (reply, _) = check(&p, &mold([60.0, 40.0, 40.0], 1.0, 1.0));
         assert_eq!(verdict(&reply), "fits the sizes typed in");
+    }
+
+    #[test]
+    fn the_opening_counts_what_the_angle_pins_need() {
+        // The review's case: a 13 mm stroke, and an angle pin needing 16.358 mm.
+        let p = read(&json!({"press": "typed", "press_stroke": 13})).unwrap().unwrap();
+        let m = Mold { part_height: 10.0, pins_opening: 16.358, ..mold([60.0, 50.0, 40.0], 1.0, 1.0) };
+        let (reply, notes) = check(&p, &m);
+        assert_eq!(verdict(&reply), "does not fit the sizes typed in");
+        let opening = reply["checks"].as_array().unwrap().iter().find(|c| c["check"] == "opening").unwrap().clone();
+        assert_eq!(opening["mold"], json!(16.358));
+        assert_eq!(
+            notes,
+            ["the press typed in: it opens 13 mm, less than the 16.358 mm an angle pin needs to draw its side action clear: a steeper angle pin, or a press that opens further"]
+        );
+        // No side action: the part's height, as before.
+        assert_eq!(verdict(&check(&p, &Mold { pins_opening: 0.0, ..m }).0), "fits the sizes typed in");
+        let (_, notes) = check(&p, &Mold { part_height: 14.0, pins_opening: 0.0, ..m });
+        assert_eq!(notes, ["the press typed in: it opens 13 mm, less than the part is high, 14 mm: the part can't come out"]);
+    }
+
+    #[test]
+    fn every_check_allows_for_rounding() {
+        assert!(within(1.0005, 1.0) && !within(1.002, 1.0));
+        // The review's case: 40.05 mm in a press taking 40.45 to 40.46 mm: 0.4 mm brings it to 40.45.
+        let n = riser(40.05, 40.45, Some(40.46));
+        assert!(n.ends_with("put a riser of 0.4 mm under it (higher, and the mold is more than the 40.46 mm it takes)"), "{n}");
+        let n = riser(40.0, 41.0, None);
+        assert!(n.ends_with("put a riser of at least 1 mm under it"), "{n}");
+        // A mold a rounding over (or under) each typed size still fits.
+        let p = read(&json!({
+            "press": "typed", "press_mold_length": 100, "press_mold_width": 90, "press_tie_bars_across": 90,
+            "press_min_height": 40.1, "press_max_height": 40.3, "press_stroke": 20.1, "press_shot": 2.1, "press_clamp": 5.3
+        }))
+        .unwrap()
+        .unwrap();
+        let e = 0.0004;
+        let m = Mold { size: [100.0 + e, 90.0 + e, 40.1 - e], part_height: 20.1 + e, pins_opening: 0.0, shot_cm3: 2.1 + e, clamp_kn: 5.3 + e };
+        let (reply, notes) = check(&p, &m);
+        assert_eq!(verdict(&reply), "fits the sizes typed in", "{notes:?}");
+        assert_eq!(reply["checks"].as_array().unwrap().len(), 7);
+        let (_, notes) = check(&p, &Mold { size: [100.0, 90.0, 40.3 + e], pins_opening: 20.1 + e, ..m });
+        assert!(notes.is_empty(), "{notes:?}");
+        // The vise press's box, a rounding over.
+        let b = listed("galomb-b-100").unwrap().largest.unwrap();
+        let (reply, _) = check(&listed("galomb-b-100").unwrap(), &mold([b[0] + e, b[1] + e, b[2] + e], 1.0, 1.0));
+        assert_eq!(reply["checks"][0]["ok"], true);
+        // Gaps a rounding apart are one gap, and a least height a rounding over the most is no error.
+        let p = read(&json!({"press": "typed", "press_tie_bars_across": 30, "press_tie_bars_front": 30.0004})).unwrap().unwrap();
+        let (_, notes) = check(&p, &mold([60.0, 50.0, 40.0], 1.0, 1.0));
+        assert!(notes[0].ends_with("the gap is 30 mm"), "{notes:?}");
+        assert!(read(&json!({"press": "typed", "press_min_height": 50.0004, "press_max_height": 50})).is_ok());
+    }
+
+    #[test]
+    fn a_lone_second_dimension_stays_in_its_slot() {
+        let p = read(&json!({"press": "typed", "press_tie_bars_front": 60})).unwrap().unwrap();
+        let (reply, _) = check(&p, &mold([80.0, 50.0, 40.0], 1.0, 1.0));
+        assert_eq!(reply["checks"][0]["press"], json!([null, 60.0]));
+        assert_eq!(verdict(&reply), "fits the sizes typed in");
+        let p = read(&json!({"press": "typed", "press_tie_bars_across": 60})).unwrap().unwrap();
+        assert_eq!(check(&p, &mold([80.0, 50.0, 40.0], 1.0, 1.0)).0["checks"][0]["press"], json!([60.0, null]));
+        let p = read(&json!({"press": "typed", "press_mold_width": 70})).unwrap().unwrap();
+        let (reply, notes) = check(&p, &mold([80.0, 75.0, 40.0], 1.0, 1.0));
+        assert_eq!(reply["checks"][0]["press"], json!([null, 70.0]));
+        assert_eq!(notes, ["the press typed in: the mold is 75 x 80 mm across, more than the any x 70 mm it takes"]);
+        assert_eq!(verdict(&check(&p, &mold([300.0, 70.0, 40.0], 1.0, 1.0)).0), "fits the sizes typed in");
+        let p = read(&json!({"press": "typed", "press_mold_length": 70})).unwrap().unwrap();
+        assert_eq!(check(&p, &mold([60.0, 50.0, 40.0], 1.0, 1.0)).0["checks"][0]["press"], json!([70.0, null]));
     }
 
     #[test]

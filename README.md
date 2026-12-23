@@ -159,12 +159,13 @@ The mesh can be in a component, turned or moved any way, and that component can 
   to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
   press's shot size and clamp force and it says when the mold needs more.
 - **Press**: pick a press from the list, or type in its sizes, and the reply says whether the
-  mold fits it, or why not: the mold's outside against the largest mold, the tie bars and the
-  mold heights it takes (a low mold gets the riser it needs, if a riser leaves it no higher than
-  the press takes), the opening against the part, the shot and the clamp force, and where the
-  nozzle meets the mold. Only a press with the maker's own numbers can "fit"; ours are marked as
-  estimates, a number nobody gives is left unchecked and listed, and with no size at all it says
-  that nothing was checked.
+  mold fits it, or why not: the mold's outside (the mold base, the holder, or the inserts) against
+  the largest mold, the tie bars and the mold heights it takes (a low mold gets the riser it
+  needs, if a riser leaves it no higher than the press takes), the opening against the part and
+  what the angle pins need, the shot and the clamp force, and where the nozzle meets the mold.
+  Only a press with the maker's own numbers can "fit"; ours are marked as estimates, a number
+  nobody gives is left unchecked and listed, and with no size at all it says that nothing was
+  checked.
 
   | Press | Numbers from |
   |---|---|

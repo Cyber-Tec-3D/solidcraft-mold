@@ -1,0 +1,27 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "press": "typed",
+    "press_mold_width": 45,
+    "cooling": false,
+    "ejectors": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "verdict": "does not fit the sizes typed in",
+          "checks": [
+            {"check": "mold across the clamp", "mold": [50.1, 72.15], "press": [null, 45.0], "ok": false}
+          ]
+        },
+        "notes": [
+          "the parting surface following the outline is flat here, so the mold is split flat",
+          "the press typed in: the mold is 50.1 x 72.15 mm across, more than the any x 45 mm it takes",
+          "45.455% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}
