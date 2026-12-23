@@ -2768,6 +2768,39 @@ fn estimate_run_calls(o: &Options, cuts: &RunCuts, made: usize, local: &Mesh, bo
     Ok(est)
 }
 
+/// The ways a run over the host-call limit can be made to fit, by how its layer is built, and the
+/// option they are shown at. Both refusals give them, so an option a layer method does not take is
+/// never in its list.
+fn budget_ways(o: &Options, by_offset: bool, supported: bool) -> (&'static str, String) {
+    if by_offset {
+        return ("support_faces", "pick fewer supported faces or pegs, use a simpler peg lock or clamped roots, set fewer pieces, turn off doors/keys/lid, or use the exact offset's thinner support options".into());
+    }
+    match o.method {
+        Method::Prism => ("silicone_wall", "turn off doors/keys/lid, pick fewer pieces, or choose Stacked outlines".into()),
+        Method::Loft => ("outline_density", "pick standard density, choose Stacked outlines without smoothing, or use the exact offset".into()),
+        _ => {
+            let mut w = String::from("use standard density");
+            if o.outline_smooth {
+                w.push_str(", turn smoothing off");
+            }
+            w.push_str(", use Simplified prism, or use the exact offset");
+            if supported || o.pegs {
+                w.push_str("; or pick fewer supported faces or pegs");
+            }
+            ("outline_density", w)
+        }
+    }
+}
+
+/// The refusal of a run that turns out not to fit once it is under way (`host::limit_calls`): the
+/// `ways` of the refusal up front, and fewer vents where the run cuts any.
+fn late_budget_refusal(o: &Options, ways: &str) -> String {
+    let pour = Some(o.pour_from.as_side());
+    let pour_open = o.open_top || (o.exposed == pour && o.floor != pour);
+    let vents = if !pour_open && (o.vents > 0 || !o.vents_at.is_empty()) { "; or set fewer vents" } else { "" };
+    format!("this mold needs too many commands for one run, more than the 256 it may make: {ways}{vents}. Nothing was changed")
+}
+
 /// A world box in the pour direction's coordinates.
 fn port_box(dir: Direction, u0: f64, u1: f64, v0: f64, v1: f64, w0: f64, w1: f64) -> ([f64; 3], [f64; 3]) {
     let mut lo = [f64::INFINITY; 3];
@@ -2940,23 +2973,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     let made_before = host::calls();
     let estimate = estimate_run_calls(o, &cuts, made_before, &local, &bounds)?;
-    let (field, ways) = if by_offset {
-        ("support_faces", "pick fewer supported faces or pegs, use a simpler peg lock or clamped roots, set fewer pieces, turn off doors/keys/lid, or use the exact offset's thinner support options".to_string())
-    } else if o.method == Method::Prism {
-        ("silicone_wall", "turn off doors/keys/lid, pick fewer pieces, or choose Stacked outlines".to_string())
-    } else if o.method == Method::Loft {
-        ("outline_density", "pick standard density, choose Stacked outlines without smoothing, or use the exact offset".to_string())
-    } else {
-        let mut w = String::from("use standard density");
-        if o.outline_smooth {
-            w.push_str(", turn smoothing off");
-        }
-        w.push_str(", use Simplified prism, or use the exact offset");
-        if !support_idx.is_empty() || o.pegs {
-            w.push_str("; or pick fewer supported faces or pegs");
-        }
-        ("outline_density", w)
-    };
+    let (field, ways) = budget_ways(o, by_offset, !support_idx.is_empty());
     if estimate.least > host::MAX_CALLS {
         return Err(invalid(
             field,
@@ -2967,11 +2984,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         ));
     }
     // What is left turns on the geometry: a run that turns out not to fit says so itself.
-    let layer_ways = if by_offset { String::new() } else { format!("{ways}; or ") };
-    host::limit_calls(invalid(
-        field,
-        format!("this mold needs too many commands for one run, more than the 256 it may make: {layer_ways}pick fewer supported faces or inserts, set fewer vents, or turn off doors. Nothing was changed"),
-    ));
+    host::limit_calls(invalid(field, late_budget_refusal(o, &ways)));
     let curved_support = support_geom.iter().any(|g| !g.is_flat());
     let conformal = by_offset && curved_support && !support_idx.is_empty();
     if !by_offset && curved_support && (thickness_changes || o.support_insert) {
@@ -4514,6 +4527,43 @@ mod tests {
             box_estimate([30.0, 20.0, 10.0], &params, &[], false, 8)
         };
         assert_eq!((capped(3), capped(7)), (capped(8), capped(8)));
+    }
+
+    #[test]
+    fn a_budget_refusal_gives_each_layer_method_its_own_ways_once() {
+        let late = |params: Value, by_offset: bool, supported: bool| {
+            let o = Options::read(&params).unwrap();
+            let (_, ways) = budget_ways(&o, by_offset, supported);
+            let text = late_budget_refusal(&o, &ways);
+            let ways = text.strip_prefix("this mold needs too many commands for one run, more than the 256 it may make: ").unwrap();
+            ways.strip_suffix(". Nothing was changed").unwrap().to_string()
+        };
+        assert_eq!(
+            late(json!({}), true, true),
+            "pick fewer supported faces or pegs, use a simpler peg lock or clamped roots, set fewer pieces, turn off doors/keys/lid, or use the exact offset's thinner support options; or set fewer vents"
+        );
+        assert_eq!(
+            late(json!({"shell_method": "loft"}), false, true),
+            "pick standard density, choose Stacked outlines without smoothing, or use the exact offset; or set fewer vents"
+        );
+        assert_eq!(
+            late(json!({"shell_method": "outline", "outline_smooth": true}), false, true),
+            "use standard density, turn smoothing off, use Simplified prism, or use the exact offset; or pick fewer supported faces or pegs; or set fewer vents"
+        );
+        // The prism takes no supported faces, so its list has none.
+        let prism = "turn off doors/keys/lid, pick fewer pieces, or choose Stacked outlines";
+        assert_eq!(late(json!({"shell_method": "prism"}), false, false), format!("{prism}; or set fewer vents"));
+        // Vents only where the run cuts them: not with none asked for, nor on an open pour side.
+        for none in [json!({"vents": 0}), json!({"top": "open"}), json!({"exposed_face": "+Z"})] {
+            let mut params = json!({"shell_method": "prism"});
+            params.as_object_mut().unwrap().extend(none.as_object().unwrap().clone());
+            assert_eq!(late(params, false, false), prism);
+        }
+        for some in [json!({"vents": 0, "vents_at": [[1, 2, 3]]}), json!({"floor": true, "floor_face": "+Z"})] {
+            let mut params = json!({"shell_method": "prism"});
+            params.as_object_mut().unwrap().extend(some.as_object().unwrap().clone());
+            assert_eq!(late(params, false, false), format!("{prism}; or set fewer vents"));
+        }
     }
 
     #[test]
