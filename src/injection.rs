@@ -1204,7 +1204,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 /// The press's seats are cut in it. None: the sprue starts at the cavity insert's top.
 fn above_inserts(o: &Options, plates: Option<&Plates>) -> Option<(&'static str, f64)> {
     match (plates, o.holder) {
-        (Some(p), _) => Some(("top clamp plate", p.plan.plate("Top clamp plate").bounds.size(2))),
+        // the typed thickness, not the built plate's box: a difference of heights turns 15.1 into 15.100000000000001
+        (Some(p), _) => Some(("top clamp plate", p.sizes.clamp)),
         (None, Some(h)) => Some(("holder behind the insert", h.back)),
         (None, None) => None,
     }
