@@ -1,7 +1,7 @@
 # Issue #29: support shell for a finished silicone mold — plan and result
 
 Status: **implemented (phases 1-3, polish, and review fixes in this PR).** Claimed by @usulrasolas.
-Base: `main` at `8699e31` merged in (MoldCraft 0.10.0, SolidCraft 0.68.0 minimum; this PR changes no version, per #61).
+Base: `main` at `78a6e0b` merged in (MoldCraft 0.11.0, SolidCraft 0.68.0 minimum; this PR changes no version, per #61).
 Related: #2 (silicone mold), #20 (split `silicone_mold.rs`), open drafts #28 and #34.
 
 ## Goal
@@ -78,17 +78,20 @@ loose slice). From that grid:
   `stable_seat: false` and notes that a rounded or narrow bottom can rock or sit tilted in
   straight walls. A flat block, pawn, cup and thin-fin body pass; the rounded ball and lying tube
   fixtures are flagged.
-- **Split release**: a finer filled-voxel solid hull (same outer shape, holes closed) is cut into
-  slices along each local axis; a flat split plane works when every occupied cell in every slice
-  stays within the plane slice grown by the pocket clearance plus that cell's half-diagonal
-  (grid rounding never rejects a shape that fits). Candidate planes cover 8-92% of each axis; the
-  most balanced passing plane wins, and a horizontal plane also has to leave room for the key and
-  bolt pads. Off-centre planes are therefore chosen when they are what lets a tapered or rounded
-  shape release: a pawn's explicit Z split is at 20.3% near its base, a smoothed wedge splits
-  along Z at 61.3% (stepped wedge 60.4%), and a raw sweep corner outline/smooth silicone splits
-  along Y at 74.7%. The hand-built `Dust+Corner.sc` `Silicone` splits along Z at 15.1% near its
-  base. A silicone with no such plane along X, Y or Z (for example the thin hand-built
-  `Body6 (1)`, 14.5% fill) is refused or falls back to silhouette with `stable_seat: false`.
+- **Split release**: a finer filled-voxel solid hull (same outer shape, holes closed; about
+  span/240 across, clamped 0.22-0.60 mm) is cut into slices along each local axis; a flat split
+  plane works when every occupied cell in every slice stays within the plane slice grown by the
+  pocket clearance plus 0.02 mm and a fifth of the voxel diagonal (including the slice
+  thickness). Candidate planes cover 8-92% of each axis and are tried from the
+  middle outward, stopping at the first passing plane (the most balanced one, with the same
+  lower-coordinate tie-break), so common centre splits check one plane; a horizontal plane also
+  has to leave room for the key and bolt pads. The tighter tolerance and finer grid reject a
+  plane with even a small rub: the raw-sweep corner's old +Y plane (1.4 mm3 rub while sliding)
+  is now refused, and it splits along its clean Z plane at 15.1% near the base instead. Pawn
+  explicit Z splits at 20.3% (fixture), smoothed wedge at 70.2% along X (stepped 70.3%), cone
+  smooth at 27.6% along Z, `Dust+Corner.sc` `Silicone` Z at 15.1%; a silicone with no valid
+  plane (for example the thin hand-built `Body6 (1)`, 14.2% fill) is refused or falls back to
+  silhouette with `stable_seat: false`.
 
 **Building.** The shell is built from stacked ring slabs (the outline builder): per height band,
 a sketch with the outer loop grown by `clearance + wall` and the inner pocket loop grown by
@@ -129,8 +132,12 @@ including silicones made by both the offset and stacked-outline layers of `silic
 `shell_method` is not an input; `outline_density` selects 20 or 32 rings.
 
 **Ribs.** `auto` adds them for assemblies over 150 ml or with a span over 120 mm; `on`/`off`
-override. Gussets are 2.5 mm thick, project from the outer wall, run from near the foot to the
-rim, stay outside the pocket and clear of the pad seams.
+override. Gussets are 2.5 mm thick, run from near the foot to the rim, stay outside the pocket
+and clear of the pad seams. Each rib is placed on the real wall at its own tangential position
+and height, measured from the mesh with `material_extent` (the same real-shape anchoring as the
+split pads), so round trays and tapered bodies get ribs joined to the wall all the way up rather
+than floating on the bounding box; on a 200 x 120 x 50 box and a 100 mm round tray the shell
+stays one shell after the floor is cut away.
 
 **Removal and reply.** Finger notches default on. Reply: `summary`, `body`, `inserts`, `fit`,
 `shell_method: "outline"`, `pour_from`, `base_side`, dimensions, `stable_seat` (true/false for a
@@ -142,13 +149,14 @@ noting infill uses less), notes and `host_calls`. The run selects and fits what 
 
 ## Checks and validation
 
-Unit tests (141 total on merged `main` + this PR, 11 in `support_shell::tests`): drop-in box,
-wide-base lock, filled hollow cavity, ring slabs, ribs auto thresholds, box split at the centre,
-off-centre split pads / plane-at-the-end refusal, thin fin kept in pocket and silhouette, narrow
-foot has no stable silhouette seat, split pads anchor to the shape at their height, and large
-bodies keep a finer pocket grid within the gap-note limit.
+Unit tests (203 total on merged `main` + this PR, 11 in `support_shell::tests` plus a manifest
+description regression test): drop-in box, wide-base lock, filled hollow cavity, ring slabs, ribs
+auto thresholds, box split at the centre, off-centre split pads / plane-at-the-end refusal, thin
+fin kept in pocket and silhouette, narrow foot has no stable silhouette seat, split pads anchor
+to the shape at their height, and large bodies keep a finer pocket grid within the gap-note
+limit.
 
-Plugin cases (19 in `tests/support-shell-*.json` on twelve cleaned silicone fixtures):
+Plugin cases (21 in `tests/support-shell-*.json` on fourteen cleaned silicone fixtures):
 
 | Case | What it checks |
 |---|---|
@@ -164,20 +172,23 @@ Plugin cases (19 in `tests/support-shell-*.json` on twelve cleaned silicone fixt
 | `support-shell-pawn-form-refused` | `form` refuses the lock before editing with the fix |
 | `support-shell-pawn-split-z` | horizontal split along Z near the base (20.3% along Z), halves and pulls |
 | `support-shell-sweep-loft` | smoothed/lofted sweep-corner silicone splits along Z at 50% (regression: old check refused it) |
-| `support-shell-raw-sweep` | auto escalates on the stacked-outline raw sweep corner body to split along Y (74.7% along Y) |
+| `support-shell-raw-sweep` | auto escalates on the stacked-outline raw sweep corner body to split along Z at 15.1% near the base (clean release; the old +Y plane was refused after the rub fix) |
 | `support-shell-tilted-split-refused` | a tilted box with no flat X/Y/Z plane within clearance is refused early |
 | `support-shell-cup-silhouette` | cup/hollow part; `stable_seat: true` |
 | `support-shell-tube-silhouette` | tube with doors fixture (standalone silicone); rounded side gives `stable_seat: false` and the rock/tilt note |
 | `support-shell-block-outline` | silicone made by the stacked-outline layer (258 faces) |
 | `support-shell-thin-fin` | 0.2 mm fin thinner than a grid cell is kept by the pocket (form) without interference |
 | `support-shell-ball-silhouette` | rounded ball silicone has no stable silhouette seat: `stable_seat: false` and the note |
+| `support-shell-tray-100` | 100 mm round open tray, default automatic ribs: 12 ribs on the real wall, one shell |
+| `support-shell-box-200-split` | 200 x 120 x 50 box, `fit: split`: 20 ribs, split along X, within the fuel limit |
 
 `tools/support_shell_check.py` runs the suite into saved designs and checks geometry beyond
 the JSON expectations: inputs keep volume and bbox, shell pieces closed and each exactly one
 shell (`kernel.shells == 1`), full `inspect.interference {}` clean (only the fixture's
 pre-existing silicone/insert peg overlap is allowed), `inspect.clearance` pairs with each shell
 piece have no overlap and at least 0.3 mm gap, floor on the expected base plane, split halves do
-not overlap, and points above the closed top are outside the shell. All 17 checked cases pass.
+not overlap, points above the closed top are outside the shell, and ribbed cases stay one shell
+per piece after the floor is cut away. All 19 checked cases pass.
 A separate run cut the floor off the saved designs and measured the remaining wall-to-silicone
 gap with `inspect.clearance`: 0.43-0.73 mm on all 15 original checked cases at 0.3 mm requested
 (the reply's conservative `pocket_gap_max_mm` bound is 1.038 mm for their 0.25 mm grid).
@@ -203,21 +214,21 @@ the plugin and checker). The previously refused smoothed and tapered bodies now 
 |---|---|---|
 | sweep corner (loft/smoothed) | smoothed | Z at 50% |
 | sweep corner (steps) | stepped | Z at 50% |
-| wedge (smooth) | smoothed | Z at 61.3% |
-| wedge (steps) | stepped | Z at 60.4% |
-| raw sweep corner outline/smooth | stepped/smoothed | Y at 74.7% (auto escalates to split) |
+| wedge (smooth) | smoothed | X at 70.2% (auto escalates to split) |
+| wedge (steps) | stepped | X at 70.3% (auto escalates to split) |
+| raw sweep corner outline/smooth | stepped/smoothed | Z at 15.1% near the base (auto escalates to split) |
 | raw sweep corner prism | prism | Z at 49.5% (auto form tight) |
 | `Dust+Corner.sc` `Silicone` | hand-built | Z at 15.1% near the base (auto escalates to split) |
-| cone smooth | smoothed | X near the centre (auto escalates to split) |
-| two-legs fallback | smoothed | Y near the centre (auto escalates to split) |
-| pawn | offset | X at the centre (auto escalates) |
-| tube | offset | Y at the centre (auto form tight) |
+| cone smooth | smoothed | Z at 27.6% (auto escalates to split) |
+| two-legs fallback | smoothed | Y at 49.9% (auto escalates to split) |
+| pawn | offset | X at 50.1% (auto escalates) |
+| tube | offset | Y at 50.5% (auto form tight) |
 
-Auto results: tight one-piece for the prism/offset/tight-fitting bodies (including block prism,
-raw prism, cone prism/steps, cup, ringblock, lid, block outline), one-piece silhouette for block
-smooth (narrowest slice fills 90.4%) and `Body6 (1)` (14.5%, unstable seat), and split X for
-block steps (89.4% fill, just under the 90% threshold), pawn X, cone smooth X, sweep corner
-steps/loft Z, wedge steps/smooth Z, raw outline/smooth Y, two-legs Y, and Dust `Silicone` Z.
+Auto results: tight one-piece for block prism/offset/outline, raw prism, cone prism/steps, cup,
+ringblock and lid; one-piece silhouette for block smooth (90.4% fill), block steps (90.6% fill)
+and `Body6 (1)` (14.2%, `stable_seat: false`); split for pawn X, cone smooth Z, sweep steps/loft
+Z, wedge steps/smooth X, raw outline/smooth Z, two-legs Y, and Dust `Silicone` Z. All 47 valid
+runs produced exactly one closed shell per piece; `Body6 (1)` split refuses (no flat plane).
 
 Commands run before committing (SolidCraft CLI 0.70.0, host minimum 0.68.0):
 `cargo test`, `scripts\build.ps1`, `solidcraft-cli plugin check dist/solidcraft-mold`,
@@ -253,6 +264,40 @@ The technical points on the plan and the thin-fin note were folded into the impl
    new `support-shell-thin-fin` fixture and plugin case verifies a 0.2 mm fin is fitted without
    interference or loss.
 
+### Second review pass (head 97f1aa9)
+
+1. **Ribs follow the real wall.** Automatic ribs are now anchored to the assembly's real extent
+   at each rib's own tangential position and height (`material_extent`, the same approach as the
+   split pads) instead of the bounding box. A 100 mm round open tray with default automatic ribs
+   makes 12 ribs on the wall and one closed shell; the 200 x 120 x 50 box's 20 ribs overlap the
+   wall along its height. `tools/support_shell_check.py` now cuts the floor off every ribbed
+   case and requires the remaining shell pieces to stay one closed shell each (the old box ribs
+   would have fallen into 21 pieces); new plugin fixtures/cases cover `support-shell-tray-100`
+   and `support-shell-box-200-split`.
+2. **Large bodies stay inside the 20B fuel budget.** Release planes are tried from the middle
+   outward and stop at the first success (one plane instead of every plane for centre splits);
+   growth grids use boundary stamping when material is a minority and nearest-neighbour-first
+   scans otherwise; the fit grid is about 160 cells across (never under 0.22 mm) rather than
+   capped at 0.5 mm; and the release grid uses span/240. Locally on CLI 0.70.0 the reported fuel
+   is 5.83B for the 100 mm tray (default ribs), 5.00B for the 200 x 120 x 50 box with
+   `fit: split`, 7.38B / 8.90B for a 200 mm round tray auto / split (24 ribs), and 10.24B /
+   12.16B for a 140 mm across, 91 mm high round-bottomed pot with `ribs: off` auto / split — all
+   under the 20B limit with headroom. (The old code exhausted 20B on the 200 mm box split, 200 mm
+   round tray split and the 140 mm pot.) The two new cases give regression coverage for the
+   round 100 mm default-ribs and 200 mm split paths.
+3. **Manifest help text.** Restored casting-mold's `body` help to its original "The parts to
+   cast..." text, put the combined tool summary (now naming the support shell) back on the
+   top-level `description`, and added a unit test checking both so the two cannot be confused
+   again. The support-shell entry stays compact so `plugin.json` remains under the 128 KiB limit
+   (130,716 bytes; `plugin check` and `dialog_check.py` clean).
+4. **Raw-sweep split rub.** The release grid is finer (span/240) and checks within clearance +
+   0.02 mm plus a fifth of the voxel diagonal (including the slice thickness) instead of
+   clearance + half the cross-section diagonal. The raw-sweep corner's old +Y plane (which
+   rubbed from 1-5 mm of +Y travel) is now rejected, and its clean Z plane at 15.1% near the
+   base is chosen instead; both halves slide off without touching the silicone. The Dust+Corner
+   `Silicone` still splits along Z at 15.1% (checked clean), so the tighter check did not cost
+   that body its split.
+
 ## Changes from the pre-implementation draft
 
 - `shell_method` input removed: one ring-slab builder is used for all fits (see finding above).
@@ -267,9 +312,9 @@ The technical points on the plan and the thin-fin note were folded into the impl
   containment on the solid outer hull, searches planes along each axis (including off-centre
   ones) and reports `split_plane`.
 - `outline_density` keeps standard 20 / high 32 ring slabs.
-- No version change (pull requests never change versions per #61; main is 0.10.0); the module
-  comments and docs note the single-shell, stable-seat and gap checks; 12 fixtures and 19 plugin
-  cases.
+- No version change (pull requests never change versions per #61; main is 0.11.0); the module
+  comments and docs note the single-shell, stable-seat, gap, rib-anchoring and fuel optimizations;
+  14 fixtures and 21 plugin cases.
 
 ## Follow-ups
 

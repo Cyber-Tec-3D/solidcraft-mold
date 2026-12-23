@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.10.0",
-  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, a blow mold, pour and vent holes, sand casting frames, a sand core with its core box, and a rotocasting shell.",
+  "version": "0.11.0",
+  "description": "Molds round a part: injection inserts, casting, blow, rotocasting shell and support shell, silicone box/mold, modular box, sand frames and core, pour/vents.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -64,7 +64,7 @@
             "body": {
               "type": "array",
               "title": "Parts",
-              "description": "Molds round a part: injection, casting, blow, shell and rotocasting molds, silicone box/mold, modular box, support shell, sand frames/core, pour/vents.",
+              "description": "The parts to cast; several go in one mold. A mesh is copied into a solid for the mold, up to 16,384 triangles. Left empty, the design's only body.",
               "maxItems": 8,
               "x-solidcraft-selection": {
                 "version": 1,

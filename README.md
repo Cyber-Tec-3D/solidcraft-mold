@@ -416,8 +416,9 @@ without force.
   0.22 mm, coarsened only on very large bodies) and marks every grid cell a mesh edge touches, so
   thin fins are kept. The floor gap is exactly the clearance; the reply reports `pocket_grid_mm`
   and `pocket_gap_max_mm` and adds a note when the grid can leave the side gap wider than the
-  asked clearance by more than 0.75 mm. Split pads follow the shape's real extent at their own
-  height, so they stay joined to a tapering wall.
+  asked clearance by more than 0.75 mm. Split pads and external ribs follow the shape's real
+  extent at their own position and height, so they stay joined to a round or tapering wall above
+  the floor.
 - **Reply**: shell piece names (`Support shell`, or `Support shell A` / `Support shell B` with
   their pull directions), split plane when split, volumes, bounding boxes, `shells` (every piece
   is checked with `inspect.measure` to be one closed shell, no loose plug), orientation, fit,

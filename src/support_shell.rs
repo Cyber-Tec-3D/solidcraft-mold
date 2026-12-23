@@ -274,7 +274,9 @@ fn fill_holes(raw: &[bool], nx: usize, ny: usize) -> Vec<bool> {
 impl ShapeGrid {
     fn build(local: &Mesh, bounds: Bounds, nw: usize) -> ShapeGrid {
         let span = bounds.size(0).max(bounds.size(1)).max(1.0);
-        let cell = (span / 140.0).clamp(0.22, 0.5);
+        // About 160 cells across the largest horizontal span, never under 0.22 mm: large bodies
+        // stay cheap to check while small ones keep good contact and looseness resolution.
+        let cell = (span / 160.0).max(0.22);
         let nx = ((bounds.size(0).max(cell)) / cell).ceil() as usize;
         let ny = ((bounds.size(1).max(cell)) / cell).ceil() as usize;
         let (u0, v0) = (bounds.min[0], bounds.min[1]);
@@ -418,7 +420,7 @@ impl ReleaseGrid {
     fn build(local: &Mesh, bounds: Bounds) -> ReleaseGrid {
         let span = bounds.size(0).max(bounds.size(1)).max(1.0);
         let height = bounds.size(2).max(1e-6);
-        let mut cell = (span / 160.0).clamp(0.22, 0.60);
+        let mut cell = (span / 240.0).clamp(0.22, 0.60);
         let (nx, ny, nw);
         loop {
             let x = ((bounds.size(0).max(cell)) / cell).ceil() as usize;
@@ -457,15 +459,16 @@ impl ReleaseGrid {
 
     /// The best flat split plane (local coordinate along the axis, balance = distance from the
     /// middle as a fraction of the extent) along local axis 0 (u), 1 (v) or 2 (w). A plane works
-    /// when every occupied cell in the solid hull is within the clearance (plus the cell's own
-    /// half-diagonal, so grid rounding never rejects a shape that fits) of an occupied cell of
-    /// that plane's slice.
+    /// when every occupied cell in the solid hull is within the clearance (plus 0.02 mm) of an
+    /// occupied cell of that plane's slice; the release grid is fine enough (about span/240)
+    /// that the check rejects planes with even a small rub (the raw-sweep corner's old +Y plane
+    /// was rejected and its clean Z plane chosen instead).
     fn axis_plane(&self, local_axis: usize, o: &Options, bottom: f64, rim: f64) -> Option<(f64, f64)> {
         let slice = self.nx * self.ny;
-        let (a, b, da, db, n) = match local_axis {
-            0 => (self.ny, self.nw, self.cell, self.dw, self.nx),
-            1 => (self.nx, self.nw, self.cell, self.dw, self.ny),
-            _ => (self.nx, self.ny, self.cell, self.cell, self.nw),
+        let (a, b, da, db, ds, n) = match local_axis {
+            0 => (self.ny, self.nw, self.cell, self.dw, self.cell, self.nx),
+            1 => (self.nx, self.nw, self.cell, self.dw, self.cell, self.ny),
+            _ => (self.nx, self.ny, self.cell, self.cell, self.dw, self.nw),
         };
         let cell_at = |p: usize, ia: usize, ib: usize| -> bool {
             match local_axis {
@@ -485,7 +488,7 @@ impl ReleaseGrid {
                 union[ia * b + ib] = hit;
             }
         }
-        let tol = o.clearance + 0.5 * (da * da + db * db).sqrt() + 0.03;
+        let tol = o.clearance + 0.2 * (da * da + db * db + ds * ds).sqrt() + 0.02;
         let ra = (tol / da).ceil() as i64;
         let rb = (tol / db).ceil() as i64;
         let mut offsets: Vec<(i64, i64)> = Vec::new();
@@ -504,9 +507,14 @@ impl ReleaseGrid {
         }
         let (_, _, pad_h) = pad_dims(o);
         let needs_pads = o.keys || o.bolts;
+        // Try planes from the middle outward and stop at the first that works: that is the most
+        // balanced passing plane, with the same lower-coordinate tie-break as before, and avoids
+        // scanning every plane and every slice on large bodies.
+        let mut candidates: Vec<usize> = (p_lo..=p_hi).collect();
+        let balance_of = |p: usize| ((p as f64 + 0.5) / n as f64 - 0.5).abs();
+        candidates.sort_by(|&a, &b| balance_of(a).total_cmp(&balance_of(b)).then(a.cmp(&b)));
         let mut allowed = vec![false; a * b];
-        let mut best: Option<(f64, f64)> = None; // (balance, coordinate)
-        for p in p_lo..=p_hi {
+        for p in candidates {
             let coord = match local_axis {
                 0 => self.bounds.min[0] + (p as f64 + 0.5) * self.cell,
                 1 => self.bounds.min[1] + (p as f64 + 0.5) * self.cell,
@@ -548,14 +556,10 @@ impl ReleaseGrid {
                 }
             }
             if ok {
-                let frac = (p as f64 + 0.5) / n as f64;
-                let balance = (frac - 0.5).abs();
-                if best.is_none_or(|b| balance < b.0 - 1e-9) {
-                    best = Some((balance, coord));
-                }
+                return Some((coord, balance_of(p)));
             }
         }
-        best.map(|(balance, coord)| (coord, balance))
+        None
     }
 }
 
@@ -777,6 +781,17 @@ fn outer_cell(bounds: &Bounds, clearance: f64, wall: f64) -> f64 {
     outline::cell(bounds, clearance + wall)
 }
 
+/// Radial offsets from the assembly's real edge for attaching pads and ribs to the shell wall:
+/// the inner offset stays outside the pocket and inside the wall; the outer offset clears the
+/// wall's grid overshoot so a pad or rib reaches well outside it.
+fn pad_offsets(bounds: Bounds, o: &Options) -> (f64, f64) {
+    let ic = inner_cell(&bounds, o.clearance);
+    let oc = outer_cell(&bounds, o.clearance, o.shell_wall);
+    let pad_in = o.clearance + ((outline::LAYER_PAD_CELLS + 2.7) * ic + 0.05).clamp(0.35 * o.shell_wall, 0.8 * o.shell_wall);
+    let pad_out = o.clearance + o.shell_wall + (outline::LAYER_PAD_CELLS + 3.2) * oc + 0.05;
+    (pad_in, pad_out)
+}
+
 /// One footprint growth grid (runs marked by centre columns and mesh edges, so thin fins count)
 /// that can trace the grown outline at any height band.
 struct GrowGrid {
@@ -787,6 +802,7 @@ struct GrowGrid {
     ny: usize,
     runs: Vec<Vec<(f64, f64)>>,
     near: Vec<(i64, i64, f64)>,
+    reach: f64,
 }
 
 impl GrowGrid {
@@ -798,26 +814,61 @@ impl GrowGrid {
         let ny = ((bounds.size(1) + 2.0 * extent) / cell).ceil() as usize + 1;
         let runs = outline::material_runs(mesh, u0, v0, cell, nx, ny);
         let reach = radius + outline::LAYER_PAD_CELLS * cell;
-        let near = outline::near_offsets(reach, cell);
-        GrowGrid { u0, v0, cell, nx, ny, runs, near }
+        let mut near = outline::near_offsets(reach, cell);
+        // Try the cell itself and its nearest neighbours first: interior cells hit immediately,
+        // which cuts the growth scan (and guest fuel) on large, mostly solid bodies.
+        near.sort_by_key(|&(di, dj, _)| (di * di + dj * dj, di, dj));
+        GrowGrid { u0, v0, cell, nx, ny, runs, near, reach }
     }
 
     fn loops(&self, w_lo: f64, w_hi: f64) -> Vec<Vec<(f64, f64)>> {
-        let mut occupied = vec![false; self.nx * self.ny];
-        for i in 0..self.nx as i64 {
-            for j in 0..self.ny as i64 {
-                let hit = self.near.iter().any(|&(di, dj, h)| {
-                    let (x, y) = (i + di, j + dj);
-                    x >= 0
-                        && y >= 0
-                        && (x as usize) < self.nx
-                        && (y as usize) < self.ny
-                        && self.runs[x as usize * self.ny + y as usize]
-                            .iter()
-                            .any(|&(lo, hi)| lo <= w_hi + h && hi >= w_lo - h)
-                });
-                if hit {
-                    occupied[i as usize * self.ny + j as usize] = true;
+        let cells = self.nx * self.ny;
+        // Material columns that can reach this slab band at all (within the largest vertical
+        // reach). When they are a minority (a hollow or ring-like shape), stamp out from them;
+        // when nearly the whole grid is material (a solid body), scan cells instead.
+        let mut cand: Vec<u32> = Vec::new();
+        for c in 0..cells {
+            let r = &self.runs[c];
+            if !r.is_empty()
+                && r.iter()
+                    .any(|&(lo, hi)| lo <= w_hi + self.reach && hi >= w_lo - self.reach)
+            {
+                cand.push(c as u32);
+            }
+        }
+        let mut occupied = vec![false; cells];
+        if cand.len() * 3 < cells {
+            for &cu in &cand {
+                let c = cu as usize;
+                let i = (c / self.ny) as i64;
+                let j = (c % self.ny) as i64;
+                let r = &self.runs[c];
+                for &(di, dj, h) in &self.near {
+                    if r.iter().any(|&(lo, hi)| lo <= w_hi + h && hi >= w_lo - h) {
+                        let x = i + di;
+                        let y = j + dj;
+                        if x >= 0 && y >= 0 && (x as usize) < self.nx && (y as usize) < self.ny {
+                            occupied[x as usize * self.ny + y as usize] = true;
+                        }
+                    }
+                }
+            }
+        } else {
+            for i in 0..self.nx as i64 {
+                for j in 0..self.ny as i64 {
+                    let hit = self.near.iter().any(|&(di, dj, h)| {
+                        let (x, y) = (i + di, j + dj);
+                        x >= 0
+                            && y >= 0
+                            && (x as usize) < self.nx
+                            && (y as usize) < self.ny
+                            && self.runs[x as usize * self.ny + y as usize]
+                                .iter()
+                                .any(|&(lo, hi)| lo <= w_hi + h && hi >= w_lo - h)
+                    });
+                    if hit {
+                        occupied[i as usize * self.ny + j as usize] = true;
+                    }
                 }
             }
         }
@@ -985,13 +1036,6 @@ fn build_silhouette_shell(dir: Direction, base_loops: &[Vec<(f64, f64)>], pairs:
     Ok(ShellBuild { body: base, rim, floor_top, bottom })
 }
 
-/// The local (u, v) box grown around the assembly by the clearance, wall and a grid cell of
-/// safety; where ribs, notches and split pads are measured from.
-fn outer_ref(bounds: Bounds, o: &Options, safety: f64) -> ([f64; 2], [f64; 2]) {
-    let m = o.clearance + o.shell_wall + safety;
-    ([bounds.min[0] - m, bounds.min[1] - m], [bounds.max[0] + m, bounds.max[1] + m])
-}
-
 fn rib_centers(lo: f64, hi: f64) -> Vec<f64> {
     let span = hi - lo;
     if span < 16.0 {
@@ -1020,23 +1064,50 @@ fn rib_count(bounds: Bounds, enabled: bool) -> usize {
     (rib_centers(bounds.min[0], bounds.max[0]).len() + rib_centers(bounds.min[1], bounds.max[1]).len()) * 2
 }
 
-fn add_ribs(dir: Direction, shell: &str, bounds: Bounds, o: &Options, safety: f64, bottom: f64, rim: f64) -> Result<usize, PluginError> {
-    let (ref_lo, ref_hi) = outer_ref(bounds, o, safety);
+fn add_ribs(dir: Direction, shell: &str, bounds: Bounds, o: &Options, local_mesh: &Mesh, bottom: f64, rim: f64) -> Result<usize, PluginError> {
+    let (pad_in, pad_out) = pad_offsets(bounds, o);
     let zb = bottom + 0.3;
     let zt = (rim - 0.2).max(zb + 0.5);
     let half = RIB_THICKNESS / 2.0;
-    let inward = 1.0_f64.min(o.shell_wall - 0.5).max(0.2);
-    let out = o.shell_wall + 0.4;
+    let w_band = (bounds.min[2], bounds.max[2]);
+    let anchor_cell = 0.25;
     let mut n = 0usize;
-    for c in rib_centers(bounds.min[1], bounds.max[1]) {
-        add_box_local(shell, dir, [ref_lo[0] - out, c - half, zb], [ref_lo[0] + inward, c + half, zt])?;
-        add_box_local(shell, dir, [ref_hi[0] - inward, c - half, zb], [ref_hi[0] + out, c + half, zt])?;
-        n += 2;
-    }
-    for c in rib_centers(bounds.min[0], bounds.max[0]) {
-        add_box_local(shell, dir, [c - half, ref_lo[1] - out, zb], [c + half, ref_lo[1] + inward, zt])?;
-        add_box_local(shell, dir, [c - half, ref_hi[1] - inward, zb], [c + half, ref_hi[1] + out, zt])?;
-        n += 2;
+    // Each rib sits on the real wall at its own tangential position, measured from the mesh
+    // there, so a round or tapered shape gets ribs on its wall instead of floating on the box.
+    for normal in 0..2usize {
+        let tangent = 1 - normal;
+        let centers = rib_centers(bounds.min[tangent], bounds.max[tangent]);
+        for c in centers {
+            let Some((edge_lo, edge_hi)) = material_extent(
+                local_mesh,
+                2,
+                tangent,
+                normal,
+                w_band,
+                (c - half, c + half),
+                anchor_cell,
+            ) else {
+                continue;
+            };
+            for (sign, edge) in [(-1.0_f64, edge_lo), (1.0_f64, edge_hi)] {
+                let (inner, outer) = if sign < 0.0 {
+                    (edge - pad_in, edge - pad_out - o.shell_wall)
+                } else {
+                    (edge + pad_in, edge + pad_out + o.shell_wall)
+                };
+                let (a, b) = if inner <= outer { (inner, outer) } else { (outer, inner) };
+                let mut lo = [0.0; 3];
+                let mut hi = [0.0; 3];
+                lo[tangent] = c - half;
+                hi[tangent] = c + half;
+                lo[normal] = a;
+                hi[normal] = b;
+                lo[2] = zb;
+                hi[2] = zt;
+                add_box_local(shell, dir, lo, hi)?;
+                n += 1;
+            }
+        }
     }
     Ok(n)
 }
@@ -1116,10 +1187,7 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
     let mut key_centers = Vec::new();
     let mut bolt_centers = Vec::new();
     let reach;
-    let ic = inner_cell(&bounds, o.clearance);
-    let oc = outer_cell(&bounds, o.clearance, o.shell_wall);
-    let pad_in = o.clearance + ((outline::LAYER_PAD_CELLS + 2.7) * ic + 0.05).clamp(0.35 * o.shell_wall, 0.8 * o.shell_wall);
-    let pad_out = o.clearance + o.shell_wall + (outline::LAYER_PAD_CELLS + 3.2) * oc + 0.05;
+    let (pad_in, pad_out) = pad_offsets(bounds, o);
     let edge_span = |t_lo: f64, t_hi: f64, sign: f64| -> (f64, f64) {
         if sign < 0.0 {
             (t_lo - pad_out - pad_depth, t_lo - pad_in)
@@ -1598,7 +1666,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let shell = built.body.clone();
     let mut ribs_added = 0usize;
     if ribs_on {
-        ribs_added = add_ribs(dir, &shell, local_bounds, o, ref_safety, built.bottom, built.rim)?;
+        ribs_added = add_ribs(dir, &shell, local_bounds, o, &local_mesh, built.bottom, built.rim)?;
     }
     let notches_added = if o.notch {
         cut_notches(dir, &shell, local_bounds, o, ref_safety, built.floor_top, built.rim, notch_axis)?

@@ -130,4 +130,20 @@ mod tests {
             assert_eq!(read(&bare), read(&full), "`{name}` reads different defaults than its schema declares");
         }
     }
+
+    #[test]
+    fn the_manifest_summary_and_entry_help_stay_in_their_places() {
+        let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let summary = manifest["description"].as_str().unwrap();
+        assert!(summary.contains("support shell"), "the top-level description must mention the support shell: {summary}");
+        assert!(summary.chars().count() <= 240, "the top-level description must stay within 240 characters");
+        let casting = manifest["runtime"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "casting-mold")
+            .unwrap();
+        let body = casting["input_schema"]["properties"]["body"]["description"].as_str().unwrap();
+        assert!(body.starts_with("The parts to cast"), "casting-mold's body help must not be replaced by the plugin summary: {body}");
+    }
 }

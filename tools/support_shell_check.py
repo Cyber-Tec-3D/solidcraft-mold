@@ -11,6 +11,11 @@ staged package (or uses an existing --out DIR) and checks on the saved designs:
      the silicone (and inserts), and the shell floor is on the base plane.
   4. Closed-top cases keep the pour side open: test points above the middle are outside the
      shell, and split halves do not overlap each other.
+  5. Ribbed cases stay one shell per piece after the floor is cut away, so ribs reach the wall
+     above the floor instead of standing loose on the foot.
+  6. Split halves slide clear of the silicone: the raw-sweep case moves each half 1, 3 and 5 mm
+     along its pull direction and checks `inspect.interference` stays empty (the old +Y plane
+     rubbed from 1 to 5 mm).
 
 Usage: python tools/support_shell_check.py [--out DIR] [--skip-run]
 """
@@ -47,6 +52,18 @@ CASES = {
     "support-shell-block-outline": ("support-shell-block-outline.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-thin-fin": ("support-shell-thin-fin.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-ball-silhouette": ("support-shell-ball.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-tray-100": ("support-shell-tray-100.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-box-200-split": ("support-shell-box-200.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+}
+# Cases with ribs whose attachment above the floor is checked by cutting the floor off.
+RIBBED = {
+    "support-shell-block-open-ribs": ["Support shell"],
+    "support-shell-tray-100": ["Support shell"],
+    "support-shell-box-200-split": ["Support shell A", "Support shell B"],
+}
+# Split cases whose halves are moved along their pull direction to check they clear the silicone.
+SLIDE_CASES = {
+    "support-shell-raw-sweep": [("Support shell A", [0, 0, -1]), ("Support shell B", [0, 0, 1])],
 }
 ALLOWED_PREEXISTING = {("Silicone", "Support insert 1")}
 
@@ -166,6 +183,43 @@ def main():
             classes = replies[2]["results"]
             if any(r["class"] != "outside" for r in classes):
                 failures.append(f"{stem}: pour side covered: {[r['class'] for r in classes]}")
+        if stem in RIBBED:
+            # Cut everything on the base side of the silicone up to just above the pocket floor;
+            # ribs that only met the foot fall off, leaving more closed shells than shell pieces.
+            base_ext = min(res_b[n]["bbox"]["min"][base_axis] for n in inputs) if base_sign < 0 else max(res_b[n]["bbox"]["max"][base_axis] for n in inputs)
+            floor_top = base_ext + base_sign * 0.3
+            all_lo = [min(b["bbox"]["min"][i] for b in result["bodies"]) - 100 for i in range(3)]
+            all_hi = [max(b["bbox"]["max"][i] for b in result["bodies"]) + 100 for i in range(3)]
+            if base_sign < 0:
+                all_hi[base_axis] = floor_top + 0.01
+            else:
+                all_lo[base_axis] = floor_top - 0.01
+            center = [(all_lo[i] + all_hi[i]) / 2 for i in range(3)]
+            size = [max(all_hi[i] - all_lo[i], 1e-3) for i in range(3)]
+            cut_script = tmp / f"{stem}-ribcut.json"
+            cut_script.write_text(json.dumps([{"command": "solid.box", "params": {
+                "length": size[0], "width": size[1], "height": size[2], "center": center,
+                "operation": "cut", "targets": shells}}]), encoding="utf-8")
+            cut_design = tmp / f"{stem}-ribcut.sc"
+            rc = cli(["run", str(cut_script), "--in", str(design), "--save", str(cut_design), "--quiet"])
+            if rc.returncode != 0 or not cut_design.exists():
+                failures.append(f"{stem}: rib cut check failed to run: {rc.stderr[-200:]}")
+            else:
+                cut = measure(cut_design, tmp)
+                extra_shells = sum(b.get("kernel", {}).get("shells", 0) for b in cut["bodies"] if b["name"] not in inputs)
+                if extra_shells != len(shells):
+                    failures.append(f"{stem}: after cutting the floor off, ribs leave {extra_shells} closed shells instead of {len(shells)} (ribs are not joined to the wall)")
+        if stem in SLIDE_CASES:
+            for body, direction in SLIDE_CASES[stem]:
+                for travel in (1.0, 3.0, 5.0):
+                    move = [direction[i] * travel for i in range(3)]
+                    replies = run_checks(design, [
+                        {"command": "solid.move", "params": {"bodies": [body], "translate": move}},
+                        {"command": "inspect.interference", "params": {"pairs": [["Silicone", body]], "min_volume": 0.0001}},
+                    ], tmp, f"{stem}-{body.replace(' ', '_')}-{travel}")
+                    hit = replies[-1]
+                    if hit.get("interferences") or hit.get("unchecked") or hit.get("truncated"):
+                        failures.append(f"{stem}: {body} rubs the silicone sliding {travel} mm along {direction}: {hit.get('interferences')}")
         print(f"checked {stem}")
     shutil.rmtree(tmp, ignore_errors=True)
     if failures:
