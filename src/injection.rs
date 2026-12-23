@@ -26,6 +26,7 @@ use crate::base;
 use crate::casting::{self, flag, num, positive};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
+use crate::core_block;
 use crate::holder;
 use crate::insert;
 use crate::host::{self, run, step};
@@ -125,6 +126,8 @@ pub struct Options {
     pub insert: Option<String>,
     /// A holder made once round the inserts (#43), with a press frame.
     pub holder: Option<holder::Sizes>,
+    /// A changeable core (#43, step 3): its sizes, the region's body and the variants.
+    pub core_block: Option<(core_block::Sizes, String, Vec<String>)>,
 }
 
 impl Options {
@@ -205,6 +208,31 @@ impl Options {
                     screw: if flag(p, "holder_screws", true) { positive(p, "holder_screw_diameter", 4.5)? } else { 0.0 },
                     clearance: num(p, "print_clearance", 0.0).max(0.0),
                 })
+            } else {
+                None
+            },
+            core_block: if flag(p, "core_block", false) {
+                let region = match host::picked_bodies(p, "core_region")?.as_slice() {
+                    [one] => one.clone(),
+                    [] => return Err(invalid("core_region", "pick a body whose box marks the region round the detail to change")),
+                    _ => return Err(invalid("core_region", "pick one body for the core region")),
+                };
+                let variants = host::picked_bodies(p, "core_variants")?;
+                if variants.len() > core_block::MOST_VARIANTS {
+                    return Err(invalid("core_variants", format!("at most {} variants in one run", core_block::MOST_VARIANTS)));
+                }
+                if variants.contains(&region) {
+                    return Err(invalid("core_variants", "the core region's body is not a variant: pick it only as the region"));
+                }
+                Some((
+                    core_block::Sizes {
+                        clearance: num(p, "core_clearance", 0.05).max(0.0),
+                        flange: positive(p, "core_flange", 3.0)?,
+                        screw: if flag(p, "core_screws", true) { positive(p, "core_screw_diameter", 3.0)? } else { 0.0 },
+                    },
+                    region,
+                    variants,
+                ))
             } else {
                 None
             },
@@ -411,7 +439,8 @@ fn moved(bodies: &[&str], f: Frame, s: &Slot, copy: Option<&str>) -> Result<Opti
 pub fn make(o: &Options) -> Result<Value, PluginError> {
     // Insert molding parts flat: a curved parting surface through a metal insert is not made.
     let flat_for_insert;
-    let o = if o.insert.is_some() && o.flat.is_none() {
+    // So does a changeable core: its block meets the fixed core square to a flat parting.
+    let o = if (o.insert.is_some() || o.core_block.is_some()) && o.flat.is_none() {
         flat_for_insert = Options { flat: Some((Parting::Widest, None)), ..o.clone() };
         &flat_for_insert
     } else {
@@ -441,6 +470,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
         if o.cavities > 1 {
             return Err(invalid("cavities", "insert molding has one cavity, loaded by hand: leave Cavities at 1"));
+        }
+    }
+    if let Some((_, region, variants)) = &o.core_block {
+        if family || o.cavities > 1 {
+            return Err(invalid("core_block", "a changeable core is for one part in one cavity: pick one part and leave Cavities at 1"));
+        }
+        if o.insert.is_some() {
+            return Err(invalid("core_block", "insert molding and a changeable core both go in the core: choose one"));
+        }
+        if names.contains(region) || variants.iter().any(|v| names.contains(v)) {
+            return Err(invalid("core_region", "the core region and the variants are other bodies than the part"));
         }
     }
     step(0.0, if family { "Reading the parts" } else { "Reading the part" })?;
@@ -557,7 +597,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Some(b) if b.screw > 0.0 => 16 + 2 * o.bolts.map_or(0, |_| 4),
         _ => 0,
     };
-    let mut base_calls = 90 + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 };
+    let mut base_calls = 90 + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 }
+        + o.core_block.as_ref().map_or(0, |(_, _, v)| core_block::CALLS + v.len() * (core_block::CALLS_PER_VARIANT + per_cavity_pins));
     let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
     let least = if n > 1 { 16 } else { 20 };
     if screws && o.flat.is_none() && (HOST_CALLS.saturating_sub(base_calls + RESERVE) / 3 / np).min(RAYS) / 4 * 4 < least {
@@ -1009,6 +1050,73 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if o.lay_out {
         features::lay_out(&cavity, f, &blk, pivot)?;
     }
+    // The changeable core, cut from the finished core before the holder (whose screws keep clear
+    // of it).
+    let mut keep_out = layout_bounds;
+    let mut core_screws: Vec<(f64, f64)> = Vec::new();
+    let core_reply = match &o.core_block {
+        None => Value::Null,
+        Some((cs, region, variants)) => {
+            if !sliders.is_empty() {
+                return Err(invalid("core_block", "a changeable core is not made with side actions yet: turn off Side actions, or the changeable core"));
+            }
+            step(0.92, "Making the core block")?;
+            let level = match &surface {
+                Surface::Flat(h) => *h,
+                Surface::Follow { .. } => return Err(invalid("parting", "a changeable core needs a flat parting: choose the widest section or a height")),
+            };
+            if !slots[0].is_home() {
+                return Err(PluginError::Trap("the cavity was moved, which a changeable core does not follow".into()));
+            }
+            let (rmin, rmax) = host::solid_box(region).map(|(a, b, _)| (a, b))?;
+            let region_box = {
+                let (a, b) = (f.local(rmin), f.local(rmax));
+                Bounds { min: [0, 1, 2].map(|i| a[i].min(b[i])), max: [0, 1, 2].map(|i| a[i].max(b[i])) }
+            };
+            if !core_block::overlaps(&region_box, &parts[0].pb) {
+                return Err(invalid("core_region", "the core region's box doesn't reach the part: put it round the detail to change"));
+            }
+            let low = core_block::lowest_in(&parts[0].local, &region_box).ok_or_else(|| invalid("core_region", "no part inside the core region's box: put it round the detail to change"))?;
+            let cp = core_block::plan(&region_box, &blk, level, low, cs).map_err(|(field, e)| invalid(field, e))?;
+            // What else goes through the core there.
+            let near = |(u, v): (f64, f64), r: f64| {
+                let g = cp.counterbore.grown(r + 1.5);
+                u > g.min[0] && u < g.max[0] && v > g.min[1] && v < g.max[1]
+            };
+            if let Some(d) = o.cooling
+                && cooling_lines.iter().any(|&v| v + d / 2.0 + 1.5 > cp.counterbore.min[1] && v - d / 2.0 - 1.5 < cp.counterbore.max[1])
+            {
+                return Err(invalid("core_region", "a cooling line runs under the core region and would leak at the core block: move the region, or turn off Cooling"));
+            }
+            if bolt_at.iter().any(|&at| near(at, o.bolts.unwrap_or(0.0) / 2.0)) {
+                return Err(invalid("core_region", "a bolt hole is in the core block's way: make the region smaller, or the wall thicker"));
+            }
+            if key_at.iter().any(|&at| near(at, o.keys.map_or(0.0, |(d, c)| d / 2.0 + c))) {
+                return Err(invalid("core_region", "an alignment key is in the core block's way: make the region smaller, or turn off Keys"));
+            }
+            if !variants.is_empty() && core_block::overlaps(&cp.pocket, &plan.reach) {
+                return Err(invalid("core_variants", "the runner or gate runs into the core region, which the variants' blocks would not have: move the region off the gate side"));
+            }
+            let (cmin, cmax) = (prepared[0].min, prepared[0].max);
+            let ctx = core_block::Ctx {
+                f,
+                plan: &cp,
+                level,
+                core: &core,
+                part: &names[0],
+                centre: [0, 1, 2].map(|i| (cmin[i] + cmax[i]) / 2.0),
+                factor: 1.0 + o.shrink / 100.0,
+                pins: &pin_at,
+                pin_d: o.ejector_diameter,
+                screw: cs.screw,
+                beside: o.holder.and_then(|hs| holder::plan(&blk, level, &hs).ok()).map_or(blk.max[0], |h| h.a.max[0]),
+            };
+            let (_, _, reply) = core_block::make(&ctx, variants, &mut notes)?;
+            keep_out = union(&keep_out, &cp.counterbore);
+            core_screws = cp.screws.clone();
+            reply
+        }
+    };
     let holder_reply = match o.holder {
         None => Value::Null,
         Some(hs) => {
@@ -1036,11 +1144,21 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 pins: &pin_at,
                 pin_d: o.ejector_diameter,
                 cooling: &cooling,
-                keep_out: layout_bounds,
+                keep_out,
                 parting: &|u, v| surface.at(u, v),
                 wall: o.wall,
             };
-            let (_, _, reply) = holder::make(f, &blk, level, &hs, &through, &cavity, &core, &mut notes)?;
+            let (_, b_plate, reply) = holder::make(f, &blk, level, &hs, &through, &cavity, &core, &mut notes)?;
+            // The core block's screws, on through the B plate from its back.
+            if let Some((cs, ..)) = o.core_block.as_ref().filter(|(cs, ..)| cs.screw > 0.0) {
+                let h = holder::plan(&blk, level, &hs).map_err(|(field, e)| invalid(field, e))?;
+                let (head, deep) = holder::counterbore(cs.screw);
+                for &(u, v) in &core_screws {
+                    for (d, w0, w1) in [(cs.screw, h.b.min[2] - 1.0, h.b.max[2] + 1.0), (head, h.b.min[2] - 1.0, h.b.min[2] + deep)] {
+                        run("solid.cylinder", json!({"diameter": d, "height": w1 - w0, "base": f.world(u, v, w0), "axis": f.axis_name(), "operation": "cut", "targets": [b_plate]}))?;
+                    }
+                }
+            }
             reply
         }
     };
@@ -1188,6 +1306,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "mold_base": base_reply,
         "press": press_reply,
         "holder": holder_reply,
+        "core_block": core_reply,
         "keys": key_at.len(),
         "bolt_holes": bolt_holes,
         "shot": {

@@ -15,6 +15,7 @@
         ],
         "keys": 3,
         "bolt_holes": 4,
+        "flash_pocket_width_mm": 47.3,
         "vents": 2,
         "cooling_lines": 2
       }

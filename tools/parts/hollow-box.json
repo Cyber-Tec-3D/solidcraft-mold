@@ -1,0 +1,1 @@
+{"commands":[{"command":"solid.box","params":{"length":30,"width":20,"height":10,"corner":[0,0,0],"body_name":"Hollow block"}},{"command":"solid.box","params":{"length":10,"width":10,"height":4,"corner":[10,5,3],"operation":"cut","targets":["Hollow block"]}}]}
