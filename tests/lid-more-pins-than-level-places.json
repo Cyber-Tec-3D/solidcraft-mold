@@ -1,0 +1,22 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "ejectors": 12
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ejector_pins": 5,
+        "notes": [
+          "5 of 12 ejector pins: each needs a level place 5 mm across under the part, clear of its walls, the sprue, the cooling channels and any lifter, and there is no more room; thinner pins may fit",
+          "56.429% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

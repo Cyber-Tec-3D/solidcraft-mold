@@ -1,0 +1,20 @@
+{
+  "entry": "injection-mold",
+  "design": "half-ball-caps.sc",
+  "params": {
+    "body": [
+      "Cap 40",
+      "Cap 44",
+      "Cap 48",
+      "Cap 52"
+    ],
+    "parting": "widest"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ejector_pins": 0
+      }
+    }
+  }
+}
