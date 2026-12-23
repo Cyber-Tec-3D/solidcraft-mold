@@ -94,7 +94,9 @@ The mesh can be in a component, turned or moved any way, and that component can 
   insert's edge; inside the part it goes through the part's own material, and across a hole as a
   shut-off. **Split vertical walls** along their middle, or at their bottom edge (a lid open
   underneath: the line goes round the rim, not across its side) or top edge. Or choose a flat
-  parting.
+  parting. Where the surface would run through a hole in the part's side and leave a loose
+  piece of mold in it, the run is refused and says where: a flat parting through the hole's
+  middle, or at the widest, with side actions, makes it.
 - **Several cavities**: 2 to 8 copies of the part in two columns (an odd count leaves the last row half full), fed from one sprue in the
   middle by runners along each row and a cross runner between the columns, each gated on its -v
   side. With a parting that follows the outline, each cavity sits in a pocket that follows its
@@ -111,7 +113,9 @@ The mesh can be in a component, turned or moved any way, and that component can 
   sprue** into its top. The keys go on the other three sides.
 - **Side actions** (slides): where an insert would lock on the part (a hole or a hook in its side),
   a slide is cut out of the inserts: the locked piece and its way out to the mold's side, with a
-  body at least 12 mm square outside the part, sitting on the core at the parting. An **angle
+  body at least 12 mm square outside the part, sitting on the core at the parting. A thin piece
+  of an insert the slide's head leaves at a hole's far end goes into the slide; one that touches
+  no slide is refused, with where it is. An **angle
   pin** hole (15° by default, 5-25°) leans back through it into the cavity insert, so as the
   mold opens the pin drives the slide out; the reply gives the pin's size and how far the mold
   must open. Each slide's outer end slopes back from the parting at 2° more than its pin:

@@ -53,7 +53,9 @@ const POCKET: f64 = 2.5;
 /// The gate's land: how long its thin part is.
 const LAND: f64 = 1.5;
 const HOST_CALLS: usize = 256;
-/// Calls kept back for the end of a run: selecting the result and framing it (2), and slack.
+/// Calls kept back for the end of a run: selecting the result and framing it (2), the checks for
+/// loose pieces after the split and the side actions (a measure each, and a join or removal for
+/// what they find: up to 4), and slack.
 const RESERVE: usize = 17;
 const CAVITY_COLOUR: &str = "#d9534f";
 const CORE_COLOUR: &str = "#5bc0de";
@@ -1023,6 +1025,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if !slides.is_empty() {
             run("appearance.assign", json!({"bodies": slides, "color": SLIDER_COLOUR}))?;
         }
+        // A slide's head is placed from the survey's columns, which can stop a little short of a
+        // hole's far end: a thin piece of the insert left there, loose (#59). It goes with the
+        // side action it touches; one touching none is refused.
+        let moving: Vec<&str> = sliders.iter().filter_map(|x| x["body"].as_str()).collect();
+        loose_into(&[&cavity, &core], &moving)?;
         // What the slides and lifters free, off the list.
         locked = locked.into_iter().enumerate().filter(|(i, _)| !freed.contains(i)).map(|(_, x)| x).collect();
     }
@@ -2392,9 +2399,125 @@ fn split_follow(mold: &str, f: Frame, outlines: &[Outline], slots: &[Slot], pock
         let cavity = host::copy(mold, "Cavity side")?;
         run("solid.combine", json!({"target": cavity, "tools": [splitter], "operation": "intersect", "keep_tools": true}))?;
         host::cut(mold, &[&splitter])?;
+        // Reshaped, the splitter can still leave a piece of one side shut in by the part (where
+        // the surface runs through a hole in the part's side, #59): loose steel that nothing
+        // holds. Refused, with where it is.
+        loose_pieces(&[&cavity, mold])?;
         (cavity, mold.to_string())
     };
     Ok(Split { cavity, core })
+}
+
+/// Each of `sides` in one piece again after the side actions: its largest piece keeps (or takes
+/// back) its name; each other piece goes to the side action among `moving` it touches; specks
+/// are removed; a piece touching none is refused, with where it is.
+fn loose_into(sides: &[&str], moving: &[&str]) -> Result<(), PluginError> {
+    let all = run("inspect.measure", json!({}))?;
+    let bodies: Vec<&Value> = all["bodies"].as_array().into_iter().flatten().collect();
+    let bbox = |b: &Value| -> ([f64; 3], [f64; 3]) {
+        let at = |k: &str| [0, 1, 2].map(|i| b["bbox"][k][i].as_f64().unwrap_or(0.0));
+        (at("min"), at("max"))
+    };
+    let mut specks: Vec<String> = Vec::new();
+    let mut count = 0;
+    for side in sides {
+        let mut pieces: Vec<&&Value> = bodies
+            .iter()
+            .filter(|b| b["name"].as_str().is_some_and(|n| n == *side || n.starts_with(&format!("{side} ("))))
+            .collect();
+        if pieces.len() < 2 {
+            continue;
+        }
+        pieces.sort_by(|a, b| b["volume_mm3"].as_f64().unwrap_or(0.0).total_cmp(&a["volume_mm3"].as_f64().unwrap_or(0.0)));
+        // Working names first: a body renamed to a name that a join took away comes out "Body1".
+        let mut taken: Vec<(String, f64, [f64; 3], [f64; 3])> = Vec::new();
+        for b in &pieces[1..] {
+            let name = b["name"].as_str().unwrap_or_default();
+            let volume = b["volume_mm3"].as_f64().unwrap_or(0.0);
+            let (lo, hi) = bbox(b);
+            count += 1;
+            let working = host::rename(name, &format!("Loose piece {count}"))?;
+            taken.push((working, volume, lo, hi));
+        }
+        let main = pieces[0]["name"].as_str().unwrap_or_default();
+        if main != *side {
+            host::rename(main, side)?;
+        }
+        for (name, volume, lo, hi) in taken {
+            if volume < layout::DEBRIS_MM3 {
+                specks.push(name);
+                continue;
+            }
+            let touches = |m: &&&str| {
+                bodies.iter().find(|x| x["name"].as_str() == Some(**m)).is_some_and(|x| {
+                    let (a, c) = bbox(x);
+                    (0..3).all(|i| a[i] <= hi[i] + 0.01 && lo[i] <= c[i] + 0.01)
+                })
+            };
+            match moving.iter().find(touches) {
+                Some(m) => {
+                    run("solid.combine", json!({"target": m, "tools": [name], "operation": "join"}))?;
+                }
+                None => {
+                    let c = [0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0);
+                    return Err(PluginError::Unsupported(format!(
+                        "the side actions leave a loose piece of mold ({} mm³) near ({}, {}, {}) that nothing would hold: try a flat parting at another height, or turn off Side actions and make that part of the mold by hand",
+                        plan::round(volume),
+                        plan::round(c[0]),
+                        plan::round(c[1]),
+                        plan::round(c[2])
+                    )));
+                }
+            }
+        }
+    }
+    if !specks.is_empty() {
+        run("solid.remove", json!({"bodies": specks}))?;
+    }
+    Ok(())
+}
+
+/// Refuses pieces of `sides` (bodies named `<side> (n)`, which a cut or intersection that leaves
+/// a side in several pieces makes) bigger than a speck, saying where the first is; specks go.
+fn loose_pieces(sides: &[&str]) -> Result<(), PluginError> {
+    let all = run("inspect.measure", json!({}))?;
+    let mut specks: Vec<String> = Vec::new();
+    let mut loose: Option<([f64; 3], f64)> = None;
+    for b in all["bodies"].as_array().into_iter().flatten() {
+        let Some(name) = b["name"].as_str() else { continue };
+        if !sides.iter().any(|s| name.starts_with(&format!("{s} ("))) {
+            continue;
+        }
+        let volume = b["volume_mm3"].as_f64().unwrap_or(0.0);
+        if volume < layout::DEBRIS_MM3 {
+            specks.push(name.to_string());
+            continue;
+        }
+        let at = |k: &str| -> [f64; 3] {
+            let v = &b["bbox"][k];
+            [0, 1, 2].map(|i| v[i].as_f64().unwrap_or(0.0))
+        };
+        let (lo, hi) = (at("min"), at("max"));
+        if loose.is_none_or(|(_, v)| volume > v) {
+            loose = Some(([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), volume));
+        }
+    }
+    if let Some((c, volume)) = loose {
+        return Err(invalid(
+            "parting",
+            format!(
+                "the parting surface that follows the outline runs through a hole in the part's side near ({}, {}, {}) and leaves a loose piece of mold there ({} mm³) that nothing would hold: choose a flat parting: the widest section, or a height through the middle of the hole",
+                plan::round(c[0]),
+                plan::round(c[1]),
+                plan::round(c[2]),
+                plan::round(volume)
+            ),
+        ));
+    }
+    if !specks.is_empty() {
+        run("solid.remove", json!({"bodies": specks}))?;
+    }
+    Ok(())
 }
 
 /// Splits copies of the block by the splitter (which it keeps): the cavity side's pieces and the
