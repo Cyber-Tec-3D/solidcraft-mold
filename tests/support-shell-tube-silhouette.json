@@ -1,0 +1,30 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-tube.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "fit": "silhouette"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "fit": "silhouette",
+        "host_calls": 23,
+        "pieces": [
+          {
+            "name": "Support shell",
+            "volume_mm3": 22240.712
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 31433.623667537388
+      }
+    }
+  }
+}

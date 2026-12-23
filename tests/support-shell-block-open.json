@@ -1,0 +1,43 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-block-open.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Support shell round Silicone: a tight one-piece cradle, with 0.3 mm clearance and a 3 mm wall.",
+        "fit": "form",
+        "pour_from": "+Z",
+        "base_side": "-Z",
+        "ribs": {
+          "mode": "auto",
+          "count": 0
+        },
+        "finger_notches": 2,
+        "split_pull": null,
+        "host_calls": 118,
+        "pieces": [
+          {
+            "name": "Support shell",
+            "volume_mm3": 12373.86,
+            "bbox_mm": [
+              54.02,
+              43.8,
+              17.175
+            ]
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 24457.87138019105
+      }
+    }
+  }
+}

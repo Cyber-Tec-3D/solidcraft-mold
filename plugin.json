@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.8.2",
-  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, and pour and vent holes cut after the fact.",
+  "version": "0.9.0",
+  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, a support shell for a finished silicone, and pour and vent holes cut after the fact.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -2127,6 +2127,264 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Pour & Vents"
+          }
+        ]
+      },
+      {
+        "name": "support-shell",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/support-shell.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Support Shell",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Silicone body",
+              "description": "The finished silicone mold body, for example Silicone from Silicone mold. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Silicone"
+            },
+            "inserts": {
+              "type": "array",
+              "title": "Attached inserts",
+              "description": "Optional rigid pieces that stay attached to the silicone (backing inserts, plates with pegs). The shell fits the silicone and these together as one assembly; nothing picked is changed.",
+              "maxItems": 8,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Silicone"
+            },
+            "pour_from": {
+              "type": "string",
+              "title": "Pour side",
+              "default": "+Z",
+              "description": "The side of the silicone the pour opening faces; the cradle floor is on the opposite side and the rim is open on this side. World +Z by default.",
+              "oneOf": [
+                {
+                  "const": "+Z",
+                  "title": "Top (+Z)"
+                },
+                {
+                  "const": "-Z",
+                  "title": "Bottom (-Z)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                }
+              ],
+              "x-solidcraft-section": "Silicone"
+            },
+            "fit": {
+              "type": "string",
+              "title": "Fit",
+              "default": "auto",
+              "description": "Automatic tries a one-piece tight pocket when the silicone drops straight in, a one-piece silhouette cradle when that locks, and two form-fit halves when the silhouette would be too loose. Form requires a tight pocket, Silhouette forces the straight-walled cradle, Split makes two keyed halves.",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "title": "Automatic"
+                },
+                {
+                  "const": "form",
+                  "title": "Tight (form-fit)"
+                },
+                {
+                  "const": "silhouette",
+                  "title": "Silhouette"
+                },
+                {
+                  "const": "split",
+                  "title": "Split halves"
+                }
+              ],
+              "x-solidcraft-section": "Shell"
+            },
+            "outline_density": {
+              "type": "string",
+              "title": "Stacked rings density",
+              "default": "standard",
+              "description": "Standard uses 20 ring slabs; High uses 32 for finer steps (more host calls, checked against the run's 256-call budget).",
+              "oneOf": [
+                {
+                  "const": "standard",
+                  "title": "Standard (20 slabs)"
+                },
+                {
+                  "const": "high",
+                  "title": "High (32 slabs)"
+                }
+              ],
+              "x-solidcraft-section": "Shell"
+            },
+            "clearance": {
+              "type": "number",
+              "title": "Clearance",
+              "default": 0.3,
+              "minimum": 0.1,
+              "maximum": 1,
+              "unit": "mm",
+              "description": "Gap between the silicone and the pocket, so the printed cradle still fits and the silicone lifts out.",
+              "x-solidcraft-section": "Shell"
+            },
+            "shell_wall": {
+              "type": "number",
+              "title": "Wall",
+              "default": 3,
+              "minimum": 2,
+              "maximum": 6,
+              "unit": "mm",
+              "description": "Wall thickness of the cradle around the silicone.",
+              "x-solidcraft-section": "Shell"
+            },
+            "base_thickness": {
+              "type": "number",
+              "title": "Base thickness",
+              "default": 3,
+              "minimum": 2,
+              "maximum": 6,
+              "unit": "mm",
+              "description": "Floor thickness under the silicone.",
+              "x-solidcraft-section": "Shell"
+            },
+            "foot_margin": {
+              "type": "number",
+              "title": "Foot flange",
+              "default": 4,
+              "minimum": 0,
+              "maximum": 20,
+              "unit": "mm",
+              "description": "Extra width of the flat foot flange all round the base; 0 leaves it flush with the wall.",
+              "x-solidcraft-section": "Shell"
+            },
+            "finger_notches": {
+              "type": "boolean",
+              "title": "Finger notches",
+              "default": true,
+              "description": "Two opposing round bites (8 mm) in the rim to help lift the silicone out.",
+              "x-solidcraft-section": "Shell"
+            },
+            "ribs": {
+              "type": "string",
+              "title": "Ribs",
+              "default": "auto",
+              "description": "External vertical stiffening ribs. Automatic adds them for heavy assemblies (volume over 150 ml or a span over 120 mm); on and off force them.",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "title": "Automatic"
+                },
+                {
+                  "const": "on",
+                  "title": "On"
+                },
+                {
+                  "const": "off",
+                  "title": "Off"
+                }
+              ],
+              "x-solidcraft-section": "Shell"
+            },
+            "split_pull": {
+              "type": "string",
+              "title": "Split pull",
+              "default": "auto",
+              "description": "With Split halves: the direction the two halves pull apart. Automatic tries X, Y and Z and picks an axis with no silicone undercut.",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "title": "Automatic"
+                },
+                {
+                  "const": "X",
+                  "title": "X"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y"
+                },
+                {
+                  "const": "Z",
+                  "title": "Z"
+                }
+              ],
+              "x-solidcraft-section": "Split"
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Registration keys",
+              "default": true,
+              "description": "Add registration keys across the split seam of the two halves (on the key pads).",
+              "x-solidcraft-section": "Split"
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key size",
+              "default": 5,
+              "minimum": 2,
+              "maximum": 10,
+              "unit": "mm",
+              "description": "Size of the square and round registration keys on the split seam.",
+              "x-solidcraft-section": "Split"
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "default": 0.2,
+              "minimum": 0.05,
+              "maximum": 1,
+              "unit": "mm",
+              "description": "Gap around each key's socket so the printed halves still close.",
+              "x-solidcraft-section": "Split"
+            },
+            "bolt_ears": {
+              "type": "boolean",
+              "title": "Bolt ears",
+              "default": true,
+              "description": "Add external pads across the split seam with bolt holes to hold the two halves together.",
+              "x-solidcraft-section": "Split"
+            },
+            "bolt_diameter": {
+              "type": "number",
+              "title": "Bolt hole",
+              "default": 4.5,
+              "minimum": 2,
+              "maximum": 10,
+              "unit": "mm",
+              "description": "Clearance hole through the bolt ears across the split seam (4.5 mm suits an M4 bolt).",
+              "x-solidcraft-section": "Split"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Support Shell"
           }
         ]
       }

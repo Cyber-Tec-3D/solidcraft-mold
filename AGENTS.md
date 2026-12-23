@@ -27,6 +27,9 @@ No host calls, unit tested natively:
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
+- `src/support_shell.rs`: the support shell for a finished silicone (filled slice grid for the
+  drop-in / looseness / split-axis checks, stacked ring slabs and silhouette prisms, ribs,
+  notches, split pads, keys and bolt ears; pure helpers unit tested, host calls in `make`).
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
@@ -35,7 +38,7 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs`, `src/silicone.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports`
-  entry): one entry each.
+  entry), `src/support_shell.rs`: one entry each.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
