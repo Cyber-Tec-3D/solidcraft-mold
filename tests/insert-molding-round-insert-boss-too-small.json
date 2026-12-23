@@ -1,0 +1,33 @@
+{
+  "entry": "injection-mold",
+  "design": "disc-in-small-ring.sc",
+  "params": {
+    "body": [
+      "Ring"
+    ],
+    "insert": [
+      "Disc"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "insert": {
+          "round": true,
+          "diameter_mm": 16.0,
+          "round_checks": {
+            "boss_mm": 20.0,
+            "boss_least_mm": 24.0,
+            "under_mm": []
+          }
+        },
+        "shot": {
+          "parts_cm3": 1.046
+        }
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}
