@@ -135,6 +135,15 @@ The mesh can be in a component, turned or moved any way, and that component can 
 - **Press frame**: inserts of the size you give, centred on the sprue so it lines up with the
   press's nozzle, with a recess for the **locating ring** and a counterbore for a **sprue
   bushing**. A frame too small for the part and its feed is refused with the size it needs.
+- **Holder for inserts**: with a press frame, **Make the holder** adds two plates, made once in
+  aluminum or steel, with a pocket each that the core or cavity insert drops into, so only the
+  inserts (3D-printed, say) change from part to part. The inserts stand a little proud at the
+  parting so the press clamps on them; the pockets have corner reliefs for the cutter that mills
+  them, and room round each insert for a printed one's tolerance if you give it. The plates' size
+  is worked out, or yours (your press's mold size). The sprue and the press's seats are in the A
+  plate; bolts, ejector pins and cooling lines go on through; guide pins join the plates, one off
+  the pattern; each insert is held by two screws from the back, and pry slots part the plates.
+  What you print the inserts in is up to you. Not yet with side actions.
 - **Insert molding**: pick a metal part (a nut, a disc) as the **Insert**, placed in the part
   where it goes, and the plastic is molded round it. The mold seats the insert, closes on its bare
   faces and fills its holes, so plastic stays out of a thread; the shot leaves the metal out. It

@@ -820,6 +820,132 @@
                 "eq": true
               }
             },
+            "holder": {
+              "type": "boolean",
+              "title": "Make the holder",
+              "description": "Two plates made once, in aluminum or steel, each with a pocket the core or cavity insert drops into, so only the inserts (3D-printed, say) change from part to part. The sprue, the press's seats, bolts, ejector pins and cooling lines go on through them; guide pins join them, and each insert is screwed in from the back.",
+              "default": false,
+              "x-solidcraft-visible-when": {
+                "field": "press_frame",
+                "eq": true
+              }
+            },
+            "holder_length": {
+              "type": "number",
+              "title": "Holder length",
+              "description": "0 works it out: the inserts and the wall round them. Give your press's mold size to fit it.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_width": {
+              "type": "number",
+              "title": "Holder width",
+              "description": "0 works it out, as the length.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_wall": {
+              "type": "number",
+              "title": "Metal round the inserts",
+              "default": 15,
+              "minimum": 5,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_back": {
+              "type": "number",
+              "title": "Metal behind each insert",
+              "description": "The press's seats are cut in it, so it must be deeper than they are.",
+              "default": 10,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_proud": {
+              "type": "number",
+              "title": "Inserts stand out by",
+              "description": "At the parting, so the press clamps on the inserts and not on the plates.",
+              "default": 0.05,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "relief_radius": {
+              "type": "number",
+              "title": "Pocket corner reliefs",
+              "description": "The radius of the cutter the pockets are milled with: a relief at each corner lets a square insert seat. 0 for none.",
+              "default": 3,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "print_clearance": {
+              "type": "number",
+              "title": "Room round each insert",
+              "description": "Each side, for a 3D-printed insert: measure it from a test print.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_guide_diameter": {
+              "type": "number",
+              "title": "Holder guide pins",
+              "default": 6,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_screws": {
+              "type": "boolean",
+              "title": "Screw the inserts in",
+              "description": "Two screws an insert, from the back of its plate, in counterbores; the insert gets tapping holes.",
+              "default": true,
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_screw_diameter": {
+              "type": "number",
+              "title": "Screw hole diameter",
+              "description": "4.5 mm takes M4 screws, 5.5 mm M5.",
+              "default": 4.5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder_screws",
+                "eq": true
+              }
+            },
             "mold_base": {
               "type": "boolean",
               "title": "Build a mold base",
