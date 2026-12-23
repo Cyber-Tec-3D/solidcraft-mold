@@ -288,8 +288,8 @@ pub fn sheet(piece_cm3: f64, o: &Options) -> Result<Value, PluginError> {
             let share = |g: f64| 100.0 * g / resin_g;
             headline = format!("mix {} of resin with {} to {} of mica", grams(resin_g), grams(least), grams(most));
             notes.push(format!(
-                "mica: 1 g colors 6 to 10 fl oz ({:.0} to {:.0} mL) of mixed epoxy, so {} to {} here, about {:.1} to {:.1}% of the resin's weight (TotalBoat Mica Powder data sheet, p. 1). Start with the least and add a little at a time: far too much can weaken the resin, and some resins may not cure properly",
-                MICA_FL_OZ_PER_G.0 * FL_OZ_ML, MICA_FL_OZ_PER_G.1 * FL_OZ_ML, grams(least), grams(most), share(least), share(most)
+                "mica: 1 g colors 6 to 10 fl oz ({:.0} to {:.0} mL) of mixed epoxy, so {} to {} here{}, about {:.1} to {:.1}% of the resin's weight (TotalBoat Mica Powder data sheet, p. 1). Start with the least and add a little at a time: far too much can weaken the resin, and some resins may not cure properly",
+                MICA_FL_OZ_PER_G.0 * FL_OZ_ML, MICA_FL_OZ_PER_G.1 * FL_OZ_ML, grams(least), grams(most), if o.resin == Resin::Epoxy { "" } else { " as for epoxy" }, share(least), share(most)
             ));
             notes.extend(small(least));
             notes.push(
@@ -352,14 +352,14 @@ pub fn sheet(piece_cm3: f64, o: &Options) -> Result<Value, PluginError> {
             "do not breathe powder: wear a dust mask or respirator when there is dust (Luster Pigments safety data sheet, p. 5)".into(),
         ),
         Color::Metal(m) => {
-            safety.push("do not breathe metal dust: wear a dust mask or respirator and safety glasses (brass powder safety data sheet, p. 2), also for the steel wool".into());
+            safety.push("do not breathe metal dust: wear a dust mask or respirator and safety glasses (brass powder safety data sheet, p. 2); also when rubbing with steel wool (Smooth-On XTC-3D technical bulletin, p. 2)".into());
             if m.key == "aluminum" {
-                safety.push("aluminum powder is a flammable solid and reacts with water: keep it dry, away from heat, sparks and flames; in a fire use dry sand or dry chemical, not water (Smooth-On Aluminum Powder safety data sheet, pp. 2-3)".into());
+                safety.push("aluminum powder is a flammable solid and reacts with water: keep it dry, away from heat, sparks and flames; in a fire use dry sand or dry chemical, never water or CO2 (Smooth-On Aluminum Powder safety data sheet, pp. 2-3; New Jersey Department of Health fact sheet on aluminum, p. 6)".into());
             }
         }
         Color::None => {}
     }
-    safety.push("curing resin gets hot: mix no more at once than the resin's maker allows".into());
+    safety.push("curing resin gets hot: mix no more at once than the resin's maker allows (Smooth-On XTC-3D technical bulletin, pp. 1-2)".into());
     notes.extend(safety);
     let summary = format!("For {pieces} ({:.1} cm³ with the extra): {headline}.", volume);
     // The figures sit at the top of the reply, as in the other entries.
@@ -430,7 +430,9 @@ mod tests {
         assert!(notes.contains("too little for a scale that reads in whole grams"), "{notes}");
         assert!(notes.contains("TotalBoat"));
         assert!(notes.contains("dust mask"));
-        assert!(notes.contains("mix the resin and hardener first"));
+        assert!(notes.contains("mix the resin and hardener first") && !notes.contains("as for epoxy"));
+        let polyester = sheet(4.7, &options(json!({"resin": "polyester"}))).unwrap()["notes"].to_string();
+        assert!(polyester.contains("here as for epoxy"), "{polyester}");
         // 5.17 cm³: 5.17 / 295.7 to 5.17 / 177.4.
         assert_eq!(s["mica_g"], json!([0.0175, 0.0291]));
         assert!(s["summary"].as_str().unwrap().contains("17 mg to 29 mg of mica"), "{}", s["summary"]);
@@ -500,6 +502,7 @@ mod tests {
         assert!(s["notes"][0].as_str().unwrap().contains("use epoxy"));
         let s = sheet(10.0, &options(json!({"color": "metal", "metal": "aluminum"}))).unwrap();
         assert!(s["notes"].to_string().contains("flammable solid"));
+        assert!(s["notes"].to_string().contains("never water"));
         assert_eq!(s["metal_ratio"], json!(1.0));
     }
 
