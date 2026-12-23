@@ -109,3 +109,25 @@ design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws 
   thin for the keys says how thick it must be).
 - Pure-Rust dependencies only, that build for `wasm32-unknown-unknown` with no imports.
 - One issue per pull request; say in it which checks you ran.
+
+## Versions and releases
+
+Written down for #61. `plugin.json`'s `version` is the version; `solidcraft-workshop.json`'s
+`version` always equals it, and its `min_app_version` equals `plugin.json`'s `min_host_version`
+(CI checks both on every push). `schema` in the workshop file is that file's own format, not a
+version.
+
+- **Pull requests never change a version** (`version` in either file, or `min_host_version`), so
+  open PRs don't conflict over it. A change that needs a newer SolidCraft says so in its PR, and
+  the maintainers raise `min_host_version` in a PR of its own, with the reason.
+- **The maintainers release** after merging: one `Version X.Y.Z` commit on `main` that changes
+  both files, then, once CI on that commit is green, a release published on GitHub's Releases
+  page with the tag `vX.Y.Z` on `main` (CI refuses a tag that isn't `v` + `plugin.json`'s
+  version, and attaches `solidcraft-mold.zip`). Several merges can go out in one release.
+- **Which number**, while below 1.0: `0.MINOR.0` for a new tool, a new option, or a changed
+  default or result; `0.MINOR.PATCH` for fixes, new refusals of what never worked, docs and tests.
+  A release takes the largest of what it holds.
+- **Release title and notes**: `MoldCraft X.Y.Z: <the main changes>`; the notes say what SolidCraft
+  it needs and how to update, then what changed, by tool, with the PR or issue numbers and who
+  made it. GitHub's releases are the changelog; there is no CHANGELOG file.
+
