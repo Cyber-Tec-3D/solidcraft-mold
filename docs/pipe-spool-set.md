@@ -53,37 +53,53 @@ The set uses the plugin's own tools, so you can make one for your own part the s
 
 ## The numbers
 
-Inches, as on the drawing.
+In inches, unless it says mm. Each number from the course was compared with the drawing itself.
+
+**From the course's drawing**, figure 14-2, printed page 368:
+
+| What | Amount | Part of the figure |
+|---|---|---|
+| Flanges | 6 1/2 across, 13/16 thick | A |
+| Between the flanges | 5 | A |
+| Bore | 2 1/2 | A |
+| Pipe wall | 5/16 | A |
+| Fillets between pipe and flanges | 1/4 radius | A, and D for the pattern |
+| Surfaces to machine | flange faces and rims | A and B |
+| Extra for machining | 1/8 | D |
+| Draft on both faces of each flange | 1/16 | D |
+
+**From the manual**, because the course's drawing gives no amount:
 
 | What | Amount | From |
 |---|---|---|
-| Flanges | 6 1/2 across, 13/16 thick | course, fig. 14-2 |
-| Between the flanges | 5 | course, fig. 14-2 |
-| Bore | 2 1/2 | course, fig. 14-2 |
-| Pipe wall | 5/16 | course, fig. 14-2 |
-| Fillets | 1/4 radius | course, fig. 14-2 |
-| Extra for machining, flange faces and rims | 1/8 | course, fig. 14-2 D |
-| Draft on both faces of each flange | 1/16 | course, fig. 14-2 D |
-| Shrink allowance, gray iron | 1/8 per foot | manual, table 4 |
-| Core print, past the draft | 2 1/2, the core's diameter | manual, table 3 |
-| Core's clearance in its prints | 0.2 mm | our choice, Sand core's default |
-| Sand round the pattern | at least 2 | our choice, Sand frames' default |
+| Shrink allowance, gray iron up to 24 long | 1/8 per foot | table 4 |
+| Core print, past the draft | 2 1/2, the core's diameter: the least the table gives | table 3 |
+
+**Our own**, in neither book:
+
+| What | Amount | From |
+|---|---|---|
+| Core's clearance in its prints | 0.2 mm | Sand core's default |
+| Flat on one end of the core and its print | 0.7 of the core's radius from its middle | Sand core |
+| Core box | walls 12 mm, open at one end | Sand core's default |
+| Sand round the pattern | at least 2 | Sand frames' default |
 | Flasks | 16 1/4 x 11 inside, 1 x 6 boards | Sand frames |
 
 - **Course:** US Navy training course *Patternmaker 3 & 2*, NAVTRA 10578-C (1973), figure 14-2, printed
-  pages 368-369.
+  pages 368-369. The text that goes with it is on pages 366-367.
 - **Manual:** US Navy *Foundry Manual*, NAVSHIPS 250-0334 (1958), tables 3 and 4. It says itself that
   there are no fixed rules for core prints.
 
-The figures, pages and amounts are the ones recorded in
-[#8](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/8#issuecomment-7933413837). The design is
-modeled from the dimensions; no figure of either book is copied.
+The design is modeled from the dimensions; no figure of either book is copied.
 
-## Left out
+## Left out, or not as in the course
 
-- Sprue, runner, gates, risers and vents, the core's vent too.
-- The course's crush strip, and its allowance for the cope overhanging the core prints.
-- Draft on the ends of the core prints, and the pattern's dowels.
+- Left out: sprue, runner, gates, risers and vents, the core's vent too.
+- Left out of the pattern (all on page 368): the 1/8 crush fillet and the 1/16 x 5/8 crush strip where
+  the core prints meet the flanges, the draft on the prints' ends, the cope's overhang there, and the
+  dowels.
+- The course makes two half cores in one half box and pastes them together (page 367). Here the box has
+  two halves and makes the core in one piece.
 
 The casting is at the drawing's size. A real one comes out thicker at the flange faces and rims, by the
 metal left for machining. **Nobody has cast this set yet.**
