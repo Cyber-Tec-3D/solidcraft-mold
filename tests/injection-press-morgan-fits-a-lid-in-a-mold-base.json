@@ -14,7 +14,9 @@
           "source": "maker's data",
           "verdict": "fits",
           "url": "https://www.made-rite.biz/",
-          "not_known": []
+          "not_known": [
+            "opening stroke"
+          ]
         }
       }
     }
