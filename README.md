@@ -8,11 +8,15 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of the
   follows the part's outline (the SolidWorks Mold Tools kind), several cavities, side actions,
   sprue, runners, gates, ejector pins, cooling, a press frame, and the shot and clamp force.
 - **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
+- **Modular box**: a mold box planned from a reusable, snap-together kit: the pieces, the layers,
+  the kits, and the silicone to mix.
 - **Silicone mold**: a rigid mother mold that hugs the part with a thin layer of silicone
   between them, in two halves with doors for undercuts, so it takes a fraction of the silicone
   a box does.
 - **Blow mold**: two halves round a bottle, split along its axis, with the neck open for the
   blow pin, a pinch land and flash pocket under the base, vents and cooling, and what it holds.
+- **Sand frames**: the two wooden frames (cope and drag) for casting in sand, with the cut list and
+  how much sand to have ready.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -216,6 +220,33 @@ design; the inserts keep their own steps.
   two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
+## Modular box
+
+A box planned from a reusable, snap-together mold box kit, instead of a printed one. The first
+preset is the BBDINO adjustable mold housing kit (the preset data is one table, so a second kit
+can be added beside it).
+
+- The part stands **on the base plate**, the open side of the mold down, up is +Z.
+- **Silicone thickness** round and over the part (12.7 mm by default). The tool picks the
+  smallest box in each direction from the kit's pieces, and the number of layers for the fill
+  height.
+- It makes the box walls as **plain bodies** (no snap ridges) and the **silicone block with the
+  part cut out**. The reply gives the pieces ("8 corners, 8 two-inch blocks"), the layers, the
+  kits, and the silicone in ml and grams (**density** a setting, 1.1 by default).
+- It warns that the box has **no bottom** (seal tape, film or a board well), that degassing the
+  silicone in the box needs a box **twice the height** of the silicone, and says how much
+  silicone the box holds round the part.
+- **Estimate the filler** (off by default) says how much of the silicone is in the box's corners
+  and sides, farther from the part than the thickness you chose: **fillers** there save silicone.
+  Silicone in a notch of the part's outline is not counted. The estimate reads the part's
+  triangles, and more than 16,384 of them stop the run: on a very detailed part, turn this off.
+- A **hollow under the part**, open only onto the base plate, and a **cavity sealed inside** the
+  part stay empty: the tool says so and leaves both out of the amount to mix.
+
+The kit is the BBDINO Adjustable & Stackable Mold Housing Kit Mold Box. MoldCraft is **not
+affiliated with BBDINO**; the maker's page:
+<https://bbdino.com/products/bbdino-adjustable-mold-housing-kit-for-silicone-mold-making-plastic-silicone-mold-housing-kit-free-combination-mold-housing-kit-ideal-for-silicone-molds-soap-molds-wax-and-candle-molds-making>
+
 ## Silicone mold
 
 A rigid mother mold with a tight silicone layer, for flexible molds that need far less silicone
@@ -369,6 +400,26 @@ neck up.
 It refuses a bottle with its neck at the low end of the axis given, one open through its middle
 (a tube), an opening direction along the axis, and a flash pocket deeper than half the wall.
 
+## Sand frames
+
+The two wooden frames for casting in sand: the **drag** below and the **cope** on top, open at the
+top and bottom, sized round the pattern or part. Up is +Z.
+
+- **Sand** round, above and below the part (2 in each by default, our choice). The inside goes up
+  to the next 1/4 in, and each frame to the next standard board, 1 x 4 to 1 x 12 (dressed dry
+  sizes from the USDA *Wood Handbook*, Agriculture Handbook 72, 1974, table 5-5, page 5-12).
+- The frames **meet** where the part is widest, halfway up it, or at a height. Finding the widest
+  place reads the part's triangles, at most 16,384; for a more detailed part choose one of the
+  other two, which work without this limit.
+- **Sand grooves** round the inside of each frame, so the rammed sand has something to grip.
+- **Locks** on the two ends: a long block on the cope drops between two blocks on the drag. One
+  lock is off center and narrower than the other, so the cope does not close turned end for end.
+  The locks do not stop a quarter turn: match the letters. **Screw holes** through them, if you like.
+- The frames are marked **C** and **D**: keep both letters on the same side. The result
+  gives the **cut list** and how much **sand** to have ready, 10% spare included.
+- The frames hold only the sand. **Metal must never touch wood**, so keep enough sand on every
+  side; the tool does not check how much a metal needs. Clamp or weight the frames before pouring.
+
 ## Color amounts
 
 A job sheet, not a mold: **Color Amounts** (the `color-amounts` entry, on the Mold tab) measures
@@ -387,8 +438,8 @@ tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
-`solidcraft-mold.silicone-mold` and `solidcraft-mold.mold-ports`; their fields are in
-`plugin.json`.
+`solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports` and
+`solidcraft-mold.sand-frames`; their fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
 sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
@@ -396,10 +447,18 @@ with the settings and the numbers to expect.
 
 ## Limits
 
+- The modular box uses one kit per layer (each layer needs its own four corners) and the blocks
+  go in pairs: one layer of the BBDINO kit makes sides of up to 177.2 mm square (or longer
+  rectangles), so a bigger part is refused with what to do instead. The walls are plain bodies of
+  the right size, not printable copies of the kit's pieces. A part with about a thousand separate
+  hollows underneath (961 worked, 1,024 did not) stops the run: SolidCraft can't cut it out.
 - Several cavities are copies of one part (or one each of up to 4 parts), gated on their -v sides
   (-Y opening along Z). Side actions leave by the layout's outer sides only.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed
   roughly. Check the undercut report.
+- The sand frames are for wood: they are not checked against a 3D printer's size. The sand is not
+  made as a body, so **Pour & Vents** has nothing to cut there: the sprue, gates, risers and vents
+  are yours to make in the sand.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
 - Only the casting mold makes a mesh into a solid. For the other tools, run Convert Mesh first.
