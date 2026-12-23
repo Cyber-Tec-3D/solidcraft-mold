@@ -1,6 +1,6 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of seven tools on the
+A SolidCraft plugin that makes molds around a part. Pick the part and one of the tools on the
 **Mold** ribbon tab:
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
@@ -13,6 +13,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of sev
 - **Silicone mold**: a rigid mother mold that hugs the part with a thin layer of silicone
   between them, in two halves with doors for undercuts, so it takes a fraction of the silicone
   a box does.
+- **Blow mold**: two halves round a bottle, split along its axis, with the neck open for the
+  blow pin, a pinch land and flash pocket under the base, vents and cooling, and what it holds.
 - **Sand frames**: the two wooden frames (cope and drag) for casting in sand, with the cut list and
   how much sand to have ready.
 - **Sand core**: the loose sand core that forms a hole in a metal casting, and the two-half box to
@@ -142,6 +144,15 @@ The mesh can be in a component, turned or moved any way, and that component can 
 - **Press frame**: inserts of the size you give, centred on the sprue so it lines up with the
   press's nozzle, with a recess for the **locating ring** and a counterbore for a **sprue
   bushing**. A frame too small for the part and its feed is refused with the size it needs.
+- **Holder for inserts**: with a press frame, **Make the holder** adds two plates, made once in
+  aluminum or steel, with a pocket each that the core or cavity insert drops into, so only the
+  inserts (3D-printed, say) change from part to part. The inserts stand a little proud at the
+  parting so the press clamps on them; the pockets have corner reliefs for the cutter that mills
+  them, and room round each insert for a printed one's tolerance if you give it. The plates' size
+  is worked out, or yours (your press's mold size). The sprue and the press's seats are in the A
+  plate; bolts, ejector pins and cooling lines go on through; guide pins join the plates, one off
+  the pattern; each insert is held by two screws from the back, and pry slots part the plates.
+  What you print the inserts in is up to you. Not yet with side actions.
 - **Insert molding**: pick a metal part (a nut, a disc) as the **Insert**, placed in the part
   where it goes, and the plastic is molded round it. The mold seats the insert, closes on its bare
   faces and fills its holes, so plastic stays out of a thread; the shot leaves the metal out. It
@@ -306,6 +317,31 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   refuses a part made from a mesh. Curved supported faces use the exact offset (thickening or
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
   Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
+
+## Blow mold
+
+For extrusion blow molding: a tube of hot plastic (the parison) hangs between the open halves,
+they close and pinch it shut under the bottle, and air blown in through the neck puts it against
+the cavity. Pick the bottle, drawn solid or hollow (shelled, open at the neck), and give its axis,
+neck up.
+
+- **Halves** that meet on a plane through the bottle's axis, opening by default the bottle's
+  narrower way across, so a flat bottle parts along its wide sides. The neck runs out through the
+  top for the blow pin.
+- **No core**: a bottle drawn hollow leaves the steel inside it as separate bodies when it is
+  cut out, and those are taken out. Their volume is the bottle's **capacity**, given in the
+  reply as drawn (to the top of the neck).
+- **Pinch land and flash pocket** under the base: the land where the halves pinch the parison
+  shut, and a pocket either side of the parting below it, open at the bottom, for the tail.
+- **Vents** (shallow grooves across one half's parting face), **cooling lines** along the bottle
+  behind it in each half, **keys** (one way only) and **bolt holes**, and a **shrink allowance**
+  (2% by default).
+- The reply gives the plastic in the bottle as drawn, the neck's size and the **blow-up ratio**
+  (the bottle's widest across over its neck), with no limit claimed for it: check it against
+  your plastic and parison.
+
+It refuses a bottle with its neck at the low end of the axis given, one open through its middle
+(a tube), an opening direction along the axis, and a flash pocket deeper than half the wall.
 
 ## Sand frames
 

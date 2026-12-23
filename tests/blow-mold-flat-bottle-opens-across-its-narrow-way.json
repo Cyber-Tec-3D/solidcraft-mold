@@ -1,0 +1,18 @@
+{
+  "entry": "blow-mold",
+  "design": "bottle-flat-solid.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "hollow": false,
+        "capacity_ml": null,
+        "opens_along": "Y",
+        "plastic_cm3": 121.131
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
