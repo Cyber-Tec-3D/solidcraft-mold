@@ -43,6 +43,9 @@ const GAP: f64 = 1e-5;
 const RING: usize = 24;
 /// How far outside the hole's wall it is checked for material (mm).
 const BEHIND: f64 = 0.05;
+/// How close to the hole's ends its wall is checked for openings (mm). The part's own end faces lie at
+/// the ends, and the hole's length is read to a millionth: this is well clear of that.
+const NEAR_END: f64 = 0.001;
 /// The least the dialog takes for these (mm, as in plugin.json): no message names a smaller one.
 const LEAST_CLEARANCE: f64 = 0.05;
 const LEAST_VENT: f64 = 0.5;
@@ -219,6 +222,11 @@ impl Hole {
             seen.iter().any(|&p| dot(p, p) > radius * radius) && comes_within(&seen, self.axis, radius)
         })
     }
+    /// Whether the wall is open next to either end, however shallow the opening is along the hole.
+    fn opens_at_an_end(&self, mesh: &Mesh) -> bool {
+        let inset = end_inset(self);
+        self.opens(mesh, NEAR_END, inset) || self.opens(mesh, self.depth - inset, self.depth - NEAR_END)
+    }
     /// How much of the way from `from` to `to` along the axis is clear of the part within `radius`:
     /// `None` when all of it is, else the length up to the first thing met. Outside the hole both
     /// ways: `far` looks past its far end, else before its start. `flat` is the seat's flat: how far
@@ -297,9 +305,10 @@ fn comes_within(flat: &[V3], axis: V3, radius: f64) -> bool {
     left != right
 }
 
-/// A limit as a message names it, on the side that works: to a hundredth, rounded down.
+/// A limit as a message names it, on the side that works: to a hundredth, rounded down. One that is a
+/// whole hundredth but for the last digits of the sum (2 x (5.6 - 1.5) = 8.199999999999999) stays that.
 fn down(x: f64) -> f64 {
-    (x * 100.0).floor() / 100.0
+    (x * 100.0 + 1e-8).floor() / 100.0
 }
 
 /// The shortest print (mm, to a tenth) that every check on the core's length takes: its flat stops the
@@ -384,7 +393,7 @@ impl Plan {
         }
         if let Some(d) = o.vent {
             let room = 2.0 * (narrow.min(p.flat()) - MIN_MATERIAL);
-            if d > room {
+            if d > room + 1e-9 {
                 let fix = if down(room) >= LEAST_VENT { format!("use at most {} mm", down(room)) } else { "the core is too thin for one: turn the vent channel off".to_string() };
                 return Err(invalid("vent_diameter", format!("a {d} mm vent leaves less than {MIN_MATERIAL} mm of sand round it: {fix}")));
             }
@@ -482,7 +491,7 @@ impl Plan {
     /// Checks the keys and bolt holes have room along the box. `longer` says how long the core prints
     /// must be for all of it.
     fn check_spacing(&self, keys: Option<(f64, f64)>, bolts: Option<f64>, longer: &str) -> Result<(), PluginError> {
-        if bolts.is_some_and(|b| self.length() < b + MIN_MATERIAL) {
+        if bolts.is_some_and(|b| self.length() + 1e-9 < b + MIN_MATERIAL) {
             return Err(invalid("bolt_diameter", format!("the core is too short for a bolt hole at each corner of its box: {longer}, or turn the bolt holes off")));
         }
         let Some((d, clearance)) = keys else { return Ok(()) };
@@ -815,7 +824,7 @@ fn end_inset(hole: &Hole) -> f64 {
 }
 
 /// Refuses a hole that is not round and square right up to both ends: there is material at points
-/// all round just behind the wall, and no surface of the part crosses that ring between them.
+/// all round just behind the wall, and no surface of the part crosses that ring from there to the end.
 fn check_ends(hole: &Hole, part: &str, mesh: &Mesh) -> Result<(), PluginError> {
     let inset = end_inset(hole);
     let points: Vec<V3> = [inset, hole.depth - inset].iter().flat_map(|&t| hole.ring(t, BEHIND)).collect();
@@ -824,9 +833,8 @@ fn check_ends(hole: &Hole, part: &str, mesh: &Mesh) -> Result<(), PluginError> {
     if solid.len() != points.len() {
         return Err(PluginError::Trap("inspect.classify_points did not answer for every point".into()));
     }
-    let cut = [inset, hole.depth - inset - 1e-3].iter().any(|&t| hole.opens(mesh, t, t + 1e-3));
-    if cut || !solid.iter().all(|&s| s) {
-        return Err(invalid("hole_face", "the hole is not round and square to its faces right up to both ends (a slanted face, a rounded edge, or a keyway), and this tool makes a straight round core: leave that detail out of the casting's part and machine it after"));
+    if hole.opens_at_an_end(mesh) || !solid.iter().all(|&s| s) {
+        return Err(invalid("hole_face", "the hole is not round and square to its faces right up to both ends (a slanted face, a rounded edge, a notch, or a keyway), and this tool makes a straight round core: leave that detail out of the casting's part and machine it after"));
     }
     Ok(())
 }
@@ -1031,7 +1039,10 @@ mod tests {
         let plan = |d: f64, h: f64, p: Value| Plan::new(d, h, &options(p));
         assert!(refusal(plan(16.0, 60.0, json!({"taper": 5}))).contains("use at most 3.81°"));
         assert!(plan(16.0, 60.0, json!({"taper": 3.81})).is_ok());
-        assert!(refusal(plan(16.0, 60.0, json!({"vent": true, "vent_diameter": 9}))).contains("use at most 8.19 mm"));
+        assert!(refusal(plan(16.0, 60.0, json!({"vent": true, "vent_diameter": 9}))).contains("use at most 8.2 mm"));
+        // 5.6 - 4.1 leaves exactly 1.5 mm between the vent and the flat.
+        assert!(plan(16.0, 60.0, json!({"vent": true, "vent_diameter": 8.2})).is_ok());
+        assert!(refusal(plan(16.0, 60.0, json!({"vent": true, "vent_diameter": 8.201}))).contains("use at most 8.2 mm"));
         assert!(refusal(plan(3.0, 60.0, json!({"vent": true}))).contains("turn the vent channel off"));
         assert!(refusal(plan(16.0, 60.0, json!({"print_clearance": 1.5}))).contains("Use at most 1.19 mm"));
         assert!(refusal(plan(16.0, 60.0, json!({"wall": 5}))).contains("at least 9.4 mm"));
@@ -1139,7 +1150,7 @@ mod tests {
                 "taper": pick(&[0.0, 0.0, 0.0, 0.01, 0.5, 3.0, 10.0]),
                 "print_length": pick(&[0.0, 0.05, 0.1, 0.13, 0.14, 0.4, 0.6, 1.0, 2.0, 5.0, 9.3, 20.0]),
                 "print_clearance": pick(&[0.05, 0.05, 0.051, 0.1, 0.2, 0.3337, 1.0, 5.0]),
-                "vent": pick(&[0.0, 1.0]) > 0.0, "vent_diameter": pick(&[0.5, 1.0, 3.0, 9.0]),
+                "vent": pick(&[0.0, 1.0]) > 0.0, "vent_diameter": pick(&[0.5, 1.0, 3.0, 8.2, 9.0]),
                 "wall": pick(&[3.0, 4.0, 4.004, 5.0, 8.0, 12.0, 37.0]),
                 "keys": pick(&[0.0, 1.0, 1.0]) > 0.0, "key_diameter": pick(&[1.0, 1.5, 6.0, 6.0004, 30.0]), "key_clearance": pick(&[0.0, 0.2, 0.7, 2.0]),
                 "bolts": pick(&[0.0, 1.0]) > 0.0, "bolt_diameter": pick(&[1.0, 3.4, 3.4004, 12.0])
@@ -1309,6 +1320,23 @@ mod tests {
         // The part's outside, beyond the wall, is no opening.
         let outside = Mesh::merged(&[whole, cuboid([-20.0, -20.0, 0.0], [20.0, 20.0, 60.0])]);
         assert!(!bore().opens(&outside, 0.1, 59.9));
+    }
+
+    /// The end face goes out from the wall at the very end, and is no opening; a notch in it is, however
+    /// shallow along the hole.
+    #[test]
+    fn a_shallow_notch_at_either_end_is_found() {
+        let part = Mesh::merged(&[wall(&bore(), 12), cuboid([-20.0, -20.0, 0.0], [20.0, 20.0, 60.0])]);
+        assert!(!bore().opens_at_an_end(&part));
+        // Read a millionth off, as SolidCraft's rounding can leave it, the end faces still don't count.
+        let off = Hole { start: [0.0, 0.0, -1e-6], depth: 60.0 + 2e-6, ..bore() };
+        assert!(!off.opens_at_an_end(&part));
+        for deep in [0.002, 0.08, 0.5] {
+            for z in [[-1.0, deep], [60.0 - deep, 61.0]] {
+                let notched = Mesh::merged(&[part.clone(), cuboid([7.0, -2.0, z[0]], [13.0, 2.0, z[1]])]);
+                assert!(bore().opens_at_an_end(&notched), "{deep} {z:?}");
+            }
+        }
     }
 
     #[test]
