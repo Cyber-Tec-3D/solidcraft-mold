@@ -25,7 +25,7 @@ if it cannot.
 | D2 | What it fits | Standalone cured silicone **plus optional attached inserts** (`inserts`): backing/plate inserts or loose inserts kept with the silicone are fitted as one assembly and left untouched. Mother mold halves, doors, lid and removed loose inserts stay out. |
 | D3 | Pour sides | All six world sides: floor opposite `pour_from`, rim open at the pour side, shell built around the silicone in place. Only `+Z` puts the base parallel to XY in world coordinates; the reply reports the base side and notes how to turn the assembly for other sides. Nothing picked is moved or rotated. |
 | D4 | Fit choices | All four: `auto` (default), `form` (tight), `silhouette`, `split`. |
-| D5 | Auto order and split | `auto` steps **tight then silhouette, escalating to split when the silhouette is too loose**: one-piece form-fit pocket when the silicone drops straight in along the pour side; otherwise one-piece silhouette; if the silhouette's narrowest slice fills less than 65% of its outline, `auto` splits into two form-fit halves along an undercut-free X/Y/Z axis (or falls back to silhouette when the shell is too short for split pads or all three axes lock). `form` refuses a lock before edits; `split` forces two halves along `split_pull` (`auto` picks a clear axis, else refuses early). |
+| D5 | Auto order and split | `auto` steps **tight then silhouette, escalating to split when the silhouette is too loose**: one-piece form-fit pocket when the silicone drops straight in along the pour side; otherwise one-piece silhouette; if the silhouette's narrowest slice fills less than 90% of its outline, `auto` splits into two form-fit halves along X/Y/Z at the most balanced flat plane that releases with the clearance (or falls back to silhouette when the shell is too short for split pads or no axis has such a plane). `form` refuses a lock before edits; `split` forces two halves along `split_pull` (`auto` searches X, Y and Z, else refuses early). |
 | D6 | Open top, ports | The shell never places or cuts pour holes or vents. Open-top silicones have none; the cradle's rim is open at the pour side, so a closed-top silicone's pour side stays exposed. No cutouts are made in the shell. |
 | D7 | Defaults and ribs | 3 mm wall, 0.3 mm clearance, 3 mm base, 4 mm foot flange, two opposing 8 mm finger notches on, 20 ring slabs standard (32 high). External reinforcing ribs for heavy molds: `ribs: auto` (volume over 150 ml or a span over 120 mm), `on`, `off`. Open windows stay a follow-up. |
 | D8 | Printer bed | No bed inputs, checks or bed-driven splitting. The reply reports each piece's bounding box, base side and orientation. |
@@ -64,11 +64,19 @@ horizontal slice fills its interior holes, so a hollow silicone is read as its s
   rim can stop below the pour side when the shape rounds or narrows inward above (a rounded
   block stops about 4 mm below its top); the top stays open there. `form` refuses when the rim
   would be less than 25% of the height.
-- **Silhouette looseness**: `min filled slice area / silhouette area`; below 65% is "too loose"
-  and `auto` escalates to split. A pawn is 13%; a box with a slight waist stays above.
-- **Split release**: filled column runs along each world axis checked at the mid plane for
-  trapped gaps; `auto` tries the two axes across the pour direction first, then the pour axis.
-  A pawn splits along X or Y; Z locks (trapped gap about 15 mm).
+- **Silhouette looseness**: `min filled slice area / silhouette area`; below 90% is "too loose"
+  and `auto` escalates to split. A pawn is 13%, a smoothed sweep corner 84%, a raw sweep corner
+  outline 9%; a block outline/prism is 100% and stays a one-piece silhouette.
+- **Split release**: a finer filled-voxel solid hull (same outer shape, holes closed) is cut into
+  slices along each local axis; a flat split plane works when every occupied cell in every slice
+  stays within the plane slice grown by the pocket clearance plus that cell's half-diagonal
+  (grid rounding never rejects a shape that fits). Candidate planes cover 8-92% of each axis; the
+  most balanced passing plane wins, and a horizontal plane also has to leave room for the key and
+  bolt pads. Off-centre planes are therefore chosen when they are what lets a tapered or rounded
+  shape release: a pawn splits along Z at 21% near its base, a smoothed sweep corner splits along
+  Z at 61%, and a raw sweep corner outline/smooth silicone splits along Z at 15% near its base.
+  A silicone with no such plane along X, Y or Z (for example the thin hand-built `Body6 (1)`) is
+  refused or falls back to silhouette.
 
 **Building.** The shell is built from stacked ring slabs (the outline builder): per height band,
 a sketch with the outer loop grown by `clearance + wall` and the inner pocket loop grown by
@@ -78,9 +86,11 @@ pocket smaller than the silicone; minimum gap is exactly `clearance` at the floo
 `clearance` on the walls, measured with `inspect.clearance`. Silhouette uses the same shadow
 outline grown three ways as straight-walled prisms (foot plate, wall ring, pocket). Ribs are
 outside gusset boxes joined to the outer wall; notches are two cylinders through opposite rim
-walls; split adds external key/bolt pads before `solid.split_body`, then `features::keys`
-(square + round key with clearance) and bolt clearance holes through both halves, named
-`Support shell A` / `B` with their pull directions.
+walls; split adds external key/bolt pads across the chosen plane before `solid.split_body` (the
+plane comes from the release check, so it can sit off-centre), then `features::keys` (square +
+round key with clearance) and bolt clearance holes through both halves, named `Support shell A`
+/ `B` with their pull directions. The reply gives `split_plane` (origin and normal) with the
+pull axis.
 
 **Finding from prototyping: no exact-offset generator.** Cutting an outer block with SolidCraft's
 offset of the hollow silicone body leaves the cavity core inside the pocket (or a connecting
@@ -95,16 +105,18 @@ rim, stay outside the pocket and clear of the pad seams.
 
 **Removal and reply.** Finger notches default on. Reply: `summary`, `body`, `inserts`, `fit`,
 `shell_method: "outline"`, `pour_from`, `base_side`, dimensions, `ribs` mode/count,
-`finger_notches`, `split_pull`, `pieces` (name, volume, bbox, pull when split), `filament`
-(ml and grams at PLA 1.24 g/cm3, solid, noting infill uses less), notes and `host_calls`. The
-run selects and fits what it made with `host::reveal`. No printer-bed check (D8).
+`finger_notches`, `split_pull`, `split_plane` (origin and normal when split), `pieces` (name,
+volume, bbox, pull when split), `filament` (ml and grams at PLA 1.24 g/cm3, solid, noting infill
+uses less), notes and `host_calls`. The run selects and fits what it made with `host::reveal`. No
+printer-bed check (D8).
 
 ## Checks and validation
 
-Unit tests (59 total, 6 new in `support_shell::tests`): drop-in box, wide-base lock, filled
-hollow cavity, ring slabs, ribs auto thresholds, split-axis release.
+Unit tests (85 total on merged `main` + this PR, 7 in `support_shell::tests`): drop-in box,
+wide-base lock, filled hollow cavity, ring slabs, ribs auto thresholds, box split at the centre,
+and off-centre split pads / plane-at-the-end refusal.
 
-Plugin cases (14 new in `tests/support-shell-*.json` on the seven cleaned silicone fixtures):
+Plugin cases (17 in `tests/support-shell-*.json` on ten cleaned silicone fixtures):
 
 | Case | What it checks |
 |---|---|
@@ -114,11 +126,14 @@ Plugin cases (14 new in `tests/support-shell-*.json` on the seven cleaned silico
 | `support-shell-block-open-pour-x` | `pour_from: +X`, base side `-X`, orientation note, volume |
 | `support-shell-block-insert` | silicone + attached `Support insert 1` fitted together, both untouched |
 | `support-shell-block-closed-silhouette` | closed-top silicone, open top, volume |
-| `support-shell-block-closed-split-z` | horizontal split along Z, two halves with keys/bolts, pulls/pads/holes |
+| `support-shell-block-closed-split-z` | horizontal split along Z, two halves with keys/bolts, pulls/pads/holes, `split_plane` |
 | `support-shell-pawn-auto` | auto escalates to split along X (silhouette only 13% full), halves and pulls |
 | `support-shell-pawn-silhouette` | explicit silhouette one-piece on a locking shape |
 | `support-shell-pawn-form-refused` | `form` refuses the lock before editing with the fix |
-| `support-shell-pawn-split-z-refused` | `split_pull: Z` refused early because the pawn locks along Z |
+| `support-shell-pawn-split-z` | horizontal split along Z near the base (21% along Z), halves and pulls |
+| `support-shell-sweep-loft` | smoothed/lofted sweep-corner silicone splits along Z at 50% (regression: old check refused it) |
+| `support-shell-raw-sweep` | auto escalates on the stacked-outline raw sweep corner body to split along Z at 15% near the base (regression: old check refused all axes) |
+| `support-shell-tilted-split-refused` | a tilted box with no flat X/Y/Z plane within clearance is refused early |
 | `support-shell-cup-silhouette` | cup/hollow part |
 | `support-shell-tube-silhouette` | tube with doors fixture (standalone silicone) |
 | `support-shell-block-outline` | silicone made by the stacked-outline layer (258 faces) |
@@ -128,11 +143,43 @@ the JSON expectations: inputs keep volume and bbox, shell pieces closed, full
 `inspect.interference {}` clean (only the fixture's pre-existing silicone/insert peg overlap is
 allowed), `inspect.clearance` pairs with each shell piece have no overlap and at least 0.3 mm
 gap, floor on the expected base plane, split halves do not overlap, and points above the closed
-top are outside the shell. All 12 checked cases pass.
+top are outside the shell. All 15 checked cases pass.
+
+### Retest after the split rewrite
+
+A separate matrix ran `support-shell` with both `fit: auto` and `fit: split` against 24 silicone
+bodies across the layer methods of `silicone-mold` and the hand-built body in `Dust+Corner.sc`:
+
+- **prism**: block, cone, cup (two fixtures), ring block, raw sweep corner
+- **exact offset**: block, cup, tube, pawn
+- **stepped outline**: block, block outline (258 faces), cone, wedge, sweep corner, raw sweep corner, lid
+- **smoothed / loft**: block, cone, wedge, sweep corner, two legs, raw sweep corner
+- **hand-built from `Dust+Corner.sc`**: `Silicone` (1101 faces), `Body6 (1)` (thin 3.8 ml body)
+
+Results after the rewrite: every `fit: split` request succeeded except `Body6 (1)`, which has no
+flat X/Y/Z plane within the 0.3 mm clearance (it refuses early and auto stays on the one-piece
+silhouette). The previously refused smoothed and tapered bodies now split:
+
+| body | method | split plane from the reply |
+|---|---|---|
+| sweep corner (loft/smoothed) | smoothed | Z at 50% |
+| sweep corner (steps) | stepped | Z near the base (auto chose tight instead) |
+| wedge (smooth) | smoothed | Z at 61% |
+| wedge (steps) | stepped | Z near the base |
+| raw sweep corner outline/smooth | stepped/smoothed | Z at 15% near the base (auto escalates to split) |
+| raw sweep corner prism | prism | Z near the base (auto tight) |
+| `Dust+Corner.sc` `Silicone` | hand-built | Z at 15% near the base (auto escalates to split) |
+| cone smooth | smoothed | X near the centre (auto escalates to split) |
+| two-legs fallback | smoothed | Y near the centre (auto escalates to split) |
+| pawn | offset | X near the centre (auto escalates); explicit Z splits at 21% near the base |
+
+Auto results: tight one-piece for the prism/offset/tight-fitting bodies and cone/block steps;
+one-piece silhouette for block outline/smooth (silhouette fill share >= 90%) and `Body6 (1)`;
+split for the smoothed/tapered bodies above and any body whose silhouette fill is below 90%.
 
 Commands run before committing (SolidCraft CLI 0.69.1, host minimum 0.68.0):
-`cargo test` (59 passed), `scripts\build.ps1`, `solidcraft-cli plugin check dist/solidcraft-mold`
-(no problems), `python tools/dialog_check.py plugin.json` (0 problems),
+`cargo test`, `scripts\build.ps1`, `solidcraft-cli plugin check dist/solidcraft-mold`,
+`python tools/dialog_check.py plugin.json`,
 `solidcraft-cli plugin test dist/solidcraft-mold --require-cases` and
 `python tools/support_shell_check.py`.
 
@@ -141,8 +188,14 @@ Commands run before committing (SolidCraft CLI 0.69.1, host minimum 0.68.0):
 - `shell_method` input removed: one ring-slab builder is used for all fits (see finding above).
 - Tight pockets stop at the highest drop-in rim, which can be below the pour side; the reply
   notes how far, and the top is always open there.
-- `auto` escalates from silhouette to split when the silhouette fill share is below 65% (the
-  walkthrough's "if it was too loose then split escalates").
+- `auto` escalates from silhouette to split when the silhouette fill share is below 90% (the
+  walkthrough's "if it was too loose then split escalates"; raised from 65% after retesting
+  smoothed and stepped test models).
+- Split release was rebuilt after the retest: the old trapped-gap column test refused smoothed
+  and tapered bodies it should accept (a smoothed sweep corner, a smoothed wedge, a raw sweep
+  corner outline/smooth body, the Dust+Corner `Silicone`). It now checks clearance-aware slice
+  containment on the solid outer hull, searches planes along each axis (including off-centre
+  ones) and reports `split_plane`.
 - `outline_density` keeps standard 20 / high 32 ring slabs.
 
 ## Follow-ups

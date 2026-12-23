@@ -1,0 +1,48 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-raw-sweep.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "fit": "split",
+        "split_pull": "Z",
+        "split_plane": {
+          "origin": [
+            435.276,
+            128.076,
+            2.495
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "host_calls": 132,
+        "pieces": [
+          {
+            "name": "Support shell A",
+            "pull": "-Z",
+            "volume_mm3": 20008.856
+          },
+          {
+            "name": "Support shell B",
+            "pull": "+Z",
+            "volume_mm3": 22043.232
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 83653.06902340014
+      }
+    }
+  }
+}

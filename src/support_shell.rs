@@ -8,7 +8,10 @@
 //!
 //! `fit: auto` tries the steps in order: a one-piece tight pocket when the silicone drops straight
 //! into it; a one-piece silhouette cradle (straight walls from the largest outline) when that
-//! would lock; and a two-piece split shell when the silhouette would be too loose.
+//! would lock; and a two-piece split shell when the silhouette would be too loose. The split
+//! plane is the most balanced flat plane square to X, Y or Z where every slice of the solid outer
+//! hull stays within the pocket clearance as each half slides off (off-centre when that is what
+//! lets a tapered or rounded shape release).
 //!
 //! All geometry is worked out from the combined mesh and the options before the first edit, so an
 //! over-budget or impossible request is refused without changing the design.
@@ -20,7 +23,6 @@ use crate::host::{self, run, step};
 use crate::invalid;
 use crate::mesh::{Columns, Mesh};
 use crate::outline;
-use crate::parting::undercut;
 use crate::plan::{self, Bounds, Frame};
 use crate::ports::Direction;
 use crate::silicone_mold::OutlineDensity;
@@ -36,8 +38,10 @@ const PLA_G_CM3: f64 = 1.24;
 /// A tight pocket must rise at least this share of the assembly's height to be useful.
 const MIN_TIGHT_FRACTION: f64 = 0.25;
 /// For `fit: auto`: a silhouette cradle is "too loose" when some slice fills less than this
-/// share of the silhouette outline; then the split shell is tried instead.
-const LOOSE_SHARE: f64 = 0.65;
+/// share of the silhouette outline; then the split shell is tried instead. Ninety percent keeps
+/// one-piece silhouettes only when they nearly match the form (for example a prism with a small
+/// cap rounding); more than a tenth of a slice left empty asks for a form-fit split.
+const LOOSE_SHARE: f64 = 0.90;
 const NOTCH_DIAMETER: f64 = 8.0;
 const RIB_THICKNESS: f64 = 2.5;
 const RIB_SPACING: f64 = 35.0;
@@ -193,12 +197,7 @@ impl Options {
 struct ShapeGrid {
     bounds: Bounds,
     cell: f64,
-    nx: usize,
-    ny: usize,
-    nw: usize,
-    w0: f64,
     dw: f64,
-    occ: Vec<bool>,
     counts: Vec<usize>,
     sil_count: usize,
     rmax: f64,
@@ -309,7 +308,7 @@ impl ShapeGrid {
         if !rmax.is_finite() {
             rmax = w0;
         }
-        ShapeGrid { bounds, cell, nx, ny, nw, w0, dw, occ, counts, sil_count, rmax }
+        ShapeGrid { bounds, cell, dw, counts, sil_count, rmax }
     }
 
     /// Highest rim a one-piece tight pocket can rise to (None when the tight pocket would be too
@@ -330,42 +329,6 @@ impl ShapeGrid {
         least as f64 / self.sil_count as f64
     }
 
-    /// Runs of filled slices down each column, for the split release check.
-    fn column_runs(&self) -> Vec<Vec<(f64, f64)>> {
-        let n = self.nx * self.ny;
-        (0..n)
-            .filter_map(|c| {
-                let mut runs: Vec<(f64, f64)> = Vec::new();
-                let mut k = 0;
-                while k < self.nw {
-                    if !self.occ[k * n + c] {
-                        k += 1;
-                        continue;
-                    }
-                    let a = k;
-                    while k < self.nw && self.occ[k * n + c] {
-                        k += 1;
-                    }
-                    runs.push((self.w0 + a as f64 * self.dw, self.w0 + k as f64 * self.dw));
-                }
-                (!runs.is_empty()).then_some(runs)
-            })
-            .collect()
-    }
-}
-
-fn bounds_in_frame(world: Bounds, frame: Frame) -> Bounds {
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for k in 0..8 {
-        let p = [0, 1, 2].map(|i| if k >> i & 1 == 0 { world.min[i] } else { world.max[i] });
-        let q = frame.local(p);
-        for i in 0..3 {
-            lo[i] = lo[i].min(q[i]);
-            hi[i] = hi[i].max(q[i]);
-        }
-    }
-    Bounds { min: lo, max: hi }
 }
 
 fn bounds_in_direction(world: Bounds, dir: Direction) -> Bounds {
@@ -382,26 +345,246 @@ fn bounds_in_direction(world: Bounds, dir: Direction) -> Bounds {
     Bounds { min: lo, max: hi }
 }
 
-/// Whether the assembly releases along `axis` from a split plane through its middle: no trapped
-/// gap above or below the plane on any column. Also gives the largest trapped gap.
-fn axis_release(world_mesh: &Mesh, world_bounds: Bounds, axis: usize) -> (bool, f64) {
-    let frame = Frame::new(axis);
-    let local = Mesh {
-        points: world_mesh.points.iter().map(|&p| frame.local(p)).collect(),
-        triangles: world_mesh.triangles.clone(),
-        shift: [0.0; 3],
-    };
-    let bounds = bounds_in_frame(world_bounds, frame);
-    let grid = ShapeGrid::build(&local, bounds, CHECK_SLICES);
-    let mid = (bounds.min[2] + bounds.max[2]) / 2.0;
-    let tol = grid.dw * 0.75;
-    let allowed = grid.dw * 1.25 + 0.05;
-    let mut worst = 0.0f64;
-    for runs in grid.column_runs() {
-        let (top, bottom) = undercut(&runs, mid, tol);
-        worst = worst.max(top).max(bottom);
+/// A finer filled-voxel model used to find a flat split plane that lets both shell halves pull
+/// away along a world axis with the pocket clearance. Slices perpendicular to the pour axis are
+/// filled (holes closed), so a hollow silicone is treated as the solid outer hull the pocket
+/// follows; slices along the other two axes are read from that same solid hull.
+struct ReleaseGrid {
+    bounds: Bounds,
+    cell: f64,
+    dw: f64,
+    nx: usize,
+    ny: usize,
+    nw: usize,
+    occ: Vec<bool>,
+}
+
+impl ReleaseGrid {
+    fn build(local: &Mesh, bounds: Bounds) -> ReleaseGrid {
+        let span = bounds.size(0).max(bounds.size(1)).max(1.0);
+        let height = bounds.size(2).max(1e-6);
+        let mut cell = (span / 160.0).clamp(0.22, 0.60);
+        let (nx, ny, nw);
+        loop {
+            let x = ((bounds.size(0).max(cell)) / cell).ceil() as usize;
+            let y = ((bounds.size(1).max(cell)) / cell).ceil() as usize;
+            let w = ((height / cell).ceil() as usize).clamp(24, 96);
+            if (x as f64 * y as f64 * w as f64) <= 6_000_000.0 || cell >= 3.0 {
+                nx = x;
+                ny = y;
+                nw = w;
+                break;
+            }
+            cell *= 1.12;
+        }
+        let dw = height / nw as f64;
+        let w0 = bounds.min[2];
+        let (u0, v0) = (bounds.min[0], bounds.min[1]);
+        let columns = Columns::new(local);
+        let runs: Vec<Vec<(f64, f64)>> = (0..nx * ny)
+            .map(|k| {
+                let (i, j) = (k / ny, k % ny);
+                columns.runs(u0 + (i as f64 + 0.5) * cell, v0 + (j as f64 + 0.5) * cell)
+            })
+            .collect();
+        let mut occ = vec![false; nw * nx * ny];
+        for k in 0..nw {
+            let lo = w0 + k as f64 * dw;
+            let hi = lo + dw;
+            let mut raw = vec![false; nx * ny];
+            for (c, r) in runs.iter().enumerate() {
+                if r.iter().any(|&(a, b)| a <= hi && b >= lo) {
+                    raw[c] = true;
+                }
+            }
+            let filled = fill_holes(&raw, nx, ny);
+            let base = k * nx * ny;
+            for c in 0..nx * ny {
+                occ[base + c] = filled[c];
+            }
+        }
+        ReleaseGrid { bounds, cell, dw, nx, ny, nw, occ }
     }
-    (worst <= allowed, worst)
+
+    /// The best flat split plane (local coordinate along the axis, balance = distance from the
+    /// middle as a fraction of the extent) along local axis 0 (u), 1 (v) or 2 (w). A plane works
+    /// when every occupied cell in the solid hull is within the clearance (plus the cell's own
+    /// half-diagonal, so grid rounding never rejects a shape that fits) of an occupied cell of
+    /// that plane's slice.
+    fn axis_plane(&self, local_axis: usize, o: &Options, bottom: f64, rim: f64) -> Option<(f64, f64)> {
+        let slice = self.nx * self.ny;
+        let (a, b, da, db, n) = match local_axis {
+            0 => (self.ny, self.nw, self.cell, self.dw, self.nx),
+            1 => (self.nx, self.nw, self.cell, self.dw, self.ny),
+            _ => (self.nx, self.ny, self.cell, self.cell, self.nw),
+        };
+        let cell_at = |p: usize, ia: usize, ib: usize| -> bool {
+            match local_axis {
+                0 => self.occ[ib * slice + p * self.ny + ia],
+                1 => self.occ[ib * slice + ia * self.ny + p],
+                _ => self.occ[p * slice + ia * self.ny + ib],
+            }
+        };
+        let mut union = vec![false; a * b];
+        for ia in 0..a {
+            for ib in 0..b {
+                let hit = match local_axis {
+                    0 => (0..self.nx).any(|i| self.occ[ib * slice + i * self.ny + ia]),
+                    1 => (0..self.ny).any(|j| self.occ[ib * slice + ia * self.ny + j]),
+                    _ => (0..self.nw).any(|k| self.occ[k * slice + ia * self.ny + ib]),
+                };
+                union[ia * b + ib] = hit;
+            }
+        }
+        let tol = o.clearance + 0.5 * (da * da + db * db).sqrt() + 0.03;
+        let ra = (tol / da).ceil() as i64;
+        let rb = (tol / db).ceil() as i64;
+        let mut offsets: Vec<(i64, i64)> = Vec::new();
+        for di in -ra..=ra {
+            for dj in -rb..=rb {
+                let d = ((di as f64 * da).powi(2) + (dj as f64 * db).powi(2)).sqrt();
+                if d <= tol {
+                    offsets.push((di, dj));
+                }
+            }
+        }
+        let p_lo = ((n as f64 * 0.08).ceil() as usize).max(1);
+        let p_hi = ((n as f64 * 0.92).floor() as usize).min(n.saturating_sub(2));
+        if p_lo > p_hi {
+            return None;
+        }
+        let (_, _, pad_h) = pad_dims(o);
+        let needs_pads = o.keys || o.bolts;
+        let mut allowed = vec![false; a * b];
+        let mut best: Option<(f64, f64)> = None; // (balance, coordinate)
+        for p in p_lo..=p_hi {
+            let coord = match local_axis {
+                0 => self.bounds.min[0] + (p as f64 + 0.5) * self.cell,
+                1 => self.bounds.min[1] + (p as f64 + 0.5) * self.cell,
+                _ => self.bounds.min[2] + (p as f64 + 0.5) * self.dw,
+            };
+            if local_axis == 2
+                && needs_pads
+                && (coord - 0.5 * pad_h < bottom + 0.2 || coord + 0.5 * pad_h > rim - 0.2)
+            {
+                continue;
+            }
+            allowed.fill(false);
+            let mut any = false;
+            for ia in 0..a {
+                for ib in 0..b {
+                    if !cell_at(p, ia, ib) {
+                        continue;
+                    }
+                    any = true;
+                    for &(di, dj) in &offsets {
+                        let x = ia as i64 + di;
+                        let y = ib as i64 + dj;
+                        if x >= 0 && y >= 0 && (x as usize) < a && (y as usize) < b {
+                            allowed[x as usize * b + y as usize] = true;
+                        }
+                    }
+                }
+            }
+            if !any {
+                continue;
+            }
+            let mut ok = true;
+            'check: for ia in 0..a {
+                for ib in 0..b {
+                    if union[ia * b + ib] && !allowed[ia * b + ib] {
+                        ok = false;
+                        break 'check;
+                    }
+                }
+            }
+            if ok {
+                let frac = (p as f64 + 0.5) / n as f64;
+                let balance = (frac - 0.5).abs();
+                if best.is_none_or(|b| balance < b.0 - 1e-9) {
+                    best = Some((balance, coord));
+                }
+            }
+        }
+        best.map(|(balance, coord)| (coord, balance))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SplitChoice {
+    local_axis: usize,
+    world_axis: usize,
+    plane: f64,
+    balance: f64,
+}
+
+fn pad_dims(o: &Options) -> (f64, f64, f64) {
+    let pad_half = (o.key_diameter / 2.0 + o.key_clearance + 1.5)
+        .max(o.bolt_diameter / 2.0 + 1.5)
+        .max(6.0);
+    let pad_depth = (o.key_diameter + 2.0 * o.key_clearance + 3.0)
+        .max(o.bolt_diameter + 3.0)
+        .max(8.0);
+    let pad_h = (o.key_diameter + 2.0 * o.key_clearance + 3.0)
+        .max(o.bolt_diameter + 3.0)
+        .max(9.0);
+    (pad_half, pad_depth, pad_h)
+}
+
+fn choose_split(o: &Options, local_mesh: &Mesh, bounds: Bounds, dir: Direction, bottom: f64, rim: f64) -> Result<Option<SplitChoice>, PluginError> {
+    let grid = ReleaseGrid::build(local_mesh, bounds);
+    let world_axis = |l: usize| if l == 2 { dir.axis } else if l == 0 { dir.u_axis() } else { dir.v_axis() };
+    if let Some(ax) = o.split_pull {
+        let local_axis = if ax == dir.axis {
+            2
+        } else if ax == dir.u_axis() {
+            0
+        } else {
+            1
+        };
+        return match grid.axis_plane(local_axis, o, bottom, rim) {
+            Some((plane, balance)) => Ok(Some(SplitChoice { local_axis, world_axis: ax, plane, balance })),
+            None => Err(invalid(
+                "split_pull",
+                format!(
+                    "the silicone locks along {}: no flat split plane square to {} lets both halves pull apart within the {} mm clearance (try another split_pull, or set Fit to Silhouette or Form)",
+                    axis_name(ax),
+                    axis_name(ax),
+                    plan::round(o.clearance)
+                ),
+            )),
+        };
+    }
+    let mut best: Option<SplitChoice> = None;
+    for local_axis in 0..3 {
+        if let Some((plane, balance)) = grid.axis_plane(local_axis, o, bottom, rim) {
+            let cand = SplitChoice { local_axis, world_axis: world_axis(local_axis), plane, balance };
+            if best.is_none_or(|b| balance + 0.05 < b.balance) {
+                best = Some(cand);
+            }
+        }
+    }
+    Ok(best)
+}
+
+fn split_fraction(bounds: Bounds, choice: SplitChoice) -> f64 {
+    let size = bounds.size(choice.local_axis).max(1e-6);
+    ((choice.plane - bounds.min[choice.local_axis]) / size * 100.0).clamp(0.0, 100.0)
+}
+
+/// The split plane in world coordinates: a point on it and its outward normal.
+fn split_plane_reply(dir: Direction, bounds: Bounds, choice: SplitChoice) -> Value {
+    let mut q = [0.0; 3];
+    for i in 0..3 {
+        q[i] = if i == choice.local_axis { choice.plane } else { bounds.mid(i) };
+    }
+    let origin = dir.world(q[0], q[1], q[2]);
+    let normal = match choice.local_axis {
+        0 => unit_axis(dir.u_axis()),
+        1 => unit_axis(dir.v_axis()),
+        _ => dir.outward(),
+    };
+    json!({"origin": origin.map(plan::round), "normal": normal})
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -860,7 +1043,7 @@ fn local_point(axis: usize, _other_axis: usize, a: f64, b: f64, w: f64) -> [f64;
 }
 
 /// Pads, keys and bolt ears for a two-piece split. Pure: nothing is built here.
-fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, bottom: f64, rim: f64, safety: f64) -> Result<SplitPlan, PluginError> {
+fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, plane: f64, bottom: f64, rim: f64, safety: f64) -> Result<SplitPlan, PluginError> {
     let s_local = if split_axis == dir.axis {
         2
     } else if split_axis == dir.u_axis() {
@@ -868,14 +1051,8 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, bo
     } else {
         1
     };
-    let s_mid = if s_local == 2 {
-        (bounds.min[2] + bounds.max[2]) / 2.0
-    } else {
-        bounds.mid(s_local)
-    };
-    let pad_half = (o.key_diameter / 2.0 + o.key_clearance + 1.5).max(o.bolt_diameter / 2.0 + 1.5).max(6.0);
-    let pad_depth = (o.key_diameter + 2.0 * o.key_clearance + 3.0).max(o.bolt_diameter + 3.0).max(8.0);
-    let pad_h = (o.key_diameter + 2.0 * o.key_clearance + 3.0).max(o.bolt_diameter + 3.0).max(9.0);
+    let s_mid = plane;
+    let (pad_half, pad_depth, pad_h) = pad_dims(o);
     let height = rim - bottom;
     let mut pads = Vec::new();
     let mut key_centers = Vec::new();
@@ -916,6 +1093,15 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, bo
         let half_w = pad_h / 2.0;
         let w0 = s_mid - half_w;
         let w1 = s_mid + half_w;
+        if (o.keys || o.bolts) && (w0 < bottom + 0.2 || w1 > rim - 0.2) {
+            return Err(invalid(
+                "fit",
+                format!(
+                    "the split plane is too close to an end for the key and bolt pads (they need {} mm on each side of the plane): choose another split_pull or fit, or thicken the base",
+                    plan::round(half_w)
+                ),
+            ));
+        }
         // Keys on the walls normal to local v (1); bolts on the walls normal to local u (0).
         for (t, want_keys) in [(1usize, true), (0usize, false)] {
             if want_keys && !o.keys || !want_keys && !o.bolts {
@@ -1114,27 +1300,6 @@ fn resolve_body(picked: &[String]) -> Result<String, PluginError> {
     }
 }
 
-fn choose_split_axis(o: &Options, world_mesh: &Mesh, world_bounds: Bounds, dir: Direction) -> Result<Option<usize>, PluginError> {
-    if let Some(ax) = o.split_pull {
-        let (clear, worst) = axis_release(world_mesh, world_bounds, ax);
-        if clear {
-            return Ok(Some(ax));
-        }
-        return Err(invalid("split_pull", format!(
-            "the silicone locks along {} (a trapped gap of about {} mm), so two halves cannot pull apart along it: choose another split_pull, or set Fit to Silhouette or Form",
-            axis_name(ax), plan::round(worst)
-        )));
-    }
-    let order = [dir.u_axis(), dir.v_axis(), dir.axis];
-    for ax in order {
-        let (clear, _) = axis_release(world_mesh, world_bounds, ax);
-        if clear {
-            return Ok(Some(ax));
-        }
-    }
-    Ok(None)
-}
-
 pub fn make(o: &Options) -> Result<Value, PluginError> {
     let dir = o.pour_from;
     let body = resolve_body(&o.body)?;
@@ -1160,7 +1325,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut notes: Vec<String> = Vec::new();
     let tight_rim = grid.tight_rim();
     let share = grid.min_fill_share();
-    let mut chosen_split: Option<(usize, SplitPlan)> = None;
+    let mut chosen_split: Option<(SplitChoice, SplitPlan)> = None;
     let (chosen, fit_used, rim): (&'static str, &'static str, f64) = match o.fit {
         Fit::Form => match tight_rim {
             Some(rim) => ("tight", "form", rim),
@@ -1177,14 +1342,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             ));
             ("silhouette", "silhouette", local_bounds.max[2])
         }
-        Fit::Split => match choose_split_axis(o, &world_mesh, world_bounds, dir)? {
-            Some(ax) => {
-                let plan = plan_split(local_bounds, o, dir, ax, bottom, local_bounds.max[2], grid.cell)?;
-                chosen_split = Some((ax, plan));
+        Fit::Split => match choose_split(o, &local_mesh, local_bounds, dir, bottom, local_bounds.max[2])? {
+            Some(choice) => {
+                let plan = plan_split(local_bounds, o, dir, choice.world_axis, choice.plane, bottom, local_bounds.max[2], grid.cell)?;
+                let pct = split_fraction(local_bounds, choice);
                 notes.push(format!(
-                    "split into two form-fit halves that pull apart along {} (fit: split)",
-                    axis_name(ax)
+                    "split into two form-fit halves that pull apart along {}, with the split plane {}% along {} (fit: split)",
+                    axis_name(choice.world_axis),
+                    plan::round(pct),
+                    axis_name(choice.world_axis)
                 ));
+                chosen_split = Some((choice, plan));
                 ("split", "split", local_bounds.max[2])
             }
             None => {
@@ -1203,15 +1371,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 ));
                 ("silhouette", "silhouette", local_bounds.max[2])
             } else {
-                match choose_split_axis(o, &world_mesh, world_bounds, dir)? {
-                    Some(ax) => match plan_split(local_bounds, o, dir, ax, bottom, local_bounds.max[2], grid.cell) {
+                match choose_split(o, &local_mesh, local_bounds, dir, bottom, local_bounds.max[2])? {
+                    Some(choice) => match plan_split(local_bounds, o, dir, choice.world_axis, choice.plane, bottom, local_bounds.max[2], grid.cell) {
                         Ok(plan) => {
-                            chosen_split = Some((ax, plan));
+                            let pct = split_fraction(local_bounds, choice);
                             notes.push(format!(
-                                "the silhouette cradle would be too loose (its narrowest slice fills only {}% of its outline), so the shell is split into two form-fit halves that pull apart along {}",
+                                "the silhouette cradle would be too loose (its narrowest slice fills only {}% of its outline), so the shell is split into two form-fit halves that pull apart along {}, with the split plane {}% along {}",
                                 plan::round(share * 100.0),
-                                axis_name(ax)
+                                axis_name(choice.world_axis),
+                                plan::round(pct),
+                                axis_name(choice.world_axis)
                             ));
+                            chosen_split = Some((choice, plan));
                             ("split", "split", local_bounds.max[2])
                         }
                         Err(_) => {
@@ -1288,8 +1459,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         ));
     }
     let notch_axis = if chosen == "split" {
-        match chosen_split.as_ref().map(|(ax, _)| *ax) {
-            Some(ax) if ax == dir.u_axis() => 0,
+        match chosen_split.as_ref().map(|(choice, _)| choice.local_axis) {
+            Some(0) => 0,
             _ => 1,
         }
     } else if local_bounds.size(0) >= local_bounds.size(1) {
@@ -1313,8 +1484,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         0
     };
     step(0.8, "Finishing the support shell")?;
-    let (final_names, piece_pulls): (Vec<String>, Vec<Option<String>>) = if let Some((ax, sp)) = &chosen_split {
-        let (names, pull_a, pull_b) = execute_split(dir, &shell, o, sp, *ax)?;
+    let (final_names, piece_pulls): (Vec<String>, Vec<Option<String>>) = if let Some((choice, sp)) = &chosen_split {
+        let (names, pull_a, pull_b) = execute_split(dir, &shell, o, sp, choice.world_axis)?;
         (names, vec![Some(pull_a), Some(pull_b)])
     } else {
         let name = host::rename(&shell, "Support shell")?;
@@ -1348,7 +1519,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let summary = match chosen {
         "split" => format!(
             "Made {name_list} round {body}{extra}: two form-fit halves split along {}, with {} mm clearance and a {} mm wall.",
-            axis_name(chosen_split.as_ref().map(|(ax, _)| *ax).unwrap_or(2)),
+            axis_name(chosen_split.as_ref().map(|(choice, _)| choice.world_axis).unwrap_or(2)),
             r(o.clearance), r(o.shell_wall)
         ),
         "tight" => format!(
@@ -1375,7 +1546,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "foot_margin": r(o.foot_margin),
         "ribs": {"mode": match o.ribs { Ribs::Auto => "auto", Ribs::On => "on", Ribs::Off => "off" }, "count": ribs_added},
         "finger_notches": notches_added,
-        "split_pull": chosen_split.as_ref().map(|(ax, _)| axis_name(*ax)),
+        "split_pull": chosen_split.as_ref().map(|(choice, _)| axis_name(choice.world_axis)),
+        "split_plane": chosen_split.as_ref().map(|(choice, _)| split_plane_reply(dir, local_bounds, *choice)),
         "pieces": pieces,
         "filament": {
             "ml": r(ml),
@@ -1477,18 +1649,32 @@ mod tests {
     }
 
     #[test]
-    fn split_axis_release_finds_a_clear_axis_for_a_pawn_like_body() {
-        // Rotational stepped body: clear along X and Y, not along Z.
-        let mesh = Mesh::merged(&[
-            crate::mesh::tests::cuboid([-10.0, -10.0, 0.0], [10.0, 10.0, 5.0]),
-            crate::mesh::tests::cuboid([-5.0, -5.0, 5.0], [5.0, 5.0, 15.0]),
-            crate::mesh::tests::cuboid([-8.0, -8.0, 15.0], [8.0, 8.0, 25.0]),
-        ]);
-        let bounds = Bounds { min: [-10.0, -10.0, 0.0], max: [10.0, 10.0, 25.0] };
-        let (clear_x, _) = axis_release(&mesh, bounds, 0);
-        let (clear_y, _) = axis_release(&mesh, bounds, 1);
-        let (clear_z, _) = axis_release(&mesh, bounds, 2);
-        assert!(clear_x && clear_y, "x {clear_x} y {clear_y}");
-        assert!(!clear_z, "z should lock");
+    fn a_box_splits_along_the_first_clear_axis_near_its_middle() {
+        let o = Options::read(&json!({})).unwrap();
+        let mesh = crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [20.0, 16.0, 10.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [20.0, 16.0, 10.0] };
+        let choice = choose_split(&o, &mesh, bounds, Direction::TOP, -3.3, 10.0).unwrap().expect("box splits");
+        assert_eq!(choice.world_axis, 0);
+        assert_eq!(choice.local_axis, 0);
+        assert!((choice.plane - 10.0).abs() < 0.5, "plane {}", choice.plane);
+        assert!(choice.balance < 0.03, "balance {}", choice.balance);
+    }
+
+    #[test]
+    fn split_pads_follow_an_off_center_plane_and_refuse_a_plane_at_the_end() {
+        let o = Options::read(&json!({})).unwrap();
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [40.0, 30.0, 20.0] };
+        let sp = plan_split(bounds, &o, Direction::TOP, 0, 30.0, -3.3, 20.0, 0.3).unwrap();
+        assert_eq!(sp.s_local, 0);
+        assert!((sp.s_mid - 30.0).abs() < 1e-9);
+        assert!(sp.key_centers.iter().all(|c| (c[0] - 30.0).abs() < 1e-9));
+        assert!(sp.bolt_centers.iter().all(|c| (c[0] - 30.0).abs() < 1e-9));
+        assert!(sp.pads.iter().all(|p| p.lo[0] <= 30.0 && p.hi[0] >= 30.0));
+        // Horizontal plane near an end: the pads would not fit on one side, so it is refused.
+        let err = plan_split(bounds, &o, Direction::TOP, 2, -1.0, -3.3, 20.0, 0.3);
+        assert!(err.is_err());
+        let sp2 = plan_split(bounds, &o, Direction::TOP, 2, 8.0, -3.3, 20.0, 0.3).unwrap();
+        assert_eq!(sp2.s_local, 2);
+        assert!(sp2.key_centers.iter().all(|c| (c[2] - 8.0).abs() < 1e-9));
     }
 }

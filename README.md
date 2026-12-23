@@ -281,11 +281,14 @@ without force.
   the pour side; its rim stops at the highest level where the shape still drops in, so a rounded
   top stays open. **Silhouette** is a one-piece straight-walled cradle from the largest outline
   across the height, for shapes that lock a tight pocket (it holds the widest part and leaves
-  space around narrower parts). **Split** makes two form-fit halves along a pull axis that has no
-  silicone undercut (X, Y or Z; automatic picks one), joined with registration keys and bolt ears
-  along the seam. **Automatic** tries Tight, falls back to Silhouette, and escalates to Split
-  when the silhouette would be too loose (its narrowest slice fills less than 65% of its
-  outline).
+  space around narrower parts). **Split** makes two form-fit halves that pull apart along X, Y
+  or Z: the plane is chosen at the most balanced flat position where every slice of the solid
+  outer shape stays within the clearance as each half slides off, so it can sit off-centre
+  where that is what lets a tapered or rounded shape release (for example near the wide base of
+  a wedge or sweep corner); the halves are joined with registration keys and bolt ears along the
+  seam, and the reply gives the split plane. **Automatic** tries Tight, falls back to
+  Silhouette, and escalates to Split when the silhouette would be too loose (its narrowest slice
+  fills less than 90% of its outline).
 - **Pour side** is any of the six world sides, like the silicone mold: the floor is on the
   opposite side and the rim is open at the pour side. The shell never places or cuts pour holes
   or vents; any ports the silicone already has on its pour side stay exposed. Only `+Z` puts the
@@ -297,8 +300,9 @@ without force.
   120 mm; on/off override). The fit follows the silicone's real outer shape with stacked ring
   slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
 - **Reply**: shell piece names (`Support shell`, or `Support shell A` / `Support shell B` with
-  their pull directions), volumes, bounding boxes and orientation, fit and pour side, approximate
-  filament use (solid volume at PLA density, infill uses less), notes and host calls.
+  their pull directions), split plane when split, volumes, bounding boxes and orientation, fit
+  and pour side, approximate filament use (solid volume at PLA density, infill uses less), notes
+  and host calls.
 
 ## Use it
 
