@@ -1038,6 +1038,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 pin_d: o.ejector_diameter,
                 cooling: &cooling,
                 keep_out: layout_bounds,
+                parting: &|u, v| surface.at(u, v),
+                wall: o.wall,
             };
             let (_, _, reply) = holder::make(f, &blk, level, &hs, &through, &cavity, &core, &mut notes)?;
             reply
