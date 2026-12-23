@@ -483,6 +483,11 @@ the hole.
   before you open the box.
 - The result gives the core's volume and its **length to diameter** between the prints. A long thin
   core can bend or break. The tool has no limit to check this against.
+- **Core hardening**, with CO2 or dried in the air, says which sodium silicate to use: Type N or plain
+  water glass generally does not set with CO2. The result gives the **amounts to weigh** for aluminum
+  and for brass or bronze, 10% spare included, from the core's volume and your **packed sand density**
+  (1.6 g/cm³ by default, our choice), and a **job sheet** with the steps and the safety lines. The help
+  page, [Sand cores: which binder](docs/sand-core-binder.md), has the sources.
 
 ## Shell mold
 
