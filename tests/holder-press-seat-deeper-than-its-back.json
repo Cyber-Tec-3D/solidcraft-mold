@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "bushing_diameter": 12,
+    "bushing_depth": 12
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "holder behind the insert"
+  }
+}

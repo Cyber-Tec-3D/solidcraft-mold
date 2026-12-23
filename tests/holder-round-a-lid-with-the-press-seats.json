@@ -1,0 +1,48 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "ring_diameter": 40,
+    "ring_depth": 5,
+    "bushing_diameter": 12,
+    "bushing_depth": 8
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "holder": {
+          "plates": [
+            "Holder A plate",
+            "Holder B plate"
+          ],
+          "size_mm": [
+            150.0,
+            100.0,
+            62.06
+          ],
+          "pocket_mm": [
+            120.0,
+            70.0
+          ],
+          "pocket_depth_mm": [
+            14.95,
+            27.01
+          ],
+          "guides": 4,
+          "screws": [
+            2,
+            2
+          ]
+        }
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}
