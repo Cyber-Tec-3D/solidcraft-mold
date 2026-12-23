@@ -737,13 +737,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             .into_iter()
             .filter(|(_, (d, depth))| *d > 0.0 && *depth > 0.0)
             .map(|(what, (d, depth))| {
-                let room = match (&plates, o.holder) {
-                    (Some(_), _) => o.base.map_or(0.0, |b| b.clamp),
-                    (None, Some(h)) => h.back,
-                    (None, None) => blk.max[2] - layout_bounds.max[2],
-                };
+                let (r#where, room) = above_inserts(o, plates.as_ref()).unwrap_or(("insert above the part", blk.max[2] - layout_bounds.max[2]));
                 if depth >= room {
-                    let r#where = if plates.is_some() { "top clamp plate" } else if o.holder.is_some() { "holder behind the insert" } else { "insert above the part" };
                     return Err(invalid("wall", format!("the {what} seat is deeper than the {where}: make it more than {} mm", plan::round(depth))));
                 }
                 Ok((d, depth))
@@ -1121,10 +1116,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             out = union(&union(&out, &h.a), &h.b);
         }
         let pins_opening = sliders.iter().filter_map(|x| x["angle_pin"]["opening_mm"].as_f64()).fold(0.0, f64::max);
-        // With a holder the shot also fills the sprue on through its back (the shot's total above
-        // leaves it out: only the press check counts it).
-        let through_holder = o.holder.map_or(0.0, |hs| holder::sprue_mm3(hs.back, o.sprue + 1.0, &seats) / 1000.0);
-        let mold = press::Mold { size: [out.size(0), out.size(1), out.size(2)], part_height: all.size(2), pins_opening, shot_cm3: cm3 + through_holder, clamp_kn: kn };
+        // With a holder or a mold base the shot also fills the sprue on through the plate above the
+        // inserts (the shot's total above leaves it out: only the press check counts it).
+        let past_inserts = above_inserts(o, plates.as_ref()).map_or(0.0, |(_, thick)| layout::sprue_below_seats_mm3(thick, o.sprue + 1.0, &seats) / 1000.0);
+        let mold = press::Mold { size: [out.size(0), out.size(1), out.size(2)], part_height: all.size(2), pins_opening, shot_cm3: cm3 + past_inserts, clamp_kn: kn };
         let (reply, more) = press::check(pr, &mold);
         notes.extend(more);
         reply
@@ -1202,6 +1197,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "undercuts": undercut_reply,
         "notes": notes,
     }))
+}
+
+/// The plate above the inserts that the sprue runs on through, and how thick it is: the mold
+/// base's top clamp plate, or the holder's back (a holder and a mold base are never both on).
+/// The press's seats are cut in it. None: the sprue starts at the cavity insert's top.
+fn above_inserts(o: &Options, plates: Option<&Plates>) -> Option<(&'static str, f64)> {
+    match (plates, o.holder) {
+        (Some(p), _) => Some(("top clamp plate", p.plan.plate("Top clamp plate").bounds.size(2))),
+        (None, Some(h)) => Some(("holder behind the insert", h.back)),
+        (None, None) => None,
+    }
 }
 
 /// The mold base's plates, as built.

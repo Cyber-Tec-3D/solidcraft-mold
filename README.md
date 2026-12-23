@@ -176,6 +176,16 @@ The mesh can be in a component, turned or moved any way, and that component can 
 
   The LNS, Galomb and EMCO are hand presses whose nozzle meets the parting line from the side, so
   they can't fill this mold's sprue: the check says so.
+
+  Known limits: the opening checked is the least the mold needs (the part's height or what the
+  angle pins need), with nothing added for the sprue, the runners or taking the part out, so give
+  your press some extra. On the LNS, Galomb and EMCO the "largest mold" check turns the mold any
+  way, not only the way the vise closes. The shot counts the sprue through the holder's back or
+  the mold base's top clamp plate as far as the deepest seat; a sprue bushing's own bore is not
+  counted, and the shot can come out a little over the plastic really used. The Morgans' mold plan
+  area is from the maker's general list and their opening stroke is not known. The EMCO numbers
+  are our estimate. The shot total outside the press check leaves out the sprue through the holder
+  or the top clamp plate.
 - **Ejector pin holes** up through the core to each part's underside, **cooling channels** in
   both inserts, **shrink allowance** (0.5% by default), **alignment keys** and **bolt holes**.
 - **Checks**, read off the inserts as made: undercuts left (where a side action is needed but

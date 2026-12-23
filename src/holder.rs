@@ -142,13 +142,6 @@ pub struct Through<'a> {
     pub keep_out: Bounds,
 }
 
-/// The plastic in the sprue on through the holder's back, `back` mm above the insert, mm³: below
-/// the deepest of the press's seats, where the nozzle meets it.
-pub fn sprue_mm3(back: f64, d: f64, seats: &[(f64, f64)]) -> f64 {
-    let deepest = seats.iter().map(|x| x.1).fold(0.0, f64::max);
-    std::f64::consts::PI / 4.0 * d * d * (back - deepest).max(0.0)
-}
-
 /// Host calls [`make`] makes at most, beside the pins, bolts and cooling lines it carries on.
 pub const CALLS: usize = 34;
 
@@ -262,13 +255,6 @@ pub fn make(f: Frame, blk: &Bounds, level: f64, s: &Sizes, t: &Through, cavity: 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_sprue_through_the_back_is_counted_below_the_seats() {
-        // 4.5 mm across, 30 mm long: 477.1 mm³; a 8 mm deep seat leaves 22 mm of it.
-        assert!((sprue_mm3(30.0, 4.5, &[]) - 477.129).abs() < 0.01);
-        assert!((sprue_mm3(30.0, 4.5, &[(40.0, 5.0), (12.0, 8.0)]) - 349.895).abs() < 0.01);
-    }
 
     fn sizes() -> Sizes {
         Sizes { length: 0.0, width: 0.0, wall: 15.0, back: 10.0, proud: 0.05, relief: 3.0, guide: 6.0, screw: 4.5, clearance: 0.0 }
