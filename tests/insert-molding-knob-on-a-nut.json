@@ -1,0 +1,42 @@
+{
+  "entry": "injection-mold",
+  "design": "knob-on-nut.sc",
+  "params": {
+    "body": [
+      "Knob"
+    ],
+    "insert": [
+      "Nut"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "insert": {
+          "body": "Nut",
+          "round": false,
+          "bare_area_mm2": 163.551,
+          "ends_bare": [
+            true,
+            true
+          ]
+        },
+        "parting": {
+          "kind": "flat",
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "shot": {
+          "parts_cm3": 3.518
+        },
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}
