@@ -2611,6 +2611,165 @@
             "label": "Blow Mold"
           }
         ]
+      },
+      {
+        "name": "color-amounts",
+        "effect": "read",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/color-amounts.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Work Out",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part you will cast. Left empty, the design's only body. Nothing is changed: the reply gives the amounts.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "pieces": {
+              "type": "integer",
+              "title": "Pieces",
+              "description": "How many you will cast from one batch.",
+              "default": 1,
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "extra_percent": {
+              "type": "number",
+              "title": "Extra (%)",
+              "description": "For what stays in the cup and the spout. 10 % is our choice, not a maker's.",
+              "default": 10,
+              "minimum": 0,
+              "maximum": 100
+            },
+            "color": {
+              "type": "string",
+              "title": "Color",
+              "description": "Mica: shimmer. Dye: color without shimmer. Metal powder: cold casting, looks like cast metal.",
+              "default": "mica",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "None"
+                },
+                {
+                  "const": "mica",
+                  "title": "Mica powder"
+                },
+                {
+                  "const": "dye",
+                  "title": "Dye, ink or paste"
+                },
+                {
+                  "const": "metal",
+                  "title": "Metal powder"
+                }
+              ],
+              "x-solidcraft-section": "Color"
+            },
+            "metal": {
+              "type": "string",
+              "title": "Metal",
+              "description": "Atomized metal powder, not bronzing powder or mica.",
+              "default": "brass",
+              "oneOf": [
+                {
+                  "const": "aluminum",
+                  "title": "Aluminum"
+                },
+                {
+                  "const": "brass",
+                  "title": "Brass"
+                },
+                {
+                  "const": "bronze",
+                  "title": "Bronze"
+                },
+                {
+                  "const": "copper",
+                  "title": "Copper"
+                },
+                {
+                  "const": "nickel-silver",
+                  "title": "Nickel silver"
+                },
+                {
+                  "const": "stainless",
+                  "title": "Stainless steel"
+                },
+                {
+                  "const": "steel",
+                  "title": "Steel"
+                },
+                {
+                  "const": "zinc",
+                  "title": "Zinc"
+                }
+              ],
+              "x-solidcraft-visible-when": {
+                "field": "color",
+                "eq": "metal"
+              }
+            },
+            "metal_density": {
+              "type": "number",
+              "title": "Metal density (g/cm\u00b3)",
+              "description": "From the powder's data sheet. 0 takes the tool's table; nickel silver and stainless steel need yours.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 25,
+              "x-solidcraft-visible-when": {
+                "field": "color",
+                "eq": "metal"
+              }
+            },
+            "resin": {
+              "type": "string",
+              "title": "Resin",
+              "description": "Says when to add the mica, and warns about copper in polyester.",
+              "default": "epoxy",
+              "oneOf": [
+                {
+                  "const": "epoxy",
+                  "title": "Epoxy"
+                },
+                {
+                  "const": "polyester",
+                  "title": "Polyester"
+                },
+                {
+                  "const": "other",
+                  "title": "Other"
+                }
+              ],
+              "x-solidcraft-section": "Resin"
+            },
+            "resin_density": {
+              "type": "number",
+              "title": "Resin density (g/cm\u00b3)",
+              "description": "Mixed. 1.08 is one epoxy's, from its data sheet: use your own resin's.",
+              "default": 1.08,
+              "minimum": 0.5,
+              "maximum": 3
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Color Amounts"
+          }
+        ]
       }
     ],
     "limits": {
