@@ -20,6 +20,8 @@ No host calls, unit tested natively:
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
 - `src/base.rs`: the mold base's plates and pins.
+- `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and
+  screw places for inserts in a press frame (`make` cuts them).
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
@@ -35,7 +37,7 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs` (and `src/insert.rs`, its insert molding), `src/silicone.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports`
-  entry): one entry each.
+  entry), `src/blow.rs` (the blow mold): one entry each.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not

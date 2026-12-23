@@ -2,7 +2,7 @@
   "id": "solidcraft-mold",
   "name": "MoldCraft",
   "version": "0.8.2",
-  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, and pour and vent holes cut after the fact.",
+  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, a blow mold for bottles, and pour and vent holes cut after the fact.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -817,6 +817,132 @@
               "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "press_frame",
+                "eq": true
+              }
+            },
+            "holder": {
+              "type": "boolean",
+              "title": "Make the holder",
+              "description": "Two plates made once, in aluminum or steel, each with a pocket the core or cavity insert drops into, so only the inserts (3D-printed, say) change from part to part. The sprue, the press's seats, bolts, ejector pins and cooling lines go on through them; guide pins join them, and each insert is screwed in from the back.",
+              "default": false,
+              "x-solidcraft-visible-when": {
+                "field": "press_frame",
+                "eq": true
+              }
+            },
+            "holder_length": {
+              "type": "number",
+              "title": "Holder length",
+              "description": "0 works it out: the inserts and the wall round them. Give your press's mold size to fit it.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_width": {
+              "type": "number",
+              "title": "Holder width",
+              "description": "0 works it out, as the length.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_wall": {
+              "type": "number",
+              "title": "Metal round the inserts",
+              "default": 15,
+              "minimum": 5,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_back": {
+              "type": "number",
+              "title": "Metal behind each insert",
+              "description": "The press's seats are cut in it, so it must be deeper than they are.",
+              "default": 10,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_proud": {
+              "type": "number",
+              "title": "Inserts stand out by",
+              "description": "At the parting, so the press clamps on the inserts and not on the plates.",
+              "default": 0.05,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "relief_radius": {
+              "type": "number",
+              "title": "Pocket corner reliefs",
+              "description": "The radius of the cutter the pockets are milled with: a relief at each corner lets a square insert seat. 0 for none.",
+              "default": 3,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "print_clearance": {
+              "type": "number",
+              "title": "Room round each insert",
+              "description": "Each side, for a 3D-printed insert: measure it from a test print.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_guide_diameter": {
+              "type": "number",
+              "title": "Holder guide pins",
+              "default": 6,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_screws": {
+              "type": "boolean",
+              "title": "Screw the inserts in",
+              "description": "Two screws an insert, from the back of its plate, in counterbores; the insert gets tapping holes.",
+              "default": true,
+              "x-solidcraft-visible-when": {
+                "field": "holder",
+                "eq": true
+              }
+            },
+            "holder_screw_diameter": {
+              "type": "number",
+              "title": "Screw hole diameter",
+              "description": "4.5 mm takes M4 screws, 5.5 mm M5.",
+              "default": 4.5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "holder_screws",
                 "eq": true
               }
             },
@@ -2140,6 +2266,215 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Pour & Vents"
+          }
+        ]
+      },
+      {
+        "name": "blow-mold",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/blow-mold.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Mold",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Bottle",
+              "description": "The bottle (or other hollow part) to blow, drawn solid or hollow (shelled, open at the neck); its neck at the high end of its axis. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Bottle"
+            },
+            "axis": {
+              "type": "string",
+              "title": "Axis, neck up",
+              "description": "The direction from the bottle's base to its neck.",
+              "default": "Z",
+              "oneOf": [
+                {
+                  "const": "Z",
+                  "title": "Z"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y"
+                },
+                {
+                  "const": "X",
+                  "title": "X"
+                }
+              ]
+            },
+            "pull": {
+              "type": "string",
+              "title": "Opens along",
+              "description": "The halves part on a plane through the bottle's axis, square to this. Automatic: the bottle's narrower way across, so a flat bottle parts along its wide sides.",
+              "default": "auto",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "title": "Automatic (narrower way across)"
+                },
+                {
+                  "const": "X",
+                  "title": "X"
+                },
+                {
+                  "const": "Y",
+                  "title": "Y"
+                },
+                {
+                  "const": "Z",
+                  "title": "Z"
+                }
+              ]
+            },
+            "wall": {
+              "type": "number",
+              "title": "Wall",
+              "description": "Mold round the bottle on every side; the keys, bolts and cooling lines sit in it.",
+              "default": 15,
+              "minimum": 5,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "base_wall": {
+              "type": "number",
+              "title": "Mold under the base",
+              "description": "For the pinch land and the flash pocket under the bottle.",
+              "default": 20,
+              "minimum": 4,
+              "unit": "mm"
+            },
+            "pinch_land": {
+              "type": "number",
+              "title": "Pinch land",
+              "description": "Where the closing halves pinch the parison shut, under the bottle's base: the metal between the cavity and the flash pocket.",
+              "default": 1,
+              "minimum": 0.1,
+              "unit": "mm"
+            },
+            "flash_depth": {
+              "type": "number",
+              "title": "Flash pocket depth",
+              "description": "Into each half, under the pinch land, for the pinched-off tail; open at the bottom.",
+              "default": 2,
+              "minimum": 0.2,
+              "unit": "mm"
+            },
+            "shrink": {
+              "type": "number",
+              "title": "Shrink allowance (%)",
+              "description": "Makes the cavity this much bigger for the plastic's shrinkage: about 1.5-2% for PP and PE.",
+              "default": 2,
+              "minimum": 0,
+              "maximum": 10
+            },
+            "vents": {
+              "type": "boolean",
+              "title": "Vents",
+              "description": "Shallow grooves across one half's parting face, a third and two thirds up the bottle, for the air.",
+              "default": true,
+              "x-solidcraft-section": "Vents and cooling"
+            },
+            "vent_depth": {
+              "type": "number",
+              "title": "Vent depth",
+              "default": 0.05,
+              "minimum": 0.01,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "vents",
+                "eq": true
+              }
+            },
+            "cooling": {
+              "type": "boolean",
+              "title": "Cooling lines",
+              "description": "A straight hole along the bottle behind it in each half, for water.",
+              "default": true
+            },
+            "cooling_diameter": {
+              "type": "number",
+              "title": "Cooling line diameter",
+              "default": 6,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "cooling",
+                "eq": true
+              }
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Alignment keys",
+              "description": "Bumps on one half and sockets in the other, one on one side and two on the other, so the halves close one way only.",
+              "default": true,
+              "x-solidcraft-section": "Alignment"
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key diameter",
+              "default": 8,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "description": "Gap between a bump and its socket.",
+              "default": 0.1,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "keys",
+                "eq": true
+              }
+            },
+            "bolts": {
+              "type": "boolean",
+              "title": "Bolt holes",
+              "description": "Through both halves: two under the base, two near the top.",
+              "default": true
+            },
+            "bolt_diameter": {
+              "type": "number",
+              "title": "Bolt hole diameter",
+              "description": "3.4 mm takes M3 bolts, 4.5 mm M4, 5.5 mm M5.",
+              "default": 5.5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "bolts",
+                "eq": true
+              }
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the bottle",
+              "description": "It stays in the design, hidden, so you can see into the mold.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Blow Mold"
           }
         ]
       }
