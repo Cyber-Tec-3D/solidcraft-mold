@@ -12,7 +12,7 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Mold top and Mold bottom round Cup, with a 5 mm silicone layer (60.127 ml, about 73 g to mix), the part's -Z face exposed, with a 5 mm floor.",
+        "summary": "Made Mold top and Mold bottom round Cup, with a 5 mm silicone layer (66.101 ml, about 80 g to mix), the part's -Z face exposed, with a 5 mm floor.",
         "shell_method": "outline",
         "exposed_face": "-Z",
         "floor": {
@@ -28,7 +28,7 @@
     "model": {
       "body_count": 4,
       "total": {
-        "volume_mm3": 262993.19195124676
+        "volume_mm3": 277741.4595293717
       }
     }
   }
