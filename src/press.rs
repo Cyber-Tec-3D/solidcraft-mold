@@ -10,7 +10,8 @@
 //!   side actions need); the shot (plastic and feed) against the press's shot; the
 //!   force to hold the mold shut against its clamp force; and whether its nozzle meets the sprue:
 //!   along the opening, or in the parting of two plain blocks ([`crate::two_blocks`]), which stand
-//!   with the sprue up to the nozzle.
+//!   with the sprue up to the nozzle. No source in the list says which side of the largest mold the
+//!   vise closes along, so blocks that pass one way only are not a "fits" ([`Press::closing`]).
 //!
 //! No press chosen: nothing here runs, and the mold and its reply are as before.
 
@@ -250,6 +251,27 @@ pub struct Mold {
 }
 
 impl Press {
+    /// For two blocks (`size`: along the sprue, across it, and closed) that go in this vise only if it
+    /// closes along one of the two sides across the nozzle and not the other: which one, since the
+    /// source does not say. None: they go in either way, or not at all.
+    pub fn closing(&self, size: [f64; 3]) -> Option<String> {
+        let r = plan::round;
+        let (box3, k) = (self.largest?, self.nozzle_side?);
+        let [along, wide, closed] = size;
+        let [least, most] = sorted([box3[(k + 1) % 3], box3[(k + 2) % 3]]);
+        let goes = |jaws: f64, other: f64| within(along, box3[k]) && within(closed, jaws) && within(wide, other);
+        let (jaws, other) = match (goes(least, most), goes(most, least)) {
+            (true, false) => (least, most),
+            (false, true) => (most, least),
+            _ => return None,
+        };
+        let whose = if matches!(self.source, Source::Estimate(_)) { " (estimate): our estimate" } else { ": the maker's data" };
+        Some(format!(
+            "{}{whose} gives {} x {} mm across the nozzle, but not which of them the vise closes along. The blocks, {} mm closed and {} mm wide, go in only if it closes along the {} mm and is open for {} mm beside it: measure the vise before you saw",
+            self.name, r(least), r(most), r(closed), r(wide), r(jaws), r(other)
+        ))
+    }
+
     /// For two blocks in a vise whose nozzle stands a known way from its backing plate: how the
     /// parting comes under the nozzle, with the bottom block (`bottom` mm to the parting) against
     /// the plate.
@@ -327,6 +349,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
     let mut unknown: Vec<&str> = Vec::new();
     let across = sorted([m.size[0], m.size[1]]);
     let height = m.size[2];
+    let one_way = m.in_parting && press.closing(m.size).is_some();
     if let (Some(box3), Some(k), true) = (press.largest, press.nozzle_side, m.in_parting) {
         // The sprue has to point at the nozzle, so the blocks turn round it only.
         let room = sorted([box3[(k + 1) % 3], box3[(k + 2) % 3]]);
@@ -436,7 +459,12 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
             mold: json!(r(m.shot_cm3)),
             press: json!(r(s)),
             ok: within(m.shot_cm3, s),
-            why: format!("a shot is {} cm³ (the parts and the feed), more than the press's {} cm³: fewer cavities, or a smaller feed", r(m.shot_cm3), r(s)),
+            why: format!(
+                "a shot is {} cm³ (the parts and the feed), more than the press's {} cm³: {}",
+                r(m.shot_cm3),
+                r(s),
+                if m.in_parting { "a smaller sprue or runner, or a press with a bigger shot" } else { "fewer cavities, or a smaller feed" }
+            ),
         }),
         None => unknown.push("shot"),
     }
@@ -446,7 +474,12 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
             mold: json!(r(m.clamp_kn)),
             press: json!(r(c)),
             ok: within(m.clamp_kn, c),
-            why: format!("the mold needs {} kN to stay shut, more than the press's {} kN: fewer cavities, or a lower injection pressure", r(m.clamp_kn), r(c)),
+            why: format!(
+                "the mold needs {} kN to stay shut, more than the press's {} kN: {}a lower injection pressure",
+                r(m.clamp_kn),
+                r(c),
+                if m.in_parting { "" } else { "fewer cavities, or " }
+            ),
         }),
         None => unknown.push("clamp force"),
     }
@@ -476,31 +509,35 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
         None => unknown.push("nozzle"),
     }
     let fails = checks.iter().any(|c| !c.ok);
+    // Two blocks that this nozzle can't fill: what else is wrong with their size doesn't matter.
+    let unfillable = m.in_parting && press.feed == Some(Feed::AlongClamp);
     // Nothing compared is never a "fits".
     let none = checks.is_empty();
     let (source, url, verdict) = match press.source {
-        Source::Maker(u) => ("maker's data", json!(u), if none { "nothing checked: the maker gives no size" } else if fails { "does not fit" } else { "fits" }),
+        Source::Maker(u) => ("maker's data", json!(u), if none { "nothing checked: the maker gives no size" } else if fails { "does not fit" } else if one_way { "may fit: measure which way the vise closes" } else { "fits" }),
         Source::Estimate(u) => (
             "estimate",
             json!(u),
-            if none { "nothing checked: no size known" } else if fails { "does not fit, by our estimate" } else { "fits by our estimate only: measure the press" },
+            if none { "nothing checked: no size known" } else if fails { "does not fit, by our estimate" } else if one_way { "may fit, by our estimate: measure the press" } else { "fits by our estimate only: measure the press" },
         ),
         Source::Typed => ("typed in", Value::Null, if none { "nothing checked: no size typed in" } else if fails { "does not fit the sizes typed in" } else { "fits the sizes typed in" }),
     };
     let notes = checks
         .iter()
-        .filter(|c| !c.ok)
+        .filter(|c| !c.ok && (!unfillable || c.what == "nozzle"))
         .map(|c| match press.source {
             Source::Estimate(_) => format!("{} (estimate): {}", press.name, c.why),
             _ => format!("{}: {}", press.name, c.why),
         })
         .collect();
+    // Neither yes nor no while it hangs on the way the vise closes.
+    let ok = |c: &Check| if one_way && c.what == "largest mold" { Value::Null } else { json!(c.ok) };
     let reply = json!({
         "name": press.name,
         "source": source,
         "url": url,
         "verdict": verdict,
-        "checks": checks.iter().map(|c| json!({"check": c.what, "mold": c.mold, "press": c.press, "ok": c.ok})).collect::<Vec<_>>(),
+        "checks": checks.iter().map(|c| json!({"check": c.what, "mold": c.mold, "press": c.press, "ok": ok(c)})).collect::<Vec<_>>(),
         "not_known": unknown,
     });
     (reply, notes)
@@ -564,19 +601,65 @@ mod tests {
     fn two_blocks_stand_with_the_sprue_up_to_the_nozzle() {
         let blocks = |size| Mold { in_parting: true, ..mold(size, 5.0, 10.0) };
         let lns = listed("lns-150a").unwrap();
-        let (reply, notes) = check(&lns, &blocks([127.0, 203.0, 40.0]));
+        let (reply, notes) = check(&lns, &blocks([127.0, 127.0, 40.0]));
         assert_eq!(verdict(&reply), "fits", "{notes:?}");
+        assert_eq!(reply["checks"][0]["ok"], true);
         assert_eq!(reply["checks"][0]["press"], json!([127.0, 127.0, 203.2]));
         // Turned any way it would go in, but not with the sprue up.
         let (reply, notes) = check(&lns, &blocks([140.0, 60.0, 40.0]));
         assert_eq!(verdict(&reply), "does not fit");
         assert_eq!(notes, ["LNS 150A: the blocks are 140 mm along the sprue and 40 x 60 mm across it, more than the 127 mm along the nozzle and 127 x 203.2 mm across it that it takes: another gate side, a thinner wall or a shorter runner"]);
         // A platen press has its nozzle along the opening.
-        let (reply, notes) = check(&listed("morgan-mrg-c1a").unwrap(), &blocks([100.0, 100.0, 140.0]));
+        let (reply, notes) = check(&listed("morgan-mrg-c1a").unwrap(), &blocks([100.0, 100.0, 40.0]));
         assert_eq!(verdict(&reply), "does not fit");
         assert!(notes.len() == 1 && notes[0].contains("turn off Two plain blocks"), "{notes:?}");
         // An estimate still never fits alone.
-        assert_eq!(verdict(&check(&listed("emco-999").unwrap(), &blocks([50.0, 60.0, 30.0])).0), "fits by our estimate only: measure the press");
+        let emco = listed("emco-999").unwrap();
+        assert_eq!(verdict(&check(&emco, &blocks([50.0, 35.0, 30.0])).0), "fits by our estimate only: measure the press");
+        assert_eq!(verdict(&check(&emco, &blocks([50.0, 60.0, 30.0])).0), "may fit, by our estimate: measure the press");
+        assert!(emco.closing([50.0, 60.0, 30.0]).unwrap().starts_with("EMCO 999 (estimate): our estimate gives 38.1 x 114.3 mm"));
+    }
+
+    #[test]
+    fn blocks_that_go_in_one_way_only_are_never_a_plain_fits() {
+        // The review's cases: along the sprue, wide, closed, and the side the vise must close along.
+        for (press, size, jaws) in [
+            ("galomb-b-100", [44.0, 44.0, 74.0], "101.6"),
+            ("galomb-b-100", [54.0, 84.0, 30.0], "63.5"),
+            ("lns-150a", [60.0, 42.0, 130.0], "203.2"),
+            ("lns-150a", [60.0, 130.0, 42.0], "127"),
+        ] {
+            let p = listed(press).unwrap();
+            let (reply, notes) = check(&p, &Mold { in_parting: true, ..mold(size, 5.0, 10.0) });
+            assert_eq!(verdict(&reply), "may fit: measure which way the vise closes", "{press} {size:?}");
+            assert_eq!(reply["checks"][0]["ok"], Value::Null);
+            // Not known to fail, so nothing here refuses the blocks.
+            assert!(notes.is_empty(), "{notes:?}");
+            let note = p.closing(size).unwrap();
+            assert!(note.contains(&format!("only if it closes along the {jaws} mm")), "{note}");
+        }
+        let g = listed("galomb-b-100").unwrap();
+        // Either way, or neither: nothing to measure.
+        assert_eq!(g.closing([60.0, 60.0, 40.0]), None);
+        assert_eq!(g.closing([60.0, 84.0, 74.0]), None);
+        assert_eq!(g.closing([70.0, 84.0, 30.0]), None);
+        // A shot too big still does not fit.
+        let (reply, notes) = check(&g, &Mold { in_parting: true, ..mold([44.0, 44.0, 74.0], 20.0, 10.0) });
+        assert_eq!(verdict(&reply), "does not fit");
+        assert_eq!(notes.len(), 1);
+    }
+
+    #[test]
+    fn two_blocks_get_only_advice_that_can_help() {
+        let m = Mold { in_parting: true, ..mold([60.0, 50.0, 40.0], 200.0, 500.0) };
+        // Too low, too big a shot and too little clamp as well: only the nozzle matters.
+        let (_, notes) = check(&listed("morgan-mrg-c1a").unwrap(), &m);
+        assert!(notes.len() == 1 && notes[0].contains("turn off Two plain blocks"), "{notes:?}");
+        let p = read(&json!({"press": "typed", "press_shot": 5, "press_clamp": 5})).unwrap().unwrap();
+        let (_, notes) = check(&p, &m);
+        assert!(notes.len() == 2 && notes.iter().all(|n| !n.contains("cavities")), "{notes:?}");
+        let (_, notes) = check(&p, &Mold { in_parting: false, ..m });
+        assert!(notes.len() == 2 && notes.iter().all(|n| n.contains("fewer cavities")), "{notes:?}");
     }
 
     #[test]

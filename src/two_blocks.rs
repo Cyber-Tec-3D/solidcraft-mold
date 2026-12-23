@@ -107,26 +107,24 @@ fn lines(mesh: &Mesh, way: Way) -> Mesh {
     Mesh { points: mesh.points.iter().map(turn).collect(), triangles: mesh.triangles.clone(), shift: [0.0; 3] }
 }
 
-/// Finds a [`Seat`] at `t` on the parting `h` for a cut `width` wide and `depth` deep, in the top
-/// block or else the bottom one: the part has to stand behind all of it, and a little over it.
+/// Finds a [`Seat`] at `t` on the parting `h` for a cut `width` wide and `depth` deep in the `top`
+/// block or the bottom one: the part has to stand behind all of it, and a little over it.
 /// `end` looks at the part's far side, for the vent.
-fn seat(columns: &Columns, t: f64, h: f64, width: f64, depth: f64, end: bool, prefer_top: bool) -> Option<Seat> {
-    [prefer_top, !prefer_top].into_iter().find_map(|top| {
-        let sg = if top { 1.0 } else { -1.0 };
-        let (mut lo, mut hi, mut stop) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
-        for a in [-0.49, -0.25, 0.0, 0.25, 0.49] {
-            for b in [0.05 * depth, 0.5 * depth, depth + 0.05] {
-                let runs = columns.runs(t + a * width, h + sg * b);
-                // Seen from outside, whichever end it is.
-                let (skin, back) = if end { runs.last().map(|r| (-r.1, -r.0))? } else { *runs.first()? };
-                (lo, hi, stop) = (lo.min(skin), hi.max(skin), stop.min(back));
-            }
+fn seat(columns: &Columns, t: f64, h: f64, width: f64, depth: f64, end: bool, top: bool) -> Option<Seat> {
+    let sg = if top { 1.0 } else { -1.0 };
+    let (mut lo, mut hi, mut stop) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
+    for a in [-0.49, -0.25, 0.0, 0.25, 0.49] {
+        for b in [0.05 * depth, 0.5 * depth, depth + 0.05] {
+            let runs = columns.runs(t + a * width, h + sg * b);
+            // Seen from outside, whichever end it is.
+            let (skin, back) = if end { runs.last().map(|r| (-r.1, -r.0))? } else { *runs.first()? };
+            (lo, hi, stop) = (lo.min(skin), hi.max(skin), stop.min(back));
         }
-        (stop > hi).then(|| {
-            let stop = (hi + POKE).min((hi + stop) / 2.0);
-            let sign = if end { -1.0 } else { 1.0 };
-            Seat { near: sign * lo, far: sign * hi, stop: sign * stop, top }
-        })
+    }
+    (stop > hi).then(|| {
+        let stop = (hi + POKE).min((hi + stop) / 2.0);
+        let sign = if end { -1.0 } else { 1.0 };
+        Seat { near: sign * lo, far: sign * hi, stop: sign * stop, top }
     })
 }
 
@@ -209,12 +207,14 @@ pub fn plan(local: &Mesh, part: &Bounds, h: f64, way: Way, z: &Sizes) -> Result<
     let body = Rect { s: (lo[2], hi[2]), t: (lo[0], hi[0]) };
     let t = (lo[0] + hi[0]) / 2.0;
     let level = |s: Seat, side: f64| if (s.near - side).abs() < LEVEL { Seat { near: side, ..s } } else { s };
-    let gate = seat(&columns, t, h, gate_width, gate_depth, false, true).map(|g| level(g, body.s.0)).filter(|g| g.far - g.near <= land).ok_or_else(|| {
+    // The top block, or the bottom one where the part stands too unevenly behind a gate in the top.
+    let gate_in = |top: bool| seat(&columns, t, h, gate_width, gate_depth, false, top).map(|g| level(g, body.s.0)).filter(|g| g.far - g.near <= land);
+    let gate = gate_in(true).or_else(|| gate_in(false)).ok_or_else(|| {
         ("gate_side", format!("on this side the part does not stand behind all of a {} x {} mm gate at the parting: choose another gate side or parting, or a smaller gate", r(gate_width), r(gate_depth)))
     })?;
     let vent = match z.choice.vent {
         None => None,
-        Some(d) => Some(seat(&columns, t, h, VENT_WIDTH, d, true, gate.top).map(|v| level(v, body.s.1)).ok_or_else(|| {
+        Some(d) => Some([gate.top, !gate.top].into_iter().find_map(|top| seat(&columns, t, h, VENT_WIDTH, d, true, top)).map(|v| level(v, body.s.1)).ok_or_else(|| {
             ("block_vent_depth", "opposite the gate the part does not stand behind all of the vent at the parting: choose another gate side or parting, or a vent depth of 0 for none".to_string())
         })?),
     };
@@ -366,8 +366,9 @@ impl Layout {
             },
             "mill": {
                 "runner": {"across": t(self.t), "along": [s(self.sprue_end), s(self.runner_end)], "diameter": z.runner.0, "half_in_each_block": true},
-                "gate": {"in": side(self.gate.top), "across": t(self.t), "along": [s(self.runner_end), s(self.gate.near)], "width": z.gate[0], "deep": z.gate[1]},
-                "vent": self.vent.map(|v| json!({"in": side(v.top), "across": t(self.t), "along": [s(v.near), r(length)], "width": VENT_WIDTH, "deep": z.choice.vent})),
+                "gate": {"in": side(self.gate.top), "across": t(self.t), "along": [s(self.runner_end), s(self.gate.stop)], "width": z.gate[0], "deep": z.gate[1]},
+                "vent": self.vent.map(|v| json!({"in": side(v.top), "across": t(self.t), "along": [s(v.stop), r(length)], "width": VENT_WIDTH, "deep": z.choice.vent})),
+                "ends_in_the_cavity": "the gate and the vent run on a little into the cavity, so that they open into it over their whole width and depth",
                 "pry_slots": self.pry.iter().map(|x| json!({"along": [s(x.s.0), s(x.s.1)], "across": [t(x.t.0), t(x.t.1)]})).collect::<Vec<_>>(),
                 "pry_slot_deep_in_each_block": PRY[2]
             }
@@ -589,6 +590,38 @@ mod tests {
         assert_eq!(on(0.0).vent, Some(Seat { near: 30.0, far: 30.0, stop: 29.5, top: true }));
         // Off the part there is nothing to gate.
         assert_eq!(planned_at(&m, 12.0, X, &sizes()).unwrap_err().0, "gate_side");
+    }
+
+    #[test]
+    fn a_step_above_the_gate_puts_it_in_the_bottom_block() {
+        // The review's case: 30 x 20 x 10 mm with X 0 to 3 gone above Z 5.6, and the same upside down.
+        let step = |a: f64, b: f64| Mesh::merged(&[cuboid([0.0, 0.0, a], [3.0, 20.0, b]), cuboid([3.0, 0.0, 0.0], [30.0, 20.0, 10.0])]);
+        let l = planned_at(&step(0.0, 5.6), 5.0, X, &sizes()).unwrap();
+        assert_eq!(l.gate, Seat { near: 0.0, far: 0.0, stop: 0.5, top: false });
+        assert_eq!(l.sheet(Frame::new(2))["mill"]["gate"]["in"], "bottom");
+        assert!(planned_at(&step(4.4, 10.0), 5.0, X, &sizes()).unwrap().gate.top);
+        // Uneven on both sides of the parting: no gate.
+        assert_eq!(planned_at(&step(4.4, 5.6), 5.0, X, &sizes()).unwrap_err().0, "gate_side");
+    }
+
+    #[test]
+    fn the_sheet_ends_the_gate_and_the_vent_where_they_are_cut() {
+        // Both ends slope 1 mm in for each mm up, like a cone's side seen along the feed.
+        let mut m = cuboid([0.0; 3], [30.0, 20.0, 10.0]);
+        for p in &mut m.points {
+            if p[2] > 5.0 {
+                p[0] += if p[0] < 15.0 { 10.0 } else { -10.0 };
+            }
+        }
+        let l = planned_at(&m, 0.0, X, &sizes()).unwrap();
+        // The gate is 1 mm deep, so the part is 1.05 mm in just over it: 0.5 mm more opens all of it.
+        assert!((l.gate.stop - 1.55).abs() < 1e-6, "{:?}", l.gate);
+        let mill = &l.sheet(Frame::new(2))["mill"];
+        let from = l.outside.s.0;
+        assert_eq!(mill["gate"]["along"], json!([l.runner_end - from, l.gate.stop - from].map(plan::round)));
+        let v = l.vent.unwrap();
+        assert!(v.stop < v.far);
+        assert_eq!(mill["vent"]["along"], json!([v.stop - from, l.size()[0]].map(plan::round)));
     }
 
     #[test]

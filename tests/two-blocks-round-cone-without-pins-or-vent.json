@@ -12,6 +12,14 @@
         "two_blocks": {
           "drill": {
             "pin_holes": []
+          },
+          "mill": {
+            "gate": {
+              "along": [
+                23,
+                25.5
+              ]
+            }
           }
         },
         "undercuts": []

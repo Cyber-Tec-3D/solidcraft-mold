@@ -162,7 +162,9 @@ The mesh can be in a component, turned or moved any way, and that component can 
   way only; two pry slots are at the other corners. The reply is the sheet to work from: the blocks
   to saw, in whole millimetres, and every hole and slot measured from one corner, the same in both
   blocks. With a press picked or typed in, blocks or a shot too big for it are refused with the
-  numbers (a press known by our estimate only gives a hint). A part with undercuts is refused too:
+  numbers (a press known by our estimate only gives a hint). The LNS page and the Galomb data sheet
+  don't say which way the vise closes on their largest mold, so blocks that go in one way only are
+  made, but called "may fit", with what to measure. A part with undercuts is refused too:
   there are no side actions, ejector pins, cooling or bolts here. The vent depth (0.02 mm) is our
   starting value, not from a manual: check it for your plastic. No mold from this has been cut yet.
 - **Shot and press numbers**: the plastic a shot takes (parts and feed, in cm³ and grams from
@@ -192,7 +194,7 @@ The mesh can be in a component, turned or moved any way, and that component can 
   angle pins need), with nothing added for the sprue, the runners or taking the part out, so give
   your press some extra. On the LNS, Galomb and EMCO the "largest mold" check turns the mold any
   way, not only the way the vise closes; two plain blocks are only turned round the sprue, which has
-  to point at the nozzle. The shot counts the sprue through the holder's back or
+  to point at the nozzle, and "fit" only if they pass both ways round. The shot counts the sprue through the holder's back or
   the mold base's top clamp plate as far as the deepest seat; a sprue bushing's own bore is not
   counted, and the shot can come out a little over the plastic really used. The Morgans' mold plan
   area is from the maker's general list and their opening stroke is not known. The EMCO numbers

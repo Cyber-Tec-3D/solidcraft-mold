@@ -1212,6 +1212,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             if !more.is_empty() && !matches!(pr.source, press::Source::Estimate(_)) {
                 refused = Some(more.join("; "));
             }
+            notes.extend(pr.closing(size));
             notes.extend(pr.packing(l.bottom()));
         }
         notes.extend(more);
