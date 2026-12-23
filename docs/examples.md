@@ -166,6 +166,7 @@ blow-up ratio is 2.2. The tool gives no limit for that number: check it against 
 | Part | Tool and settings | What it shows |
 |---|---|---|
 | [knob-on-nut.sc](../tests/knob-on-nut.sc) | Injection mold; *Parts*: Knob, *Insert*: Nut | plastic molded round a metal nut |
+| [Pipe spool set](pipe-spool-set.md) | Sand core and Sand frames | every piece of a sand mold, in one design |
 | [checkers-piece.sc](../tests/checkers-piece.sc) | Color Amounts; 12 pieces, metal powder, brass | how much resin and powder to weigh |
 
 ## Where the files are
