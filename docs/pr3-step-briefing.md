@@ -1,6 +1,6 @@
 # PR3 step briefing: complex parts, honest limits, bounded budgets, lean calls
 
-Status: **draft plan to claim the PR3 worklane.** No implementation yet.
+Status: **PR3a implemented on `pr3-complex-parts`** (SM-18, SM-12, SM-14 minimum, SM-15, SM-13 regression fixtures and `tools/pr3a_check.py`); **PR3b not started**. See the PR body and `.local-notes/sdd/pr3a/progress.md` for task evidence.
 
 Base: `main` at `f48209d` (MoldCraft 0.8.1, including PR #2 silicone mold, PR #26 component placement and the #27 tilted/crowned base fix for the casting mold).
 Host target: SolidCraft **0.68.0** (`min_host_version` stays `0.68.0`).
@@ -35,8 +35,8 @@ On SolidCraft 0.68.0, make MoldCraft reliable on complex and heavy parts:
    `silicone-mold-cup-exposed-floor` leaves 15.5 ml inside the cup with no opening and the reply is silent. Capture the split reply/created bodies from the silicone cut and report disconnected silicone in the reply. Also check the cheap sealed-mold signal from the maintainer: after the split, `inspect.measure` reports the closed shells of each half, and a half with a closed hollow cannot release the part (fold into the same report where 0.68.0 supports it). A general loose-core detector or fill/vent path is a stretch follow-up after a spike.
 4. **Key-aware support-offset suggestion (SM-15).**
    An 8 mm offset in a 10 mm wall suggested 7 mm, which overlaps a key on block face 2. Compute a conservative analytic bound including key positions (parse keys before validating the support offset); verify the suggested value builds without interference.
-5. **`lid.sc` default refusal hint (SM-19): only if an up-front pre-check is proven.**
-   Default settings fail inside a host command ("not a manifold solid"); 3 mm silicone or the outline method works. On 0.68.0 the error cannot be caught/reworded, so either add a reliable up-front method/size check or defer this item.
+5. **`lid.sc` default refusal hint (SM-19): deferred — no proven up-front pre-check.**
+   Default settings fail inside a host command ("not a manifold solid"); `silicone_wall` 3 or 4 mm or the outline method works. Research found no reliable up-front method/size check from the measure/face data, and 0.68.0 is fail-fast, so the host error cannot be caught, reworded or test-built without risking valid parts. Revisit after a host release with catchable failures (#25682) or a proven up-front check; document the workaround in the PR/backlog.
 6. **Regression coverage.**
    Add SM-13 stepped-block insert fixtures (1.5 and 3 mm, Tight and Rectangular) and MCP-script fill/interference checks. Update the affected PR #2 tests (`silicone-mold-block-exposed-top-floor-wall5.json`, `silicone-mold-cup-exposed-floor.json`).
 
@@ -95,7 +95,8 @@ On SolidCraft 0.68.0, make MoldCraft reliable on complex and heavy parts:
 - `solidcraft-cli plugin check dist/solidcraft-mold`
 - `python tools/dialog_check.py plugin.json`
 - `solidcraft-cli plugin test dist/solidcraft-mold --require-cases` on 0.68.0
-- MCP invariant script for budgets, fill paths, interference, undo/redo and generated fixtures
+- `python tools/pr3a_check.py --pkg dist/solidcraft-mold` (PR3a fill-path/probe/interference checker on 0.69.1 and the official 0.68.0 CLI)
+- MCP invariant script for budgets, fill paths, interference, undo/redo and generated fixtures (extend `tools/pr3a_check.py` in PR3b WL6-min)
 
 Local CLI is 0.69.1 while CI is 0.68.0; every measured call count and usage assertion must be re-verified on 0.68.0 before locking targets.
 
