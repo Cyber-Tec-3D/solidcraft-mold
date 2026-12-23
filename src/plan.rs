@@ -113,12 +113,23 @@ pub enum Parting {
     Height(f64),
 }
 
+/// How far (mm) a base or top may stand from level and still be taken as level: below it, the
+/// difference is the triangles' rounding, not the part.
+pub const LEVEL: f64 = 0.01;
+
 /// The parting height, given how many grid columns hold material at each sample height.
 ///
 /// Widest takes the sample with most material; among equals, the one nearest the middle. A part
 /// widest in its lowest (or highest) slice has a flat base (or top) there, so the mold parts at
 /// that face itself: an open-faced cavity in one half and a flat lid for the other.
-pub fn parting_height(parting: Parting, bounds: &Bounds, heights: &[f64], counts: &[usize]) -> Result<f64, String> {
+///
+/// `base_under(h)` is where the material standing at `h` starts at its highest (the highest of the
+/// bottoms of the columns' runs that reach `h`), and `top_over(h)` where it ends at its lowest: a
+/// widest section that runs down to the part's base parts where all of that base has started, not
+/// at its lowest point. On a level base the two are the same; on a base tilted or crowned a little,
+/// the lowest point is a spot, and a parting there leaves the whole cavity closed in the top half
+/// (#27).
+pub fn parting_height(parting: Parting, bounds: &Bounds, heights: &[f64], counts: &[usize], base_under: impl Fn(f64) -> f64, top_over: impl Fn(f64) -> f64) -> Result<f64, String> {
     let (lo, hi) = (bounds.min[2], bounds.max[2]);
     match parting {
         Parting::Middle => Ok((lo + hi) / 2.0),
@@ -145,13 +156,15 @@ pub fn parting_height(parting: Parting, bounds: &Bounds, heights: &[f64], counts
                 }
             }
             let last = counts.len() - 1;
+            // A base or top within LEVEL of its extreme is level: the difference is the mesh's.
+            let level = |extreme: f64, full: f64| if (full - extreme).abs() < LEVEL { extreme } else { full };
             // Each run's parting height: a run from the bottom slice is a flat base, so the base
             // itself; from the top slice, the top; through both, a prism, so the middle; else the
             // middle of the run, which for a ball is its equator, between two slices.
             let height = |&(a, b): &(usize, usize)| match (a == 0, b == last) {
                 (true, true) => middle,
-                (true, false) => lo,
-                (false, true) => hi,
+                (true, false) => level(lo, base_under(heights[b]).clamp(lo, heights[b])),
+                (false, true) => level(hi, top_over(heights[a]).clamp(heights[a], hi)),
                 (false, false) => (heights[a] + heights[b]) / 2.0,
             };
             Ok(runs.iter().map(height).min_by(|a, b| (a - middle).abs().total_cmp(&(b - middle).abs())).unwrap_or(middle))
@@ -337,10 +350,10 @@ mod tests {
         let h = sample_heights(&b, 4);
         assert_eq!(h, vec![2.5, 7.5, 12.5, 17.5]);
         // A ball: fullest in the two middle slices, so its equator between them.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 9, 9, 3]).unwrap(), 10.0);
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 5, 9, 3]).unwrap(), 12.5);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 9, 9, 3], |_| 0.0, |_| 20.0).unwrap(), 10.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 5, 9, 3], |_| 0.0, |_| 20.0).unwrap(), 12.5);
         // Two separate widest places: the one nearer the middle.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 9, 3, 9]).unwrap(), 7.5);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[3, 9, 3, 9], |_| 0.0, |_| 20.0).unwrap(), 7.5);
     }
 
     #[test]
@@ -348,19 +361,35 @@ mod tests {
         let b = cube();
         let h = sample_heights(&b, 4);
         // A cone standing on its base.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1]).unwrap(), 0.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1], |_| 0.0, |_| 20.0).unwrap(), 0.0);
         // Upside down.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[1, 3, 6, 9]).unwrap(), 20.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[1, 3, 6, 9], |_| 0.0, |_| 20.0).unwrap(), 20.0);
         // A prism, the same all the way up: the middle.
-        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 9, 9, 9]).unwrap(), 10.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 9, 9, 9], |_| 0.0, |_| 20.0).unwrap(), 10.0);
+    }
+
+    #[test]
+    fn a_base_tilted_or_crowned_a_little_parts_where_all_of_it_has_started() {
+        let b = cube();
+        let h = sample_heights(&b, 4);
+        // A cone whose base rises 0.5 mm from one side to the other (#27): where the base is
+        // highest, not at its lowest spot, where the plane would only touch it.
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1], |_| 0.5, |_| 20.0).unwrap(), 0.5);
+        // Upside down, its top dips 0.5 mm.
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[1, 3, 6, 9], |_| 0.0, |_| 19.5).unwrap(), 19.5);
+        // Within LEVEL of the extreme: level, the rest is the mesh.
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1], |_| 0.004, |_| 20.0).unwrap(), 0.0);
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[1, 3, 6, 9], |_| 0.0, |_| 19.996).unwrap(), 20.0);
+        // Never past the widest stretch's own slices.
+        assert_eq!(parting_height(Parting::Widest, &b, &h, &[9, 6, 3, 1], |_| 4.0, |_| 20.0).unwrap(), 2.5);
     }
 
     #[test]
     fn a_given_height_is_measured_from_the_base_and_checked() {
         let b = Bounds { min: [0.0, 0.0, 5.0], max: [1.0, 1.0, 25.0] };
-        assert_eq!(parting_height(Parting::Height(4.0), &b, &[], &[]).unwrap(), 9.0);
-        assert!(parting_height(Parting::Height(21.0), &b, &[], &[]).is_err());
-        assert_eq!(parting_height(Parting::Middle, &b, &[], &[]).unwrap(), 15.0);
+        assert_eq!(parting_height(Parting::Height(4.0), &b, &[], &[], |_| 5.0, |_| 25.0).unwrap(), 9.0);
+        assert!(parting_height(Parting::Height(21.0), &b, &[], &[], |_| 5.0, |_| 25.0).is_err());
+        assert_eq!(parting_height(Parting::Middle, &b, &[], &[], |_| 5.0, |_| 25.0).unwrap(), 15.0);
     }
 
     #[test]

@@ -37,7 +37,43 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   and vents clear of the key places too.
 - **Checks**: where the halves would lock on the casting (**undercuts**, with which half and
   where), and how much of the part has too little **draft**. *Show draft* colours the part.
+  A parting that would leave a part's cavity closed inside one half is refused.
 - **Lay out for printing** turns the top half over beside the bottom one.
+
+### A mesh as the part
+
+A mesh body (an inserted STL, OBJ or 3MF) can be picked like any other part. The mold is cut with a
+copy of it made into a solid with the same flat facets; the mesh stays as it is, and the result says
+it was a mesh, with its triangles and size: check the size if the file had no units.
+
+Measured with SolidCraft 0.68.0 on one computer busy with other work, with our own test mesh (a sphere
+on a foot, 30 x 30 x 37 mm) and the default settings. A preview takes as long as the run.
+
+| Triangles | What happens |
+|---|---|
+| 800 | made in 1 s |
+| 5,000 | made in 6 s |
+| 9,800 | made in 13 s |
+| 16,380 | made in 34 s |
+| 20,000 | refused at once, nothing is changed |
+
+The limit is what SolidCraft hands a plugin of one body: 16,384 triangles and 8,192 corners. A closed
+mesh in one piece with no hole through it reaches the corners first, at 16,380 triangles. Over the
+limit, two commands get the mesh ready:
+
+1. **Reduce Mesh** (`mesh.reduce`), to 8,000 triangles (our choice: about half the limit, so a run
+   takes about 10 s). It makes a new body, `<name> Reduced`, and leaves the full mesh. Look the
+   reduced one over: fine detail can go.
+2. **Convert Mesh** (`mesh.convert`) on `<name> Reduced`, which makes it a solid. Pick that.
+
+Also refused: a mesh that is not closed (Convert Mesh with Repair on closes its holes), one whose
+parts only touch along an edge (repairing that one can lose volume: join the parts or move them apart
+in a mesh editor), one with no thickness (thicken it in a mesh editor), and one of several separate
+surfaces, apart or one inside another: the mold has one spout a part, so the other pieces would be
+sealed in. Join them in a mesh editor, or insert each as its own file and pick them all. A figure
+nearly always has undercuts, and two rigid halves lock on them: read the undercut note.
+
+The mesh can be in a component, turned or moved any way, and that component can be the active one.
 
 ## Injection mold
 
@@ -158,16 +194,29 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
 
 - **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold; the
   silicone is a body of its own and its volume gives the **ml and grams to mix**.
-- **Layer built by**: SolidCraft's exact **offset** of the part (smooth), or **stacked outlines**
-  grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
-  through the part are filled), which works on any part. **Automatic** uses the offset unless the part
-  has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
-  **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
-  more of the run's 256 host calls and is checked against them, refusing with the fix if too few would
-  remain). **Smooth the stacked layer** lofts each band between slab sections resampled at equal
-  angles round the part's middle (a simple two-section loft per band, joined), turning the steps into
-  a smooth skin; a slab with several loops or a loop that is not star-shaped around the middle falls
-  back to the steps with a note.
+- **Layer built by**: SolidCraft's exact **offset** of the part (smooth); **stacked outlines**
+  grown from the part's mesh (cells about r/8, at least 0.3 mm, capped at r/3 for large parts;
+  padded so the layer is never thinner than the requested thickness, though it can come out a
+  couple of cells thicker; holes through the part are filled), which works on any part;
+  **smooth / loft**: the stacked outlines lofted smooth in short runs (a few percent fewer host
+  calls than a step layer: 128 against 133 at standard density on the 30 x 20 x 10 block, 180
+  against 193 at high density), refusing before editing when the slab outlines cannot be lofted
+  within tolerance (several loops at one height, or a change too sharp between slabs; use Stacked
+  outlines for steps there); or the **simplified prism**: one extruded shadow of the part, grown by
+  the layer thickness, built from a handful of host calls (37 against 133 for the stacked outlines
+  on that block). The prism keeps the layer at the part's widest silhouette and uses more silicone
+  where the part narrows or is hollow (it takes no picked support or insert faces).
+  **Automatic** uses the offset unless the part has faces from a mesh, a hollow curve tighter than
+  the layer, or more than 100 faces (where the kernel's round offset gets slow or refuses), and then
+  uses the stacked outlines. **Stacked slabs density** is **standard** (20 slabs) or **high** (32
+  slabs, finer steps; it costs more of the run's 256 host calls and is checked against them, refusing
+  with the fix if too few would remain). **Smooth the stacked layer** on Stacked outlines does the
+  same lofting; it samples the slab sections at equal angles in short runs of up to four sections
+  round the part's middle for convex loops, and **for concave loops always** (over 3% under the
+  convex hull) round each loop's own centroid, or at equal arc length round its perimeter when
+  the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned to the one
+  below and every chord is checked against the raw slab loop, so a shape that would be cut
+  inside the layer falls back to the steps with a note.
 - **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
   curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
@@ -274,6 +323,7 @@ sand casting and small injection molds.
   roughly. Check the undercut report.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
+- Only the casting mold makes a mesh into a solid. For the other tools, run Convert Mesh first.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
   thin features can be missed.
 - Slides have an angle pin hole and a heel, but no wear plates or gib rails; lifters sit in a

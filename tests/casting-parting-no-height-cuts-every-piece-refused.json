@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "two-pieces-apart.sc",
+  "params": {"parting": "height", "parting_height": 0},
+  "expect": {"error": "invalid_input", "message": "no height cuts through every piece"}
+}
