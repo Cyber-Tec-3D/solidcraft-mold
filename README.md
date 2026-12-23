@@ -147,6 +147,17 @@ The mesh can be in a component, turned or moved any way, and that component can 
   plate; bolts, ejector pins and cooling lines go on through; guide pins join the plates, one off
   the pattern; each insert is held by two screws from the back, and pry slots part the plates.
   What you print the inserts in is up to you. Not yet with side actions.
+- **Changeable core**: the core insert in two, a fixed core and a **core block** round one detail
+  (a text, a logo, a hole or no hole) that drops into a pocket through the fixed core from the
+  back, so the detail changes by swapping the block, not the mold. Pick a body (a box, say) whose
+  size marks the region; the block is the core inside it, from the back up to the parting, with
+  a flange at its back that reaches further one way, so it goes in one way only, and two tapping
+  holes for screws from behind (with the holder, through its B plate). Pick **variants**, other
+  versions of the part drawn where it is and changed only in the region below the parting, and
+  each gets a block of its own for the same pocket, set out beside the mold. One part, one
+  cavity, split flat. Refused, with the fix: a region too near the insert's edge, a cooling line,
+  bolt or key under it, screws that would reach the part, and a variant changed anywhere else.
+  The reply notes where the block's sides meet the part (they leave a fine line there).
 - **Insert molding**: pick a metal part (a nut, a disc) as the **Insert**, placed in the part
   where it goes, and the plastic is molded round it. The mold seats the insert, closes on its bare
   faces and fills its holes, so plastic stays out of a thread; the shot leaves the metal out. It

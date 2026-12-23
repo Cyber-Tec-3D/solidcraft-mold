@@ -1,0 +1,43 @@
+{
+  "entry": "injection-mold",
+  "design": "tag-with-core-variants.sc",
+  "params": {
+    "body": [
+      "Tag"
+    ],
+    "core_block": true,
+    "core_region": [
+      "Core region"
+    ],
+    "parting": "widest",
+    "cooling": false,
+    "press_frame": true,
+    "frame_length": 150,
+    "frame_width": 80,
+    "holder": true,
+    "core_variants": [
+      "Tag plain"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "core_block": {
+          "variants": [
+            "Core block 2"
+          ],
+          "screws": 2
+        },
+        "holder": {
+          "screws": [
+            2,
+            2
+          ]
+        }
+      }
+    },
+    "model": {
+      "body_count": 12
+    }
+  }
+}

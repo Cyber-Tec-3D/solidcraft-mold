@@ -946,6 +946,91 @@
                 "eq": true
               }
             },
+            "core_block": {
+              "type": "boolean",
+              "title": "Changeable core",
+              "description": "Splits the core insert: a core block round one detail (a text, a logo, a hole) drops into a pocket in the fixed core from the back, so the detail changes by swapping the block, not the mold. One part, one cavity, a flat parting. Metal or printed inserts.",
+              "default": false,
+              "x-solidcraft-section": "Changeable core"
+            },
+            "core_region": {
+              "type": "array",
+              "title": "Core region",
+              "description": "A body (a box, say) whose size marks the region round the detail, seen along the opening direction. The core block is the core inside it, from the back up to the parting.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "accept": [
+                  "body"
+                ],
+                "version": 1
+              },
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_variants": {
+              "type": "array",
+              "title": "Variants",
+              "description": "Other versions of the part, drawn where it is and changed only inside the region below the parting: each gets a core block of its own for the same pocket, set out beside the mold. Up to 3. Left empty, one block.",
+              "maxItems": 3,
+              "x-solidcraft-selection": {
+                "accept": [
+                  "body"
+                ],
+                "version": 1
+              },
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_clearance": {
+              "type": "number",
+              "title": "Room round the core block",
+              "description": "Each side, in its pocket. More for a 3D-printed block: measure it from a test print.",
+              "default": 0.05,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_flange": {
+              "type": "number",
+              "title": "Flange",
+              "description": "How far the flange at the block's back reaches past it: twice that on one side, so the block goes in one way only.",
+              "default": 3,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_screws": {
+              "type": "boolean",
+              "title": "Screw holes",
+              "description": "Tapping holes in the block's back, for screws from behind (with the holder, through its B plate).",
+              "default": true,
+              "x-solidcraft-visible-when": {
+                "field": "core_block",
+                "eq": true
+              }
+            },
+            "core_screw_diameter": {
+              "type": "number",
+              "title": "Core block screw diameter",
+              "description": "3 mm for M3 screws: the tapping holes are 0.8 of it, 1.5 times it deep.",
+              "default": 3,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_screws",
+                "eq": true
+              }
+            },
             "mold_base": {
               "type": "boolean",
               "title": "Build a mold base",
