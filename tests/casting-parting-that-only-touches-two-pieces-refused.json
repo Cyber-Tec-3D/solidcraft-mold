@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "two-balls-in-one-body.sc",
+  "params": {"parting": "height", "parting_height": 16, "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {"error": "invalid_input", "message": "only touches a piece of it"}
+}

@@ -37,6 +37,7 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   and vents clear of the key places too.
 - **Checks**: where the halves would lock on the casting (**undercuts**, with which half and
   where), and how much of the part has too little **draft**. *Show draft* colours the part.
+  A parting that would leave a part's cavity closed inside one half is refused.
 - **Lay out for printing** turns the top half over beside the bottom one.
 
 ### A mesh as the part

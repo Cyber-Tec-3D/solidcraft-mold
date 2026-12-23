@@ -1,0 +1,18 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-cubes-at-two-heights.sc",
+  "params": {"body": [{"type": "body", "name": "Low"}, {"type": "body", "name": "Sunk in"}], "parting": "height", "parting_height": 10, "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {
+    "reply": {"result": {"block_mm": [49, 49, 59], "parting_plane": {"origin": [12.5, 12.5, 10], "normal": [0, 0, 1]}}},
+    "model": {
+      "body_count": 5,
+      "bodies": [
+        {"name": "Mold top", "closed": true, "volume_mm3": 77962.0},
+        {"name": "Mold bottom", "closed": true, "volume_mm3": 48822.0},
+        {"name": "Sunk in", "closed": true, "volume_mm3": 8000.0, "measured_by": "mesh"},
+        {"name": "High", "closed": true, "volume_mm3": 8000.0, "measured_by": "mesh"},
+        {"name": "Low", "closed": true, "volume_mm3": 8000.0, "measured_by": "mesh"}
+      ]
+    }
+  }
+}
