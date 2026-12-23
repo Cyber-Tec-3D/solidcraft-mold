@@ -1,0 +1,9 @@
+{
+  "entry": "color-amounts",
+  "design": "checkers-piece.sc",
+  "params": {},
+  "expect": {
+    "reply": {"result": {"pieces": 1, "extra_percent": 10, "piece_cm3": 4.69, "mix_cm3": 5.15, "resin_g": 5.57, "mica_g": [0.02, 0.03]}},
+    "model": {"body_count": 1}
+  }
+}

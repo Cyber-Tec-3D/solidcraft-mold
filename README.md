@@ -309,6 +309,15 @@ neck up.
 It refuses a bottle with its neck at the low end of the axis given, one open through its middle
 (a tube), an opening direction along the axis, and a flash pocket deeper than half the wall.
 
+## Color amounts
+
+A job sheet, not a mold: **Color Amounts** (the `color-amounts` entry, on the Mold tab) measures
+the part and says how much resin to mix for a number of pieces, with 10% extra, and how much mica,
+dye or metal powder goes in, with the source of each number. Metal powder takes room the resin
+would fill, so there is less resin. It changes nothing in the design. The help page,
+[Adding color, and mold release](docs/color-and-release.md#color-amounts-in-moldcraft), says how
+to use the color and what is safe; your own resin's data sheet wins.
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
