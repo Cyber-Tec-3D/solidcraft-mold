@@ -1,0 +1,24 @@
+{
+  "entry": "blow-mold",
+  "design": "travel-bottle.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Blow mold half A and B for Travel bottle, a 74.88 x 74.88 x 107.72 mm block, opening along X.",
+        "hollow": true,
+        "capacity_ml": 90.291,
+        "plastic_cm3": 17.803,
+        "blow_up_ratio": 2.201,
+        "opens_along": "X",
+        "keys": 3,
+        "bolt_holes": 4,
+        "vents": 2,
+        "cooling_lines": 2
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
