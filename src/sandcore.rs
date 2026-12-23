@@ -46,6 +46,11 @@ const BEHIND: f64 = 0.05;
 /// How close to the hole's ends its wall is checked for openings (mm). The part's own end faces lie at
 /// the ends, and the hole's length is read to a millionth: this is well clear of that.
 const NEAR_END: f64 = 0.001;
+/// How far a print's seat stays off what is in front of the hole (mm), so that whether one that just
+/// touches it is taken does not hang on rounding.
+const HAIR: f64 = 1e-4;
+/// How far past the hole's ends the way is checked for the prints (mm): the end faces lie at the ends.
+const PAST_END: f64 = 0.02;
 /// The least the dialog takes for these (mm, as in plugin.json): no message names a smaller one.
 const LEAST_CLEARANCE: f64 = 0.05;
 const LEAST_VENT: f64 = 0.5;
@@ -181,7 +186,13 @@ impl Hole {
     }
     /// The hole on the axis measured from its wall: `inspect.holes` rounds to six places, which on a
     /// slanted hole puts the core a hair into the part.
-    fn exact(self, wall: &Value) -> Hole {
+    ///
+    /// `faces` are the ones SolidCraft found at the point picked and at [`Hole::inside`] it. It looks for
+    /// them on facets, so on a thin wall it can give the part's outside: only one with the hole's own
+    /// diameter counts.
+    fn exact(self, faces: &[Value]) -> Hole {
+        let own = |f: &&Value| f["round"] == "cylinder" && f["diameter"].as_f64().is_some_and(|d| (d - self.diameter).abs() < 1e-4);
+        let Some(wall) = faces.iter().find(own) else { return self };
         let (Some(axis), Some(centre), Some(diameter)) = (host::triple(&wall["axis"]), host::triple(&wall["center"]), wall["diameter"].as_f64()) else {
             return self;
         };
@@ -189,6 +200,18 @@ impl Hole {
         let axis = if dot(axis, self.axis) < 0.0 { axis.map(|x| 0.0 - x) } else { axis };
         let t = dot(sub(self.start, centre), axis);
         Hole { start: [0, 1, 2].map(|i| centre[i] + t * axis[i]), axis, diameter, ..self }
+    }
+    /// The point a hundredth of the radius inside the hole's wall, beside `point`: far enough for its
+    /// nearest facet to be the wall's, and near enough for SolidCraft to find a face there.
+    fn inside(&self, point: V3) -> V3 {
+        let (t, off) = along(sub(point, self.start), self.axis);
+        let (middle, share) = (self.at(t), 0.99 * self.diameter / 2.0 / off.max(1e-9));
+        [0, 1, 2].map(|i| middle[i] + share * (point[i] - middle[i]))
+    }
+    /// Whether the point is on the hole's wall, clear of its ends: not just near it, on another face.
+    fn on_wall(&self, point: V3) -> bool {
+        let (t, off) = along(sub(point, self.start), self.axis);
+        (off - self.diameter / 2.0).abs() < 0.001 && t > 0.001 && t < self.depth - 0.001
     }
     fn at(&self, t: f64) -> V3 {
         [0, 1, 2].map(|i| self.start[i] + t * self.axis[i])
@@ -215,10 +238,18 @@ impl Hole {
     /// Whether the hole's wall is open anywhere from `from` to `to` along it: some surface of the part
     /// goes from the wall out through the cylinder just behind it. The wall's own triangles stay
     /// inside that cylinder, so however small the opening is against the hole, it shows.
+    ///
+    /// Only a triangle's corners are on the part's surface: between them, one on a round outside can
+    /// sag through a thin wall. An opening starts at the wall, so one of the triangles that cross has a
+    /// corner no further out than the cylinder; the outside's have none.
     fn opens(&self, mesh: &Mesh, from: f64, to: f64) -> bool {
         let radius = self.diameter / 2.0 + BEHIND;
         mesh.triangles.iter().any(|t| {
-            let seen = seen_along(t.map(|i| sub(mesh.points[i], self.start)), self.axis, from, to, None);
+            let t = t.map(|i| sub(mesh.points[i], self.start));
+            if t.iter().all(|&p| along(p, self.axis).1 > radius) {
+                return false;
+            }
+            let seen = seen_along(t, self.axis, from, to, None);
             seen.iter().any(|&p| dot(p, p) > radius * radius) && comes_within(&seen, self.axis, radius)
         })
     }
@@ -227,30 +258,33 @@ impl Hole {
         let inset = end_inset(self);
         self.opens(mesh, NEAR_END, inset) || self.opens(mesh, self.depth - inset, self.depth - NEAR_END)
     }
-    /// How much of the way from `from` to `to` along the axis is clear of the part within `radius`:
-    /// `None` when all of it is, else the length up to the first thing met. Outside the hole both
-    /// ways: `far` looks past its far end, else before its start. `flat` is the seat's flat: how far
-    /// it is from the axis, and the clearance; past the print's round collar nothing beyond it counts.
-    fn clear_length(&self, mesh: &Mesh, far: bool, from: f64, to: f64, radius: f64, flat: Option<(f64, f64)>) -> Option<f64> {
+    /// The longest core print (mm, in whole tenths) whose seat is clear of the part, when one of `print`
+    /// is not: `None` when it is. `far` looks past the hole's far end, else before its start. `flat` is
+    /// how far the seat's flat is from the axis: past the print's round collar nothing beyond it counts.
+    fn longest_print(&self, mesh: &Mesh, far: bool, print: f64, clearance: f64, flat: Option<f64>) -> Option<f64> {
         let (origin, axis) = if far { (self.at(self.depth), self.axis) } else { (self.start, self.axis.map(|x| -x)) };
         let [_, _, w] = self.directions();
-        let hit = |end: f64| {
+        let radius = self.diameter / 2.0 + clearance;
+        let hits = |print: f64| {
+            let end = print + clearance + HAIR;
             // The flat starts a share of the print along, so a shorter print has it sooner.
-            let round = flat.map_or(end, |(_, clearance)| COLLAR * (end - clearance) + clearance);
+            let round = flat.map_or(end, |_| COLLAR * print + clearance);
             mesh.triangles.iter().any(|t| {
                 let t = t.map(|i| sub(mesh.points[i], origin));
-                meets(t, axis, from, round, radius, None) || flat.is_some_and(|(depth, _)| meets(t, axis, round.max(from), end, radius, Some((w, depth))))
+                meets(t, axis, PAST_END, round, radius, None) || flat.is_some_and(|depth| meets(t, axis, round, end, radius, Some((w, depth))))
             })
         };
-        if !hit(to) {
+        if !hits(print) {
             return None;
         }
-        let (mut lo, mut hi) = (from, to);
-        for _ in 0..12 {
-            let mid = (lo + hi) / 2.0;
-            if hit(mid) { hi = mid } else { lo = mid }
+        // The same question as for `print` itself, so the length found is one that is then taken, and
+        // a tenth more is not.
+        let (mut fits, mut too_long) = (0u64, (print * 10.0).ceil() as u64);
+        while too_long - fits > 1 {
+            let mid = fits + (too_long - fits) / 2;
+            if hits(mid as f64 / 10.0) { too_long = mid } else { fits = mid }
         }
-        Some(lo)
+        Some(fits as f64 / 10.0)
     }
 }
 
@@ -330,7 +364,8 @@ fn least_print(diameter: f64, hole: f64, o: &Options) -> f64 {
         }
     }
     let least = flat_print(o.clearance).max((length - hole) / 2.0);
-    ((least * 10.0).floor() + 1.0) / 10.0
+    // A whole tenth is enough, but for the last digits of the sum.
+    (least * 10.0 - 1e-9).ceil() / 10.0
 }
 
 /// The print length whose flat is just too short to stop the core going in the wrong way.
@@ -609,12 +644,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.0, "Reading the hole")?;
     let (min, max, _) = host::solid_box(part)?;
     let hole = find_hole(&run("inspect.holes", json!({"body": part}))?, part, *point).map_err(|e| invalid("hole_face", e))?;
-    let wall = &run("inspect.measure", json!({"items": [{"type": "face", "body": part, "point": point}]}))?["items"][0];
+    let at = |p: V3| json!({"type": "face", "body": part, "point": p});
+    let measured = run("inspect.measure", json!({"items": [at(*point), at(hole.inside(*point))]}))?;
+    let faces = measured["items"].as_array().map_or(&[][..], |f| f);
     // A point on the end face can be close enough to the wall to find the hole.
-    if wall["round"] != "cylinder" {
+    if !hole.on_wall(*point) && faces.first().is_none_or(|f| f["round"] != "cylinder") {
         return Err(invalid("hole_face", "that face is not a round wall: pick the round wall inside the hole"));
     }
-    let hole = hole.exact(wall);
+    let hole = hole.exact(faces);
     let p = Plan::new(hole.diameter, hole.depth, o)?;
     let mut mesh = host::part_mesh(part, min, max)?;
     // Its box is made to fit the body's, which moves a round part that stands aslant by more than the
@@ -623,13 +660,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     check_ends(&hole, part, &mesh)?;
     let mut shortest: Option<(f64, V3)> = None;
     for far in [false, true] {
-        // The part's own end face lies at 0: look from just past it.
-        let flat = far.then_some((p.flat() + p.clearance, p.clearance));
-        if let Some(clear) = hole.clear_length(&mesh, far, 0.02, p.print + p.clearance, p.r + p.clearance, flat) {
-            let room = ((clear - p.clearance) * 10.0).floor() / 10.0;
-            if shortest.is_none_or(|s| room < s.0) {
-                shortest = Some((room, hole.at(if far { hole.depth } else { 0.0 }).map(r)));
-            }
+        let flat = far.then_some(p.flat() + p.clearance);
+        if let Some(room) = hole.longest_print(&mesh, far, p.print, p.clearance, flat)
+            && shortest.is_none_or(|s| room < s.0)
+        {
+            shortest = Some((room, hole.at(if far { hole.depth } else { 0.0 }).map(r)));
         }
     }
     if let Some((room, at)) = shortest {
@@ -1048,6 +1083,10 @@ mod tests {
         assert!(refusal(plan(16.0, 60.0, json!({"wall": 5}))).contains("at least 9.4 mm"));
         assert!(refusal(plan(16.0, 5.0, json!({"print_length": 2}))).starts_with("key_diameter"));
         assert!(refusal(plan(16.0, 1.0, json!({"print_length": 1}))).starts_with("bolt_diameter"));
+        // A bolt hole and what is round it take 3.4 + 1.5 mm: 0.9 and two prints of 2 mm, no more.
+        let e = refusal(plan(16.0, 0.9, json!({"print_length": 1, "keys": false})));
+        assert!(e.contains("the core prints at least 2 mm"), "{e}");
+        assert!(plan(16.0, 0.9, json!({"print_length": 2, "keys": false})).is_ok());
         // The review's 0.6 mm hole: 0.045 mm is the most it takes, and the dialog starts at 0.05.
         for clearance in [0.05, 0.2] {
             let e = refusal(plan(0.6, 5.0, json!({"print_clearance": clearance})));
@@ -1235,13 +1274,31 @@ mod tests {
         let six = |v: V3| v.map(|x| (x * 1e6).round() / 1e6);
         let rounded = Hole { start: six(real.start), axis: unit(six(axis)), ..real };
         // Measured the other way round, from the middle of the wall.
-        let wall = json!({"axis": axis.map(|x| -x), "center": real.at(30.0), "diameter": 16.0});
-        let got = rounded.exact(&wall);
+        let wall = json!({"round": "cylinder", "axis": axis.map(|x| -x), "center": real.at(30.0), "diameter": 16.0});
+        // The outside of a 0.1 mm wall, a little off the hole's middle, given for the point picked.
+        let outside = json!({"round": "cylinder", "axis": axis, "center": [3.0, 4.05, 5.0], "diameter": 16.2});
+        let got = rounded.exact(&[outside.clone(), wall]);
         for i in 0..3 {
             near(got.start[i], real.start[i], 1e-9);
             near(got.at(60.0)[i], real.at(60.0)[i], 1e-9);
         }
-        assert_eq!(rounded.exact(&Value::Null), rounded);
+        assert_eq!(rounded.exact(&[outside]), rounded);
+        assert_eq!(rounded.exact(&[]), rounded);
+    }
+
+    #[test]
+    fn the_wall_is_looked_for_from_just_inside_the_hole() {
+        for point in [[0.0, 8.0, 30.0], [0.0, 8.1, 30.0], [0.0, 7.95, 30.0]] {
+            let p = bore().inside(point);
+            near(p[0], 0.0, 1e-12);
+            near(p[1], 7.92, 1e-12);
+            near(p[2], 30.0, 1e-12);
+        }
+        assert!(bore().on_wall([0.0, 8.0, 30.0]));
+        // Beside the wall on the end face, on its rim, and on the outside of a 0.06 mm wall.
+        for point in [[8.1, 0.0, 60.0], [8.0, 0.0, 60.0], [8.06, 0.0, 30.0]] {
+            assert!(!bore().on_wall(point), "{point:?}");
+        }
     }
 
     #[test]
@@ -1255,38 +1312,65 @@ mod tests {
 
     #[test]
     fn the_part_in_front_of_a_hole_stops_the_print() {
+        let longest = |m: &Mesh, far, print| bore().longest_print(m, far, print, 0.2, None);
         // A plate 10 to 14 mm past the hole's far end, over the axis but with no corner near it.
         let plate = cuboid([-40.0, -40.0, 70.0], [40.0, 40.0, 74.0]);
-        near(bore().clear_length(&plate, true, 0.02, 50.0, 8.2, None).unwrap(), 10.0, 0.05);
-        assert_eq!(bore().clear_length(&plate, true, 0.02, 9.0, 8.2, None), None);
-        assert_eq!(bore().clear_length(&plate, false, 0.02, 50.0, 8.2, None), None);
+        // The seat is 0.2 mm longer than the print, and may not touch: 9.8 mm is too long.
+        assert_eq!(longest(&plate, true, 50.0), Some(9.7));
+        assert_eq!(longest(&plate, true, 9.7), None);
+        assert_eq!(longest(&plate, false, 50.0), None);
         // Beside the print: 8.5 mm off the axis is clear, 8.1 mm is not.
         for (x, hit) in [(8.5, false), (8.1, true)] {
             let post = cuboid([x, -30.0, 61.0], [40.0, 30.0, 200.0]);
-            assert_eq!(bore().clear_length(&post, true, 0.02, 50.0, 8.2, None).is_some(), hit);
+            assert_eq!(longest(&post, true, 50.0).is_some(), hit);
         }
         // The hole's own end face, at 0, is not in the way.
         let face = cuboid([-40.0, -40.0, 50.0], [40.0, 40.0, 60.0]);
-        assert_eq!(bore().clear_length(&face, true, 0.02, 50.0, 8.2, None), None);
+        assert_eq!(longest(&face, true, 50.0), None);
+    }
+
+    /// However long the print asked for, the length named is taken, and a tenth more is not.
+    #[test]
+    fn the_print_length_named_is_the_longest_that_fits() {
+        // The review's shelf, 3.702 mm past the end: 2.7 mm and a 1 mm clearance leave 0.002 mm.
+        let shelf = cuboid([-40.0, -40.0, 63.702], [40.0, 40.0, 70.0]);
+        assert_eq!(bore().longest_print(&shelf, true, 50.8, 1.0, Some(6.6)), Some(2.7));
+        for gap in [0.1, 0.9, 1.25, 3.0, 3.702, 3.7003, 20.001, 47.3] {
+            let shelf = cuboid([-40.0, -40.0, 60.0 + gap], [40.0, 40.0, 120.0]);
+            for clearance in [0.05, 0.2, 1.0] {
+                for print in [50.8, 50.85, 152.4, 3000.0] {
+                    let longest = |print: f64| bore().longest_print(&shelf, true, print, clearance, Some(5.6 + clearance));
+                    let room = longest(print).unwrap();
+                    assert!(room == 0.0 || longest(room).is_none(), "{gap} {clearance} {print}: {room}");
+                    assert!(longest(room + 0.1).is_some(), "{gap} {clearance} {print}: {room}");
+                    // Moving the part by a rounding error, as a turned component does, changes nothing.
+                    for off in [-1e-9, 1e-9] {
+                        let mut moved = shelf.clone();
+                        moved.translate([0.0, 0.0, off]);
+                        assert_eq!(bore().longest_print(&moved, true, print, clearance, Some(5.6 + clearance)), Some(room), "{gap} {clearance} {print}");
+                    }
+                }
+            }
+        }
     }
 
     /// The 16 mm bore's seat has its flat 5.8 mm from the axis, towards -X on an upright hole. With
     /// 50.8 mm prints it starts 12.7 + 0.2 mm past the hole's far end.
     #[test]
     fn a_part_beside_the_flat_does_not_stop_the_print() {
-        let clear = |far, x: [f64; 2], z: [f64; 2]| {
+        let longest = |far: bool, x: [f64; 2], z: [f64; 2]| {
             let m = cuboid([x[0], -2.0, z[0]], [x[1], 2.0, z[1]]);
-            bore().clear_length(&m, far, 0.02, 51.0, 8.2, far.then_some((5.8, 0.2)))
+            bore().longest_print(&m, far, 50.8, 0.2, far.then_some(5.8))
         };
         // A ledge 20 mm past the end: 1.2 mm off the flat it is clear, 0.1 mm over it it is not.
-        assert_eq!(clear(true, [-21.0, -7.0], [80.0, 85.0]), None);
-        near(clear(true, [-21.0, -5.7], [80.0, 85.0]).unwrap(), 20.0, 0.05);
+        assert_eq!(longest(true, [-21.0, -7.0], [80.0, 85.0]), None);
+        assert_eq!(longest(true, [-21.0, -5.7], [80.0, 85.0]), Some(19.7));
         // On the round side, and at the end without a flat, the same ledge is in the way.
-        near(clear(true, [7.0, 21.0], [80.0, 85.0]).unwrap(), 20.0, 0.05);
-        near(clear(false, [-21.0, -7.0], [-25.0, -20.0]).unwrap(), 20.0, 0.05);
+        assert_eq!(longest(true, [7.0, 21.0], [80.0, 85.0]), Some(19.7));
+        assert_eq!(longest(false, [-21.0, -7.0], [-25.0, -20.0]), Some(19.7));
         // 10 to 11 mm past the end it meets the round collar. The collar of a 39.2 mm print, 9.8 mm
-        // and the clearance, ends just before it: that print is the longest that fits.
-        near(clear(true, [-21.0, -7.0], [70.0, 71.0]).unwrap(), 39.4, 0.05);
+        // and the clearance, ends just at it: a tenth less is the longest that fits.
+        assert_eq!(longest(true, [-21.0, -7.0], [70.0, 71.0]), Some(39.1));
     }
 
     /// The wall of a hole as SolidCraft gives it: flat strips whose corners are on the circle.
@@ -1320,6 +1404,19 @@ mod tests {
         // The part's outside, beyond the wall, is no opening.
         let outside = Mesh::merged(&[whole, cuboid([-20.0, -20.0, 0.0], [20.0, 20.0, 60.0])]);
         assert!(!bore().opens(&outside, 0.1, 59.9));
+    }
+
+    /// A tube with a 0.1 mm wall: the flat strips of its outside, corners at 50.1 mm, sag to 49.7 mm,
+    /// through the wall and into the hole. They are no opening; a 1 mm hole through the wall is.
+    #[test]
+    fn a_thin_walls_outside_is_no_opening() {
+        let hole = Hole { diameter: 100.0, depth: 200.0, ..bore() };
+        let tube = Mesh::merged(&[wall(&hole, 60), wall(&Hole { diameter: 100.2, ..hole }, 24)]);
+        assert!(!hole.opens(&tube, 0.1, 199.9) && !hole.opens_at_an_end(&tube));
+        let pin = Mesh::merged(&[tube.clone(), cuboid([-0.5, 49.99, 99.5], [0.5, 50.1, 100.5])]);
+        assert!(hole.opens(&pin, 0.1, 199.9));
+        let notched = Mesh::merged(&[tube, cuboid([49.9, -2.0, 199.92], [50.2, 2.0, 201.0])]);
+        assert!(hole.opens_at_an_end(&notched));
     }
 
     /// The end face goes out from the wall at the very end, and is no opening; a notch in it is, however
