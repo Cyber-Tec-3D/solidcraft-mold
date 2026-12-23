@@ -48,6 +48,8 @@ const GRID: usize = 32;
 const RAYS: usize = 36;
 const SAMPLES: usize = 8;
 const OVERLAP: f64 = 0.2;
+/// How far an ejector pin keeps from the part's walls, steps and edges (#59).
+const PIN_CLEAR: f64 = 1.0;
 /// How far a cavity's pocket reaches past its outline, with several cavities.
 const POCKET: f64 = 2.5;
 /// The gate's land: how long its thin part is.
@@ -828,10 +830,35 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.5, "Cutting the ejector pin holes")?;
-    let pin_at = ejector_holes(&mold, o, per_cavity_pins, &parts, &slots, &blk, &cooling_lines, fed.sprue, plates.as_ref())?;
+    // Where lifters will likely run inside the parts (from the probe, as the turns were chosen):
+    // a pin there would go through one.
+    let mut lifted: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    if let (Some(angle), true) = (o.lifters, slider_budget > 0) {
+        let (bottom, stroke) = plates.as_ref().map_or((blk.min[2], 0.0), |p| (p.plan.retainer_bottom, p.sizes.stroke));
+        for (k, s) in slots.iter().enumerate() {
+            let (probe, _, locked) = &probes[s.part];
+            let local = &parts[s.part].local;
+            let tol = 1e-3 * probe.bounds.size(2).max(1.0);
+            for t in layout::trapped(probe, locked, 4).iter().filter(|t| !t.top) {
+                let free = free_ways(local, &t.bounds, tol);
+                if layout::outward(&lay, k, o.gate_side).into_iter().any(|w| free.contains(&s.way_to_part(w))) {
+                    continue;
+                }
+                if let Some((way, travel)) = lifter_way(local, &t.bounds, tol) {
+                    let grow = probe.bounds.size(1 - way.axis) / probe.n as f64 / 2.0;
+                    lifted.push(lifter_path(&s.bounds(&t.bounds), s.way_to_mold(way), travel, stroke, angle, grow, bottom));
+                }
+            }
+        }
+    }
+    let pin_at = ejector_holes(&mold, o, per_cavity_pins, &parts, &slots, &blk, &cooling_lines, fed.sprue, &lifted, plates.as_ref())?;
     let pins = pin_at.len();
     if pins < per_cavity_pins * n {
-        notes.push(format!("{pins} of {} ejector pins: the part's underside has no more room for them", per_cavity_pins * n));
+        notes.push(format!(
+            "{pins} of {} ejector pins: each needs a level place {} mm across under the part, clear of its walls, the sprue, the cooling channels and any lifter, and there is no more room; thinner pins may fit",
+            per_cavity_pins * n,
+            plan::round(o.ejector_diameter + 2.0 * PIN_CLEAR)
+        ));
     }
 
     step(0.6, "Splitting core from cavity")?;
@@ -1724,11 +1751,13 @@ fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, cavities
     Ok(lines)
 }
 
-/// Ejector pin holes from the bottom of the core insert up to each part's underside: where there
-/// is part all round the pin, clear of the cooling channels and the sprue, spread out; the same
-/// places on every cavity of one part. Where they were cut (u, v).
+/// Ejector pin holes from the bottom of the core insert up to each part's underside: where the
+/// whole pin and [`PIN_CLEAR`] round it are under one level face of the part (nearer a wall, the
+/// steel over the pin's edge would stop it), clear of the cooling channels, the sprue and the
+/// lifters' paths (`lifted`), spread out; the same places on every cavity of one part. Where they
+/// were cut (u, v).
 #[allow(clippy::too_many_arguments)]
-fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slots: &[Slot], blk: &Bounds, cooling: &[f64], sprue: (f64, f64), plates: Option<&Plates>) -> Result<Vec<(f64, f64)>, PluginError> {
+fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slots: &[Slot], blk: &Bounds, cooling: &[f64], sprue: (f64, f64), lifted: &[([f64; 2], [f64; 2])], plates: Option<&Plates>) -> Result<Vec<(f64, f64)>, PluginError> {
     if per_cavity == 0 {
         return Ok(Vec::new());
     }
@@ -1738,19 +1767,25 @@ fn ejector_holes(mold: &str, o: &Options, per_cavity: usize, parts: &[Part], slo
     let mut picks: Vec<Vec<usize>> = Vec::with_capacity(parts.len());
     for (p, part) in parts.iter().enumerate() {
         let survey = &part.survey;
-        let bottoms = survey.bottoms();
+        let columns = Columns::new(&part.local);
         let allowed: Vec<usize> = (0..survey.grid.columns())
-            .filter(|&c| bottoms[c].is_some() && survey.solid_around(c, d / 2.0 + 1.0))
+            .filter(|&c| {
+                let (u, v) = survey.grid.column(c);
+                columns.level_under(u, v, d / 2.0 + PIN_CLEAR, OVERLAP / 2.0).is_some()
+            })
             .filter(|&c| {
                 let (u, v) = survey.grid.column(c);
                 slots.iter().filter(|s| s.part == p).all(|s| {
                     let (mu, mv) = s.to_mold(u, v);
-                    cooling.iter().all(|&line| (mv - line).abs() > clear_cooling) && ((mu - sprue.0).powi(2) + (mv - sprue.1).powi(2)).sqrt() > d + o.sprue
+                    let r = d / 2.0 + PIN_CLEAR;
+                    lifted.iter().all(|(a, b)| mu < a[0] - r || mu > b[0] + r || mv < a[1] - r || mv > b[1] + r)
+                        && cooling.iter().all(|&line| (mv - line).abs() > clear_cooling)
+                        && ((mu - sprue.0).powi(2) + (mv - sprue.1).powi(2)).sqrt() > d + o.sprue
                 })
             })
             .collect();
         let middle = (survey.grid.bounds.mid(0), survey.grid.bounds.mid(1));
-        picks.push(survey::spread(&survey.grid, &allowed, per_cavity, middle));
+        picks.push(survey::spread(&survey.grid, &allowed, per_cavity, middle, d + 2.0 * PIN_CLEAR));
     }
     let mut cut = Vec::new();
     for s in slots {
@@ -2170,6 +2205,24 @@ fn lifter_rod(across: f64) -> f64 {
     across.clamp(2.0, 5.0)
 }
 
+/// The room (u, v) a lifter takes, seen along the pull: its head from the locked region `b` on
+/// along `way`, as far as it slides (`travel`, or what the base's `stroke` gives if more), and
+/// its rod leaning back to `bottom`. The sizes are [`lifter`]'s.
+fn lifter_path(b: &Bounds, way: Way, travel: f64, stroke: f64, angle: f64, grow_c: f64, bottom: f64) -> ([f64; 2], [f64; 2]) {
+    let (a, c) = (way.axis, 1 - way.axis);
+    let tan = angle.to_radians().tan();
+    let rod = lifter_rod(b.size(c) + 2.0 * grow_c);
+    let ext = lifter_reach(rod);
+    // Along the way it slides: the region's back, its front and the rod's back at the bottom.
+    let (back, front) = if way.sign > 0.0 { (b.min[a], b.max[a]) } else { (-b.max[a], -b.min[a]) };
+    let foot = front + ext / 2.0 - (b.max[2] - bottom) * tan - rod / 2.0 - 1.0;
+    let (from, to) = (back.min(foot), front + ext + travel.max(stroke * tan));
+    let (mut min, mut max) = ([0.0; 2], [0.0; 2]);
+    (min[a], max[a]) = if way.sign > 0.0 { (from, to) } else { (-to, -from) };
+    (min[c], max[c]) = (b.min[c] - grow_c, b.max[c] + grow_c);
+    (min, max)
+}
+
 /// Cuts a lifter out of the core: a head round the locked region `b` (in the mold), reaching on
 /// along `way` (the way it slides, in the mold), and a round rod from it down through the core's
 /// bottom, leaning back from `way` by `angle` degrees, so pushing it up slides the head along
@@ -2452,4 +2505,25 @@ struct Split {
 fn names_now() -> Result<Vec<String>, PluginError> {
     let m = run("inspect.measure", json!({"names_only": true}))?;
     Ok(m["bodies"].as_array().into_iter().flatten().filter_map(|b| b["name"].as_str().or_else(|| b.as_str()).map(str::to_string)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lifters_path_is_its_head_as_far_as_it_slides_and_its_rod_leaning_back() {
+        // A bead 20 long and 1.2 deep on a wall at +v, its lifter sliding to -v.
+        let b = Bounds { min: [-10.0, 11.8, 0.0], max: [10.0, 13.0, 2.5] };
+        let to = |sign, stroke, bottom| lifter_path(&b, Way { axis: 1, sign }, 1.7, stroke, 45.0, 0.5, bottom);
+        // Rod 5, head 6 past the bead, slides 1.7; the rod's middle 3 past the bead, straight up.
+        let (min, max) = to(-1.0, 0.0, 2.5);
+        assert!((min[0], max) == (-10.5, [10.5, 13.0]) && (min[1] - 4.1).abs() < 1e-9, "{min:?} {max:?}");
+        // Ten lower, at 45°, the rod is ten further back: to 8.8 + 10 + 2.5, and 1 more.
+        let (min, max) = to(-1.0, 0.0, -7.5);
+        assert!((min[1] - 4.1).abs() < 1e-9 && (max[1] - 22.3).abs() < 1e-9, "{min:?} {max:?}");
+        // The other way it is the mirror image; a longer stroke slides it further.
+        let (min, max) = to(1.0, 9.0, -7.5);
+        assert!((min[1] - 2.5).abs() < 1e-9 && (max[1] - 28.0).abs() < 1e-9, "{min:?} {max:?}");
+    }
 }

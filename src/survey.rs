@@ -144,16 +144,6 @@ impl Survey {
             .count();
         (count, grid)
     }
-
-    /// Whether every column within `radius` of column `c` holds material: room for an ejector
-    /// pin or a gate there.
-    pub fn solid_around(&self, c: usize, radius: f64) -> bool {
-        let (u, v) = self.grid.column(c);
-        (0..self.runs.len()).all(|d| {
-            let (a, b) = self.grid.column(d);
-            ((a - u).powi(2) + (b - v).powi(2)).sqrt() > radius || !self.runs[d].is_empty()
-        })
-    }
 }
 
 /// The heights of a mesh's level faces, lowest first, each once. A triangle is level when its corners
@@ -174,15 +164,16 @@ fn levels(local: &Mesh) -> Vec<f64> {
 }
 
 /// `count` columns spread as far apart as they go (each the farthest from those already taken,
-/// starting with the farthest from `centre`), from those `allowed`.
-pub fn spread(grid: &Grid, allowed: &[usize], count: usize, centre: (f64, f64)) -> Vec<usize> {
+/// starting with the farthest from `centre`), from those `allowed`; fewer when no more are left
+/// at least `apart` from the others.
+pub fn spread(grid: &Grid, allowed: &[usize], count: usize, centre: (f64, f64), apart: f64) -> Vec<usize> {
     let d = |a: (f64, f64), b: (f64, f64)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
     let mut taken: Vec<usize> = Vec::new();
     while taken.len() < count {
         let next = allowed
             .iter()
             .copied()
-            .filter(|c| !taken.contains(c))
+            .filter(|&c| taken.iter().all(|&t| t != c && d(grid.column(t), grid.column(c)) >= apart))
             .max_by(|&a, &b| {
                 let score = |c: usize| {
                     if taken.is_empty() {
@@ -213,7 +204,6 @@ mod tests {
         assert_eq!(s.counts(&[1.0, 5.0, 7.0]), vec![16, 16, 0]);
         assert!(s.tops().iter().all(|t| *t == Some(6.0)));
         assert!(s.undercuts(|_, _| 3.0).is_empty());
-        assert!(s.solid_around(5, 3.0));
     }
 
     #[test]
@@ -280,10 +270,12 @@ mod tests {
     fn spread_takes_far_apart_columns() {
         let grid = Grid { n: 5, bounds: Bounds { min: [0.0, 0.0, 0.0], max: [50.0, 50.0, 1.0] } };
         let all: Vec<usize> = (0..25).collect();
-        let picks = spread(&grid, &all, 4, (25.0, 25.0));
+        let picks = spread(&grid, &all, 4, (25.0, 25.0), 5.0);
         let mut corners = picks.clone();
         corners.sort();
         assert_eq!(corners, vec![0, 4, 20, 24]);
+        // Never nearer than asked: after the corners and the middle, the next would be 20 mm off.
+        assert_eq!(spread(&grid, &all, 9, (25.0, 25.0), 25.0).len(), 5);
     }
 
     #[test]

@@ -282,6 +282,53 @@ impl<'a> Columns<'a> {
         }
         hits.chunks(2).map(|p| (p[0], p[1])).collect()
     }
+
+    /// The height of the part's lowest face over (u, v), if all of the circle of `radius` round
+    /// there is under that face, level to within `tol`: no wall, step, hole or edge of the part
+    /// in the circle, however thin. Worked out on the triangles, not sampled.
+    pub fn level_under(&self, u: f64, v: f64, radius: f64, tol: f64) -> Option<f64> {
+        let h = self.runs(u, v).first()?.0;
+        let cell = |x: f64, j: usize| (((x - self.min[j]) / self.cell[j]).floor().max(0.0) as usize).min(self.n - 1);
+        let (i0, i1) = (cell(u - radius, 0), cell(u + radius, 0));
+        let (j0, j1) = (cell(v - radius, 1), cell(v + radius, 1));
+        let level = (i0..=i1).flat_map(|i| (j0..=j1).map(move |j| (i, j))).flat_map(|(i, j)| &self.cells[i * self.n + j]).all(|&k| {
+            let t = self.mesh.triangles[k as usize].map(|i| self.mesh.points[i]);
+            // All of it above the face is behind it. One that reaches the face and leaves it is
+            // where the face ends: the part's skin goes on up or down from there.
+            heights_in_circle(t, u, v, radius).is_none_or(|(lo, hi)| lo > h + tol || (lo >= h - tol && hi <= h + tol))
+        });
+        level.then_some(h)
+    }
+}
+
+/// The lowest and highest w of the piece of a triangle inside the upright cylinder of `radius`
+/// round (u, v); None if none of it is.
+fn heights_in_circle(t: [[f64; 3]; 3], u: f64, v: f64, radius: f64) -> Option<(f64, f64)> {
+    let mut at: Vec<f64> = Vec::new();
+    // The ends of the pieces of its edges inside the circle.
+    for i in 0..3 {
+        let (p, q) = (t[i], t[(i + 1) % 3]);
+        let (x, y) = (p[0] - u, p[1] - v);
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let (a, b, c) = (dx * dx + dy * dy, x * dx + y * dy, x * x + y * y - radius * radius);
+        let (from, to) = if a < 1e-18 {
+            if c < 0.0 { (0.0, 1.0) } else { continue }
+        } else {
+            let root = (b * b - a * c).max(0.0).sqrt();
+            (((-b - root) / a).max(0.0), ((-b + root) / a).min(1.0))
+        };
+        if from < to {
+            at.extend([from, to].map(|s| p[2] + s * (q[2] - p[2])));
+        }
+    }
+    // Where the triangle covers them: the circle's middle, and its lowest and highest points on
+    // the triangle's slope.
+    let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+    let slope = (n[0] * n[0] + n[1] * n[1]).sqrt();
+    let (ku, kv) = if slope > 0.0 { (radius * n[0] / slope, radius * n[1] / slope) } else { (0.0, 0.0) };
+    at.extend([-1.0, 0.0, 1.0].iter().filter_map(|s| vertical_hit(t[0], t[1], t[2], u + s * ku, v + s * kv)));
+    let lo = at.iter().copied().reduce(f64::min)?;
+    Some((lo, at.iter().copied().fold(lo, f64::max)))
 }
 
 /// Where the vertical line at (u, v) meets triangle abc, if it does (edges included).
@@ -367,6 +414,33 @@ pub mod tests {
         // Two boxes stacked with a gap: two runs.
         let two = Mesh::merged(&[m.clone(), cuboid([0.0, 0.0, 9.0], [10.0, 4.0, 10.0])]);
         assert_eq!(Columns::new(&two).runs(1.0, 1.0), vec![(2.0, 7.0), (9.0, 10.0)]);
+    }
+
+    #[test]
+    fn a_level_place_is_clear_of_walls_steps_gaps_and_slopes_however_thin() {
+        let at = |m: &Mesh, u: f64, v: f64| Columns::new(m).level_under(u, v, 2.5, 0.1);
+        // A roof at 8 with a wall down from it at u 0-2.
+        let roof = cuboid([0.0, 0.0, 8.0], [40.0, 20.0, 10.0]);
+        let wall = cuboid([0.0, 0.0, 0.0], [2.0, 20.0, 9.0]);
+        let lid = Mesh::merged(&[roof.clone(), wall]);
+        assert_eq!(at(&lid, 4.6, 10.0), Some(8.0));
+        assert_eq!(at(&lid, 4.4, 10.0), None);
+        // Under the wall's rim (2 mm), at the roof's edge, and beside the part.
+        assert_eq!(at(&lid, 1.0, 10.0), None);
+        assert_eq!(at(&lid, 37.6, 10.0), None);
+        assert_eq!(at(&lid, 41.0, 10.0), None);
+        // A rib and a gap 0.02 mm wide, off the middle; a rib on top of the roof is no matter.
+        let with = |a, b| Mesh::merged(&[roof.clone(), cuboid(a, b)]);
+        assert_eq!(at(&with([21.0, 0.0, 5.0], [21.02, 20.0, 9.0]), 20.0, 10.0), None);
+        assert_eq!(at(&with([21.0, 0.0, 9.0], [21.02, 20.0, 15.0]), 20.0, 10.0), Some(8.0));
+        let split = Mesh::merged(&[cuboid([0.0, 0.0, 8.0], [21.0, 20.0, 10.0]), cuboid([21.02, 0.0, 8.0], [40.0, 20.0, 10.0])]);
+        assert_eq!(at(&split, 20.0, 10.0), None);
+        // A pip smaller than the circle, all inside it.
+        assert_eq!(at(&with([20.5, 10.5, 7.0], [21.0, 11.0, 9.0]), 20.0, 10.0), None);
+        // A slope that leaves the height by 0.25 at the circle, and one by 0.025.
+        let sloped = |by: f64| Mesh { points: roof.points.iter().map(|p| [p[0], p[1], p[2] + by * p[0]]).collect(), ..roof.clone() };
+        assert_eq!(at(&sloped(0.1), 20.0, 10.0), None);
+        assert!(at(&sloped(0.01), 20.0, 10.0).is_some_and(|h| (h - 8.2).abs() < 1e-9));
     }
 
     #[test]
