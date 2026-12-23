@@ -1,0 +1,37 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "press": "typed",
+    "press_mold_length": 30,
+    "press_mold_width": 30,
+    "press_tie_bars_across": 20,
+    "press_tie_bars_front": 20,
+    "press_max_height": 20,
+    "press_stroke": 1,
+    "press_shot": 1,
+    "press_clamp": 1,
+    "cooling": false,
+    "ejectors": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "source": "typed in",
+          "verdict": "does not fit the sizes typed in"
+        },
+        "notes": [
+          "the parting surface following the outline is flat here, so the mold is split flat",
+          "the press typed in: the mold is 50.1 x 72.15 mm across, more than the 30 x 30 mm it takes",
+          "the press typed in: the mold's narrower side, 50.1 mm, doesn't pass between the tie bars, 20 mm apart",
+          "the press typed in: the mold is 40.05 mm high, more than the 20 mm the press takes: a thinner wall or base",
+          "the press typed in: it opens 1 mm, less than the part is high, 10.05 mm: the part can't come out",
+          "the press typed in: a shot is 6.638 cm³ (the parts and the feed), more than the press's 1 cm³: fewer cavities, or a smaller feed",
+          "the press typed in: the mold needs 19.38 kN to stay shut, more than the press's 1 kN: fewer cavities, or a lower injection pressure",
+          "45.455% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}

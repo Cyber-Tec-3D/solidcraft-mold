@@ -20,6 +20,8 @@ No host calls, unit tested natively:
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
 - `src/base.rs`: the mold base's plates and pins.
+- `src/press.rs`: the presses in the list (each number with its source, unknown left out), typed
+  sizes, and the check of a mold against a press.
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,

@@ -147,6 +147,21 @@ The mesh can be in a component, turned or moved any way, and that component can 
   the plastic's density), the area it presses on seen along the opening direction, and the force
   to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
   press's shot size and clamp force and it says when the mold needs more.
+- **Press**: pick a press from the list, or type in its sizes, and the reply says whether the
+  mold fits it, or why not: the mold's outside against the largest mold, the tie bars and the
+  mold heights it takes (a low mold gets the riser it needs), the opening against the part, the
+  shot and the clamp force, and where the nozzle meets the mold. Only a press with the maker's own
+  numbers can "fit"; ours are marked as estimates, and a number nobody gives is left unchecked.
+
+  | Press | Numbers from |
+  |---|---|
+  | LNS 150A | [maker's page](https://www.techkits.com/products/model-150a) |
+  | Galomb B-100 | [maker's data sheet](https://injectionmolder.net/wp-content/uploads/2026/01/Model-B-100-brochure-data-sheet.pdf) |
+  | Morgan-Press MRG-C1A, MRG-M1A | [maker's page](https://www.made-rite.biz/) and [manual](https://www.made-rite.biz/general-5) |
+  | EMCO 999 | estimate, from [our drawing of it](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/12#issuecomment-7961486523) |
+
+  The LNS, Galomb and EMCO are hand presses whose nozzle meets the parting line from the side, so
+  they can't fill this mold's sprue: the check says so.
 - **Ejector pin holes** up through the core to each part's underside, **cooling channels** in
   both inserts, **shrink allowance** (0.5% by default), **alignment keys** and **bolt holes**.
 - **Checks**, read off the inserts as made: undercuts left (where a side action is needed but
