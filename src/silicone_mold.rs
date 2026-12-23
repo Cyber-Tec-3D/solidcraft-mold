@@ -1125,6 +1125,18 @@ fn split_reply(reply: &Value) -> bool {
     reply["created_bodies"].as_array().is_some_and(|a| !a.is_empty()) || reply["note"].as_str().is_some_and(|n| n.contains("split"))
 }
 
+/// The total volume, mm³, of the `created` pieces as a combine's split note gives them
+/// ("`Silicone (1)` (15,512 mm³)"). `None` when the note does not list every one of them.
+fn noted_volume(reply: &Value, created: &[String]) -> Option<f64> {
+    let note = reply["note"].as_str()?;
+    created.iter().try_fold(0.0, |sum, name| {
+        let (_, after) = note.split_once(&format!("`{name}` ("))?;
+        let (number, _) = after.split_once(')')?;
+        let volume: f64 = number.strip_suffix(" mm³")?.replace(',', "").parse().ok()?;
+        Some(sum + volume)
+    })
+}
+
 /// The informational note for a silicone layer cut into separate pieces. `pieces` is the total
 /// number of pieces and `split_ml` the volume of the pieces cut off, when known (a host that only
 /// gives a split note leaves them unknown).
@@ -1171,8 +1183,9 @@ impl Default for SiliconeSplit {
 
 impl SiliconeSplit {
     /// Runs one silicone-creation cut, records what it split off before merging, and then merges
-    /// the pieces back into `target` exactly as `combine_merge` does. On a split with listed
-    /// pieces one `inspect.measure` call measures them for the note (no call when nothing split).
+    /// the pieces back into `target` exactly as `combine_merge` does. The pieces' volumes come from
+    /// the reply's note; only when it does not list them all does one `inspect.measure` call
+    /// measure them.
     fn cut(&mut self, target: &str, args: Value) -> Result<(), PluginError> {
         let reply = run("solid.combine", args)?;
         if split_reply(&reply) {
@@ -1182,17 +1195,22 @@ impl SiliconeSplit {
                 self.note_only = true;
             } else {
                 self.created += created.len();
-                let refs: Vec<&str> = created.iter().map(String::as_str).collect();
-                let m = run("inspect.measure", json!({"bodies": refs, "summary": true}))?;
-                let sum = created.iter().try_fold(0.0_f64, |acc, name| {
-                    m["bodies"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find(|b| b["name"] == name.as_str())
-                        .and_then(|b| b["volume_mm3"].as_f64())
-                        .map(|v| acc + v)
-                });
+                let sum = match noted_volume(&reply, &created) {
+                    Some(v) => Some(v),
+                    None => {
+                        let refs: Vec<&str> = created.iter().map(String::as_str).collect();
+                        let m = run("inspect.measure", json!({"bodies": refs, "summary": true}))?;
+                        created.iter().try_fold(0.0_f64, |acc, name| {
+                            m["bodies"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .find(|b| b["name"] == name.as_str())
+                                .and_then(|b| b["volume_mm3"].as_f64())
+                                .map(|v| acc + v)
+                        })
+                    }
+                };
                 match sum {
                     Some(v) if self.volume_complete => self.volume_mm3 += v,
                     _ => self.volume_complete = false,
@@ -2097,8 +2115,8 @@ fn curved_peg_anchors(
 /// vents, inserts and pegs, splitting, keys and framing. High density is refused when it would
 /// eat into this.
 fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize) -> usize {
-    // The base 22 covers the rest of the mold run; two more reserve the extra measures of pieces
-    // split off the silicone layer (one per silicone-creation cut, only when a cut splits).
+    // The base 22 covers the rest of the mold run; two more reserve measures of pieces split off
+    // the silicone layer (one per silicone-creation cut, only when a split note lacks volumes).
     let mut tail = 24usize;
     let floor_caps_pour = o.floor == Some(o.pour_from.as_side());
     let pour_side_exposed = o.exposed == Some(o.pour_from.as_side()) && !floor_caps_pour;
@@ -2481,8 +2499,8 @@ fn capped_hole_start(exposed_w: f64) -> f64 {
 /// A preflight estimate of the host calls a run will need, made before any edit so an over-budget
 /// combination is refused with suggestions instead of hitting SolidCraft's 256-call limit halfway.
 fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[usize], placed: usize, by_offset: bool, local: &Mesh, bounds: &Bounds) -> Result<usize, PluginError> {
-    // The base 45 covers the run; two more reserve the extra measures of pieces split off the
-    // silicone layer (one per silicone-creation cut, only when a cut splits).
+    // The base 45 covers the run; two more reserve measures of pieces split off the silicone
+    // layer (one per silicone-creation cut, only when a split note lacks volumes).
     let mut est = 47 + host::placing_calls();
     est += 6 * o.max_pieces.saturating_sub(2);
     if o.keys.is_some() {
@@ -4484,6 +4502,18 @@ mod tests {
         );
         assert!(generic.starts_with("the silicone"));
         assert!(!generic.contains("sealed"));
+    }
+
+    #[test]
+    fn split_piece_volumes_are_read_from_the_combine_note() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let reply = json!({"note": "`A` was split into 3 bodies: `A` (30,730 mm³), `A (1)` (1,020,041 mm³) and `A (2)` (13 mm³)."});
+        assert_eq!(noted_volume(&reply, &names(&["A (1)", "A (2)"])), Some(1_020_054.0));
+        // A piece the note leaves out, another unit or no note: the caller measures instead.
+        assert_eq!(noted_volume(&reply, &names(&["A (1)", "A (3)"])), None);
+        assert_eq!(noted_volume(&json!({"note": "`A (1)` (2 in³)"}), &names(&["A (1)"])), None);
+        assert_eq!(noted_volume(&json!({"note": "`A` was split into 2 bodies"}), &names(&["A (1)"])), None);
+        assert_eq!(noted_volume(&json!({}), &names(&["A (1)"])), None);
     }
 
     #[test]
