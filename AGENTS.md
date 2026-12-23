@@ -74,7 +74,7 @@ cargo test                                             # the layout's unit tests
 scripts/build.sh                                       # builds dist/solidcraft-mold(.zip); scripts\build.ps1 on Windows
 solidcraft-cli plugin check dist/solidcraft-mold       # manifest and component
 python3 tools/dialog_check.py plugin.json              # every dialog drawable in the app
-solidcraft-cli plugin test dist/solidcraft-mold --require-cases
+python3 tools/plugin_test.py dist/solidcraft-mold    # every case, in parts of at most 256
 ```
 
 `plugin test` runs every case in `tests/` inside SolidCraft's real plugin sandbox, on the test
