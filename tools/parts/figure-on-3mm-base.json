@@ -1,0 +1,5 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"diameter":50,"height":3,"base":[0,0,0],"axis":"Z","body_name":"Part"}},
+ {"command":"solid.cylinder","params":{"diameter":20,"height":30,"base":[0,0,0],"axis":"Z","operation":"join","targets":["Part"]}},
+ {"command":"solid.sphere","params":{"diameter":24,"center":[0,0,30],"operation":"join","targets":["Part"]}}
+]}

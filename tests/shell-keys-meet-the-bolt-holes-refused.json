@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "block.sc",
+  "params": {"pull": "X", "wall": 1, "flange": 22, "key_diameter": 18.6, "bolt_diameter": 19},
+  "expect": {"error": "invalid_input", "message": "make the flange at least 29 mm"}
+}

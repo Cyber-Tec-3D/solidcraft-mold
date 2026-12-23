@@ -1,0 +1,21 @@
+{
+  "entry": "sand-core",
+  "design": "flanged-pipe.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Pipe",
+        "point": [
+          15,
+          0,
+          30
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "inside the hole"
+  }
+}

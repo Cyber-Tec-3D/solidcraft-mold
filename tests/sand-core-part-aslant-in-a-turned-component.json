@@ -1,0 +1,41 @@
+{
+  "entry": "sand-core",
+  "design": "bracket-pipe-aslant-in-a-turned-component.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Pipe",
+        "point": [
+          57.819927,
+          31.639853,
+          33.701239
+        ]
+      }
+    ],
+    "print_length": 8
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Pipe",
+        "core_volume_cm3": 15.167,
+        "hole_wall_open": true,
+        "hole_mm": {
+          "diameter": 16,
+          "length": 60
+        },
+        "flat_at": [
+          72.852,
+          45.704,
+          66.629
+        ],
+        "keys": 3,
+        "bolt_holes": 4
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

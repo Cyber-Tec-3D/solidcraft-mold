@@ -1,0 +1,13 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"diameter":30,"height":60,"base":[0,0,0],"body_name":"Slant"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":62,"base":[0,0,-1],"operation":"cut","targets":["Slant"]}},
+ {"command":"solid.move","params":{"bodies":["Slant"],"axis":[1,2,0],"angle":"35 deg"}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":30,"corner":[80,-20,0],"body_name":"Rounded"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":32,"base":[100,0,-1],"operation":"cut","targets":["Rounded"]}},
+ {"command":"solid.fillet","params":{"edges":[[108,0,30]],"radius":2}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":30,"corner":[180,-20,0],"body_name":"Side"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":32,"base":[200,0,-1],"operation":"cut","targets":["Side"]}},
+ {"command":"solid.cylinder","params":{"diameter":8,"height":21,"base":[200,0,15],"axis":"Y","operation":"cut","targets":["Side"]}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":30,"corner":[280,-20,0],"body_name":"Blind"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":21,"base":[300,0,10],"operation":"cut","targets":["Blind"]}}
+]}

@@ -1,0 +1,6 @@
+{"commands":[
+ {"command":"component.create","params":{"name":"Turned","grounded":false}},
+ {"command":"solid.box","params":{"length":40,"width":10,"height":10,"corner":[-20,-5,0],"body_name":"Plate"}},
+ {"command":"component.activate","params":{"component":0}},
+ {"command":"occurrence.move","params":{"occurrence":"Turned","to":{"position":[0,0,0],"angle":"30 deg"}}}
+]}

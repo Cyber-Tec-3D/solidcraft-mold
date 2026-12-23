@@ -1,0 +1,30 @@
+{
+  "entry": "sand-core",
+  "design": "odd-holes.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Side",
+        "point": [
+          192,
+          0,
+          15
+        ]
+      }
+    ],
+    "print_length": 20
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Side",
+        "length_to_diameter": 1.875,
+        "hole_wall_open": true
+      }
+    },
+    "model": {
+      "body_count": 8
+    }
+  }
+}

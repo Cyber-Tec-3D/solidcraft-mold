@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "block.sc",
+  "params": {"pull": "X", "wall": 1, "flange": 29, "key_diameter": 18.6, "bolt_diameter": 19},
+  "expect": {"reply": {"result": {"keys": 3, "bolt_holes": 4}}, "model": {"body_count": 3}}
+}

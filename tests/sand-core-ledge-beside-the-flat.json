@@ -1,0 +1,18 @@
+{
+  "entry": "sand-core",
+  "design": "pipe-ledge.sc",
+  "params": {
+    "hole_face": [{"type": "face", "body": "Pipe", "point": [8, 0, 30]}]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "core": "Core",
+        "core_volume_cm3": 31.771,
+        "print_length_mm": 50.8,
+        "hole_wall_open": false
+      }
+    },
+    "model": {"body_count": 5}
+  }
+}

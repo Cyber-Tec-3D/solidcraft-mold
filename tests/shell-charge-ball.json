@@ -1,0 +1,19 @@
+{
+  "entry": "shell-mold",
+  "design": "ball.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "charge": {
+          "volume_cm3": 4.93,
+          "weight_g": 5.18,
+          "tolerance_percent": 5
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "float.sc",
+  "params": {"pull": "Y"},
+  "expect": {"reply": {"result": {"opens_along": "Y", "undercuts": []}}, "model": {"body_count": 3}}
+}

@@ -16,3 +16,7 @@ crate-type = ["cdylib"]
 opt-level = "s"
 lto = true
 strip = true
+
+# The shell mold's resin is measured some 450 times in the tests: minutes without this.
+[profile.test]
+opt-level = 2

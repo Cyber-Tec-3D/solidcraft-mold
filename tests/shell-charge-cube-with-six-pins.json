@@ -1,0 +1,22 @@
+{
+  "entry": "shell-mold",
+  "design": "cube-with-six-pins.sc",
+  "params": {
+    "wall": 2,
+    "part_wall": 3
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "charge": {
+          "volume_cm3": 15,
+          "weight_g": 15.7,
+          "tolerance_percent": 5
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

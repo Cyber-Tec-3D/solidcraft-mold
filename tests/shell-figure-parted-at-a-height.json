@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "figure.sc",
+  "params": {"parting": "height", "parting_height": 8},
+  "expect": {"reply": {"result": {"keys": 3, "bolt_holes": 4}}, "model": {"body_count": 3}}
+}

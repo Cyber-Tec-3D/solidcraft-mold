@@ -1,0 +1,6 @@
+{
+  "entry": "shell-mold",
+  "design": "taper-raised-mark.sc",
+  "params": {"part_wall": 0.5, "parting": "height", "parting_height": 0},
+  "expect": {"reply": {"result": {"keys": 3, "bolt_holes": 4}}, "model": {"body_count": 3}}
+}

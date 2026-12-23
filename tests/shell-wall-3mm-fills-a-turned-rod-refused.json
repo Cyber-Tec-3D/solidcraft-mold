@@ -1,0 +1,11 @@
+{
+  "entry": "shell-mold",
+  "design": "rod-turned.sc",
+  "params": {
+    "part_wall": 3
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "leaves no hollow in this part, or next to none: make it 1.5 mm, which leaves one"
+  }
+}
