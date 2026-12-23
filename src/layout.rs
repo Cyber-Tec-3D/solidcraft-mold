@@ -288,6 +288,107 @@ pub fn clear(runs: &[(f64, f64)], start: f64, way: Way, tol: f64) -> bool {
     }
 }
 
+/// What a slide above the parting has under its tip, down to the parting. The slide stays on the
+/// core as the cavity insert lifts off, so mold of the cavity insert left under it would catch it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Foot {
+    /// Boxes one on the other from the lowest up: heights from and to, and where along the way's
+    /// axis each starts: inside the part's wall, so it takes no mold from behind the wall.
+    pub slabs: Vec<(f64, f64, f64)>,
+    /// How far out along the way's axis the part's wall reaches at those heights.
+    pub reach: f64,
+}
+
+/// The part and the parting as [`foot`] reads them, all in the mold.
+pub struct Around<'a> {
+    /// The part's runs along the way's axis, at (across, height).
+    pub line: &'a dyn Fn(f64, f64) -> Vec<(f64, f64)>,
+    /// The part's runs along the pull, at (u, v).
+    pub column: &'a dyn Fn(f64, f64) -> Vec<(f64, f64)>,
+    /// The parting's height at (u, v).
+    pub parting: &'a dyn Fn(f64, f64) -> f64,
+}
+
+/// The foot a slide needs under its `path` (the box from its tip out along `way`), as far out as
+/// `body`, where the slide's body begins (that reaches down by itself). None when no mold is under
+/// the path above the parting. It ends `below` under the parting's lowest point there, in at most
+/// `most` slabs: more, the more the wall leans. Err when the part is in the way: mold under the
+/// path is shut in behind a rim, or the wall leans too much for the slabs.
+pub fn foot(path: ([f64; 3], [f64; 3]), way: Way, body: f64, around: &Around, below: f64, most: usize) -> Result<Option<Foot>, ()> {
+    const ACROSS: usize = 9;
+    const HEIGHTS: usize = 6;
+    const TOL: f64 = 0.01;
+    // The least of the wall's thickness a slab's start needs, all heights of it seen together.
+    const IN_WALL: f64 = 0.1;
+    let (a, c) = (way.axis, 1 - way.axis);
+    // Along the way, increasing outward (and back).
+    let out = |x: f64| x * way.sign;
+    let (tip, body) = (out(if way.sign > 0.0 { path.0[a] } else { path.1[a] }), out(body));
+    let under = path.0[2];
+    let across = |i: usize| path.0[c] + (path.1[c] - path.0[c]) * (0.02 + 0.96 * i as f64 / (ACROSS - 1) as f64);
+    // The mold open to the path from below, down to the part or the parting: (across, along, from).
+    let along = (((body - tip) / 0.25).ceil() as usize).clamp(8, 200);
+    let step = (body - tip) / along as f64;
+    let mut open: Vec<(usize, f64, f64)> = Vec::new();
+    let mut low = f64::INFINITY;
+    for i in 0..ACROSS {
+        for j in 0..along {
+            let t = tip + step * (j as f64 + 0.5);
+            let (u, v) = if a == 0 { (out(t), across(i)) } else { (across(i), out(t)) };
+            let runs = (around.column)(u, v);
+            if runs.iter().any(|r| r.0 < under && r.1 > under) {
+                continue;
+            }
+            let parting = (around.parting)(u, v);
+            let part = runs.iter().map(|r| r.1).filter(|&top| top <= under).fold(f64::NEG_INFINITY, f64::max);
+            if parting.max(part) < under - TOL {
+                open.push((i, t, parting.max(part)));
+                low = low.min(parting);
+            }
+        }
+    }
+    if open.is_empty() {
+        return Ok(None);
+    }
+    let low = low - below;
+    'slabs: for n in 1..=most.max(1) {
+        let mut slabs = Vec::with_capacity(n);
+        let mut reach = tip;
+        for k in 0..n {
+            let at = |q: f64| low + (under - low) * (k as f64 + q) / n as f64;
+            // It starts past any mold behind the wall (`lo`) and short of the wall's outside (`hi`).
+            let (mut lo, mut hi) = (tip, body);
+            for i in 0..ACROSS {
+                for q in 0..HEIGHTS {
+                    let w = at(0.01 + 0.98 * q as f64 / (HEIGHTS - 1) as f64);
+                    let ahead: Vec<(f64, f64)> =
+                        (around.line)(across(i), w).into_iter().map(|r| if way.sign > 0.0 { r } else { (-r.1, -r.0) }).filter(|r| r.1 > tip + TOL).collect();
+                    match ahead.iter().copied().max_by(|x, y| x.0.total_cmp(&y.0)) {
+                        Some((from, to)) => {
+                            if from > tip + TOL {
+                                lo = lo.max(from);
+                            }
+                            hi = hi.min(to);
+                            reach = reach.max(to);
+                        }
+                        // No wall at this height: from the tip on, if there is mold to take there.
+                        None if open.iter().any(|&(j, t, from)| j == i && from < w && t < tip + 2.0 * step) => hi = tip,
+                        None => {}
+                    }
+                }
+            }
+            let from = (lo + hi) / 2.0;
+            // Too little wall to start in, or mold open to the path that the slab would leave.
+            if (lo > tip && hi - lo < IN_WALL) || open.iter().any(|&(_, t, w)| t < from && w < at(1.0) - TOL) {
+                continue 'slabs;
+            }
+            slabs.push((at(0.0), at(1.0), out(from)));
+        }
+        return Ok(Some(Foot { slabs, reach: out(reach) }));
+    }
+    Err(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,5 +490,75 @@ mod tests {
         assert_eq!(outward(&six, 2, gate), vec![Way { axis: 0, sign: -1.0 }]);
         assert!(hits([0.0, 0.0, 0.0], [10.0, 4.0, 1.0], &[(12.0, 2.0)], 3.0));
         assert!(!hits([0.0, 0.0, 0.0], [10.0, 4.0, 1.0], &[(12.0, 9.0)], 3.0));
+    }
+
+    /// The foot under a tip in a wall (runs along +v at height w given by `wall`), its opening's
+    /// lower edge at 10, the parting at 0, the slide's body from 24.
+    fn foot_in(wall: &dyn Fn(f64) -> Vec<(f64, f64)>, sign: f64, most: usize) -> Result<Option<Foot>, ()> {
+        let line = |_: f64, w: f64| -> Vec<(f64, f64)> {
+            let runs = if (0.0..10.0).contains(&w) || (14.0..20.0).contains(&w) { wall(w) } else { Vec::new() };
+            if sign > 0.0 { runs } else { runs.into_iter().rev().map(|(a, b)| (-b, -a)).collect() }
+        };
+        // The same part read along the pull, in steps.
+        let column = |_: f64, v: f64| -> Vec<(f64, f64)> {
+            let mut runs: Vec<(f64, f64)> = Vec::new();
+            for i in 0..2000 {
+                let (w0, w1) = (i as f64 * 0.01, (i + 1) as f64 * 0.01);
+                if line(0.0, (w0 + w1) / 2.0).iter().any(|r| r.0 <= v && v <= r.1) {
+                    match runs.last_mut() {
+                        Some(r) if (r.1 - w0).abs() < 1e-9 => r.1 = w1,
+                        _ => runs.push((w0, w1)),
+                    }
+                }
+            }
+            runs
+        };
+        let (tip, side) = (18.1 * sign, 40.0 * sign);
+        let path = ([-3.0, tip.min(side), 9.5], [3.0, tip.max(side), 14.5]);
+        foot(path, Way { axis: 1, sign }, 24.0 * sign, &Around { line: &line, column: &column, parting: &|_, _| 0.0 }, 0.0, most)
+    }
+
+    #[test]
+    fn a_slide_above_the_parting_gets_a_foot_down_to_it() {
+        for sign in [1.0, -1.0] {
+            let f = foot_in(&|_| vec![(18.0, 20.0)], sign, 1).unwrap().unwrap();
+            assert_eq!(f.slabs.len(), 1);
+            let (from, to, start) = f.slabs[0];
+            assert_eq!((from, to), (0.0, 9.5));
+            // In the wall, whichever way it pulls.
+            assert!((18.1..20.0).contains(&(start * sign)), "{start}");
+            assert!((f.reach * sign - 20.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_leaning_wall_takes_more_slabs_or_is_refused() {
+        // 2 mm of wall that leans out by 3 mm going down to the parting.
+        let wall = |w: f64| vec![(18.0 + 0.3 * (10.0 - w), 20.0 + 0.3 * (10.0 - w))];
+        assert_eq!(foot_in(&wall, 1.0, 1), Err(()));
+        let f = foot_in(&wall, 1.0, 3).unwrap().unwrap();
+        assert!(f.slabs.len() > 1);
+        assert!((f.reach - 23.0).abs() < 0.05, "the wall's widest, at the parting: {}", f.reach);
+        for (from, to, start) in f.slabs {
+            for w in [from + 0.01, to - 0.01] {
+                let (a, b) = wall(w)[0];
+                assert!(start > a && start < b, "{start} at {w}: {a}..{b}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rim_in_front_of_the_wall_leaves_no_way_for_a_foot() {
+        // A gutter round the wall: its floor up to 2, its rim up to 6.
+        let wall = |w: f64| {
+            if w < 2.0 {
+                vec![(18.0, 20.8)]
+            } else if w < 6.0 {
+                vec![(18.0, 19.0), (20.3, 20.8)]
+            } else {
+                vec![(18.0, 19.0)]
+            }
+        };
+        assert_eq!(foot_in(&wall, 1.0, 4), Err(()));
     }
 }

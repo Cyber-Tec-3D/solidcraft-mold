@@ -1,0 +1,67 @@
+{
+  "entry": "injection-mold",
+  "design": "slant-lid-side-hole.sc",
+  "params": {
+    "walls": "bottom"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "undercuts": [],
+        "side_actions": [
+          {
+            "body": "Side action 1",
+            "kind": "slide",
+            "from": "both inserts",
+            "pulls": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "travel_mm": 2.884,
+            "angle_pin": {
+              "diameter": 4.0,
+              "opening_mm": 10.765
+            },
+            "heel": {
+              "from_height": 12.833
+            }
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "bodies": [
+        {
+          "name": "Lid",
+          "volume_mm3": 8130.825592
+        },
+        {
+          "name": "Cavity insert",
+          "volume_mm3": 150773.860383
+        },
+        {
+          "name": "Core insert",
+          "volume_mm3": 100474.236561
+        },
+        {
+          "name": "Side action 1",
+          "volume_mm3": 2404.546035,
+          "bbox": {
+            "min": [
+              -11.025,
+              13.190625,
+              4.414272
+            ],
+            "max": [
+              0.975,
+              30.075,
+              24.025
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

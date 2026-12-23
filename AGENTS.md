@@ -79,7 +79,8 @@ scripts/test.sh                                        # every case in tests/, i
 in batches (the CLI takes at most 256 cases from one package). It runs them inside SolidCraft's real plugin sandbox, on the test
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
-`--section y=0 --view back` cuts it open.
+`--section y=0 --view back` cuts it open. `tools/slide_check.py` opens a kept injection mold in steps
+and measures what its slide runs into.
 
 ## Rules
 

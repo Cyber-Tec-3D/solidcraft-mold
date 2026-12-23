@@ -109,7 +109,10 @@ The mesh can be in a component, turned or moved any way, and that component can 
   must open. Each slide's outer end slopes back from the parting at 2° more than its pin:
   the wedge behind it stays in the cavity insert as its **heel**, which locks the slide shut
   against the plastic's push and lifts clear before the pin starts to pull (the pin moves toward
-  the part to make room; when both won't fit, the slide has no heel and says so). Slides go the
+  the part to make room; when both won't fit, the slide has no heel and says so). Under an opening
+  above the parting, the slide reaches down to the parting, so no ledge of the cavity insert is left
+  under it to catch it; where the part is in the way of that, there is no slide and the reply says
+  why. Slides go the
   shortest clear way (never through the gate's side), and the
   alignment keys move along their sides to keep out of the slides' way. With several cavities
   each gets its own, only out through the layout's outer sides (never through another cavity or
