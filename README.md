@@ -1,6 +1,6 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of three tools on the
+A SolidCraft plugin that makes molds around a part. Pick the part and one of the tools on the
 **Mold** ribbon tab:
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
@@ -11,6 +11,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of thr
 - **Silicone mold**: a rigid mother mold that hugs the part with a thin layer of silicone
   between them, in two halves with doors for undercuts, so it takes a fraction of the silicone
   a box does.
+- **Blow mold**: two halves round a bottle, split along its axis, with the neck open for the
+  blow pin, a pinch land and flash pocket under the base, vents and cooling, and what it holds.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -272,6 +274,31 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   refuses a part made from a mesh. Curved supported faces use the exact offset (thickening or
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
   Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
+
+## Blow mold
+
+For extrusion blow molding: a tube of hot plastic (the parison) hangs between the open halves,
+they close and pinch it shut under the bottle, and air blown in through the neck puts it against
+the cavity. Pick the bottle, drawn solid or hollow (shelled, open at the neck), and give its axis,
+neck up.
+
+- **Halves** that meet on a plane through the bottle's axis, opening by default the bottle's
+  narrower way across, so a flat bottle parts along its wide sides. The neck runs out through the
+  top for the blow pin.
+- **No core**: a bottle drawn hollow leaves the steel inside it as separate bodies when it is
+  cut out, and those are taken out. Their volume is the bottle's **capacity**, given in the
+  reply as drawn (to the top of the neck).
+- **Pinch land and flash pocket** under the base: the land where the halves pinch the parison
+  shut, and a pocket either side of the parting below it, open at the bottom, for the tail.
+- **Vents** (shallow grooves across one half's parting face), **cooling lines** along the bottle
+  behind it in each half, **keys** (one way only) and **bolt holes**, and a **shrink allowance**
+  (2% by default).
+- The reply gives the plastic in the bottle as drawn, the neck's size and the **blow-up ratio**
+  (the bottle's widest across over its neck), with no limit claimed for it: check it against
+  your plastic and parison.
+
+It refuses a bottle with its neck at the low end of the axis given, one open through its middle
+(a tube), an opening direction along the axis, and a flash pocket deeper than half the wall.
 
 ## Use it
 

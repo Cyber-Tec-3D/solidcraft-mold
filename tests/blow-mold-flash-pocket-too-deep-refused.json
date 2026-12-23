@@ -1,0 +1,11 @@
+{
+  "entry": "blow-mold",
+  "design": "bottle-flat-solid.sc",
+  "params": {
+    "flash_depth": 8
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "less than half the wall"
+  }
+}
