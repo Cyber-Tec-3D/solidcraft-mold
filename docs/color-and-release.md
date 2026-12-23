@@ -80,10 +80,12 @@ and which color, and the reply gives the amounts. It changes nothing in the desi
   it).
 - **None:** only the resin to mix.
 - **Mica:** 1 g per 6 to 10 fl oz (177 to 296 mL) of mixed epoxy [1], and that as a share of the
-  resin's weight. Amounts under 0.1 g are shown in milligrams.
+  resin's weight. Amounts under 0.1 g are shown in milligrams, and under 1 mg to two figures
+  (0.030 mg), so a speck never shows as 0.
 - **Small amounts:** for any color, the reply says when the resin or color is under 1 g (too little
-  for a scale that reads in whole grams: use one that reads 0.01 g) or under 0.01 g (use one that
-  reads 0.001 g, or mix a bigger batch and pour only what you need).
+  for a scale that reads in whole grams: use one that reads 0.01 g), under 0.01 g (use one that
+  reads 0.001 g), under 1 mg (use one that reads 0.0001 g) or under 0.1 mg (too little for any
+  scale). From 0.01 g down it also says: or mix a bigger batch and pour only what you need.
 - **Dye, ink or paste:** follow its maker. As a ceiling it shows the most one epoxy sheet allows for
   its own colors: under 10 % for pastes, inks and glitters and under 20 % for powders [2, p. 2].
   That sheet does not say of what; the tool takes it of the resin's weight. The limits are "under",

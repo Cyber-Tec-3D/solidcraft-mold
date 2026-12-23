@@ -47,6 +47,12 @@ const WHOLE_GRAM: f64 = 1.0;
 /// Under this many grams, a scale that reads 0.01 g can't weigh the amount either.
 const CENTIGRAM: f64 = 0.01;
 
+/// Under this many grams, a scale that reads 0.001 g can't weigh the amount either.
+const MILLIGRAM: f64 = 0.001;
+
+/// Under this many grams, not even a scale that reads 0.0001 g can.
+const TENTH_MILLIGRAM: f64 = 0.0001;
+
 /// A metal powder for cold casting.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metal {
@@ -169,7 +175,8 @@ pub fn metal_mix(volume: f64, ratio: f64, resin_density: f64, metal_density: f64
 }
 
 /// Decimals for the job sheet: whole grams from 100 g, 1 from 10 g, 2 from 0.1 g; under 0.1 g in
-/// milligrams, 1 decimal under 10 mg, so a speck never reads 0.00 g.
+/// milligrams, 1 decimal under 10 mg, and under 1 mg two significant figures, so a speck never
+/// reads 0.0.
 fn shown(g: f64) -> (f64, usize, &'static str) {
     if g >= 100.0 {
         (g, 0, "g")
@@ -179,8 +186,11 @@ fn shown(g: f64) -> (f64, usize, &'static str) {
         (g, 2, "g")
     } else if g >= 0.01 {
         (g * 1000.0, 0, "mg")
-    } else {
+    } else if g >= MILLIGRAM || g <= 0.0 {
         (g * 1000.0, 1, "mg")
+    } else {
+        let mg = g * 1000.0;
+        (mg, (1 - mg.log10().floor() as i32).clamp(1, 9) as usize, "mg")
     }
 }
 
@@ -199,14 +209,22 @@ fn under(g: f64) -> String {
     format!("under {v:.d$} {unit}")
 }
 
-/// Grams in the reply, to 0.1 mg.
-fn round4(x: f64) -> f64 {
-    (x * 10_000.0).round() / 10_000.0
+/// Decimal places for grams in the reply: to 0.1 mg, and under 1 mg to three significant figures,
+/// so a speck is never 0.
+fn places(x: f64) -> i32 {
+    if x >= MILLIGRAM || x <= 0.0 { 4 } else { (2 - x.log10().floor() as i32).clamp(4, 12) }
 }
 
-/// A limit in the reply, to 0.1 mg, rounded down.
+/// Grams in the reply, rounded to the nearest.
+fn round4(x: f64) -> f64 {
+    let scale = 10f64.powi(places(x));
+    (x * scale).round() / scale
+}
+
+/// A limit in the reply, rounded down.
 fn floor4(x: f64) -> f64 {
-    (x * 10_000.0 + 1e-9).floor() / 10_000.0
+    let scale = 10f64.powi(places(x));
+    (x * scale + 1e-9).floor() / scale
 }
 
 fn round2(x: f64) -> f64 {
@@ -215,7 +233,17 @@ fn round2(x: f64) -> f64 {
 
 /// The note for an amount too small to weigh on the usual scales.
 fn small(g: f64) -> Option<String> {
-    if g < CENTIGRAM {
+    if g < TENTH_MILLIGRAM {
+        Some(format!(
+            "{} is too little for any scale, even one that reads 0.0001 g: mix a bigger batch (no more than your resin's maker allows at once), colored to the same share, and pour only what you need",
+            grams(g)
+        ))
+    } else if g < MILLIGRAM {
+        Some(format!(
+            "{} is too little even for a scale that reads 0.001 g: use one that reads 0.0001 g, or mix a bigger batch (no more than your resin's maker allows at once) and pour only what you need",
+            grams(g)
+        ))
+    } else if g < CENTIGRAM {
         Some(format!(
             "{} is too little even for a scale that reads 0.01 g: use one that reads 0.001 g, or mix a bigger batch (no more than your resin's maker allows at once) and pour only what you need",
             grams(g)
@@ -419,6 +447,24 @@ mod tests {
         let summary = s["summary"].as_str().unwrap();
         assert!(summary.contains("1.9 mg to 3.2 mg of mica") && !summary.contains("0.00 g"), "{summary}");
         assert!(s["notes"].to_string().contains("reads 0.001 g"), "{}", s["notes"]);
+    }
+
+    #[test]
+    fn under_a_milligram_keeps_two_figures_and_names_a_finer_scale() {
+        // A 4 mm cube: 0.064 cm³, 0.0704 with the extra: 0.0704 / 295.7 = 0.238 mg, / 177.4 = 0.397 mg.
+        let s = sheet(0.064, &options(json!({}))).unwrap();
+        assert_eq!(s["mica_g"], json!([0.000238, 0.000397]));
+        let summary = s["summary"].as_str().unwrap();
+        assert!(summary.contains("0.24 mg to 0.40 mg of mica"), "{summary}");
+        let notes = s["notes"].to_string();
+        assert!(notes.contains("use one that reads 0.0001 g") && !notes.contains("use one that reads 0.001 g"), "{notes}");
+        // A 2 mm cube: 0.0088 cm³: 0.0298 mg to 0.0496 mg, too little for any scale.
+        let s = sheet(0.008, &options(json!({}))).unwrap();
+        assert_eq!(s["mica_g"], json!([0.0000298, 0.0000496]));
+        let summary = s["summary"].as_str().unwrap();
+        assert!(summary.contains("0.030 mg to 0.050 mg of mica") && !summary.contains(" 0.0 mg"), "{summary}");
+        assert!(s["notes"].to_string().contains("too little for any scale"), "{}", s["notes"]);
+        assert!(under(0.00009999) == "under 0.099 mg" && grams(0.0) == "0.0 mg");
     }
 
     #[test]
