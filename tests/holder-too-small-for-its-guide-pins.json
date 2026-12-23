@@ -11,6 +11,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "at least 144 x 94 mm"
+    "message": "at least 144 x 100 mm"
   }
 }

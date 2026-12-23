@@ -1021,7 +1021,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 Surface::Flat(h) => *h,
                 Surface::Follow { level, .. } => *level,
             };
-            holder::check_taps(&blk, level, &hs, o.wall).map_err(|e| invalid("wall", e))?;
             let cooling: Vec<(f64, f64, f64)> = match o.cooling {
                 Some(d) if !cooling_lines.is_empty() => {
                     let gap = d.max(8.0);
@@ -1039,6 +1038,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 pin_d: o.ejector_diameter,
                 cooling: &cooling,
                 keep_out: layout_bounds,
+                parting: &|u, v| surface.at(u, v),
+                wall: o.wall,
             };
             let (_, _, reply) = holder::make(f, &blk, level, &hs, &through, &cavity, &core, &mut notes)?;
             reply

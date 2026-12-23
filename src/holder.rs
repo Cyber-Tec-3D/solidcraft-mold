@@ -74,13 +74,17 @@ pub fn plan(blk: &Bounds, level: f64, s: &Sizes) -> Result<Plan, (&'static str, 
     let (bu, bv) = (blk.size(0) + 2.0 * s.clearance, blk.size(1) + 2.0 * s.clearance);
     let length = if s.length > 0.0 { s.length } else { bu + 2.0 * s.wall };
     let width = if s.width > 0.0 { s.width } else { bv + 2.0 * s.wall };
+    // The smallest holder from (l, w) up, in 0.5 mm steps, whose guide pins keep clear of the reliefs.
+    let clear_from = |l: f64, w: f64| (0..=400).map(|k| 0.5 * k as f64).map(|grow| (l + 2.0 * grow, w + 2.0 * grow)).find(|&(l, w)| guide_metal(&layout(blk, level, s, l, w), s) + 1e-9 >= MIN_MATERIAL);
     if length < bu + need || width < bv + need {
+        // Big enough for the pins' own room, and clear of the reliefs too, so the size named works.
+        let (l, w) = clear_from(length.max((bu + need).ceil()), width.max((bv + need).ceil())).unwrap_or(((bu + need).ceil(), (bv + need).ceil()));
         return Err((
             "holder_length",
             format!(
                 "the holder must be at least {} x {} mm round inserts of {} x {} mm, for its guide pins",
-                (bu + need).ceil(),
-                (bv + need).ceil(),
+                round(l),
+                round(w),
                 round(blk.size(0)),
                 round(blk.size(1))
             ),
@@ -107,7 +111,7 @@ pub fn plan(blk: &Bounds, level: f64, s: &Sizes) -> Result<Plan, (&'static str, 
     let metal = guide_metal(&p, s);
     if metal + 1e-9 < MIN_MATERIAL {
         // The smallest holder whose guide pins keep clear of the reliefs, in 0.5 mm steps.
-        let fits = (1..=400).map(|k| 0.5 * k as f64).map(|grow| (length + 2.0 * grow, width + 2.0 * grow)).find(|&(l, w)| guide_metal(&layout(blk, level, s, l, w), s) + 1e-9 >= MIN_MATERIAL);
+        let fits = clear_from(length, width);
         let fix = match fits {
             Some((l, _)) if s.length <= 0.0 && s.width <= 0.0 => format!("make the holder's wall at least {} mm", round(s.wall + (l - length) / 2.0)),
             Some((l, w)) => format!("make the holder at least {} x {} mm", round(l), round(w)),
@@ -132,14 +136,25 @@ fn guide_metal(p: &Plan, s: &Sizes) -> f64 {
 }
 
 /// What the screws' tapping holes need of the inserts: each goes [`tap_depth`] into its insert from
-/// the back and must stop [`SHOULDER`] short of the parting face. Refused with the injection mold's
-/// `wall` that gives the thinner insert that much.
-pub fn check_taps(blk: &Bounds, level: f64, s: &Sizes, wall: f64) -> Result<(), String> {
+/// the back and must stop [`SHOULDER`] short of the parting face, measured at the screw (`parting`
+/// gives the parting height there: a surface that follows the part is not level). `at` holds the
+/// cavity's screws, then the core's. Refused with the injection mold's `wall` that gives the
+/// thinnest place that much (the press frame fixes the inserts across, so a thicker wall only
+/// makes them taller, and the screws stay where they are).
+pub fn check_taps(blk: &Bounds, at: &[Vec<(f64, f64)>; 2], parting: &dyn Fn(f64, f64) -> f64, s: &Sizes, wall: f64) -> Result<(), String> {
     if s.screw <= 0.0 {
         return Ok(());
     }
-    let (cavity, core) = (blk.max[2] - level, level - blk.min[2]);
-    let (which, thick) = if cavity <= core { ("cavity", cavity) } else { ("core", core) };
+    // Round the tapping hole's edge as well as at its middle: the surface may slope.
+    let r = 0.4 * s.screw;
+    let round_hole = |(u, v): (f64, f64)| (0..=8).map(move |k| if k == 0 { (u, v) } else { let a = k as f64 * std::f64::consts::FRAC_PI_4; (u + r * a.cos(), v + r * a.sin()) });
+    let high = |p: (f64, f64)| round_hole(p).map(|(u, v)| parting(u, v)).fold(f64::NEG_INFINITY, f64::max);
+    let low = |p: (f64, f64)| round_hole(p).map(|(u, v)| parting(u, v)).fold(f64::INFINITY, f64::min);
+    let cavity = at[0].iter().map(|&p| ("cavity", blk.max[2] - high(p)));
+    let core = at[1].iter().map(|&p| ("core", low(p) - blk.min[2]));
+    let Some((which, thick)) = cavity.chain(core).min_by(|a, b| a.1.total_cmp(&b.1)) else {
+        return Ok(());
+    };
     let tap = tap_depth(s.screw);
     let need = tap + SHOULDER;
     if thick + 1e-9 < need {
@@ -211,6 +226,25 @@ fn round(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
+/// Where each insert's screws go (the cavity's, then the core's), clear of what goes through its
+/// plate; none without screws.
+fn screw_places(blk: &Bounds, s: &Sizes, t: &Through, guides: &[(f64, f64)]) -> [Vec<(f64, f64)>; 2] {
+    if s.screw <= 0.0 {
+        return [Vec::new(), Vec::new()];
+    }
+    let mut common: Vec<((f64, f64), f64)> = t.bolts.iter().map(|&x| (x, t.bolt_d)).collect();
+    common.extend(guides.iter().map(|&x| (x, s.guide)));
+    [0, 1].map(|k| {
+        let mut avoid = common.clone();
+        if k == 0 {
+            avoid.push((t.sprue, t.seats.iter().map(|x| x.0).fold(t.sprue_d, f64::max)));
+        } else {
+            avoid.extend(t.pins.iter().map(|&x| (x, t.pin_d)));
+        }
+        screws(blk, &t.keep_out, s.screw, &avoid)
+    })
+}
+
 /// What goes on through the plates.
 pub struct Through<'a> {
     pub sprue: (f64, f64),
@@ -225,6 +259,9 @@ pub struct Through<'a> {
     pub cooling: &'a [(f64, f64, f64)],
     /// The part and its feed, which the screws keep clear of.
     pub keep_out: Bounds,
+    /// The parting height at (u, v), and the injection mold's wall (for what a refusal asks).
+    pub parting: &'a dyn Fn(f64, f64) -> f64,
+    pub wall: f64,
 }
 
 /// Host calls [`make`] makes at most, beside the pins, bolts and cooling lines it carries on.
@@ -233,6 +270,9 @@ pub const CALLS: usize = 34;
 /// The plates, cut: (A plate, B plate) names and the reply's `holder`.
 pub fn make(f: Frame, blk: &Bounds, level: f64, s: &Sizes, t: &Through, cavity: &str, core: &str, notes: &mut Vec<String>) -> Result<(String, String, Value), PluginError> {
     let p = plan(blk, level, s).map_err(|(field, e)| crate::invalid(field, e))?;
+    // Where the screws go, and whether their tapping holes fit, before anything is made.
+    let screw_at = screw_places(blk, s, t, &p.guides);
+    check_taps(blk, &screw_at, t.parting, s, t.wall).map_err(|e| crate::invalid("wall", e))?;
     let box_of = |b: &Bounds| {
         let (c0, c1) = (f.world(b.min[0], b.min[1], b.min[2]), f.world(b.max[0], b.max[1], b.max[2]));
         ([0, 1, 2].map(|i| c0[i].min(c1[i])), [0, 1, 2].map(|i| c0[i].max(c1[i])))
@@ -289,21 +329,12 @@ pub fn make(f: Frame, blk: &Bounds, level: f64, s: &Sizes, t: &Through, cavity: 
     }
     // Two screws an insert, from the back of its plate: a clearance hole and counterbore in the
     // plate, a tapping hole 1.5 diameters into the insert.
-    let mut screw_at: Vec<Vec<(f64, f64)>> = vec![Vec::new(), Vec::new()];
     if s.screw > 0.0 {
         let d = s.screw;
         let (head, deep) = counterbore(d);
-        let mut common: Vec<((f64, f64), f64)> = t.bolts.iter().map(|&x| (x, t.bolt_d)).collect();
-        common.extend(p.guides.iter().map(|&x| (x, s.guide)));
         for (k, (plate, insert)) in [(&a, cavity), (&b, core)].into_iter().enumerate() {
-            let mut avoid = common.clone();
-            if k == 0 {
-                avoid.push((t.sprue, t.seats.iter().map(|x| x.0).fold(t.sprue_d, f64::max)));
-            } else {
-                avoid.extend(t.pins.iter().map(|&x| (x, t.pin_d)));
-            }
-            let at = screws(blk, &t.keep_out, d, &avoid);
-            for &(u, v) in &at {
+            let at = &screw_at[k];
+            for &(u, v) in at {
                 let (face, into) = if k == 0 { (top, blk.max[2]) } else { (bottom, blk.min[2]) };
                 let sign = if k == 0 { -1.0 } else { 1.0 };
                 let (w0, w1) = (face.min(into), face.max(into));
@@ -321,7 +352,6 @@ pub fn make(f: Frame, blk: &Bounds, level: f64, s: &Sizes, t: &Through, cavity: 
             if at.len() < 2 {
                 notes.push(format!("{} of 2 screws hold the {} insert in the holder: there is no more room clear of the part, pins and holes", at.len(), if k == 0 { "cavity" } else { "core" }));
             }
-            screw_at[k] = at;
         }
     }
     let reply = json!({
@@ -374,7 +404,10 @@ mod tests {
         let s = Sizes { length: 110.0, width: 100.0, ..sizes() };
         let (field, e) = plan(&blk(), 0.0, &s).unwrap_err();
         assert_eq!(field, "holder_length");
-        assert!(e.contains("at least 124 x 104 mm"), "{e}");
+        // 124 x 104 is room enough for the pins, but at that size they come too near the
+        // reliefs: the size named is the one that clears those too, and it is made.
+        assert!(e.contains("at least 128 x 108 mm"), "{e}");
+        assert!(plan(&blk(), 0.0, &Sizes { length: 128.0, width: 108.0, ..sizes() }).is_ok());
     }
 
     #[test]
@@ -412,13 +445,26 @@ mod tests {
 
     #[test]
     fn tapping_holes_must_stop_short_of_the_parting_face() {
+        let at = [vec![(-40.0, -30.0), (40.0, 30.0)], vec![(-40.0, -30.0), (40.0, 30.0)]];
+        let level = |h: f64| move |_: f64, _: f64| h;
         // The cavity insert is 25 mm thick, the core 20: room for 6.75 mm and 1.5 mm.
-        assert!(check_taps(&blk(), 0.0, &sizes(), 15.0).is_ok());
+        assert!(check_taps(&blk(), &at, &level(0.0), &sizes(), 15.0).is_ok());
         // Parted 3 mm under the top: the cavity insert is only the 3 mm wall.
-        let e = check_taps(&blk(), 22.0, &sizes(), 3.0).unwrap_err();
+        let e = check_taps(&blk(), &at, &level(22.0), &sizes(), 3.0).unwrap_err();
         assert!(e.contains("cavity insert is 3 mm") && e.contains("wall at least 8.25 mm"), "{e}");
-        assert!(check_taps(&blk(), 25.0 - 8.25, &sizes(), 8.25).is_ok());
-        assert!(check_taps(&blk(), 22.0, &Sizes { screw: 0.0, ..sizes() }, 3.0).is_ok());
+        assert!(check_taps(&blk(), &at, &level(25.0 - 8.25), &sizes(), 8.25).is_ok());
+        assert!(check_taps(&blk(), &at, &level(22.0), &Sizes { screw: 0.0, ..sizes() }, 3.0).is_ok());
+        // A surface that follows the part, level at 0 by the gate but rising towards +u: measured
+        // at the screw there, at its hole's edge (u = 41.8, height 18.81), not at the gate.
+        let rise = |u: f64, _: f64| (u * 0.45).max(0.0);
+        let e = check_taps(&blk(), &at, &rise, &sizes(), 15.0).unwrap_err();
+        assert!(e.contains("cavity insert is 6.19 mm") && e.contains("wall at least 17.06 mm"), "{e}");
+        // Falling towards -u instead: the core insert is the thin one.
+        let fall = |u: f64, _: f64| (u * 0.3).min(0.0);
+        let e = check_taps(&blk(), &at, &fall, &sizes(), 15.0).unwrap_err();
+        assert!(e.contains("core insert is 7.46 mm"), "{e}");
+        // No screws placed: nothing to check.
+        assert!(check_taps(&blk(), &[Vec::new(), Vec::new()], &rise, &sizes(), 15.0).is_ok());
     }
 
     #[test]
