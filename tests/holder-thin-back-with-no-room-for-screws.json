@@ -1,0 +1,27 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 50,
+    "frame_width": 40,
+    "holder": true,
+    "parting": "widest",
+    "gate": "direct",
+    "keys": false,
+    "bolts": false,
+    "holder_back": 4
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "holder": {
+          "screws": [
+            0,
+            0
+          ]
+        }
+      }
+    }
+  }
+}

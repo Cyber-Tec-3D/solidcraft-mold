@@ -1,0 +1,34 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "press": "typed",
+    "press_mold_length": 300,
+    "press_mold_width": 200,
+    "press_tie_bars_across": 250,
+    "press_min_height": 10,
+    "press_max_height": 300,
+    "press_stroke": 150,
+    "press_shot": 50,
+    "press_clamp": 200,
+    "cooling": false,
+    "ejectors": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "source": "typed in",
+          "verdict": "fits the sizes typed in",
+          "not_known": [
+            "nozzle"
+          ]
+        },
+        "notes": [
+          "the parting surface following the outline is flat here, so the mold is split flat",
+          "45.455% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}

@@ -30,6 +30,7 @@ wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 mod base;
 mod blow;
 mod casting;
+mod color;
 mod features;
 mod flask;
 mod host;
@@ -44,6 +45,7 @@ mod outline;
 mod parting;
 mod plan;
 mod ports;
+mod press;
 mod sandcore;
 mod silicone;
 mod silicone_mold;
@@ -70,6 +72,7 @@ impl Guest for Plugin {
             "blow-mold" => Ok(blow::make(&blow::Options::read(&params)?)?.to_string()),
             "sand-frames" => Ok(flask::make(&flask::Options::read(&params)?)?.to_string()),
             "sand-core" => Ok(sandcore::make(&sandcore::Options::read(&params)?)?.to_string()),
+            "color-amounts" => Ok(color::make(&color::Options::read(&params)?)?.to_string()),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }
     }
@@ -93,7 +96,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 9);
+        assert_eq!(entries.len(), 10);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -113,6 +116,7 @@ mod tests {
                 "blow-mold" => format!("{:?}", blow::Options::read(p)),
                 "sand-frames" => format!("{:?}", flask::Options::read(p)),
                 "sand-core" => format!("{:?}", sandcore::Options::read(p)),
+                "color-amounts" => format!("{:?}", color::Options::read(p)),
                 other => panic!("no entry `{other}` in the test"),
             };
             assert_eq!(read(&bare), read(&full), "`{name}` reads different defaults than its schema declares");

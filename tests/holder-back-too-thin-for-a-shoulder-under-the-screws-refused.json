@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "holder_back": 6.4
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "make the back at least 6.5 mm"
+  }
+}

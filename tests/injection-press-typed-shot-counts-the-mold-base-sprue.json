@@ -1,0 +1,30 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true,
+    "press": "typed",
+    "press_shot": 6.2
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shot": {
+          "total_cm3": 6.047
+        },
+        "press": {
+          "verdict": "does not fit the sizes typed in",
+          "checks": [
+            {
+              "check": "shot",
+              "mold": 6.286,
+              "press": 6.2,
+              "ok": false
+            }
+          ]
+        }
+      }
+    }
+  }
+}

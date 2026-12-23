@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, a blow mold, pour and vent holes, wooden frames for sand casting, and a sand core with its core box.",
   "min_host_version": "0.68.0",
   "updates": {
@@ -1107,19 +1107,153 @@
               "minimum": 1,
               "unit": "MPa"
             },
+            "press": {
+              "type": "string",
+              "title": "Press",
+              "description": "Checks the mold against a press: it fits, or why not. Only a press with the maker's own numbers can \"fit\"; an estimate says so. No press: no check.",
+              "default": "none",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "No press"
+                },
+                {
+                  "const": "lns-150a",
+                  "title": "LNS 150A (hand press)"
+                },
+                {
+                  "const": "galomb-b-100",
+                  "title": "Galomb B-100 (hand press)"
+                },
+                {
+                  "const": "morgan-mrg-c1a",
+                  "title": "Morgan-Press MRG-C1A"
+                },
+                {
+                  "const": "morgan-mrg-m1a",
+                  "title": "Morgan-Press MRG-M1A"
+                },
+                {
+                  "const": "emco-999",
+                  "title": "EMCO 999 (hand press, estimate)"
+                },
+                {
+                  "const": "typed",
+                  "title": "Sizes I type in"
+                }
+              ]
+            },
             "press_shot": {
               "type": "number",
               "title": "Press's shot size (cm\u00b3)",
               "description": "To check the shot fits; 0 if you don't know.",
               "default": 0,
-              "minimum": 0
+              "minimum": 0,
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "in": [
+                  "none",
+                  "typed"
+                ]
+              }
             },
             "press_clamp": {
               "type": "number",
               "title": "Press's clamp force (kN)",
               "description": "To check the mold stays shut; 0 if you don't know.",
               "default": 0,
-              "minimum": 0
+              "minimum": 0,
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "in": [
+                  "none",
+                  "typed"
+                ]
+              }
+            },
+            "press_mold_length": {
+              "type": "number",
+              "title": "Press's largest mold, length",
+              "description": "Across the clamp: the platen, or the largest mold the maker gives. 0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_mold_width": {
+              "type": "number",
+              "title": "Press's largest mold, width",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_tie_bars_across": {
+              "type": "number",
+              "title": "Gap between the tie bars, across",
+              "description": "Clear, between the bars. 0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_tie_bars_front": {
+              "type": "number",
+              "title": "Gap between the tie bars, front to back",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_min_height": {
+              "type": "number",
+              "title": "Least mold height",
+              "description": "The press closes to this: a lower mold needs a riser. 0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_max_height": {
+              "type": "number",
+              "title": "Most mold height",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
+            },
+            "press_stroke": {
+              "type": "number",
+              "title": "Press opening stroke",
+              "description": "0 if you don't know.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "press",
+                "eq": "typed"
+              }
             },
             "draft_angle": {
               "type": "number",
@@ -2837,6 +2971,165 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Sand Core"
+          }
+        ]
+      },
+      {
+        "name": "color-amounts",
+        "effect": "read",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/color-amounts.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Work Out",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part you will cast. Left empty, the design's only body. Nothing is changed: the reply gives the amounts.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "pieces": {
+              "type": "integer",
+              "title": "Pieces",
+              "description": "How many you will cast from one batch.",
+              "default": 1,
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "extra_percent": {
+              "type": "number",
+              "title": "Extra (%)",
+              "description": "For what stays in the cup and the spout. 10 % is our choice, not a maker's.",
+              "default": 10,
+              "minimum": 0,
+              "maximum": 100
+            },
+            "color": {
+              "type": "string",
+              "title": "Color",
+              "description": "Mica: shimmer. Dye: color without shimmer. Metal powder: cold casting, looks like cast metal.",
+              "default": "mica",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "None"
+                },
+                {
+                  "const": "mica",
+                  "title": "Mica powder"
+                },
+                {
+                  "const": "dye",
+                  "title": "Dye, ink or paste"
+                },
+                {
+                  "const": "metal",
+                  "title": "Metal powder"
+                }
+              ],
+              "x-solidcraft-section": "Color"
+            },
+            "metal": {
+              "type": "string",
+              "title": "Metal",
+              "description": "Atomized metal powder, not bronzing powder or mica.",
+              "default": "brass",
+              "oneOf": [
+                {
+                  "const": "aluminum",
+                  "title": "Aluminum"
+                },
+                {
+                  "const": "brass",
+                  "title": "Brass"
+                },
+                {
+                  "const": "bronze",
+                  "title": "Bronze"
+                },
+                {
+                  "const": "copper",
+                  "title": "Copper"
+                },
+                {
+                  "const": "nickel-silver",
+                  "title": "Nickel silver"
+                },
+                {
+                  "const": "stainless",
+                  "title": "Stainless steel"
+                },
+                {
+                  "const": "steel",
+                  "title": "Steel"
+                },
+                {
+                  "const": "zinc",
+                  "title": "Zinc"
+                }
+              ],
+              "x-solidcraft-visible-when": {
+                "field": "color",
+                "eq": "metal"
+              }
+            },
+            "metal_density": {
+              "type": "number",
+              "title": "Metal density (g/cm\u00b3)",
+              "description": "From the powder's data sheet. 0 takes the tool's table; nickel silver and stainless steel need yours.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 25,
+              "x-solidcraft-visible-when": {
+                "field": "color",
+                "eq": "metal"
+              }
+            },
+            "resin": {
+              "type": "string",
+              "title": "Resin",
+              "description": "Says when to add the mica, and warns about copper in polyester.",
+              "default": "epoxy",
+              "oneOf": [
+                {
+                  "const": "epoxy",
+                  "title": "Epoxy"
+                },
+                {
+                  "const": "polyester",
+                  "title": "Polyester"
+                },
+                {
+                  "const": "other",
+                  "title": "Other"
+                }
+              ],
+              "x-solidcraft-section": "Resin"
+            },
+            "resin_density": {
+              "type": "number",
+              "title": "Resin density (g/cm\u00b3)",
+              "description": "Mixed. 1.08 is one epoxy's, from its data sheet: use your own resin's.",
+              "default": 1.08,
+              "minimum": 0.5,
+              "maximum": 3
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Color Amounts"
           }
         ]
       }

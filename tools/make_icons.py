@@ -224,11 +224,36 @@ def sand_core():
     return i
 
 
+def color_amounts():
+    # A mixing cup of colored resin (blue) and a scoop of powder tipping into it.
+    i = Icon("Color amounts", 2.7, 32, 28)
+    w, t, h = 10, 1.2, 9
+    i.box(0, 0, -h, w, w, h, top=False)
+    rim_o = [(0, 0, 0), (w, 0, 0), (w, w, 0), (0, w, 0)]
+    rim_i = [(t, t, 0), (w - t, t, 0), (w - t, w - t, 0), (t, w - t, 0)]
+    i.poly(rim_o, P1)
+    i.poly(rim_i, P3)
+    fill = [(t, t, -2), (w - t, t, -2), (w - t, w - t, -2), (t, w - t, -2)]
+    i.poly([(t, t, 0), (t, t, -2), (w - t, t, -2), (w - t, t, 0)], P2)
+    i.poly([(t, t, 0), (t, t, -2), (t, w - t, -2), (t, w - t, 0)], P3)
+    i.poly(fill, A2)
+    i.outline(fill)
+    i.outline(rim_o)
+    i.outline(rim_i)
+    # The scoop above the cup, and three grains falling from it.
+    i.box(1, 3.5, 7, 6, 3, 1.6, faces=(A1, A2, A3))
+    for gx, gy, gz in ((4.5, 5, 4.6), (5.4, 5.6, 2.8), (4.8, 4.6, 1.2)):
+        grain = [(gx + 0.6 * math.cos(2 * math.pi * k / 6), gy + 0.6 * math.sin(2 * math.pi * k / 6), gz) for k in range(6)]
+        i.poly(grain, A3)
+        i.outline(grain)
+    return i
+
+
 def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
     for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("modular-box", modular), ("mold-ports", mold_ports),
-                       ("blow-mold", blow_mold), ("sand-frames", sand_frames), ("sand-core", sand_core)):
+                       ("blow-mold", blow_mold), ("sand-frames", sand_frames), ("sand-core", sand_core), ("color-amounts", color_amounts)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 
