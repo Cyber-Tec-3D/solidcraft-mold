@@ -1,0 +1,26 @@
+{
+  "entry": "blow-mold",
+  "design": "bottle-round-hollow.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "hollow": true,
+        "capacity_ml": 58.099,
+        "plastic_cm3": 13.278,
+        "opens_along": "X",
+        "halves": [
+          "Blow mold half A",
+          "Blow mold half B"
+        ],
+        "keys": 3,
+        "bolt_holes": 4,
+        "vents": 2,
+        "cooling_lines": 2
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

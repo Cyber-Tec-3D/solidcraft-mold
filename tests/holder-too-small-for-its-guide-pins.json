@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "holder_length": 130
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "at least 144 x 94 mm"
+  }
+}

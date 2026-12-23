@@ -1,0 +1,34 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "print_clearance": 0.2,
+    "holder_length": 160,
+    "holder_width": 110
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "holder": {
+          "size_mm": [
+            160.0,
+            110.0,
+            62.06
+          ],
+          "pocket_mm": [
+            120.4,
+            70.4
+          ]
+        }
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}
