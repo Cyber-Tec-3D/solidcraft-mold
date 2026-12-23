@@ -1,0 +1,6 @@
+{
+  "entry": "sand-frames",
+  "design": "plate-with-25-balls.sc",
+  "params": {"parting": "widest"},
+  "expect": {"error": "command_failed", "message": "20134 triangles, at most 16384"}
+}

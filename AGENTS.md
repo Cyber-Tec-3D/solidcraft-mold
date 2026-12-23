@@ -2,9 +2,10 @@
 
 This is a SolidCraft command plugin, written in Rust and built to WebAssembly. It builds molds
 around a part in the open design using SolidCraft's own commands: a casting mold, an injection
-mold's core and cavity inserts, a silicone pour box, a silicone mold with a tight layer and doors,
-and a rotocasting shell. README.md says what they do; the module comments say how. Open issues are
-the work to pick up.
+mold's core and cavity inserts, a silicone pour box, a box planned from a reusable kit, a
+silicone mold with a tight layer and doors, wooden frames for sand casting, a sand core with its
+core box, and a rotocasting shell. README.md says what they do; the module comments say how. Open
+issues are the work to pick up.
 
 No host calls, unit tested natively:
 - `src/plan.rs`: layout from numbers (parting height, spout and vent columns, keys, bolt holes,
@@ -19,6 +20,10 @@ No host calls, unit tested natively:
   slivers (`SLIVER_MM3`).
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
+- `src/modular.rs`: a mold box planned from a reusable snap-together kit: the kit's pieces and
+  sizes, the smallest box in each direction and the layers for the fill height, and the silicone
+  volume (all pure, unit tested); its `make` then builds the walls and the silicone block with
+  the part cut out by host calls.
 - `src/base.rs`: the mold base's plates and pins.
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification).
@@ -33,9 +38,14 @@ Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's 
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
-- `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/casting.rs`,
-  `src/injection.rs`, `src/silicone.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports`
-  entry), `src/shell.rs`: one entry each.
+- `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
+  (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
+  `src/injection.rs`, `src/silicone.rs`, `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs`
+  (the `mold-ports` entry), `src/shell.rs`: one entry each.
+- `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
+  pure and unit tested; `make` builds the boxes and reads the bodies back.
+- `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
+  checks on the hole are pure and unit tested; `make` builds the bodies and checks their volumes.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
@@ -77,7 +87,8 @@ design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws 
 ## Rules
 
 - **Add a test for what you fix**: a part made by a command script in `tools/parts/` (rebuild the
-  `.sc` files with `tools/make_test_parts.sh`) and a `tests/<name>.json` case, or a unit test.
+  `.sc` files with `tools/make_test_parts.sh`; mesh parts come from `tools/make_mesh_parts.py`)
+  and a `tests/<name>.json` case, or a unit test.
   Rebuild (`scripts/build.sh`) before `plugin test`: it tests the package, cases included. Where a volume can be worked out by hand (a box mold with no extras), check it.
 - **SolidCraft quirks**: a body renamed to the name of one a join took away comes out "Body1"
   (so working copies get names never used as final ones); sketches a plugin makes can't be

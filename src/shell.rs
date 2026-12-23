@@ -27,8 +27,6 @@ use std::f64::consts::PI;
 
 /// Columns each way when looking for the widest section and undercuts.
 const GRID: usize = 32;
-/// Slices [`casting::flat_height`] looks for the widest section in.
-const SLICES: usize = 48;
 /// Points each way when looking for a hollow open to the outside.
 const OPEN_GRID: usize = 24;
 /// A part is open when its enclosed air is more than this share of itself and that air.
@@ -362,17 +360,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let parting = casting::flat_height(o.parting, &None, f, &survey)?;
     // The casting mold's height, so both tools split a part at the same one. A base tilted by less than
     // `plan::LEVEL` counts as flat there, and the plane at its lowest point would open next to
-    // nothing: then the widest slice is taken. This only chooses a height; whether the split opens
-    // the cavity is measured on the finished halves. The 90 % is a judgement, not from a standard,
-    // and is counted in columns of the grid, so it is coarse.
-    let heights = plan::sample_heights(&bounds, SLICES);
+    // nothing: then the widest of the heights it looks at is taken. This only chooses a height;
+    // whether the split opens the cavity is measured on the finished halves. The 90 % is a judgement,
+    // not from a standard, and is counted in columns of the grid, so it is coarse.
+    let heights = survey.heights(casting::HEIGHTS);
     let counts = survey.counts(&heights);
     let most = counts.iter().copied().max().unwrap_or(0);
     // The columns open just over the plane or just under it, whichever is more.
     let e = 1e-5 * bounds.size(2);
     let open = survey.counts(&[parting - e, parting + e]).into_iter().max().unwrap_or(0);
     let parting = if o.parting == Parting::Widest && 10 * open < 9 * most {
-        // Not a flat face as wide as the part: the nearest of the widest slices.
+        // Not a flat face as wide as the part: the nearest of the widest heights.
         (0..heights.len())
             .filter(|&k| counts[k] == most)
             .map(|k| heights[k])
@@ -414,7 +412,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     step(0.65, "Cutting the bolt holes")?;
     let bolt_holes = match o.bolts {
-        Some(d) => features::bolts(&mold, f, &shell, &all, o.flange, d)?,
+        Some(d) => features::bolts(&[&mold], f, &shell, &all, o.flange, d)?,
         None => 0,
     };
 

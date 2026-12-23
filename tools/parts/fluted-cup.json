@@ -1,0 +1,188 @@
+{
+ "commands": [
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 61,
+    "height": 70,
+    "body_name": "Cup"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 47,
+    "height": 60,
+    "base": [
+     0,
+     0,
+     11.75
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     30.1245,
+     4.7713,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     21.5668,
+     21.5668,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     4.7713,
+     30.1245,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     -13.8467,
+     27.1757,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     -27.1757,
+     13.8467,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     -30.1245,
+     -4.7713,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     -21.5668,
+     -21.5668,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     -4.7713,
+     -30.1245,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     13.8467,
+     -27.1757,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": 6,
+    "height": 72,
+    "base": [
+     27.1757,
+     -13.8467,
+     -1
+    ],
+    "operation": "cut",
+    "targets": [
+     "Cup"
+    ]
+   }
+  }
+ ]
+}

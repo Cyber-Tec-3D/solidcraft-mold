@@ -1,0 +1,30 @@
+{
+  "entry": "sand-core",
+  "design": "odd-holes.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Slant",
+        "point": [
+          18.96838,
+          -0.539918,
+          24.574561
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Slant",
+        "hole_wall_open": false,
+        "core_volume_cm3": 31.771,
+        "length_to_diameter": 3.75
+      }
+    },
+    "model": {
+      "body_count": 8
+    }
+  }
+}

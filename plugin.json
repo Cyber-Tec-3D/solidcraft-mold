@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.8.1",
-  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, pour and vent holes cut after the fact, and a rotocasting shell.",
+  "version": "0.8.2",
+  "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, pour and vent holes, wooden frames for sand casting, a sand core with its core box, and a rotocasting shell.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -20,7 +20,10 @@
       "component.list",
       "inspect.classify_points",
       "inspect.draft",
+      "inspect.holes",
+      "inspect.interference",
       "inspect.measure",
+      "mesh.convert",
       "model.faces",
       "model.mesh",
       "occurrence.properties",
@@ -61,7 +64,7 @@
             "body": {
               "type": "array",
               "title": "Parts",
-              "description": "The parts to cast; several go in one mold. Left empty, the design's only body.",
+              "description": "The parts to cast; several go in one mold. A mesh is copied into a solid for the mold, up to 16,384 triangles. Left empty, the design's only body.",
               "maxItems": 8,
               "x-solidcraft-selection": {
                 "version": 1,
@@ -1135,6 +1138,64 @@
         ]
       },
       {
+        "name": "modular-box",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/modular-box.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Box",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to make a silicone mold of. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "gap": {
+              "type": "number",
+              "title": "Silicone thickness",
+              "description": "Silicone round the part and over its top; the box's layers follow the fill height.",
+              "default": 12.7,
+              "minimum": 2,
+              "unit": "mm",
+              "x-solidcraft-section": "Box"
+            },
+            "density": {
+              "type": "number",
+              "title": "Silicone density (g/ml)",
+              "description": "For the weight to mix; about 1.1 for most mold silicones.",
+              "default": 1.1,
+              "minimum": 0.5,
+              "maximum": 3,
+              "x-solidcraft-section": "Result"
+            },
+            "estimate_filler": {
+              "type": "boolean",
+              "title": "Estimate the filler",
+              "description": "Says how much silicone fillers in the box's corners and sides could save. It reads the part's triangles, and too many of them stop the run: on a very detailed part, turn this off.",
+              "default": false,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Modular Box"
+          }
+        ]
+      },
+      {
         "name": "silicone-mold",
         "effect": "edit",
         "input_schema": {
@@ -1170,7 +1231,7 @@
             "shell_method": {
               "type": "string",
               "title": "Silicone layer built by",
-              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Automatic picks the offset when it will take the part. Curved faces needing solid support use the exact offset method; Outline mode supports flat supported faces.",
+              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part; grid cells about r/8 (at least 0.3 mm, capped at r/3 for large parts), padded so the layer is never thinner than the thickness (it can be a couple of cells thicker). Smooth / loft: the stacked outlines lofted smooth in short runs, a few percent fewer host calls than steps; samples convex loops round the part's middle, and concave loops (over 3% under the convex hull) round each loop's centroid or equal arc length round its perimeter; checks every chord and refuses before editing when a slab has several loops or the outline changes too sharply (Stacked outlines gives steps). Prism: one extruded shadow of the part, grown by the layer, with about a quarter of the host calls of steps (37 against 133 on the block case); keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow; takes no picked support or insert faces. Automatic picks the offset when it will take the part (up to 100 faces, no mesh faces or tight hollow curves), else the outline.",
               "default": "auto",
               "oneOf": [
                 {
@@ -1184,6 +1245,14 @@
                 {
                   "const": "outline",
                   "title": "Stacked outlines"
+                },
+                {
+                  "const": "loft",
+                  "title": "Smooth / loft"
+                },
+                {
+                  "const": "prism",
+                  "title": "Simplified prism"
                 }
               ],
               "x-solidcraft-section": "Silicone"
@@ -1208,14 +1277,15 @@
                 "field": "shell_method",
                 "in": [
                   "auto",
-                  "outline"
+                  "outline",
+                  "loft"
                 ]
               }
             },
             "outline_smooth": {
               "type": "boolean",
               "title": "Smooth the stacked layer",
-              "description": "Loft the outline layer through slab sections resampled at equal angles, so the steps become a smooth skin. Falls back to steps when a slab has several loops or is not star-shaped around the middle.",
+              "description": "Loft the outline layer through slab sections in short runs (up to four sections): convex loops at equal angles round the part's middle, concave loops (over 3% under their convex hull) round each loop's own centroid or at equal arc length round its perimeter. Each ring is aligned to the one below and every chord is checked against the raw slab loop so the layer never gets thinner than requested. Falls back to steps when a slab has several loops or the outline changes too sharply between slabs.",
               "default": false,
               "x-solidcraft-section": "Silicone",
               "x-solidcraft-visible-when": {
@@ -1229,7 +1299,7 @@
             "support_faces": {
               "type": "array",
               "title": "Faces needing solid support",
-              "description": "Faces of the part (flat, or curved with the exact offset layer) to back with a rigid insert that lifts out of the mold and stays on the cured silicone. The silicone over them changes by the offset below; for curved faces the insert and pegs follow the face (the outline method supports flat faces only). Flat, cylinder, cone, sphere and torus faces take pegs; curved faces of other types can be backed with pegs off.",
+              "description": "Faces of the part (flat, or curved with the exact offset layer) to back with a rigid insert that lifts out of the mold and stays on the cured silicone. The silicone over them changes by the offset below; for curved faces the insert and pegs follow the face (Stacked outlines and Smooth / loft support flat faces only; Simplified prism takes no picked support faces). Flat, cylinder, cone, sphere and torus faces take pegs; curved faces of other types can be backed with pegs off.",
               "maxItems": 12,
               "x-solidcraft-selection": {
                 "version": 1,
@@ -1504,7 +1574,7 @@
             "insert_faces": {
               "type": "array",
               "title": "Faces to free with an insert",
-              "description": "Faces of the part where the mold would lock and no door or loose insert was found: a separate piece over each, out along the direction below. The ones found automatically are listed in the reply.",
+              "description": "Faces of the part where the mold would lock and no door or loose insert was found: a separate piece over each, out along the direction below. The ones found automatically are listed in the reply. Simplified prism takes no picked insert faces (use Exact offset, Stacked outlines or Smooth / loft).",
               "maxItems": 12,
               "x-solidcraft-selection": {
                 "version": 1,
@@ -2117,6 +2187,308 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Pour & Vents"
+          }
+        ]
+      },
+      {
+        "name": "sand-frames",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/sand-frames.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Frames",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The pattern, or the part, to ram the sand round. Left empty, the design's only body. Up is +Z.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "parting": {
+              "type": "string",
+              "title": "Frames meet",
+              "description": "The height where the drag (below) and the cope (on top) meet. Widest: where the part is widest seen from above; a flat base parts at the base. It reads the part's triangles, and SolidCraft gives at most 16,384 triangles: for a more detailed part choose Halfway up the part or At a height, which work without this limit.",
+              "default": "widest",
+              "oneOf": [
+                {
+                  "const": "widest",
+                  "title": "Where the part is widest"
+                },
+                {
+                  "const": "middle",
+                  "title": "Halfway up the part"
+                },
+                {
+                  "const": "height",
+                  "title": "At a height"
+                }
+              ]
+            },
+            "parting_height": {
+              "type": "number",
+              "title": "Height above the part's base",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "height"
+              }
+            },
+            "sand_side": {
+              "type": "number",
+              "title": "Sand round the part",
+              "description": "At least this much on every side; the inside goes up to the next 1/4 in (6.35 mm). The default, 2 in, is our choice, not a checked rule: hot metal must never reach the wood.",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 1000,
+              "unit": "mm",
+              "x-solidcraft-section": "Sand"
+            },
+            "sand_above": {
+              "type": "number",
+              "title": "Sand above the part",
+              "description": "At least this much; the cope goes up to the next standard board. The default, 2 in, is our choice.",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 1000,
+              "unit": "mm"
+            },
+            "sand_below": {
+              "type": "number",
+              "title": "Sand below the part",
+              "description": "At least this much; the drag goes up to the next standard board. The default, 2 in, is our choice.",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 1000,
+              "unit": "mm"
+            },
+            "sand_density": {
+              "type": "number",
+              "title": "Rammed sand density (g/cm³)",
+              "description": "For the weight of sand to have ready. The default is our choice: weigh a rammed liter of your own sand.",
+              "default": 1.6,
+              "minimum": 0.5,
+              "maximum": 5
+            },
+            "grooves": {
+              "type": "integer",
+              "title": "Sand grooves in each frame",
+              "description": "Round the inside, so the rammed sand has something to grip. 0 for none.",
+              "default": 2,
+              "minimum": 0,
+              "maximum": 6,
+              "x-solidcraft-section": "Frames"
+            },
+            "groove_width": {
+              "type": "number",
+              "title": "Groove width",
+              "default": 6.35,
+              "minimum": 1,
+              "maximum": 50,
+              "unit": "mm"
+            },
+            "groove_depth": {
+              "type": "number",
+              "title": "Groove depth",
+              "description": "At most half the board's 19.05 mm.",
+              "default": 6.35,
+              "minimum": 0.5,
+              "maximum": 9.525,
+              "unit": "mm"
+            },
+            "block_width": {
+              "type": "number",
+              "title": "Lock block width",
+              "description": "Two blocks on each end of the drag, and one on each end of the cope that drops between them. The cope's block is a third wider than these on one end and a third narrower on the other, where the lock is off center, so the cope does not close turned end for end; the locks do not stop a quarter turn, so keep the letters C and D on the same side.",
+              "default": 38.1,
+              "minimum": 15,
+              "maximum": 200,
+              "unit": "mm"
+            },
+            "block_height": {
+              "type": "number",
+              "title": "Lock block height",
+              "description": "On each frame; the cope's block is twice as long.",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 300,
+              "unit": "mm"
+            },
+            "play": {
+              "type": "number",
+              "title": "Play each side of the lock",
+              "default": 0.508,
+              "minimum": 0.1,
+              "maximum": 3,
+              "unit": "mm"
+            },
+            "screw_holes": {
+              "type": "boolean",
+              "title": "Screw holes through the locks",
+              "description": "One through each of the cope's blocks, to screw the closed frames together.",
+              "default": false
+            },
+            "screw_hole_diameter": {
+              "type": "number",
+              "title": "Screw hole diameter",
+              "description": "The default is our choice: make it clear your own screws.",
+              "default": 4.5,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "screw_holes",
+                "eq": true
+              }
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Sand Frames"
+          }
+        ]
+      },
+      {
+        "name": "sand-core",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/sand-core.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Core",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The part to cast. Left empty, the part the hole's wall is on.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {"version": 1, "accept": ["body"]},
+              "x-solidcraft-section": "Part"
+            },
+            "hole_face": {
+              "type": "array",
+              "title": "Hole's wall",
+              "description": "The round wall inside a straight through hole: the core forms that hole.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {"version": 1, "accept": ["face"]},
+              "x-solidcraft-section": "Part"
+            },
+            "taper": {
+              "type": "number",
+              "title": "Taper",
+              "description": "How much each side of the core slopes. The wide end keeps the hole's diameter and the other end is thinner, so a taper leaves metal in the hole to machine away.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10,
+              "unit": "deg",
+              "x-solidcraft-section": "Core"
+            },
+            "print_length": {
+              "type": "number",
+              "title": "Core print length",
+              "description": "How far the core goes on past the part at each end, to sit in the mold. 0 works it out from the hole's diameter (US Navy Foundry Manual, table 3): 2 in up to 2 in across, the diameter up to 5 in, 6 in above that.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm"
+            },
+            "print_clearance": {
+              "type": "number",
+              "title": "Core print clearance",
+              "description": "The gap round the core in its seat in the mold, and at its ends.",
+              "default": 0.2,
+              "minimum": 0.05,
+              "maximum": 5,
+              "unit": "mm"
+            },
+            "vent": {
+              "type": "boolean",
+              "title": "Vent channel",
+              "description": "A channel right through the core along its axis, for the gas from the hot core. The core box gets a hole in its closed end for the rod that forms it.",
+              "default": false
+            },
+            "vent_diameter": {
+              "type": "number",
+              "title": "Vent diameter",
+              "default": 3,
+              "minimum": 0.5,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "vent", "eq": true}
+            },
+            "wall": {
+              "type": "number",
+              "title": "Wall",
+              "description": "How much core box surrounds the core. The keys and bolt holes sit in this wall. One end has none: the sand is packed in there.",
+              "default": 12,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-section": "Core box"
+            },
+            "keys": {
+              "type": "boolean",
+              "title": "Alignment keys",
+              "description": "The first key is a tetragonal (square) block and the rest are round bumps on the bottom half, with matching sockets in the top, so the halves go together only one way.",
+              "default": true
+            },
+            "key_diameter": {
+              "type": "number",
+              "title": "Key diameter",
+              "default": 6,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+            },
+            "key_clearance": {
+              "type": "number",
+              "title": "Key clearance",
+              "description": "Gap between a bump and its socket, so 3D-printed halves still close.",
+              "default": 0.2,
+              "minimum": 0,
+              "maximum": 2,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "keys", "eq": true}
+            },
+            "bolts": {
+              "type": "boolean",
+              "title": "Clamp bolt holes",
+              "description": "A hole through both halves at each corner, to bolt the core box shut.",
+              "default": true
+            },
+            "bolt_diameter": {
+              "type": "number",
+              "title": "Bolt hole diameter",
+              "description": "3.4 mm takes M3 bolts, 4.5 mm M4, 5.5 mm M5.",
+              "default": 3.4,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {"field": "bolts", "eq": true}
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "The part stays in the design, hidden, so you can see the core.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Sand Core"
           }
         ]
       },

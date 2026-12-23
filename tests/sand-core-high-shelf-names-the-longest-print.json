@@ -1,0 +1,9 @@
+{
+  "entry": "sand-core",
+  "design": "thin-tube-and-high-shelf.sc",
+  "params": {
+    "hole_face": [{"type": "face", "body": "High shelf", "point": [108, 0, 15]}],
+    "print_clearance": 1
+  },
+  "expect": {"error": "invalid_input", "message": "use at most 2.7 mm"}
+}

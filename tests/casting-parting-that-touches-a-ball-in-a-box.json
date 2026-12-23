@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "ball-in-a-box.sc",
+  "params": {"body": [{"type": "body", "name": "Box"}, {"type": "body", "name": "Ball"}], "parting": "height", "parting_height": 10, "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {"reply": {"result": {"parting_plane": {"origin": [10, 10, 10], "normal": [0, 0, 1]}}}, "model": {"body_count": 4, "total": {"volume_mm3": 98266.08}}}
+}

@@ -1,0 +1,13 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":40,"width":40,"height":30,"corner":[-20,-20,0],"body_name":"Post"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":32,"base":[0,0,-1],"operation":"cut","targets":["Post"]}},
+ {"command":"solid.cylinder","params":{"diameter":3,"height":10,"base":[0,5,15],"axis":"Y","operation":"join","targets":["Post"]}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":30,"corner":[80,-20,0],"body_name":"Small side hole"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":32,"base":[100,0,-1],"operation":"cut","targets":["Small side hole"]}},
+ {"command":"solid.cylinder","params":{"diameter":3,"height":21,"base":[100,0,15],"axis":"Y","operation":"cut","targets":["Small side hole"]}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":6,"corner":[180,-20,0],"body_name":"Plate"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":8,"base":[200,0,-1],"operation":"cut","targets":["Plate"]}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":30,"corner":[280,-20,0],"body_name":"Short post"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":32,"base":[300,0,-1],"operation":"cut","targets":["Short post"]}},
+ {"command":"solid.cylinder","params":{"diameter":3,"height":10,"base":[300,7,15],"axis":"Y","operation":"join","targets":["Short post"]}}
+]}

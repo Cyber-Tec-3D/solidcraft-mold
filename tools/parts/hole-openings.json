@@ -1,0 +1,8 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":140,"width":140,"height":300,"corner":[-70,-70,0],"body_name":"Pinhole"}},
+ {"command":"solid.cylinder","params":{"diameter":100,"height":302,"base":[0,0,-1],"operation":"cut","targets":["Pinhole"]}},
+ {"command":"solid.cylinder","params":{"diameter":1,"height":71,"base":[0,0,150],"axis":"Y","operation":"cut","targets":["Pinhole"]}},
+ {"command":"solid.box","params":{"length":40,"width":40,"height":30,"corner":[180,-20,0],"body_name":"Keyway"}},
+ {"command":"solid.cylinder","params":{"diameter":16,"height":32,"base":[200,0,-1],"operation":"cut","targets":["Keyway"]}},
+ {"command":"solid.box","params":{"length":6,"width":1,"height":32,"corner":[206,0.6,-1],"operation":"cut","targets":["Keyway"]}}
+]}

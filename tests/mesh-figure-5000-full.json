@@ -1,0 +1,33 @@
+{
+  "entry": "casting-mold",
+  "design": "mesh-figure-5000.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "keys": 3,
+        "vents": 2,
+        "bolt_holes": 4,
+        "meshes": [
+          {
+            "part": "Figure",
+            "triangles": 5000,
+            "size_mm": [
+              29.998,
+              29.939,
+              37
+            ]
+          }
+        ],
+        "undercuts": [
+          {
+            "half": "bottom"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

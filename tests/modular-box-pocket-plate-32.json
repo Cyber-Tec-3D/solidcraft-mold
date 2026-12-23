@@ -1,0 +1,40 @@
+{
+  "entry": "modular-box",
+  "design": "pocket-plate-32.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "part": "Plate",
+        "inside_mm": [
+          126.7,
+          126.7,
+          63.5
+        ],
+        "fill_to": 22.7,
+        "layers": 1,
+        "silicone_ml": 293.1,
+        "silicone_g": 322,
+        "corner_ml": null,
+        "notes": [
+          "293.1 ml in the box (about 322 g); mix 323 ml, about 355 g (10 % extra), and pour it to 12.7 mm above the part",
+          "the box holds 293.1 ml of silicone round a 71.3 ml part",
+          "the box has no bottom: set it on tape, film or a board, sealed well, before you pour",
+          "tick \"Estimate the filler\" to see how much silicone fillers in the corners could save"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        { "name": "Plate" },
+        { "name": "Mold box" },
+        {
+          "name": "Silicone",
+          "volume_mm3": 293072.6,
+          "bbox": { "min": [-63.35, -63.35, 0.0], "max": [63.35, 63.35, 22.7] }
+        }
+      ]
+    }
+  }
+}

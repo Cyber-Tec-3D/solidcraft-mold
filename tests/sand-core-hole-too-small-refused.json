@@ -1,0 +1,22 @@
+{
+  "entry": "sand-core",
+  "design": "tiny-and-shelf.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Tiny",
+        "point": [
+          0.3,
+          0,
+          2.5
+        ]
+      }
+    ],
+    "print_clearance": 0.05
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "It makes cores for holes of 0.67 mm or more"
+  }
+}

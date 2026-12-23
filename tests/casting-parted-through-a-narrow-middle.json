@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "narrow-middle.sc",
+  "params": {"parting": "middle", "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {"reply": {"result": {"parting_plane": {"origin": [0, 0, 15], "normal": [0, 0, 1]}}}, "model": {"body_count": 3, "total": {"volume_mm3": 1828224}}}
+}

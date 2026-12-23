@@ -1,0 +1,6 @@
+{
+  "entry": "casting-mold",
+  "design": "stacked-parts-and-one-apart.sc",
+  "params": {"body": [{"type": "body", "name": "Low"}, {"type": "body", "name": "High"}, {"type": "body", "name": "Apart"}], "parting": "height", "parting_height": 17, "keys": false, "spout": false, "vents": 0, "bolts": false},
+  "expect": {"reply": {"result": {"parting_plane": {"origin": [25, 10, 17], "normal": [0, 0, 1]}}}, "model": {"body_count": 5, "total": {"volume_mm3": 175824}}}
+}

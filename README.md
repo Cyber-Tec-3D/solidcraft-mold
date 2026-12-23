@@ -1,6 +1,6 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of the tools on the
+A SolidCraft plugin that makes molds around a part. Pick the part and one of eight tools on the
 **Mold** ribbon tab:
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
@@ -8,9 +8,15 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of the
   follows the part's outline (the SolidWorks Mold Tools kind), several cavities, side actions,
   sprue, runners, gates, ejector pins, cooling, a press frame, and the shot and clamp force.
 - **Silicone box**: a box to pour silicone around the part, with how much silicone to mix.
+- **Modular box**: a mold box planned from a reusable, snap-together kit: the pieces, the layers,
+  the kits, and the silicone to mix.
 - **Silicone mold**: a rigid mother mold that hugs the part with a thin layer of silicone
   between them, in two halves with doors for undercuts, so it takes a fraction of the silicone
   a box does.
+- **Sand frames**: the two wooden frames (cope and drag) for casting in sand, with the cut list and
+  how much sand to have ready.
+- **Sand core**: the loose sand core that forms a hole in a metal casting, and the two-half box to
+  make it in.
 - **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
   pour in.
 
@@ -37,7 +43,43 @@ step, and never changes the part itself (it's copied, and hidden if you like).
   and vents clear of the key places too.
 - **Checks**: where the halves would lock on the casting (**undercuts**, with which half and
   where), and how much of the part has too little **draft**. *Show draft* colours the part.
+  A parting that would leave a part's cavity closed inside one half is refused.
 - **Lay out for printing** turns the top half over beside the bottom one.
+
+### A mesh as the part
+
+A mesh body (an inserted STL, OBJ or 3MF) can be picked like any other part. The mold is cut with a
+copy of it made into a solid with the same flat facets; the mesh stays as it is, and the result says
+it was a mesh, with its triangles and size: check the size if the file had no units.
+
+Measured with SolidCraft 0.68.0 on one computer busy with other work, with our own test mesh (a sphere
+on a foot, 30 x 30 x 37 mm) and the default settings. A preview takes as long as the run.
+
+| Triangles | What happens |
+|---|---|
+| 800 | made in 1 s |
+| 5,000 | made in 6 s |
+| 9,800 | made in 13 s |
+| 16,380 | made in 34 s |
+| 20,000 | refused at once, nothing is changed |
+
+The limit is what SolidCraft hands a plugin of one body: 16,384 triangles and 8,192 corners. A closed
+mesh in one piece with no hole through it reaches the corners first, at 16,380 triangles. Over the
+limit, two commands get the mesh ready:
+
+1. **Reduce Mesh** (`mesh.reduce`), to 8,000 triangles (our choice: about half the limit, so a run
+   takes about 10 s). It makes a new body, `<name> Reduced`, and leaves the full mesh. Look the
+   reduced one over: fine detail can go.
+2. **Convert Mesh** (`mesh.convert`) on `<name> Reduced`, which makes it a solid. Pick that.
+
+Also refused: a mesh that is not closed (Convert Mesh with Repair on closes its holes), one whose
+parts only touch along an edge (repairing that one can lose volume: join the parts or move them apart
+in a mesh editor), one with no thickness (thicken it in a mesh editor), and one of several separate
+surfaces, apart or one inside another: the mold has one spout a part, so the other pieces would be
+sealed in. Join them in a mesh editor, or insert each as its own file and pick them all. A figure
+nearly always has undercuts, and two rigid halves lock on them: read the undercut note.
+
+The mesh can be in a component, turned or moved any way, and that component can be the active one.
 
 ## Injection mold
 
@@ -124,6 +166,33 @@ design; the inserts keep their own steps.
   two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
+## Modular box
+
+A box planned from a reusable, snap-together mold box kit, instead of a printed one. The first
+preset is the BBDINO adjustable mold housing kit (the preset data is one table, so a second kit
+can be added beside it).
+
+- The part stands **on the base plate**, the open side of the mold down, up is +Z.
+- **Silicone thickness** round and over the part (12.7 mm by default). The tool picks the
+  smallest box in each direction from the kit's pieces, and the number of layers for the fill
+  height.
+- It makes the box walls as **plain bodies** (no snap ridges) and the **silicone block with the
+  part cut out**. The reply gives the pieces ("8 corners, 8 two-inch blocks"), the layers, the
+  kits, and the silicone in ml and grams (**density** a setting, 1.1 by default).
+- It warns that the box has **no bottom** (seal tape, film or a board well), that degassing the
+  silicone in the box needs a box **twice the height** of the silicone, and says how much
+  silicone the box holds round the part.
+- **Estimate the filler** (off by default) says how much of the silicone is in the box's corners
+  and sides, farther from the part than the thickness you chose: **fillers** there save silicone.
+  Silicone in a notch of the part's outline is not counted. The estimate reads the part's
+  triangles, and more than 16,384 of them stop the run: on a very detailed part, turn this off.
+- A **hollow under the part**, open only onto the base plate, and a **cavity sealed inside** the
+  part stay empty: the tool says so and leaves both out of the amount to mix.
+
+The kit is the BBDINO Adjustable & Stackable Mold Housing Kit Mold Box. MoldCraft is **not
+affiliated with BBDINO**; the maker's page:
+<https://bbdino.com/products/bbdino-adjustable-mold-housing-kit-for-silicone-mold-making-plastic-silicone-mold-housing-kit-free-combination-mold-housing-kit-ideal-for-silicone-molds-soap-molds-wax-and-candle-molds-making>
+
 ## Silicone mold
 
 A rigid mother mold with a tight silicone layer, for flexible molds that need far less silicone
@@ -131,16 +200,29 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
 
 - **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold; the
   silicone is a body of its own and its volume gives the **ml and grams to mix**.
-- **Layer built by**: SolidCraft's exact **offset** of the part (smooth), or **stacked outlines**
-  grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
-  through the part are filled), which works on any part. **Automatic** uses the offset unless the part
-  has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
-  **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
-  more of the run's 256 host calls and is checked against them, refusing with the fix if too few would
-  remain). **Smooth the stacked layer** lofts each band between slab sections resampled at equal
-  angles round the part's middle (a simple two-section loft per band, joined), turning the steps into
-  a smooth skin; a slab with several loops or a loop that is not star-shaped around the middle falls
-  back to the steps with a note.
+- **Layer built by**: SolidCraft's exact **offset** of the part (smooth); **stacked outlines**
+  grown from the part's mesh (cells about r/8, at least 0.3 mm, capped at r/3 for large parts;
+  padded so the layer is never thinner than the requested thickness, though it can come out a
+  couple of cells thicker; holes through the part are filled), which works on any part;
+  **smooth / loft**: the stacked outlines lofted smooth in short runs (a few percent fewer host
+  calls than a step layer: 128 against 133 at standard density on the 30 x 20 x 10 block, 180
+  against 193 at high density), refusing before editing when the slab outlines cannot be lofted
+  within tolerance (several loops at one height, or a change too sharp between slabs; use Stacked
+  outlines for steps there); or the **simplified prism**: one extruded shadow of the part, grown by
+  the layer thickness, built from a handful of host calls (37 against 133 for the stacked outlines
+  on that block). The prism keeps the layer at the part's widest silhouette and uses more silicone
+  where the part narrows or is hollow (it takes no picked support or insert faces).
+  **Automatic** uses the offset unless the part has faces from a mesh, a hollow curve tighter than
+  the layer, or more than 100 faces (where the kernel's round offset gets slow or refuses), and then
+  uses the stacked outlines. **Stacked slabs density** is **standard** (20 slabs) or **high** (32
+  slabs, finer steps; it costs more of the run's 256 host calls and is checked against them, refusing
+  with the fix if too few would remain). **Smooth the stacked layer** on Stacked outlines does the
+  same lofting; it samples the slab sections at equal angles in short runs of up to four sections
+  round the part's middle for convex loops, and **for concave loops always** (over 3% under the
+  convex hull) round each loop's own centroid, or at equal arc length round its perimeter when
+  the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned to the one
+  below and every chord is checked against the raw slab loop, so a shape that would be cut
+  inside the layer falls back to the steps with a note.
 - **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
   curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
@@ -219,6 +301,59 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
   Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
 
+## Sand frames
+
+The two wooden frames for casting in sand: the **drag** below and the **cope** on top, open at the
+top and bottom, sized round the pattern or part. Up is +Z.
+
+- **Sand** round, above and below the part (2 in each by default, our choice). The inside goes up
+  to the next 1/4 in, and each frame to the next standard board, 1 x 4 to 1 x 12 (dressed dry
+  sizes from the USDA *Wood Handbook*, Agriculture Handbook 72, 1974, table 5-5, page 5-12).
+- The frames **meet** where the part is widest, halfway up it, or at a height. Finding the widest
+  place reads the part's triangles, at most 16,384; for a more detailed part choose one of the
+  other two, which work without this limit.
+- **Sand grooves** round the inside of each frame, so the rammed sand has something to grip.
+- **Locks** on the two ends: a long block on the cope drops between two blocks on the drag. One
+  lock is off center and narrower than the other, so the cope does not close turned end for end.
+  The locks do not stop a quarter turn: match the letters. **Screw holes** through them, if you like.
+- The frames are marked **C** and **D**: keep both letters on the same side. The result
+  gives the **cut list** and how much **sand** to have ready, 10% spare included.
+- The frames hold only the sand. **Metal must never touch wood**, so keep enough sand on every
+  side; the tool does not check how much a metal needs. Clamp or weight the frames before pouring.
+
+## Sand core
+
+For one straight round hole right through a part to be cast in metal. Pick the round wall inside
+the hole.
+
+- **The core**: the hole's cylinder, in place in the part, with a **core print** at each end: the
+  part of the core that sits in the mold. **Taper** (0 by default) makes one end thinner. The wide
+  end keeps the hole's diameter, so the metal a taper leaves in the hole can be machined away.
+- **Core print length**: by default from the US Navy *Foundry Manual*, NAVSHIPS 250-0334 (1958),
+  table 3. The manual says there are no fixed rules for core prints, so change it if you know better.
+
+  | Core diameter | Print at each end |
+  |---|---|
+  | up to 1 1/2 in | 2 in |
+  | 1 1/2 to 2 in (not in the table, our choice) | 2 in |
+  | 2 to 5 in | the core's diameter |
+  | above 5 in | 6 in |
+
+- **A flat on one print**, so the core goes into the mold one way only. It faces down (-X for an
+  upright hole).
+- **The core seat**: a see-through body, the core grown by the **core print clearance** (0.2 mm, our
+  choice). The tool does not cut the mold. Use Combine, Cut with the seat on each mold half, and
+  keep the tool for the second half. The seat also takes out the mold's own material in the hole.
+  Split the mold through the core's axis, and make it reach past the part by more than the print
+  and its clearance.
+- **The core box**: two halves split along the core's axis, beside the design, with the casting
+  mold's keys and bolt holes. **One end is open**: pack the sand in there and strike it off level.
+- **Vent channel** (off by default): a channel through the whole core for the gas from the hot core.
+  The box gets a hole in its closed end for a rod: put it in before you pack the sand, pull it out
+  before you open the box.
+- The result gives the core's volume and its **length to diameter** between the prints. A long thin
+  core can bend or break. The tool has no limit to check this against.
+
 ## Shell mold
 
 For **cold rotocasting**: a measured charge of resin goes into the closed shell, which is turned until
@@ -263,7 +398,8 @@ tab (or **Plugins › MoldCraft**).
 
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
-`solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports` and `solidcraft-mold.shell-mold`; their
+`solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
+`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core` and `solidcraft-mold.shell-mold`; their
 fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
@@ -271,12 +407,29 @@ sand casting and small injection molds.
 
 ## Limits
 
+- The modular box uses one kit per layer (each layer needs its own four corners) and the blocks
+  go in pairs: one layer of the BBDINO kit makes sides of up to 177.2 mm square (or longer
+  rectangles), so a bigger part is refused with what to do instead. The walls are plain bodies of
+  the right size, not printable copies of the kit's pieces. A part with about a thousand separate
+  hollows underneath (961 worked, 1,024 did not) stops the run: SolidCraft can't cut it out.
 - Several cavities are copies of one part (or one each of up to 4 parts), gated on their -v sides
   (-Y opening along Z). Side actions leave by the layout's outer sides only.
 - The curved parting is found on up to 36 rays round the part: very spiky outlines are followed
   roughly. Check the undercut report.
+- The sand frames are for wood: they are not checked against a 3D printer's size. The sand is not
+  made as a body, so **Pour & Vents** has nothing to cut there: the sprue, gates, risers and vents
+  are yours to make in the sand.
+- A sand core is for one straight round through hole a run, ending on flat faces square to it.
+  Blind, stepped, chamfered or slanted holes are refused, and so are core prints that would run
+  into the part, and a part that sticks into the hole. A side hole or groove inside the hole is not
+  formed by the core; the reply says so.
+- The smallest hole a sand core is made for is 0.67 mm across: in a thinner core the flat can't stop it
+  going in the wrong way.
+- The sand core adds no shrink allowance: scale the part first if the metal needs one. It makes no
+  sprue, gates or risers, and does not check the core's strength.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
+- Only the casting mold makes a mesh into a solid. For the other tools, run Convert Mesh first.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
   thin features can be missed.
 - Slides have an angle pin hole and a heel, but no wear plates or gib rails; lifters sit in a
@@ -290,10 +443,6 @@ sand casting and small injection molds.
   with the holes the mold needs: screws, pins and bushings are bought parts.
 - The shell mold is for cold rotocasting only, not heated rotomolding. It takes one part, splits on a
   flat plane, and has no feet or frame mounts.
-- The shell mold's *widest* parting can miss a **thin, wide base or plate**: it looks at 48 heights, so
-  one thinner than about 1/48 of the part's height can lie between two of them. A 220 mm post on a
-  2 mm base parts halfway up the post, with undercuts. When the reply reports undercuts, choose *At a
-  height*: 0 for a base.
 - The shell mold calls a part open when over a third of the space it takes up is air closed in on
   most sides. A hollow with even a small opening is refused, and so is a thin ring; a shallow recess
   is molded as drawn.
