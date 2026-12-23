@@ -46,6 +46,7 @@ mod outline;
 mod parting;
 mod plan;
 mod ports;
+mod pourbox;
 mod press;
 mod sandcore;
 mod shell;

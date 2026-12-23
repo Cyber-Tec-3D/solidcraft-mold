@@ -1440,10 +1440,59 @@
                 "eq": "stalk"
               }
             },
+            "shape": {
+              "type": "string",
+              "title": "Box shape",
+              "description": "Square: a rectangular box round the part's bounding box (the default). Projected prism: the box follows the part's outline as seen along Face down, with the silicone thickness all round, so a round or shaped part takes less silicone.",
+              "default": "square",
+              "oneOf": [
+                {
+                  "const": "square",
+                  "title": "Square"
+                },
+                {
+                  "const": "prism",
+                  "title": "Projected prism"
+                }
+              ],
+              "x-solidcraft-section": "Box"
+            },
+            "face_down": {
+              "type": "string",
+              "title": "Face down",
+              "description": "The side of the part that sits on the box floor. The box opens the opposite way, and a projected prism follows the part's shadow along this axis. -Z keeps an upright part upright.",
+              "default": "-Z",
+              "oneOf": [
+                {
+                  "const": "-Z",
+                  "title": "Bottom (-Z)"
+                },
+                {
+                  "const": "+Z",
+                  "title": "Top (+Z)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                }
+              ]
+            },
             "gap": {
               "type": "number",
               "title": "Silicone thickness",
-              "description": "Silicone round the part and over its top.",
+              "description": "Silicone round the part (all round its projected outline for a projected prism) and over its top.",
               "default": 10,
               "minimum": 2,
               "unit": "mm",
@@ -1452,6 +1501,7 @@
             "box_wall": {
               "type": "number",
               "title": "Box wall",
+              "description": "Wall thickness outside the silicone (outside the projected prism's grown outline when Projected prism is chosen).",
               "default": 2.5,
               "minimum": 0.8,
               "unit": "mm"
