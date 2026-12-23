@@ -26,6 +26,7 @@ use crate::base;
 use crate::casting::{self, flag, num, positive};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
+use crate::insert;
 use crate::host::{self, run, step};
 use crate::invalid;
 use crate::layout::{self, Layout, Run, Shot, Way};
@@ -116,6 +117,8 @@ pub struct Options {
     pub show_draft: bool,
     pub hide_part: bool,
     pub lay_out: bool,
+    /// Insert molding (#24): a metal part laid in the mold, that the plastic is molded round.
+    pub insert: Option<String>,
 }
 
 impl Options {
@@ -175,6 +178,11 @@ impl Options {
         };
         Ok(Options {
             body: host::picked_bodies(p, "body")?,
+            insert: match host::picked_bodies(p, "insert")?.as_slice() {
+                [] => None,
+                [one] => Some(one.clone()),
+                _ => return Err(invalid("insert", "pick one insert")),
+            },
             frame,
             flat,
             walls: match p.get("walls").and_then(Value::as_str).unwrap_or("middle") {
@@ -370,6 +378,14 @@ fn moved(bodies: &[&str], f: Frame, s: &Slot, copy: Option<&str>) -> Result<Opti
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    // Insert molding parts flat: a curved parting surface through a metal insert is not made.
+    let flat_for_insert;
+    let o = if o.insert.is_some() && o.flat.is_none() {
+        flat_for_insert = Options { flat: Some((Parting::Widest, None)), ..o.clone() };
+        &flat_for_insert
+    } else {
+        o
+    };
     let f = o.frame;
     plan::check_wall(o.wall, o.keys, o.bolts).map_err(|e| invalid("wall", e))?;
     let names = host::parts(&o.body, true)?;
@@ -388,8 +404,22 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             return Err(invalid("parting", "a picked face parts only its own part: choose another parting for a family mold"));
         }
     }
+    if o.insert.is_some() {
+        if family {
+            return Err(invalid("insert", "insert molding takes one part: pick one part, or leave Insert empty"));
+        }
+        if o.cavities > 1 {
+            return Err(invalid("cavities", "insert molding has one cavity, loaded by hand: leave Cavities at 1"));
+        }
+    }
     step(0.0, if family { "Reading the parts" } else { "Reading the part" })?;
-    let prepared = casting::prepare(&names, o.shrink)?;
+    let (prepared, insert) = match &o.insert {
+        Some(ins) => {
+            let (p, i) = insert::molded_with(&names[0], ins, f, o.shrink)?;
+            (vec![p], Some(i))
+        }
+        None => (casting::prepare(&names, o.shrink)?, None),
+    };
     let parts: Vec<Part> = prepared
         .iter()
         .map(|p| {
@@ -404,7 +434,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let part_of = |k: usize| if family { k } else { 0 };
     let mid = |p: usize| (parts[p].pb.mid(0), parts[p].pb.mid(1));
     let gap = if n > 1 { o.gap.max(2.0 * POCKET + o.runner + 4.0) } else { o.gap };
-    let mut notes: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = insert.as_ref().map(|i| i.notes.clone()).unwrap_or_default();
     // The gate's way in the mold: one cavity its gate side, several their -v sides.
     let gate_way = if n > 1 { Way { axis: 1, sign: -1.0 } } else { o.gate_side };
 
@@ -496,7 +526,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Some(b) if b.screw > 0.0 => 16 + 2 * o.bolts.map_or(0, |_| 4),
         _ => 0,
     };
-    let mut base_calls = 90 + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 };
+    let mut base_calls = 90 + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 };
     let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
     let least = if n > 1 { 16 } else { 20 };
     if screws && o.flat.is_none() && (HOST_CALLS.saturating_sub(base_calls + RESERVE) / 3 / np).min(RAYS) / 4 * 4 < least {
@@ -932,7 +962,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     host::colour(&cavity, CAVITY_COLOUR)?;
     host::colour(&core, CORE_COLOUR)?;
     if o.hide_part {
-        host::hide(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let mut hidden: Vec<&str> = names.iter().map(String::as_str).collect();
+        hidden.extend(insert.as_ref().map(|i| i.name.as_str()));
+        host::hide(&hidden)?;
     }
     if o.show_draft {
         features::show_draft(f, o.draft)?;
@@ -1057,6 +1089,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "parts": if family { json!(names) } else { Value::Null },
         "turns_deg": if slots.iter().any(|s| s.turn != 0) { json!(slots.iter().map(|s| 90 * s.turn as u32).collect::<Vec<_>>()) } else { Value::Null },
         "inserts": {"cavity": cavity, "core": core},
+        "insert": insert.as_ref().map_or(Value::Null, |i| i.report.clone()),
         "host_calls": host::calls(),
         "opens_along": f.axis_name(),
         "parting": parting_reply,
