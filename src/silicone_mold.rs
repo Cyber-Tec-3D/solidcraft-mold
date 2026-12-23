@@ -1005,15 +1005,114 @@ fn outline_prism(f: Frame, fp: &FacePlane, outline: &[Vec<(f64, f64)>], start: f
     Ok(bodies)
 }
 
-/// Joins any extra bodies a combine made (it splits a result into bodies when the solids are
-/// disconnected) back into `target` as one body, keeping separate lumps in it.
-fn merge_created(target: &str, reply: &Value) -> Result<(), PluginError> {
-    let created: Vec<String> = reply["created_bodies"]
+/// The bodies a combine reply says it created, beyond its target.
+fn created_bodies(reply: &Value) -> Vec<String> {
+    reply["created_bodies"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|v| v.as_str().map(str::to_string))
-        .collect();
+        .collect()
+}
+
+/// Whether a combine reply says it split the target into separate bodies: extra `created_bodies`
+/// or a split `note`. A missing or short reply field is no signal.
+fn split_reply(reply: &Value) -> bool {
+    reply["created_bodies"].as_array().is_some_and(|a| !a.is_empty()) || reply["note"].as_str().is_some_and(|n| n.contains("split"))
+}
+
+/// The informational note for a silicone layer cut into separate pieces. `pieces` is the total
+/// number of pieces and `split_ml` the volume of the pieces cut off, when known (a host that only
+/// gives a split note leaves them unknown).
+fn silicone_split_note(pieces: Option<usize>, split_ml: Option<f64>) -> String {
+    let detail = match (pieces, split_ml) {
+        (Some(n), Some(ml)) => format!("into {n} separate pieces ({ml:.1} ml split off)"),
+        (Some(n), None) => format!("into {n} separate pieces"),
+        (None, Some(ml)) => format!("into separate pieces ({ml:.1} ml split off)"),
+        (None, None) => "into separate pieces".to_string(),
+    };
+    format!("the silicone was cut {detail}: the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core")
+}
+
+/// The informational note for a mold half that is one body with more than one closed shell: it
+/// encloses a closed hollow the part cannot be pulled out of.
+fn mold_hollow_note(half: &str) -> String {
+    format!("the {half} half of the mold has a closed hollow inside it (more than one closed shell): the part cannot be released from the mold as made; open the hollow to the outside or add a core")
+}
+
+/// How many closed shells a silicone layer normally has: one when a face is exposed (the layer is
+/// open there), two when it encloses the part's cavity (outer skin and cavity surface).
+fn normal_silicone_shells(exposed: bool) -> u64 {
+    if exposed { 1 } else { 2 }
+}
+
+/// The silicone-creation cuts tracked before `merge_created` joins the pieces back into one body:
+/// records whether the host split the silicone and how much was cut off.
+struct SiliconeSplit {
+    split: bool,
+    /// Extra pieces listed in `created_bodies`; the layer was cut into `1 + created` pieces.
+    created: usize,
+    /// A split signalled only by the host `note` (no `created_bodies`, so the count is unknown).
+    note_only: bool,
+    /// Total volume of the created pieces, mm³, when every split piece could be measured.
+    volume_mm3: f64,
+    volume_complete: bool,
+}
+
+impl Default for SiliconeSplit {
+    fn default() -> Self {
+        Self { split: false, created: 0, note_only: false, volume_mm3: 0.0, volume_complete: true }
+    }
+}
+
+impl SiliconeSplit {
+    /// Runs one silicone-creation cut, records what it split off before merging, and then merges
+    /// the pieces back into `target` exactly as `combine_merge` does. On a split with listed
+    /// pieces one `inspect.measure` call measures them for the note (no call when nothing split).
+    fn cut(&mut self, target: &str, args: Value) -> Result<(), PluginError> {
+        let reply = run("solid.combine", args)?;
+        if split_reply(&reply) {
+            self.split = true;
+            let created = created_bodies(&reply);
+            if created.is_empty() {
+                self.note_only = true;
+            } else {
+                self.created += created.len();
+                let refs: Vec<&str> = created.iter().map(String::as_str).collect();
+                let m = run("inspect.measure", json!({"bodies": refs, "summary": true}))?;
+                let sum = created.iter().try_fold(0.0_f64, |acc, name| {
+                    m["bodies"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|b| b["name"] == name.as_str())
+                        .and_then(|b| b["volume_mm3"].as_f64())
+                        .map(|v| acc + v)
+                });
+                match sum {
+                    Some(v) if self.volume_complete => self.volume_mm3 += v,
+                    _ => self.volume_complete = false,
+                }
+            }
+        }
+        merge_created(target, &reply)
+    }
+
+    /// The note to add for what the cuts split off, if anything.
+    fn note(&self) -> Option<String> {
+        if !self.split {
+            return None;
+        }
+        let pieces = (self.created > 0 && !self.note_only).then_some(self.created + 1);
+        let ml = (self.created > 0 && self.volume_complete).then_some(self.volume_mm3 / 1000.0);
+        Some(silicone_split_note(pieces, ml))
+    }
+}
+
+/// Joins any extra bodies a combine made (it splits a result into bodies when the solids are
+/// disconnected) back into `target` as one body, keeping separate lumps in it.
+fn merge_created(target: &str, reply: &Value) -> Result<(), PluginError> {
+    let created = created_bodies(reply);
     if created.is_empty() {
         return Ok(());
     }
@@ -1875,7 +1974,9 @@ fn curved_peg_anchors(
 /// vents, inserts and pegs, splitting, keys and framing. High density is refused when it would
 /// eat into this.
 fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize) -> usize {
-    let mut tail = 22usize;
+    // The base 22 covers the rest of the mold run; two more reserve the extra measures of pieces
+    // split off the silicone layer (one per silicone-creation cut, only when a cut splits).
+    let mut tail = 24usize;
     let floor_caps_pour = o.floor == Some(o.pour_from.as_side());
     let pour_side_exposed = o.exposed == Some(o.pour_from.as_side()) && !floor_caps_pour;
     let pour_open = o.open_top || pour_side_exposed;
@@ -2027,10 +2128,36 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     Ok((first, false))
 }
 
-/// A body's volume, mmÂ³.
-fn volume(body: &str) -> Result<f64, PluginError> {
+/// A body's volume in mm³ and its closed shell count from the kernel, when the host reply reports
+/// `kernel.shells` (a missing field is no signal).
+fn measure_body(body: &str) -> Result<(f64, Option<u64>), PluginError> {
     let m = run("inspect.measure", json!({"bodies": [body], "summary": true}))?;
-    m["bodies"][0]["volume_mm3"].as_f64().ok_or_else(|| PluginError::Trap(format!("`{body}` could not be measured")))
+    let b = &m["bodies"][0];
+    let v = b["volume_mm3"].as_f64().ok_or_else(|| PluginError::Trap(format!("`{body}` could not be measured")))?;
+    Ok((v, b["kernel"]["shells"].as_u64()))
+}
+
+/// A body's world box and, when the host reports it, its kernel closed-shell count.
+struct BoxAndShells {
+    lo: [f64; 3],
+    hi: [f64; 3],
+    shells: Option<u64>,
+}
+
+/// World boxes and kernel closed-shell counts of each named body, from one `inspect.measure`
+/// call. A missing `kernel.shells` field is no signal.
+fn boxes_and_shells(bodies: &[&str]) -> Result<Vec<BoxAndShells>, PluginError> {
+    let m = run("inspect.measure", json!({"bodies": bodies}))?;
+    bodies
+        .iter()
+        .map(|name| {
+            let lost = || PluginError::Trap(format!("`{name}` could not be measured"));
+            let b = m["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == *name).ok_or_else(lost)?;
+            let lo = host::triple(&b["bbox"]["min"]).ok_or_else(lost)?;
+            let hi = host::triple(&b["bbox"]["max"]).ok_or_else(lost)?;
+            Ok(BoxAndShells { lo, hi, shells: b["kernel"]["shells"].as_u64() })
+        })
+        .collect()
 }
 
 /// Extra `inspect.classify_points` calls a floor-capped exposed pour side makes: two to probe the
@@ -2069,7 +2196,9 @@ fn capped_hole_start(exposed_w: f64) -> f64 {
 /// A preflight estimate of the host calls a run will need, made before any edit so an over-budget
 /// combination is refused with suggestions instead of hitting SolidCraft's 256-call limit halfway.
 fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[usize], placed: usize, by_offset: bool, local: &Mesh, bounds: &Bounds) -> Result<usize, PluginError> {
-    let mut est = 45 + host::placing_calls();
+    // The base 45 covers the run; two more reserve the extra measures of pieces split off the
+    // silicone layer (one per silicone-creation cut, only when a cut splits).
+    let mut est = 47 + host::placing_calls();
     est += 6 * o.max_pieces.saturating_sub(2);
     if o.keys.is_some() {
         est += 10;
@@ -2189,8 +2318,7 @@ fn conformal_fill(silicone: &str, surface: &str, layer: f64, reach: f64) -> Resu
 /// bodies is refused (the run rolls back) rather than leaving a mold that cannot be poured.
 fn subtract_support(silicone: &str, piece: &str) -> Result<(), PluginError> {
     let reply = run("solid.combine", json!({"target": silicone, "tools": [piece], "operation": "cut", "keep_tools": true}))?;
-    let split = reply["created_bodies"].as_array().is_some_and(|a| !a.is_empty()) || reply["note"].as_str().is_some_and(|n| n.contains("split"));
-    if split {
+    if split_reply(&reply) {
         return Err(PluginError::Unsupported(
             "thinner silicone over this face would pinch the silicone into separate pieces: use a smaller offset, pick a less wrapping face, or leave this face at the full layer".into(),
         ));
@@ -2394,6 +2522,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mold = host::block(wmin, wmax, "Mold")?;
     let silicone;
     let mut notes: Vec<String> = Vec::new();
+    let mut silicone_split = SiliconeSplit::default();
+    let mut silicone_split_reported = false;
     let mut outline_smoothed = false;
     // Temporary face surfaces and tools used by the conformal support path, removed before the
     // run finishes; insert tools already thickened for the thicker-silicone case.
@@ -2424,8 +2554,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         // The silicone: what the cavity holds beside the part.
         step(0.5, "Working out the silicone")?;
         silicone = host::block(sil_min, sil_max, "Silicone")?;
-        combine_merge(&silicone, json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
-        combine_merge(&silicone, json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+        silicone_split.cut(&silicone, json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
+        silicone_split.cut(&silicone, json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
     } else {
         let tail = outline_tail_reserve(o, &support_geom, insert_idx.len());
         let grown = if thickness_changes {
@@ -2472,10 +2602,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if o.exposed.is_some() {
             // The grown part reaches past the exposed face: keep what is inside the block.
             let clip = host::block(sil_min, sil_max, "Silicone clip")?;
-            combine_merge(&grown, json!({"target": grown, "tools": [clip], "operation": "intersect"}))?;
+            silicone_split.cut(&grown, json!({"target": grown, "tools": [clip], "operation": "intersect"}))?;
         }
-        combine_merge(&grown, json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+        silicone_split.cut(&grown, json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}))?;
         silicone = host::rename(&grown, "Silicone")?;
+    }
+    if let Some(note) = silicone_split.note() {
+        notes.push(note);
+        silicone_split_reported = true;
     }
     // A fused floor over the exposed face: a plain slab under the silicone's exposed surface, joined
     // to the mold (the parting cuts it along with the mold, so a parting at the face splits it off
@@ -3092,7 +3226,15 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         support_temps.push(tool);
     }
     remove_bodies(&support_temps)?;
-    let silicone_mm3 = volume(&silicone)?;
+    let (silicone_mm3, silicone_shells) = measure_body(&silicone)?;
+    // The cut reply is the primary split signal; the kernel's closed-shell count is the cheap
+    // backstop when the host reply stayed silent (a split layer has more shells than a whole one).
+    if let Some(shells) = silicone_shells
+        && shells > normal_silicone_shells(o.exposed.is_some())
+        && !silicone_split_reported
+    {
+        notes.push(silicone_split_note(None, None));
+    }
 
     step(0.75, "Splitting the mold")?;
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));
@@ -3118,31 +3260,32 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let mut pieces: Vec<String> = vec![mold.clone()];
         pieces.extend(created);
         let refs: Vec<&str> = pieces.iter().map(String::as_str).collect();
-        let boxes = host::boxes(&refs)?;
-        let mut top_side: Vec<(String, f64)> = Vec::new();
-        let mut bottom_side: Vec<(String, f64)> = Vec::new();
-        for (name, (lo, hi)) in pieces.into_iter().zip(boxes.into_iter()) {
-            let mid_w = f.local([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0))[2];
-            let size: f64 = (0..3).map(|i| (hi[i] - lo[i]).max(0.0)).product();
+        let measured = boxes_and_shells(&refs)?;
+        let mut top_side: Vec<(String, f64, Option<u64>)> = Vec::new();
+        let mut bottom_side: Vec<(String, f64, Option<u64>)> = Vec::new();
+        for (name, b) in pieces.into_iter().zip(measured) {
+            let mid_w = f.local([0, 1, 2].map(|i| (b.lo[i] + b.hi[i]) / 2.0))[2];
+            let size: f64 = (0..3).map(|i| (b.hi[i] - b.lo[i]).max(0.0)).product();
             if mid_w >= parting {
-                top_side.push((name, size));
+                top_side.push((name, size, b.shells));
             } else {
-                bottom_side.push((name, size));
+                bottom_side.push((name, size, b.shells));
             }
         }
-        let pick = |side: &mut Vec<(String, f64)>| -> Option<String> {
+        let pick = |side: &mut Vec<(String, f64, Option<u64>)>| -> Option<(String, Option<u64>)> {
             if side.is_empty() {
                 return None;
             }
             let best = side.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i).unwrap_or(0);
-            Some(side.remove(best).0)
+            let (name, _, shells) = side.remove(best);
+            Some((name, shells))
         };
-        let Some(top_main) = pick(&mut top_side) else {
+        let Some((top_main, top_shells)) = pick(&mut top_side) else {
             return Err(PluginError::Trap("solid.split_body left nothing on the top side".into()));
         };
         let bottom_main = pick(&mut bottom_side);
         let mut extra_i = 0usize;
-        for (name, _) in top_side.into_iter().chain(bottom_side.into_iter()) {
+        for (name, _, _) in top_side.into_iter().chain(bottom_side) {
             extra_i += 1;
             let (lo, hi) = host::boxes(&[name.as_str()])?[0];
             let mid = f.local([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0))[2];
@@ -3155,13 +3298,20 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 extra_bottom.push(named);
             }
         }
+        let bottom_shells = bottom_main.as_ref().and_then(|(_, s)| *s);
         let top = host::rename(&top_main, "Mold top")?;
         let bottom = match bottom_main {
-            Some(b) => Some(host::rename(&b, "Mold bottom")?),
+            Some((b, _)) => Some(host::rename(&b, "Mold bottom")?),
             None => None,
         };
         if extra_i > 0 {
             notes.push(format!("the parting left {extra_i} detached mold piece{} beside the halves", if extra_i == 1 { "" } else { "s" }));
+        }
+        if top_shells.is_some_and(|n| n > 1) {
+            notes.push(mold_hollow_note("top"));
+        }
+        if bottom_shells.is_some_and(|n| n > 1) {
+            notes.push(mold_hollow_note("bottom"));
         }
         (top, bottom)
     };
@@ -3832,5 +3982,56 @@ mod tests {
         assert_eq!(capped_port_calls(&o), 2);
         o.vents_at = vec![json!([5.0, -2.5, 13.0])];
         assert_eq!(capped_port_calls(&o), 1);
+    }
+
+    #[test]
+    fn a_silicone_split_is_read_from_created_bodies_or_the_host_note() {
+        // The cup's cut reply: a created body and the split note.
+        let cup = json!({"created_bodies": ["Silicone (1)"], "note": "`Silicone` was split into 2 bodies: `Silicone` (30,211 mm^3) and `Silicone (1)` (15,468 mm^3)."});
+        assert!(split_reply(&cup));
+        assert_eq!(created_bodies(&cup), vec!["Silicone (1)".to_string()]);
+        // A silent split with no created list still signals by its note.
+        assert!(split_reply(&json!({"note": "`Silicone` was split into 2 bodies"})));
+        // An ordinary cut made no new body and has no split note; missing or short fields are no signal.
+        assert!(!split_reply(&json!({"created_bodies": [], "note": "the cut took nothing"})));
+        assert!(!split_reply(&json!({})));
+        assert!(!split_reply(&json!({"created_bodies": "Silicone (1)", "note": null})));
+        assert!(created_bodies(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn the_silicone_split_note_says_the_pieces_how_much_and_the_fix() {
+        assert_eq!(
+            silicone_split_note(Some(2), Some(15.468)),
+            "the silicone was cut into 2 separate pieces (15.5 ml split off): the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core"
+        );
+        assert_eq!(
+            silicone_split_note(Some(3), None),
+            "the silicone was cut into 3 separate pieces: the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core"
+        );
+        assert_eq!(
+            silicone_split_note(None, Some(4.2)),
+            "the silicone was cut into separate pieces (4.2 ml split off): the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core"
+        );
+        // Only the host note (no pieces or volumes): still generic, lowercase, no "sealed" overclaim.
+        let generic = silicone_split_note(None, None);
+        assert_eq!(
+            generic,
+            "the silicone was cut into separate pieces: the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core"
+        );
+        assert!(generic.starts_with("the silicone"));
+        assert!(!generic.contains("sealed"));
+    }
+
+    #[test]
+    fn a_closed_mold_half_and_extra_silicone_shells_have_their_own_wording() {
+        assert_eq!(
+            mold_hollow_note("top"),
+            "the top half of the mold has a closed hollow inside it (more than one closed shell): the part cannot be released from the mold as made; open the hollow to the outside or add a core"
+        );
+        assert!(mold_hollow_note("bottom").contains("the bottom half of the mold"));
+        // A silicone layer is open with a face exposed (1 shell) and encloses the part cavity otherwise (2).
+        assert_eq!(normal_silicone_shells(true), 1);
+        assert_eq!(normal_silicone_shells(false), 2);
     }
 }

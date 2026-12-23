@@ -17,7 +17,10 @@
           "side": "-Z",
           "thickness": 5.0,
           "fused": true
-        }
+        },
+        "notes": [
+          "the silicone was cut into 2 separate pieces (15.5 ml split off): the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core"
+        ]
       }
     },
     "model": {
