@@ -1939,9 +1939,10 @@ fn smooth_runs_cost(sections: usize, runs: usize) -> usize {
 /// smooth. Smooth: guarded multi-section lofts between the slab sections (short runs of up to four
 /// sections, a ring jump over six cells isolated), resampled round the part's middle for convex
 /// loops or round each loop's own centroid, or equal arc length round its perimeter, for concave
-/// loops; each ring is aligned to the ring below and checked against its raw slab loop (a chord
-/// cutting over `CHORD_CELLS` into the raw loop or a paired jump over 12 cells rejects that
-/// sampling), otherwise the steps are kept. `Method::Loft` refuses
+/// loops; each ring is aligned to the ring below and checked against its raw slab loop (chords
+/// and vertices cutting over `CHORD_CELLS` into the raw loop, or a paired jump over 20 cells,
+/// reject that sampling), then lightly smoothed when the checks still hold; otherwise the steps
+/// are kept. `Method::Loft` refuses
 /// before reaching here when the slabs cannot be lofted within that tolerance, and again here as a
 /// backstop (including the shifted support copy). Stepped: each slab extruded and joined, at
 /// standard or high density. Refuses up front when the host calls it needs would leave too few for
@@ -1955,13 +1956,17 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
         )));
     }
     let count = o.outline_density.slabs();
-    let slabs = outline::slabs(local, bounds, o.silicone, count);
     let want_smooth = o.outline_smooth || o.method == Method::Loft;
     let cell = outline::cell(bounds, o.silicone);
+    let slabs = if want_smooth {
+        outline::slabs(local, bounds, o.silicone, count)
+    } else {
+        outline::layer_slabs(local, bounds, o.silicone, count)
+    };
     let sections = if want_smooth { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
     if want_smooth && sections.is_none() && o.method == Method::Loft {
         return Err(PluginError::Unsupported(
-            "the smooth / loft layer lofts every slab's outline as one loop, and here the slab outlines cannot be lofted within the layer tolerance (a slab has several loops at that height, or the outline changes too sharply between slabs): pick Stacked outlines for a stepped layer, Simplified prism, or Exact offset".into(),
+            "the smooth / loft layer lofts every slab's outline as one loop, and here the slab outlines cannot be lofted within the layer tolerance (a slab has several loops at that height, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): pick Stacked outlines for a stepped layer, Simplified prism, or Exact offset".into(),
         ));
     }
     if let Some(sections) = sections {
@@ -2162,12 +2167,17 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
             prism_cost(loops.len())
         } else {
             let count = o.outline_density.slabs();
-            let slabs = outline::slabs(local, bounds, o.silicone, count);
+            let want_smooth = o.outline_smooth || o.method == Method::Loft;
+            let slabs = if want_smooth {
+                outline::slabs(local, bounds, o.silicone, count)
+            } else {
+                outline::layer_slabs(local, bounds, o.silicone, count)
+            };
             let cell = outline::cell(bounds, o.silicone);
-            let sections = if o.outline_smooth || o.method == Method::Loft { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
+            let sections = if want_smooth { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
             if o.method == Method::Loft && sections.is_none() {
                 return Err(PluginError::Unsupported(
-                    "the smooth / loft layer lofts every slab's outline as one loop, and here the slab outlines cannot be lofted within the layer tolerance (a slab has several loops at that height, or the outline changes too sharply between slabs): pick Stacked outlines for a stepped layer, Simplified prism, or Exact offset".into(),
+                    "the smooth / loft layer lofts every slab's outline as one loop, and here the slab outlines cannot be lofted within the layer tolerance (a slab has several loops at that height, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): pick Stacked outlines for a stepped layer, Simplified prism, or Exact offset".into(),
                 ));
             }
             if let Some(sections) = sections {
@@ -2317,6 +2327,15 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.0, "Reading the part")?;
     let (min, max, _) = host::solid_box(part)?;
     let mesh = host::part_mesh(part, min, max)?;
+    let solids = mesh.solid_pieces();
+    if solids > 1 {
+        return Err(invalid(
+            "body",
+            format!(
+                "`{part}` is one body with {solids} separate solids; a silicone mold needs one connected part: join them into one solid, or split the body and make one mold for each"
+            ),
+        ));
+    }
 
     // The part in the pull's frame.
     let (a, b) = (f.local(min), f.local(max));
@@ -2559,7 +2578,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             g
         };
         if !by_prism && (o.outline_smooth || o.method == Method::Loft) && !outline_smoothed {
-            notes.push("the outline layer could not be lofted smooth (a slab has several loops, or the outline changes too sharply between slabs): built as steps instead".into());
+            notes.push("the outline layer could not be lofted smooth (a slab has several loops, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): built as steps instead".into());
         }
         if by_prism {
             notes.push("simplified prism layer: grown from the part's shadow across the pull, so it keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow".into());
