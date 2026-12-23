@@ -85,12 +85,31 @@ impl Options {
         if o.land + 3.0 > o.base {
             return Err(invalid("base_wall", format!("the mold under the bottle must be more than the pinch land and 3 mm: at least {} mm", plan::round(o.land + 3.0))));
         }
+        check_base(o.base, o.bolts).map_err(|e| invalid("base_wall", e))?;
         if 2.0 * o.flash >= o.wall {
             return Err(invalid("flash_depth", format!("the flash pocket must be less than half the wall: under {} mm", plan::round(o.wall / 2.0))));
         }
         plan::check_wall(o.wall, o.keys, o.bolts).map_err(|e| invalid("wall", e))?;
         Ok(o)
     }
+}
+
+/// The lower bolt holes sit in the middle of the mold under the bottle's base: it must hold the
+/// hole and `plan::MIN_MATERIAL` either side of it, as the wall check asks of the side walls.
+fn check_base(base: f64, bolt: Option<f64>) -> Result<(), String> {
+    let Some(d) = bolt else { return Ok(()) };
+    let need = d + 2.0 * plan::MIN_MATERIAL;
+    if base + 1e-9 < need {
+        return Err(format!(
+            "a {} mm base is too thin for the {} mm bolt holes under the bottle: they sit in its middle and need {} mm of metal either side, or they break out at the bottom; make it at least {} mm, or the bolts smaller",
+            plan::round(base),
+            plan::round(d),
+            plan::MIN_MATERIAL,
+            // Rounded up, so the value named is itself enough.
+            (need * 1000.0 - 1e-6).ceil() / 1000.0
+        ));
+    }
+    Ok(())
 }
 
 /// Where, in a local frame, world axis `a` is (0 u, 1 v, 2 w).
@@ -317,4 +336,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "notes": notes,
         "host_calls": host::calls(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_base_holds_the_lower_bolt_holes_with_metal_either_side() {
+        let e = check_base(8.4, Some(5.5)).unwrap_err();
+        assert!(e.contains("at least 8.5 mm"), "{e}");
+        assert!(check_base(8.5, Some(5.5)).is_ok());
+        assert!(check_base(20.0, Some(5.5)).is_ok());
+        assert!(check_base(4.0, None).is_ok());
+    }
 }

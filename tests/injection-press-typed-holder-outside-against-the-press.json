@@ -1,0 +1,36 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "press": "typed",
+    "press_mold_length": 140,
+    "press_mold_width": 140,
+    "press_max_height": 60
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "holder": {
+          "size_mm": [150.0, 100.0, 62.06]
+        },
+        "press": {
+          "verdict": "does not fit the sizes typed in",
+          "checks": [
+            {"check": "mold across the clamp", "mold": [100.0, 150.0], "press": [140.0, 140.0], "ok": false},
+            {"check": "most mold height", "mold": 62.06, "press": 60.0, "ok": false}
+          ]
+        },
+        "notes": [
+          "the press typed in: the mold is 100 x 150 mm across, more than the 140 x 140 mm it takes",
+          "the press typed in: the mold is 62.06 mm high, more than the 60 mm the press takes: a thinner wall or base",
+          "56.429% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "press": "lns-150a",
+    "cooling": false,
+    "ejectors": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "verdict": "does not fit",
+          "source": "maker's data",
+          "url": "https://www.techkits.com/products/model-150a",
+          "not_known": [
+            "opening stroke",
+            "clamp force"
+          ]
+        },
+        "notes": [
+          "the parting surface following the outline is flat here, so the mold is split flat",
+          "LNS 150A: its nozzle meets the mold's parting line, from the side, and this mold's sprue enters along the opening, so the press can't fill it: such a press needs the sprue in the parting, half in each block",
+          "45.455% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}
