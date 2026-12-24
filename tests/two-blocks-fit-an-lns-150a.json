@@ -1,0 +1,72 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "parting": "middle",
+    "shrink": 0,
+    "press": "lns-150a"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": {
+          "cavity": "Top block",
+          "core": "Bottom block"
+        },
+        "block_mm": [
+          70,
+          50,
+          40
+        ],
+        "press": {
+          "verdict": "fits"
+        },
+        "two_blocks": {
+          "saw_mm": {
+            "top": [
+              70,
+              50,
+              20
+            ],
+            "bottom": [
+              70,
+              50,
+              20
+            ]
+          },
+          "drill": {
+            "pin_holes": [
+              {
+                "along": 62.5,
+                "across": 7.5
+              },
+              {
+                "along": 19.8,
+                "across": 42.5
+              }
+            ],
+            "pin_hole_diameter": 8.2,
+            "sprue": {
+              "across": 25,
+              "diameter": 5,
+              "deep": 15
+            }
+          }
+        },
+        "shot": {
+          "parts_cm3": 6,
+          "feed_cm3": 0.4,
+          "total_cm3": 6.4
+        },
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 135159.237
+      }
+    }
+  }
+}

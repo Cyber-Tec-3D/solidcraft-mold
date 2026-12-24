@@ -19,10 +19,10 @@
               1.0,
               0.0
             ],
-            "travel_mm": 2.884,
+            "travel_mm": 2.99,
             "angle_pin": {
               "diameter": 4.0,
-              "opening_mm": 10.765
+              "opening_mm": 11.159
             },
             "heel": {
               "from_height": 0.35
@@ -44,16 +44,16 @@
         },
         {
           "name": "Core insert",
-          "volume_mm3": 488655.312875
+          "volume_mm3": 487305.850783
         },
         {
           "name": "Side action 1",
-          "volume_mm3": 8483.744817,
+          "volume_mm3": 8747.479927,
           "bbox": {
             "min": [
               -11.025,
-              13.190625,
-              -0.05
+              13.085,
+              -0.676206
             ],
             "max": [
               0.975,

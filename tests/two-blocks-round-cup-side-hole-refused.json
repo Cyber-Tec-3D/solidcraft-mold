@@ -1,0 +1,11 @@
+{
+  "entry": "injection-mold",
+  "design": "round-cup-side-hole.sc",
+  "params": {
+    "two_blocks": true
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "two plain blocks could not come off it"
+  }
+}

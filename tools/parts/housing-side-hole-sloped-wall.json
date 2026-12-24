@@ -1,0 +1,80 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 50,
+    "width": 40,
+    "height": 25,
+    "corner": [
+     -25,
+     -20,
+     0
+    ],
+    "operation": "new",
+    "body_name": "Housing"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 40,
+    "width": 60,
+    "height": 60,
+    "corner": [
+     20,
+     -30,
+     -15
+    ],
+    "operation": "new",
+    "body_name": "Housing cutter"
+   }
+  },
+  {
+   "command": "solid.move",
+   "params": {
+    "bodies": [
+     "Housing cutter"
+    ],
+    "axis": [
+     0,
+     1,
+     0
+    ],
+    "angle": "-15 deg",
+    "origin": [
+     20,
+     0,
+     12
+    ]
+   }
+  },
+  {
+   "command": "solid.combine",
+   "params": {
+    "target": "Housing",
+    "tools": [
+     "Housing cutter"
+    ],
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 3,
+    "height": 30,
+    "base": [
+     8,
+     0,
+     12
+    ],
+    "axis": "X",
+    "operation": "cut",
+    "targets": [
+     "Housing"
+    ]
+   }
+  }
+ ]
+}

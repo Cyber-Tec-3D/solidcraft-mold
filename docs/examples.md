@@ -134,11 +134,8 @@ at the parting line. As the mold opens, the angle pin pulls it out sideways.
 | Clamp force | 73 kN at 30 MPa in the cavity (an estimate) |
 | Too little draft | 0.25 % of the surface: the two short sides of the slot, which the slide frees |
 
-**If you try your own part:** the tool does not warn about the first of these.
+**If you try your own part:**
 
-- **Move the ejector pins before you cut this mold.** The tool places them by the outline. Here two of the
-  four end half under the wall and cannot move, and the other two cut a groove into the inside corners of the
-  walls ([#59](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/59)). Put them under the flat roof, clear of the walls.
 - **Do not choose *Flat, at the widest section*** for a box that is open underneath. That goes by the most
   material in a cut, which is the solid roof here, and the walls then lock in the core.
 - **A round hole in a sloped wall may not work.** With an 8 mm round hole in place of this slot, the tool

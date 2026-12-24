@@ -19,10 +19,10 @@
               1.0,
               0.0
             ],
-            "travel_mm": 5.501,
+            "travel_mm": 5.445,
             "angle_pin": {
               "diameter": 4.0,
-              "opening_mm": 20.53
+              "opening_mm": 20.321
             },
             "heel": {
               "from_height": 0.11
@@ -40,7 +40,7 @@
         },
         {
           "name": "Core insert",
-          "volume_mm3": 706505.675986
+          "volume_mm3": 705574.954847
         },
         {
           "name": "Cavity insert",
@@ -48,12 +48,12 @@
         },
         {
           "name": "Side action 1",
-          "volume_mm3": 8876.28928,
+          "volume_mm3": 8843.345633,
           "bbox": {
             "min": [
               -7.884375,
-              20.414062,
-              -0.781125
+              20.463159,
+              -0.707803
             ],
             "max": [
               4.115625,

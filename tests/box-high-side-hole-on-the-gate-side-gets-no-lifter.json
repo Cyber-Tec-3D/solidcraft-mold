@@ -13,12 +13,16 @@
           {
             "half": "bottom",
             "columns": 8
+          },
+          {
+            "half": "top",
+            "columns": 1
           }
         ],
         "side_actions": [],
         "notes": [
-          "no side action frees the undercut near [-5.0, 14.063, 30.0]: the ways it could pull out are taken by another cavity or the feed",
-          "the part has undercuts (bottom half near [-6.875,13.594,39.0]): the part would lock in the mold there. Turn on side actions and lifters, use fewer cavities, try another Opens along or parting, or split the part",
+          "no side action frees the undercut near [-5.0, 14.063, 30.0]: the ways it could pull out are taken by another cavity or the feed, and a lifter is only for undercuts inside the part",
+          "the part has undercuts (bottom half near [-6.875,13.594,39.0]; top half near [-5.625,14.531,29.601]): the part would lock in the mold there. Turn on side actions and lifters, use fewer cavities, try another Opens along or parting, or split the part",
           "80.924% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
         ]
       }
@@ -36,7 +40,7 @@
         },
         {
           "name": "Core insert",
-          "volume_mm3": 513079.974846
+          "volume_mm3": 512275.631221
         }
       ]
     }

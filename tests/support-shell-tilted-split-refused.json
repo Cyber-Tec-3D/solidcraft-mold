@@ -1,0 +1,14 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-tilted.sc",
+  "params": {
+    "body": [
+      "Tilted"
+    ],
+    "fit": "split"
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "locks along all three pull axes"
+  }
+}

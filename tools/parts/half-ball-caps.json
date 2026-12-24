@@ -1,0 +1,16 @@
+{
+  "commands": [
+    {"command": "solid.sphere", "params": {"diameter": 40, "center": [0, 0, 0], "body_name": "Cap 40"}},
+    {"command": "solid.sphere", "params": {"diameter": 35, "center": [0, 0, 0], "operation": "cut", "targets": ["Cap 40"]}},
+    {"command": "solid.box", "params": {"length": 44, "width": 44, "height": 40, "corner": [-22, -22, -40], "operation": "cut", "targets": ["Cap 40"]}},
+    {"command": "solid.sphere", "params": {"diameter": 44, "center": [70, 0, 0], "body_name": "Cap 44"}},
+    {"command": "solid.sphere", "params": {"diameter": 39, "center": [70, 0, 0], "operation": "cut", "targets": ["Cap 44"]}},
+    {"command": "solid.box", "params": {"length": 48, "width": 48, "height": 44, "corner": [46, -24, -44], "operation": "cut", "targets": ["Cap 44"]}},
+    {"command": "solid.sphere", "params": {"diameter": 48, "center": [140, 0, 0], "body_name": "Cap 48"}},
+    {"command": "solid.sphere", "params": {"diameter": 43, "center": [140, 0, 0], "operation": "cut", "targets": ["Cap 48"]}},
+    {"command": "solid.box", "params": {"length": 52, "width": 52, "height": 48, "corner": [114, -26, -48], "operation": "cut", "targets": ["Cap 48"]}},
+    {"command": "solid.sphere", "params": {"diameter": 52, "center": [210, 0, 0], "body_name": "Cap 52"}},
+    {"command": "solid.sphere", "params": {"diameter": 47, "center": [210, 0, 0], "operation": "cut", "targets": ["Cap 52"]}},
+    {"command": "solid.box", "params": {"length": 56, "width": 56, "height": 52, "corner": [182, -28, -52], "operation": "cut", "targets": ["Cap 52"]}}
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-snap-bead.sc",
+  "params": {
+    "walls": "bottom",
+    "cooling": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ejector_pins": 4
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "bodies": [
+        {
+          "name": "Lid"
+        },
+        {
+          "name": "Cavity insert"
+        },
+        {
+          "name": "Core insert",
+          "volume_mm3": 81303.116
+        },
+        {
+          "name": "Lifter 1",
+          "volume_mm3": 1439.266
+        }
+      ]
+    }
+  }
+}

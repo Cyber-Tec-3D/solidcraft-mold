@@ -231,6 +231,45 @@ pub fn trapped(grid: &Grid, locked: &[(Undercut, f64, f64)], most: usize) -> Vec
     out
 }
 
+/// Puts the regions that are one opening together: a parting surface that winds up and down through a
+/// hole gives some of its columns to the top insert and some to the bottom. Largest first.
+pub fn one_opening_each(grid: &Grid, locked: &[(Undercut, f64, f64)], mut regions: Vec<Trapped>) -> Vec<Trapped> {
+    let joined = |x: &Trapped, y: &Trapped| {
+        x.members.iter().any(|&i| {
+            y.members.iter().any(|&j| {
+                let ((a, a0, a1), (b, b0, b1)) = (locked[i], locked[j]);
+                near(grid, a.column, b.column) && a0 <= b1 + 0.01 && b0 <= a1 + 0.01
+            })
+        })
+    };
+    let mut i = 0;
+    while i < regions.len() {
+        match (i + 1..regions.len()).find(|&j| joined(&regions[i], &regions[j])) {
+            None => i += 1,
+            Some(j) => {
+                let other = regions.remove(j);
+                let x = &mut regions[i];
+                x.top |= other.top;
+                for k in 0..3 {
+                    x.bounds.min[k] = x.bounds.min[k].min(other.bounds.min[k]);
+                    x.bounds.max[k] = x.bounds.max[k].max(other.bounds.max[k]);
+                }
+                x.columns += other.columns;
+                x.volume += other.volume;
+                x.members.extend(other.members);
+                i = 0;
+            }
+        }
+    }
+    regions.sort_by(|a, b| b.columns.cmp(&a.columns));
+    regions
+}
+
+/// Whether two of the grid's columns are next to each other (diagonals too), or the same.
+pub fn near(grid: &Grid, a: usize, b: usize) -> bool {
+    (a / grid.n).abs_diff(b / grid.n) <= 1 && (a % grid.n).abs_diff(b % grid.n) <= 1
+}
+
 /// One of the four ways a side action can pull, across the pull: along +u, -u, +v or -v.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Way {
@@ -286,6 +325,88 @@ pub fn clear(runs: &[(f64, f64)], start: f64, way: Way, tol: f64) -> bool {
         [only] => only.0 <= from + tol,
         _ => false,
     }
+}
+
+/// Whether a block from the region `b` out along `way` leads through another wall of the part: `line`
+/// gives the part's runs along the way's axis at (across, height), `grow` how far the block reaches
+/// past the region across and up and down, `part` the part's box. Either the block would catch on
+/// that wall, or the wall lies round its way out (a larger window opposite): that window needs a
+/// block of its own, and the mold between the two is the core's.
+pub fn through_a_wall(line: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, way: Way, grow: (f64, f64), part: &Bounds) -> bool {
+    // Less mold than this (mm) before a wall is a wall that leans or curves.
+    const GAP: f64 = 0.5;
+    const LOOKS: usize = 24;
+    let (a, c) = (way.axis, 1 - way.axis);
+    let (start, far) = if way.sign > 0.0 { (b.min[a], b.max[a]) } else { (-b.max[a], -b.min[a]) };
+    let wall = |x: f64, w: f64| {
+        let mut runs = line(x, w);
+        if way.sign < 0.0 {
+            runs = runs.into_iter().rev().map(|r| (-r.1, -r.0)).collect();
+        }
+        let mut last = start;
+        runs.iter().filter(|r| r.1 > start).any(|r| {
+            let gap = r.0 - last;
+            last = last.max(r.1);
+            r.0 > far + GAP && gap > GAP
+        })
+    };
+    let between = |lo: f64, hi: f64, i: usize, n: usize| lo + (hi - lo) * i as f64 / (n - 1) as f64;
+    // (Not on the block's very edges, which can lie in a face.)
+    let (gc, gw) = (0.98 * grow.0, 0.98 * grow.1);
+    if (0..9).any(|i| (0..9).any(|j| wall(between(b.min[c] - gc, b.max[c] + gc, i, 9), between(b.min[2] - gw, b.max[2] + gw, j, 9)))) {
+        return true;
+    }
+    let beside = |edge: f64, end: f64| (0..LOOKS).any(|k| (0..3).any(|j| wall(between(edge, end, k, LOOKS + 1), between(b.min[2], b.max[2], j, 3))));
+    let over = |edge: f64, end: f64| (0..LOOKS).any(|k| (0..3).any(|i| wall(between(b.min[c], b.max[c], i, 3), between(edge, end, k, LOOKS + 1))));
+    beside(b.min[c], part.min[c]) && beside(b.max[c], part.max[c]) && (over(b.min[2], part.min[2]) || over(b.max[2], part.max[2]))
+}
+
+/// A side action's tip in the wall its opening goes through: places along the way's axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tip {
+    /// Where it starts, and where the wall ends on its far side.
+    pub from: f64,
+    pub wall_to: f64,
+    /// How much the wall's face behind the opening curves or leans round it, mm.
+    pub curve: f64,
+}
+
+/// Where a side action's tip starts in the wall its opening `b` goes through, pulled along `way`: at
+/// the wall's face behind the opening, which `b` (made of a grid's columns, `cell` long along the way)
+/// has only to half a cell. Further back, the tip would be wider than the opening behind the wall and
+/// catch on it; further out, the insert's steel left in the opening would. `line` and `grow` are as
+/// for [`through_a_wall`]. That place along the way's axis, and where the wall ends on its far side;
+/// None with no face behind it (a hole that ends in the part). Err: that face curves or leans so
+/// much round the opening, in mm, that no straight tip fits it.
+pub fn tip_in_wall(line: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, way: Way, grow: (f64, f64), cell: f64) -> Result<Option<Tip>, f64> {
+    // More than this (mm) is no slide's.
+    const MOST: f64 = 0.5;
+    // Into the wall, off its face.
+    const IN: f64 = 0.02;
+    const N: usize = 13;
+    let (a, c) = (way.axis, 1 - way.axis);
+    let (start, far) = if way.sign > 0.0 { (b.min[a], b.max[a]) } else { (-b.max[a], -b.min[a]) };
+    let between = |lo: f64, hi: f64, i: usize| lo + (hi - lo) * i as f64 / (N - 1) as f64;
+    let (c0, c1) = (b.min[c] - 0.98 * grow.0, b.max[c] + 0.98 * grow.0);
+    let (w0, w1) = (b.min[2] - 0.98 * grow.1, b.max[2] + 0.98 * grow.1);
+    let (mut lo, mut hi, mut out) = (f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (x, w) in (0..N).flat_map(|i| [(between(c0, c1, i), w0), (between(c0, c1, i), w1), (c0, between(w0, w1, i)), (c1, between(w0, w1, i))]) {
+        let runs = line(x, w).into_iter().map(|r| if way.sign > 0.0 { r } else { (-r.1, -r.0) });
+        // The first of the part there from the opening's back on: a face behind it, if it is one.
+        let Some(r) = runs.filter(|r| r.1 > start + 0.1).min_by(|x, y| x.0.total_cmp(&y.0)) else { continue };
+        if r.0 > start - cell && r.0 < far - 0.1 {
+            (lo, hi, out) = (lo.min(r.0), hi.max(r.0), out.max(r.1));
+        }
+    }
+    if hi < lo {
+        return Ok(None);
+    }
+    if hi - lo > MOST {
+        return Err(hi - lo);
+    }
+    // (Near enough already.)
+    let at = if (0.0..=2.0 * IN).contains(&(start - hi)) { start } else { hi + IN };
+    Ok(Some(Tip { from: at * way.sign, wall_to: out * way.sign, curve: hi - lo }))
 }
 
 /// Whether the boxes together hold all of the column at (u, v) from `w0` to `w1`.
@@ -475,6 +596,22 @@ mod tests {
     }
 
     #[test]
+    fn a_hole_the_parting_winds_through_is_one_opening() {
+        let g = Grid { n: 10, bounds: Bounds { min: [0.0; 3], max: [10.0, 10.0, 10.0] } };
+        let u = |c: usize, top: bool| (Undercut { column: c, height: 0.0, top }, 2.0, 6.0);
+        // Three columns of one hole, the middle one the bottom insert's; and another hole further on.
+        let locked = vec![u(11, true), u(12, false), u(13, true), u(16, true)];
+        let apart = trapped(&g, &locked, 9);
+        assert_eq!(apart.len(), 4);
+        let t = one_opening_each(&g, &locked, apart);
+        assert_eq!(t.iter().map(|x| x.columns).collect::<Vec<_>>(), vec![3, 1]);
+        assert_eq!((t[0].bounds.min, t[0].bounds.max), ([1.0, 1.0, 2.0], [2.0, 4.0, 6.0]));
+        // One hole over another in the next column is not the same.
+        let over = vec![u(11, true), (Undercut { column: 12, height: 0.0, top: false }, 7.0, 9.0)];
+        assert_eq!(one_opening_each(&g, &over, trapped(&g, &over, 9)).len(), 2);
+    }
+
+    #[test]
     fn a_side_action_is_clear_unless_mold_lies_behind_part_along_its_way() {
         let plus = Way { axis: 0, sign: 1.0 };
         let minus = Way { axis: 0, sign: -1.0 };
@@ -487,6 +624,56 @@ mod tests {
         // Two walls ahead: blocked.
         assert!(!clear(&[(-4.0, -3.0), (-2.0, -1.0)], 0.0, minus, 1e-6));
     }
+
+    #[test]
+    fn a_way_through_the_inside_and_another_wall_is_none() {
+        let part = Bounds { min: [-20.0, -15.0, 0.0], max: [20.0, 15.0, 40.0] };
+        // A box's two walls across u, with a window at each: 6 x 4 at -u, `other` (half sizes) at +u.
+        let line = |other: (f64, f64)| {
+            move |v: f64, w: f64| {
+                let mut runs = Vec::new();
+                if !(v.abs() < 3.0 && (w - 10.0).abs() < 2.0) {
+                    runs.push((-20.0, -18.0));
+                }
+                if !(v.abs() < other.0 && (w - 10.0).abs() < other.1) {
+                    runs.push((18.0, 20.0));
+                }
+                runs
+            }
+        };
+        let b = Bounds { min: [-20.0, -3.0, 8.0], max: [-18.0, 3.0, 12.0] };
+        let (plus, minus) = (Way { axis: 0, sign: 1.0 }, Way { axis: 0, sign: -1.0 });
+        for other in [(3.0, 2.0), (3.5, 2.5), (8.0, 6.0)] {
+            assert!(through_a_wall(&line(other), &b, plus, (0.6, 0.8), &part), "{other:?}");
+            assert!(!through_a_wall(&line(other), &b, minus, (0.6, 0.8), &part));
+        }
+        // No wall over there at all, or one lower than the window: free.
+        assert!(!through_a_wall(&|v, w| line((9.0, 9.0))(v, w).into_iter().filter(|r| r.0 < 0.0).collect(), &b, plus, (0.6, 0.8), &part));
+        assert!(!through_a_wall(&|_, w| if w < 6.0 { vec![(-20.0, -18.0), (18.0, 20.0)] } else { vec![(-20.0, -18.0)] }, &b, plus, (0.6, 0.8), &part));
+    }
+
+    #[test]
+    fn a_tip_starts_at_the_face_behind_its_opening() {
+        let (plus, minus) = (Way { axis: 1, sign: 1.0 }, Way { axis: 1, sign: -1.0 });
+        // A 2 mm wall from 18 to 20; the grid has the opening's back 0.6 too deep, or 0.3 too far out.
+        let wall = |_: f64, _: f64| vec![(-20.0, -18.0), (18.0, 20.0)];
+        let b = |v0: f64, v1: f64| Bounds { min: [-3.0, v0, 8.0], max: [3.0, v1, 12.0] };
+        let tip = |from: f64, wall_to: f64| Tip { from, wall_to, curve: 0.0 };
+        for back in [17.4, 18.3] {
+            assert_eq!(tip_in_wall(&wall, &b(back, 20.0), plus, (0.6, 0.8), 1.25), Ok(Some(tip(18.02, 20.0))));
+            assert_eq!(tip_in_wall(&wall, &b(-20.0, -back), minus, (0.6, 0.8), 1.25), Ok(Some(tip(-18.02, -20.0))));
+        }
+        assert_eq!(tip_in_wall(&wall, &b(18.03, 20.0), plus, (0.6, 0.8), 1.25), Ok(Some(tip(18.03, 20.0))));
+        // A hole that ends in the part has no face behind it.
+        assert_eq!(tip_in_wall(&|_, _| vec![(-20.0, 20.0)], &b(12.0, 20.0), plus, (0.6, 0.8), 1.25), Ok(None));
+        // A round wall, 20 inside: 3.6 out from the middle it is 0.32 further back, 5.6 out 0.8.
+        let round = |u: f64, _: f64| vec![((400.0 - u * u).sqrt(), 23.0)];
+        let t = tip_in_wall(&round, &b(19.4, 23.0), plus, (0.6, 0.8), 1.25).unwrap().unwrap();
+        assert!((t.curve - 0.32).abs() < 0.01 && (t.from - 20.02).abs() < 0.01, "{t:?}");
+        let wide = Bounds { min: [-5.0, 19.0, 8.0], max: [5.0, 23.0, 12.0] };
+        assert!(tip_in_wall(&round, &wide, plus, (0.6, 0.8), 1.25).is_err_and(|e| (e - 0.8).abs() < 0.03));
+    }
+
     #[test]
     fn side_actions_leave_by_the_outer_sides() {
         let gate = Way { axis: 0, sign: -1.0 };

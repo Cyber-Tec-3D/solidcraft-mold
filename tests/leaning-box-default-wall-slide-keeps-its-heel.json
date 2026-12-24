@@ -19,10 +19,10 @@
               1.0,
               0.0
             ],
-            "travel_mm": 5.476,
+            "travel_mm": 5.42,
             "angle_pin": {
               "diameter": 4.0,
-              "opening_mm": 20.436
+              "opening_mm": 20.228
             },
             "heel": {
               "angle_deg": 17.0,
@@ -31,7 +31,9 @@
             }
           }
         ],
-        "notes": []
+        "notes": [
+          "the wall behind side action 1's opening curves or leans by 0.464 mm round it, so up to that much of the core insert stands in the opening's edges: ease it by hand before you mold"
+        ]
       }
     },
     "model": {
@@ -43,7 +45,7 @@
         },
         {
           "name": "Core insert",
-          "volume_mm3": 191864.241585
+          "volume_mm3": 190924.889124
         },
         {
           "name": "Cavity insert",
@@ -51,7 +53,7 @@
         },
         {
           "name": "Side action 1",
-          "volume_mm3": 4933.223377
+          "volume_mm3": 4917.874954
         }
       ]
     }
