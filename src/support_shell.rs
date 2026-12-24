@@ -646,12 +646,20 @@ fn point_in_poly(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
 
 type Loop = Vec<(f64, f64)>;
 
+/// The loops that lie in no other. A traced loop is filled, so what stands in a hollow of the
+/// silicone (a post in a tray, a crumb) is already inside one; drawn as well, it would turn solid.
+fn outermost(loops: Vec<Loop>) -> Vec<Loop> {
+    let inside = |a: &Loop, b: &Loop| a.iter().all(|&p| point_in_poly(p, b));
+    let keep: Vec<bool> = (0..loops.len()).map(|i| !(0..loops.len()).any(|j| j != i && inside(&loops[i], &loops[j]))).collect();
+    loops.into_iter().zip(keep).filter_map(|(l, k)| k.then_some(l)).collect()
+}
+
 /// Each outer loop with the inner loops in it, the largest first: a wall and its holes. Two
 /// prongs side by side share one outer loop and have a hole each.
 fn pair_loops(outer: Vec<Loop>, inner: Vec<Loop>) -> Vec<(Loop, Vec<Loop>)> {
-    let mut left = inner;
+    let mut left = outermost(inner);
     let mut out = Vec::new();
-    for o in outer {
+    for o in outermost(outer) {
         let (mut holes, rest): (Vec<Loop>, Vec<Loop>) = left.into_iter().partition(|hole| hole.first().is_some_and(|&p| point_in_poly(p, &o)));
         left = rest;
         holes.sort_by(|a, b| signed_area(b).abs().total_cmp(&signed_area(a).abs()));
@@ -860,7 +868,7 @@ impl GrowGrid {
 /// The outer outline(s) of the assembly grown `radius` horizontally (holes filled), using the
 /// same fine prism growth and edge-marked cells as the outline layer, so thin fins are kept.
 fn grown_shadow_loops(mesh: &Mesh, bounds: Bounds, radius: f64) -> Vec<Vec<(f64, f64)>> {
-    outline::prism(mesh, &bounds, radius)
+    outermost(outline::prism(mesh, &bounds, radius))
 }
 
 struct RingSlab {
@@ -2113,5 +2121,24 @@ mod tests {
             assert!(top[0].1.iter().any(|hole| point_in_poly(prong, hole)), "no hole for the prong at {prong:?}");
         }
         assert_eq!(sketch_lines(top), 3);
+    }
+
+    #[test]
+    fn a_post_inside_a_tray_adds_no_wall_or_hole_of_its_own() {
+        // The shell goes round the tray; what stands in its hollow is no business of the wall's.
+        let c = crate::mesh::tests::cuboid;
+        let mesh = Mesh::merged(&[
+            c([0.0, 0.0, 0.0], [60.0, 60.0, 4.0]),
+            c([0.0, 0.0, 4.0], [60.0, 4.0, 24.0]),
+            c([0.0, 56.0, 4.0], [60.0, 60.0, 24.0]),
+            c([0.0, 4.0, 4.0], [4.0, 56.0, 24.0]),
+            c([56.0, 4.0, 4.0], [60.0, 56.0, 24.0]),
+            c([28.0, 28.0, 4.0], [32.0, 32.0, 24.0]),
+        ]);
+        let slabs = ring_slabs(&mesh, 0.3, 3.0, &Pocket::build(&mesh, box_of(&mesh), 0.3, 20, -0.3, 24.0));
+        for (k, slab) in slabs.iter().enumerate() {
+            let holes: Vec<usize> = slab.rings.iter().map(|(_, holes)| holes.len()).collect();
+            assert_eq!(holes, [1], "slab {k}");
+        }
     }
 }
