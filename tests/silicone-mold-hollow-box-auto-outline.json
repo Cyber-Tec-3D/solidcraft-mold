@@ -1,0 +1,24 @@
+{
+  "entry": "silicone-mold",
+  "design": "hollow-box.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Hollow block, with a 5 mm silicone layer (20.287 ml, about 25 g to mix).",
+        "shell_method": "outline",
+        "outline": {
+          "density": "standard",
+          "slabs": 20,
+          "smooth": false
+        }
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 140151.3496727502
+      }
+    }
+  }
+}
