@@ -1,0 +1,18 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "exposed_face": "-Z",
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 5
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "supported face 1 is on the exposed side of the part, where no silicone goes, so there is nothing for a backing insert to hold: turn Backing insert off, or pick another face"
+  }
+}

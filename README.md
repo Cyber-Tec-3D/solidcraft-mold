@@ -324,6 +324,10 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   from the face, the layer within the silicone thickness of it is left as grown, so the silicone over
   and round it stays whole; there the insert keeps its nominal overall depth but can be locally
   thinner along that protected band, where the grown layer sits above the nominal support plane.
+  A face is refused when that silicone leaves too little mold behind it to cut an insert from (less
+  than 15 % of the plate) or a pour hole leaves none, and so is a face on the exposed side or the
+  open top: turn **Backing insert** off, use the **Block** style where a boss is in the way, or pick
+  another face.
   Curved faces always follow the face tightly.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a

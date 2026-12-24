@@ -62,6 +62,12 @@ const PEG_ROOT_BITE: f64 = 1.0;
 const STAKE_BITE: f64 = 1.5;
 /// Least material kept between a clamped peg root and the back of a plate insert, mm.
 const PEG_BACK_MARGIN: f64 = 0.1;
+/// The least share of a backing insert's place that must be mold (`backed`). Behind a 4 mm layer and
+/// a 1.5 mm plate, a 3.5 mm rim round a tall boss keeps 1 % at most, in slivers; a 6 mm rim, or a
+/// 2 mm rim round a 1 mm boss, keeps a third, in one piece.
+const MIN_BACKED_SHARE: f64 = 0.15;
+/// How many points of its place are looked at in the mold (a call takes up to 256).
+const BACKING_POINTS: usize = 240;
 /// The lid's plate, and how far its lip reaches down into the opening, mm.
 const LID_PLATE: f64 = 3.0;
 const LID_LIP: f64 = 2.0;
@@ -1934,23 +1940,14 @@ fn point_segment_distance(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
 /// A peg anchor on a supported face: the point on the face and its outward unit normal.
 type PegAnchor = ([f64; 3], [f64; 3]);
 
-/// Exact peg anchors on a flat or curved supported face (points on the true trimmed face and its
-/// outward normals). Mesh triangles lying on the analytic surface around the picked point give the
-/// face's extent; candidate points are projected onto the exact surface, kept `d` in from the
-/// face's edges, spread evenly, and each is confirmed and given its exact outward normal by the host.
-fn curved_peg_anchors(
-    part: &str,
-    mesh: &Mesh,
-    list: &[Value],
-    face: &Value,
-    point: [f64; 3],
-    d: f64,
-    most: usize,
-) -> Result<Vec<PegAnchor>, PluginError> {
-    let Some(kind) = curve_kind(face) else { return Ok(Vec::new()) };
+/// The mesh triangles of a face that lies on a plane or a usual curve: the connected patch on that
+/// surface nearest `point`, with the surface and how far the mesh may lie from it. `faces` is how
+/// many faces the part has. `None` for a free-form face, or when no triangle lies on the surface.
+fn curved_patch(mesh: &Mesh, faces: usize, face: &Value, point: [f64; 3]) -> Option<(CurveKind, f64, Vec<usize>)> {
+    let kind = curve_kind(face)?;
     let (lo, hi) = mesh.bounds();
     let size = (0..3).map(|i| hi[i] - lo[i]).fold(0.0f64, f64::max);
-    let base_tol = match list.len() {
+    let base_tol = match faces {
         0..=60 => 0.05,
         61..=250 => 0.12,
         251..=800 => 0.3,
@@ -1968,7 +1965,7 @@ fn curved_peg_anchors(
         }
     }
     if selected.is_empty() {
-        return Ok(Vec::new());
+        return None;
     }
     // The connected patch of those triangles nearest the picked point (other faces on the same
     // analytic surface are left out).
@@ -2012,9 +2009,23 @@ fn curved_peg_anchors(
             }
         }
     }
-    if comp.is_empty() {
-        return Ok(Vec::new());
-    }
+    Some((kind, tol, comp))
+}
+
+/// Exact peg anchors on a flat or curved supported face (points on the true trimmed face and its
+/// outward normals). Mesh triangles lying on the analytic surface around the picked point give the
+/// face's extent; candidate points are projected onto the exact surface, kept `d` in from the
+/// face's edges, spread evenly, and each is confirmed and given its exact outward normal by the host.
+fn curved_peg_anchors(
+    part: &str,
+    mesh: &Mesh,
+    list: &[Value],
+    face: &Value,
+    point: [f64; 3],
+    d: f64,
+    most: usize,
+) -> Result<Vec<PegAnchor>, PluginError> {
+    let Some((kind, tol, comp)) = curved_patch(mesh, list.len(), face, point) else { return Ok(Vec::new()) };
     // Boundary edges of the patch, and its area.
     let mut edge_count: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
     let mut area = 0.0;
@@ -2109,6 +2120,180 @@ fn curved_peg_anchors(
     Ok(out)
 }
 
+/// Where a backing insert would be cut from, to be looked at in the mold before the cut.
+struct BackingProbe {
+    /// Points spread evenly over the insert's footprint on the face, each with the way out of the
+    /// part there and how far through the insert's depth to look (0 to 1).
+    at: Vec<(PegAnchor, f64)>,
+    /// Whether some of the part rises from the face, so that silicone can stand behind it.
+    rises: bool,
+}
+
+/// The `k`th of an endless row of points that fill the unit cube evenly, whatever part of it is
+/// looked at: a grid could miss a narrow rim or lie along it.
+fn spread(k: usize) -> [f64; 3] {
+    // The powers of the root of x^4 = x + 1.
+    const STEP: f64 = 0.819_172_513_396_164_4;
+    [STEP, STEP * STEP, STEP * STEP * STEP].map(|a| (0.5 + a * (k + 1) as f64).fract())
+}
+
+/// The rectangle round a flat face's outline. `lo` and `hi` of `SupportGeom` can be too small on a
+/// face that is only a narrow rim (`plane_footprint`), so they serve only a face with no outline.
+fn outline_box(g: &SupportGeom) -> ([f64; 2], [f64; 2]) {
+    let (_, lo, hi) = support_insert_footprint(g, SupportFootprint::Plate);
+    (lo, hi)
+}
+
+/// Points over the footprint of a flat face's insert.
+fn flat_backing_points(fp: &FacePlane, g: &SupportGeom, shape: SupportFootprint) -> Vec<(PegAnchor, f64)> {
+    let (outline, _, _) = support_insert_footprint(g, shape);
+    let (lo, hi) = outline_box(g);
+    (0..20_000)
+        .filter_map(|k| {
+            let [a, b, w] = spread(k);
+            let (u, v) = (lo[0] + a * (hi[0] - lo[0]), lo[1] + b * (hi[1] - lo[1]));
+            inside_outline(&outline, u, v).then(|| ((fp.at(u, v), fp.n), w))
+        })
+        .take(BACKING_POINTS)
+        .collect()
+}
+
+/// Points over a curved face, by its triangles' areas. None for a face whose triangles are not
+/// known (`curved_patch`).
+fn curved_backing_points(mesh: &Mesh, faces: usize, face: &Value) -> Option<Vec<(PegAnchor, f64)>> {
+    let (_, _, patch) = curved_patch(mesh, faces, face, host::triple(&face["point"])?)?;
+    let mut upto = Vec::with_capacity(patch.len());
+    let mut total = 0.0;
+    for &t in &patch {
+        let [a, b, c] = mesh.triangles[t].map(|i| mesh.points[i]);
+        let n = cross([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - a[i]));
+        let Some(out) = unit(n) else { continue };
+        let area = dot(n, n).sqrt() / 2.0;
+        total += area;
+        upto.push((total, area, [a, b, c], out));
+    }
+    let points = (0..BACKING_POINTS).filter_map(|k| {
+        let [s, y, w] = spread(k);
+        let (end, area, [a, b, c], out) = *upto.get(upto.partition_point(|t| t.0 < s * total))?;
+        let x = 1.0 - (end - s * total) / area;
+        let (x, y) = if x + y > 1.0 { (1.0 - x, 1.0 - y) } else { (x, y) };
+        Some((([0, 1, 2].map(|i| a[i] + x * (b[i] - a[i]) + y * (c[i] - a[i])), out), w))
+    });
+    Some(points.collect()).filter(|p: &Vec<_>| !p.is_empty())
+}
+
+/// Whether the mold is sure to be whole enough behind a flat supported face without looking:
+/// nothing of the part rises past the face, no side of the mold is open, and all the pour and vent
+/// holes side by side could not take too much of the footprint, however they run through it.
+fn surely_backed(o: &Options, g: &SupportGeom, conformal: bool, rises: bool) -> bool {
+    let Some((outer, holes)) = g.outline.split_first() else { return false };
+    let rectangle = o.support_footprint == SupportFootprint::Plate && !conformal;
+    if rises || rectangle || o.open_top || o.exposed.is_some() {
+        return false;
+    }
+    let area = poly_area(outer).abs() - holes.iter().map(|h| poly_area(h).abs()).sum::<f64>();
+    let (lo, hi) = outline_box(g);
+    let across = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+    let ports = o.pour + o.vent_diameter * o.vents.max(o.vents_at.len()) as f64;
+    ports * across <= (1.0 - MIN_BACKED_SHARE) * area
+}
+
+/// The probe each supported face's backing insert needs, worked out before the first edit. None for
+/// a face whose insert is sure to have mold behind it, whose insert is not cut from the mold
+/// (thinner silicone on the way that follows the face, where it fills the cavity), or whose
+/// triangles are not known (a free-form face).
+fn backing_probes(o: &Options, mesh: &Mesh, list: &[Value], support_idx: &[usize], support_geom: &[SupportGeom]) -> Vec<Option<BackingProbe>> {
+    let conformal = support_geom.iter().any(|g| !g.is_flat());
+    let from_mold = o.support_insert && !(conformal && o.support_offset < -0.05);
+    support_idx
+        .iter()
+        .zip(support_geom)
+        .map(|(&idx, g)| {
+            if !from_mold {
+                return None;
+            }
+            let Some(fp) = g.fp.as_ref() else {
+                return Some(BackingProbe { at: curved_backing_points(mesh, list.len(), &list[idx])?, rises: true });
+            };
+            let rises = !keepout::above(mesh, fp.c, fp.n, fp.e1, fp.e2, raised_tolerance(mesh)).is_empty();
+            if surely_backed(o, g, conformal, rises) {
+                return None;
+            }
+            let shape = if conformal { SupportFootprint::Tight } else { o.support_footprint };
+            Some(BackingProbe { at: flat_backing_points(fp, g, shape), rises })
+        })
+        .collect()
+}
+
+/// Whether enough of a backing insert's place is mold, with `inside` of the `probed` points through
+/// its `depth` in the mold: on average over the footprint, `MIN_BACKED_SHARE` of the depth. A block
+/// that runs out through a deep mold needs no more than one behind the plain wall (`shell`). Where
+/// nothing `rises` from the face it is the user's own holes that thin the insert (automatic ports
+/// may pass through it), so any mold at all will do.
+fn backed(inside: usize, probed: usize, depth: f64, shell: f64, rises: bool) -> bool {
+    inside > 0 && (!rises || inside as f64 / probed as f64 * depth >= MIN_BACKED_SHARE * depth.min(shell))
+}
+
+/// Looks at the mold where a backing insert is about to be cut from it, `depth` mm from the
+/// silicone out, and refuses the run when too little is there: cutting nothing would end the run
+/// inside SolidCraft, and what the silicone round a boss leaves can be an insert of slivers.
+fn check_backing(o: &Options, mold: &str, probe: &BackingProbe, label: &str, depth: f64, conformal: bool) -> Result<(), PluginError> {
+    let layer = support_layer(o);
+    let points: Vec<[f64; 3]> = probe.at.iter().map(|&((p, n), w)| [0, 1, 2].map(|i| p[i] + n[i] * (layer + w * depth))).collect();
+    let inside = if points.is_empty() {
+        0
+    } else {
+        let reply = run("inspect.classify_points", json!({"body": mold, "points": points}))?;
+        reply["results"].as_array().into_iter().flatten().filter(|r| r["class"] == "inside").count()
+    };
+    if backed(inside, points.len(), depth, o.shell, probe.rises) {
+        return Ok(());
+    }
+    Err(no_backing_error(o, label, probe.rises, conformal))
+}
+
+/// The refusal of a backing insert with too little mold behind its face. The block reaches the wall
+/// past the silicone, so it is a way out where that silicone is the trouble; the way that follows a
+/// face has no block.
+fn no_backing_error(o: &Options, label: &str, rises: bool, conformal: bool) -> PluginError {
+    let why = if rises {
+        "too little mold behind it for a backing insert: the silicone round what rises from the face fills the space behind it"
+    } else {
+        "no mold behind it for a backing insert: a hole, an open side or another insert takes the space behind it"
+    };
+    let block = if !rises || conformal || o.support_style == SupportStyle::Block {
+        ""
+    } else if o.pegs && o.peg_anchor == PegRootMode::Stake {
+        "set Support insert style to Monolithic block and Peg root to Clamped inside the insert, "
+    } else {
+        "set Support insert style to Monolithic block, "
+    };
+    invalid("support_faces", format!("{label} has {why}. Turn Backing insert off, {block}or pick another face"))
+}
+
+/// Refuses, before any edit, a backing insert over a face where the mold has no wall: on the exposed
+/// side, where the mold ends at the face (or its floor lies on it), or on the open top.
+fn check_support_sides(o: &Options, support_geom: &[SupportGeom], min: [f64; 3], max: [f64; 3]) -> Result<(), PluginError> {
+    if !o.support_insert {
+        return Ok(());
+    }
+    let on = |g: &SupportGeom, (axis, sign): (usize, f64)| {
+        let end = if sign > 0.0 { max[axis] } else { min[axis] };
+        g.fp.is_some_and(|fp| fp.n[axis] * sign > 0.999 && (fp.c[axis] - end).abs() < 0.05)
+    };
+    for (k, g) in support_geom.iter().enumerate() {
+        let why = if o.exposed.is_some_and(|side| on(g, side)) {
+            "on the exposed side of the part, where no silicone goes, so there is nothing for a backing insert to hold"
+        } else if o.open_top && on(g, o.pour_from.as_side()) {
+            "on the side Top set to Open leaves open, where there is no mold to cut a backing insert from"
+        } else {
+            continue;
+        };
+        return Err(invalid("support_faces", format!("supported face {} is {why}: turn Backing insert off, or pick another face", k + 1)));
+    }
+    Ok(())
+}
+
 /// Host calls of a part of a run: the `least` it makes whenever the run is finished, and the `most`
 /// it can make. What turns on the geometry (a join after a cut that splits, a peg or key that is
 /// left out where there is no material for it) is only in the second.
@@ -2161,6 +2346,8 @@ struct RunCuts<'a> {
     placed: usize,
     /// Places that get a door or a loose insert (`door_regions`); `None` when the run looks for none.
     doors: Option<usize>,
+    /// Backing inserts whose place in the mold is looked at first (`backing_probes`).
+    probed: usize,
     by_offset: bool,
 }
 
@@ -2257,6 +2444,7 @@ fn insert_calls(o: &Options, cuts: &RunCuts) -> Calls {
         }
         return n;
     }
+    n += sure(cuts.probed);
     let t = support_layer(o);
     let d = (2.0 * o.peg_length.fraction() * t / 3.0).clamp(1.2, 6.0);
     let plate = o.support_style == SupportStyle::Plate;
@@ -2956,6 +3144,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // the original square-cut slab. Check the method and face count before any edit.
     let thickness_changes = !support_idx.is_empty() && o.support_offset.abs() > 0.05;
     let mut support_geom = support_geoms(&list, &support_idx, &mesh, centre)?;
+    check_support_sides(o, &support_geom, min, max)?;
     let flattens_support = outline_flattens_support(o, &support_idx, by_offset);
     if flattens_support {
         for (k, g) in support_geom.iter_mut().enumerate() {
@@ -2965,10 +3154,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     let inserts = insert_idx.len() + if o.support_insert { support_idx.len() } else { 0 };
     let door_cuts = door_regions(o, &survey, &undercuts, inserts);
+    let probes = backing_probes(o, &mesh, &list, &support_idx, &support_geom);
     let cuts = RunCuts {
         support_geom: &support_geom,
         placed: insert_idx.len(),
         doors: door_cuts.as_ref().map(|(_, regions)| regions.len()),
+        probed: probes.iter().flatten().count(),
         by_offset,
     };
     let made_before = host::calls();
@@ -3620,6 +3811,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let geom = support_pos.map(|pos| &support_geom[pos]);
         let thickness = if is_support { support_layer(o) } else { o.silicone };
         let kind = if is_support { "Support insert" } else { "Placed insert" };
+        if let Some((pos, probe)) = support_pos.and_then(|pos| Some((pos, probes[pos].as_ref()?))) {
+            let depth = match support_geom[pos].fp.as_ref() {
+                // The block's slab reaches 1 mm past the mold.
+                Some(fp) if !conformal && !plate_style => (slab_height(fp, thickness, wmin, wmax) - 1.0).max(0.1),
+                _ => o.support_depth,
+            };
+            check_backing(o, &mold, probe, &format!("supported face {}", pos + 1), depth, conformal)?;
+        }
         // With any curved supported face the run uses the conformal support path for all its
         // supported faces, flat and curved alike, so their pegs stay within their own footprints.
         // Flat-only support runs keep the original square-cut slab geometry.
@@ -4368,7 +4567,7 @@ mod tests {
         let delta = support_insert_prism_calls(&studded, SupportFootprint::Tight) - support_insert_prism_calls(&single, SupportFootprint::Tight);
         assert_eq!(delta, 12);
         fn one(g: &SupportGeom) -> RunCuts<'_> {
-            RunCuts { support_geom: std::slice::from_ref(g), placed: 0, doors: None, by_offset: false }
+            RunCuts { support_geom: std::slice::from_ref(g), placed: 0, doors: None, probed: 0, by_offset: false }
         }
         let tail = |g: &SupportGeom| outline_tail_reserve(&o, &one(g)).most;
         assert_eq!(tail(&studded) - tail(&single), delta);
@@ -4417,7 +4616,8 @@ mod tests {
         let undercuts = survey.undercuts(|_, _| bounds.mid(2));
         let inserts = if o.support_insert { faces.len() } else { 0 };
         let doors = door_regions(&o, &survey, &undercuts, inserts).map(|(_, regions)| regions.len());
-        let cuts = RunCuts { support_geom: &geoms, placed: 0, doors, by_offset };
+        let probed = backing_probes(&o, &mesh, &list, faces, &geoms).iter().flatten().count();
+        let cuts = RunCuts { support_geom: &geoms, placed: 0, doors, probed, by_offset };
         estimate_run_calls(&o, &cuts, made, &local, &bounds).unwrap()
     }
 
@@ -4497,7 +4697,8 @@ mod tests {
             } else {
                 // The supported faces of the other parts are curved, or backed as if they were.
                 let curved = SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], outline: Vec::new(), flatten: Vec::new() };
-                let cuts = RunCuts { support_geom: &vec![curved; faces.len()], placed: 0, doors, by_offset: layer.is_none() };
+                let probed = if o.support_insert && o.support_offset >= 0.0 { faces.len() } else { 0 };
+                let cuts = RunCuts { support_geom: &vec![curved; faces.len()], placed: 0, doors, probed, by_offset: layer.is_none() };
                 let grown = layer.map_or_else(|| offset_layer_calls(&o, &cuts), sure);
                 sure(made) + before_layer_calls(&o, &cuts) + grown + outline_tail_reserve(&o, &cuts)
             };
@@ -4505,6 +4706,138 @@ mod tests {
             checked.push(name.to_string());
         }
         assert_eq!(checked.len(), facts.len());
+    }
+
+    #[test]
+    fn a_backing_insert_needs_a_share_of_its_place_to_be_mold() {
+        // A 1.5 mm plate, from the measured shares: slivers round a 3.5 mm rim (0.6 %), then the
+        // boundary, then a face under a 1 mm boss and a 6 mm rim (33 % and more).
+        let plate = |inside: usize| backed(inside, 240, 1.5, 10.0, true);
+        assert!(!plate(0) && !plate(2) && !plate(35));
+        assert!(plate(36) && plate(80) && plate(240));
+        // Nothing to look at is nothing to cut.
+        assert!(!backed(0, 0, 1.5, 10.0, true));
+        // With nothing rising from the face, only a hole that takes all of it counts.
+        assert!(backed(1, 240, 1.5, 10.0, false) && !backed(0, 240, 1.5, 10.0, false));
+        // A block behind a tall boss runs 40 mm out, through silicone, to a 10 mm wall: it needs the
+        // same 1.5 mm of it as one that is only as deep as the wall.
+        assert!(backed(9, 240, 40.0, 10.0, true) && !backed(8, 240, 40.0, 10.0, true));
+        assert!(backed(36, 240, 10.0, 10.0, true) && !backed(35, 240, 10.0, 10.0, true));
+    }
+
+    #[test]
+    fn a_narrow_rim_is_looked_at_all_round_and_through_the_depth() {
+        let fp = FacePlane { c: [30.0, 20.0, 10.0], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] };
+        let rect = |x: f64, y: f64| vec![(-x, -y), (x, -y), (x, y), (-x, y)];
+        // As `plane_footprint` leaves a face whose corners are all far from its middle.
+        let (lo, hi) = ([-11.8; 2], [11.8; 2]);
+        let g = SupportGeom { fp: Some(fp), lo, hi, outline: vec![rect(30.0, 20.0), rect(28.0, 18.0)], flatten: Vec::new() };
+        let at = flat_backing_points(&fp, &g, SupportFootprint::Tight);
+        assert_eq!(at.len(), BACKING_POINTS);
+        let count = |on: &dyn Fn([f64; 3], f64) -> bool| at.iter().filter(|((p, _), w)| on(*p, *w)).count() as f64 / at.len() as f64;
+        assert_eq!(count(&|p, _| (p[0] - 30.0).abs() >= 28.0 || (p[1] - 20.0).abs() >= 18.0), 1.0);
+        // The four sides by their areas, corners counted with both, and a third of the depth.
+        for (share, want) in [
+            (count(&|p, _| p[0] < 2.0), 80.0 / 384.0),
+            (count(&|p, _| p[0] > 58.0), 80.0 / 384.0),
+            (count(&|p, _| p[1] < 2.0), 120.0 / 384.0),
+            (count(&|p, _| p[1] > 38.0), 120.0 / 384.0),
+            (count(&|_, w| w > 2.0 / 3.0), 1.0 / 3.0),
+        ] {
+            assert!((share - want).abs() < 0.05, "{share} is not near {want}");
+        }
+    }
+
+    #[test]
+    fn a_curved_face_is_looked_at_over_its_own_triangles() {
+        // The side of a cylinder 6 mm in radius and 8 mm high, and nothing else.
+        let ring = |z: f64| (0..48).map(move |k| (k as f64 * std::f64::consts::TAU / 48.0).sin_cos()).map(move |(s, c)| [6.0 * c, 6.0 * s, z]);
+        let mesh = Mesh {
+            points: ring(4.0).chain(ring(12.0)).collect(),
+            triangles: (0..48).flat_map(|k| [[k, (k + 1) % 48, 48 + k], [(k + 1) % 48, 48 + (k + 1) % 48, 48 + k]]).collect(),
+            shift: [0.0; 3],
+        };
+        let side = json!({"surface_type": "cylinder", "point": [6.0, 0.0, 8.0], "cylinder": {"origin": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0], "radius": 6.0}});
+        let at = curved_backing_points(&mesh, 3, &side).unwrap();
+        assert_eq!(at.len(), BACKING_POINTS);
+        for ((p, n), _) in &at {
+            assert!((p[0].hypot(p[1]) - 6.0).abs() < 0.05 && (4.0..=12.0).contains(&p[2]), "{p:?}");
+            assert!(n[2].abs() < 1e-9 && (n[0] * p[0] + n[1] * p[1]) / p[0].hypot(p[1]) > 0.99, "{n:?}");
+        }
+        let low = at.iter().filter(|((p, _), _)| p[2] < 6.0).count();
+        let front = at.iter().filter(|((p, _), _)| p[1] < 0.0).count();
+        assert!((48..=72).contains(&low) && (108..=132).contains(&front), "{low} {front}");
+        // A free-form face's triangles can't be told apart.
+        assert!(curved_backing_points(&mesh, 3, &json!({"surface_type": "other", "point": [6.0, 0.0, 8.0]})).is_none());
+    }
+
+    #[test]
+    fn only_a_face_the_silicone_a_hole_or_an_open_side_can_reach_is_looked_at() {
+        let probed = |size: [f64; 3], boss: Option<f64>, params: Value| {
+            let o = Options::read(&params).unwrap();
+            let (mut mesh, bounds, list) = box_part(size);
+            if let Some(h) = boss {
+                let top = size[2];
+                mesh = Mesh::merged(&[mesh, crate::mesh::tests::cuboid([10.0, 10.0, top], [20.0, 20.0, top + h])]);
+            }
+            let geoms = support_geoms(&list, &[0], &mesh, [0, 1, 2].map(|i| bounds.mid(i))).unwrap();
+            backing_probes(&o, &mesh, &list, &[0], &geoms).remove(0).map(|p| (p.at.len(), p.rises))
+        };
+        let big = [100.0, 90.0, 80.0];
+        assert_eq!(probed(big, None, json!({})), None);
+        assert_eq!(probed(big, Some(1.0), json!({})), Some((BACKING_POINTS, true)));
+        assert_eq!(probed(big, Some(1.0), json!({"support_insert": false})), None);
+        for open in [json!({"top": "open"}), json!({"exposed_face": "-Z"}), json!({"support_footprint": "plate"}), json!({"pour_diameter": 60})] {
+            assert_eq!(probed(big, None, open), Some((BACKING_POINTS, false)));
+        }
+        // The pour hole alone can take the whole of a small face.
+        assert_eq!(probed([5.0; 3], None, json!({})), Some((BACKING_POINTS, false)));
+    }
+
+    #[test]
+    fn a_backing_insert_is_refused_only_on_the_open_or_exposed_side_itself() {
+        let (mesh, _, list) = box_part([30.0, 20.0, 10.0]);
+        let check = |params: Value, face: usize, max: [f64; 3]| {
+            let geoms = support_geoms(&list, &[face], &mesh, [15.0, 10.0, 5.0]).unwrap();
+            check_support_sides(&Options::read(&params).unwrap(), &geoms, [0.0; 3], max).is_ok()
+        };
+        let part = [30.0, 20.0, 10.0];
+        assert!(!check(json!({"top": "open"}), 0, part));
+        assert!(!check(json!({"top": "open", "pour_from": "+X"}), 4, part));
+        assert!(!check(json!({"exposed_face": "-Z"}), 5, part));
+        assert!(!check(json!({"floor": true, "floor_face": "-Z"}), 5, part));
+        // Another side, no insert, or a step below the top of a higher part.
+        assert!(check(json!({"top": "open"}), 4, part));
+        assert!(check(json!({"exposed_face": "-Z"}), 0, part));
+        assert!(check(json!({"top": "open", "support_insert": false}), 0, part));
+        assert!(check(json!({"top": "open"}), 0, [30.0, 20.0, 16.0]));
+    }
+
+    #[test]
+    fn the_refusal_offers_the_block_only_where_it_helps() {
+        let offers = |params: Value, rises: bool, conformal: bool| {
+            let text = format!("{:?}", no_backing_error(&Options::read(&params).unwrap(), "supported face 1", rises, conformal));
+            assert!(text.contains("supported face 1") && text.contains("Turn Backing insert off") && text.contains("pick another face"), "{text}");
+            (text.contains("Monolithic block"), text.contains("Peg root"))
+        };
+        let plate = json!({"support_style": "plate"});
+        assert_eq!(offers(plate.clone(), true, false), (true, false));
+        assert_eq!(offers(json!({"support_style": "plate", "peg_anchor": "stake"}), true, false), (true, true));
+        assert_eq!(offers(plate.clone(), false, false), (false, false));
+        assert_eq!(offers(plate, true, true), (false, false));
+        assert_eq!(offers(json!({}), true, false), (false, false));
+    }
+
+    #[test]
+    fn looking_behind_an_insert_is_charged_in_both_counts() {
+        let o = Options::read(&json!({"shell_method": "outline"})).unwrap();
+        let (mesh, _, list) = box_part([30.0, 20.0, 10.0]);
+        let geoms = support_geoms(&list, &[0, 1], &mesh, [15.0, 10.0, 5.0]).unwrap();
+        for by_offset in [true, false] {
+            let cuts = |probed: usize| RunCuts { support_geom: &geoms, placed: 0, doors: None, probed, by_offset };
+            assert_eq!(insert_calls(&o, &cuts(2)), insert_calls(&o, &cuts(0)) + sure(2));
+            assert_eq!(outline_tail_reserve(&o, &cuts(2)), outline_tail_reserve(&o, &cuts(0)) + sure(2));
+        }
     }
 
     #[test]
@@ -4569,7 +4902,7 @@ mod tests {
     #[test]
     fn a_layer_is_picked_by_the_most_calls_and_refused_by_the_certain_ones() {
         let o = Options::read(&json!({"shell_method": "outline", "vents": 8})).unwrap();
-        let cuts = RunCuts { support_geom: &[], placed: 0, doors: Some(4), by_offset: false };
+        let cuts = RunCuts { support_geom: &[], placed: 0, doors: Some(4), probed: 0, by_offset: false };
         let (budget, rest) = (layer_budget(&o, &cuts, 8), before_layer_calls(&o, &cuts) + outline_tail_reserve(&o, &cuts));
         assert_eq!(budget, Calls { least: 256 - 8 - rest.most, most: 256 - 8 - rest.least });
         assert!(budget.least < budget.most);
@@ -4582,7 +4915,7 @@ mod tests {
     #[test]
     fn a_placed_insert_is_charged_its_seven_calls_and_a_join_for_each_of_its_cuts() {
         let o = Options::read(&json!({})).unwrap();
-        let calls = insert_calls(&o, &RunCuts { support_geom: &[], placed: 3, doors: None, by_offset: true });
+        let calls = insert_calls(&o, &RunCuts { support_geom: &[], placed: 3, doors: None, probed: 0, by_offset: true });
         assert_eq!(calls, Calls { least: 21, most: 27 });
     }
 
@@ -4611,7 +4944,7 @@ mod tests {
         // Both budgets carry them.
         let o = Options::read(&json!({"max_pieces": 8})).unwrap();
         let bounds = Bounds { min: [0.0; 3], max: [60.0, 40.0, 40.0] };
-        let with = |doors: Option<usize>| RunCuts { support_geom: &[], placed: 0, doors, by_offset: true };
+        let with = |doors: Option<usize>| RunCuts { support_geom: &[], placed: 0, doors, probed: 0, by_offset: true };
         let estimate = |doors| estimate_run_calls(&o, &with(doors), 9, &mesh, &bounds).unwrap().most;
         assert_eq!(estimate(Some(all)) - estimate(None), 17);
         assert_eq!(outline_tail_reserve(&o, &with(Some(all))).most - outline_tail_reserve(&o, &with(None)).most, 17);
@@ -4619,7 +4952,7 @@ mod tests {
 
     #[test]
     fn vents_and_sketch_picks_are_charged_on_a_closed_pour_side_only() {
-        let calls = |params: Value| port_calls(&Options::read(&params).unwrap(), &RunCuts { support_geom: &[], placed: 0, doors: None, by_offset: true });
+        let calls = |params: Value| port_calls(&Options::read(&params).unwrap(), &RunCuts { support_geom: &[], placed: 0, doors: None, probed: 0, by_offset: true });
         // An automatic pour hole or vent with no room for it is left out.
         assert_eq!(calls(json!({"vents": 0})), sure(1) + maybe(2));
         assert_eq!(calls(json!({"vents": 8})), sure(1) + maybe(10));
