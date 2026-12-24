@@ -181,6 +181,12 @@ The mesh can be in a component, turned or moved any way, and that component can 
   the plastic, which nothing would hold, or one that does not touch the part, is refused. For a
   round insert it checks the boss round it (at least 1.5 times its diameter) and the plastic
   under it (at least a sixth), from DuPont's design guide; no limits are claimed for other shapes.
+- **Overmolding**: the same, with **The insert is: Plastic**: the insert is a plastic part
+  molded before (the first shot, the substrate) and the part is the second plastic molded onto
+  it, a soft grip on a handle, say. Make the first shot's own mold with Injection Mold on it alone.
+  The checks for a metal insert are left out; the notes say where the mold must seal on the
+  substrate, and that which plastics bond is for their makers' data sheets to say (no pairs are
+  named).
 - **Two plain blocks** for a hand or bench press whose nozzle meets the parting line: two sawn
   blocks, parted flat, for one part. The sprue and the runner are half in each block, the gate is in
   one block, and a vent runs out opposite it. Two holes for loose pins (the alignment keys' sizes)
@@ -247,21 +253,34 @@ design; the inserts keep their own steps.
 
 ## Silicone box
 
-- **Box shape**: **Square** (default) makes a rectangular box round the part's bounding box.
-  **Projected prism** follows the part's outline seen along the face-down axis, grown by the
-  silicone thickness, and extrudes it into a prism-shaped box with the wall outside it. A round
-  or shaped part then takes much less silicone (and wall material) than a square box; a pawn
-  with the default 10 mm thickness, for example, takes 89.1 ml against 108.1 ml.
-- **Face down**: which side of the part sits on the box floor; the box opens the opposite way.
+- **Box shape**: **Square** (default, the simple choice) makes a rectangular box round the part's
+  bounding box. **Projected prism** follows the part's outline seen along the face-down axis, grown
+  by the silicone thickness, and extrudes it into a prism-shaped box with the wall outside it. A
+  round or shaped part takes less silicone than a square box; a boxy or rectangular part may use
+  about the same or more, and the wall material is nearly the same either way. A pawn with the
+  default 10 mm thickness, for example, takes 89.1 ml of silicone as a prism against 108.1 ml as
+  a square.
+- **Face down**: the side of the part that rests on the box floor; the box opens the opposite way.
   `-Z` (bottom) is the default upright orientation; `+Z`, `-X`, `+X`, `-Y` and `+Y` put that
   side down instead. A projected prism follows the part's shadow along this axis. The part is
-  never moved or turned: the box is built round it in that orientation.
-- **Silicone thickness** round the part (or its projected outline) and over its top; the
-  **box wall** and **floor**; and **split in two** so the box comes off the cured silicone.
+  never moved or rotated: the box is built round it in that orientation.
+- **Silicone thickness** is between the part and the box walls (all round the projected outline
+  for Projected prism) and past the part's highest point toward the open side, away from the
+  face-down floor; the **box wall** sits outside the silicone, with the **box floor** and
+  **split in two** so the box comes off the cured silicone.
 - The part stands **on the floor** (an open-faced mold: its base is where you pour later), or
   **up on a stalk**, so the silicone goes all round (cut it open; the stalk's hole is the pour
   hole).
-- The result says how much silicone to mix, in ml and grams.
+- **Reply**: `shape` and `face_down` as chosen; `silicone_thickness_mm` is the requested
+  thickness, and `prism_grid_mm` (Projected prism only; null for Square) is the grid cell used to
+  trace it; `inside_mm` gives the extents across the floor's two axes and the depth along the
+  up/open axis (for Projected prism these are the outline's extents, not a full rectangle), and
+  `inside_area_mm2` is the area across the floor; `fill_axis` is the X, Y or Z coordinate axis
+  running up, and `fill_to` is the signed world coordinate of the fill plane on that axis (with
+  `+Z` face down, up is -Z, so `fill_to` is a negative Z value). The reply also says how much
+  silicone to mix, in ml and grams. The prism trace is conservative: the silicone and wall are at
+  least what you asked for, and filled narrow gaps or concave corners can add material beyond the
+  nominal thickness.
 
 ## Modular box
 
@@ -464,8 +483,8 @@ without force.
   top stays open. **Silhouette** is a one-piece straight-walled cradle from the largest outline
   across the height, for shapes that lock a tight pocket (it holds the widest part and leaves
   space around narrower parts). **Split** makes two form-fit halves that pull apart along X, Y
-  or Z: the plane is chosen at the most balanced flat position where every slice of the solid
-  outer shape stays within the clearance as each half slides off, so it can sit off-centre
+  or Z: the plane is chosen at the most balanced flat position where each half slides right off,
+  every part of its pocket clear of all the silicone it passes, so it can sit off-centre
   where that is what lets a tapered or rounded shape release (for example near the wide base of
   a wedge or sweep corner); the halves are joined with registration keys and bolt ears along the
   seam, and the reply gives the split plane. **Automatic** tries Tight, falls back to
@@ -476,16 +495,16 @@ without force.
   gives a form-fit pocket that follows the bottom.
 - **Pour side** is any of the six world sides, like the silicone mold: the floor is on the
   opposite side and the rim is open at the pour side. The shell never places or cuts pour holes
-  or vents; any ports the silicone already has on its pour side stay exposed. Only `+Z` puts the
-  base parallel to the XY plane in world coordinates; the reply gives the base side and a note on
+  or vents; any ports the silicone already has on its pour side stay exposed. Only `+Z` and
+  `-Z` put the base parallel to the XY plane in world coordinates; the reply gives the base side and a note on
   turning the assembly for any other side.
 - **Shell**: **clearance** 0.3 mm (0.1 to 1), **wall** 3 mm (2 to 6), **base thickness** 3 mm,
   **foot flange** 4 mm wider than the base (0 to 20), two opposing 8 mm **finger notches** in the
-  rim, and external **ribs** for heavy assemblies (automatic: volume over 150 ml or a span over
-  120 mm; on/off override). The fit follows the silicone's real outer shape with stacked ring
+  rim, and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
+  120 mm up; on/off override). The fit follows the silicone's real outer shape with stacked ring
   slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
-  The pocket uses a fine grid tied to the clearance (about half the clearance, or at least
-  0.22 mm, coarsened only on very large bodies) and marks every grid cell a mesh edge touches, so
+  The pocket uses a fine grid tied to the clearance (half the clearance or 0.25 mm,
+  whichever is more; down to 0.22 mm on a small body, coarsened only on very large bodies) and marks every grid cell a mesh edge touches, so
   thin fins are kept. The floor gap is exactly the clearance; the reply reports `pocket_grid_mm`
   and `pocket_gap_max_mm` and adds a note when the grid can leave the side gap wider than the
   asked clearance by more than 0.75 mm. Split pads and external ribs follow the shape's real
@@ -626,6 +645,16 @@ would fill, so there is less resin. It changes nothing in the design. The help p
 [Adding color, and mold release](docs/color-and-release.md#color-amounts-in-moldcraft), says how
 to use the color and what is safe; your own resin's data sheet wins.
 
+## Example: a sand casting set
+
+![The mold opened, with every piece labeled: cope and drag, core, casting, pattern halves and core box](docs/pipe-spool-set.png)
+
+The cast iron pipe spool of the US Navy course *Patternmaker 3 & 2*, NAVTRA 10578-C (1973), figure
+14-2, pages 368-369, with all its mold's pieces in [one design](tests/pipe-spool-set.sc), made with
+**Sand core** and **Sand frames**. **It is not ready to pour**: sprue, runner, gates, risers and
+vents are missing. The order of work: ram the drag, turn it over, ram the cope, draw the pattern, set
+the core, close. [The pieces, the numbers and their sources](docs/pipe-spool-set.md).
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
@@ -645,6 +674,19 @@ with the settings and the numbers to expect.
 
 ## Limits
 
+- Silicone box, **Projected prism**: separate projected outlines are refused before editing,
+  because they would make disconnected boxes; choose Square, or orient or join the part so it
+  projects to one outline.
+- The prism is traced on a grid: the silicone and wall are at least what you asked for, and
+  filled narrow gaps or concave corners can add material beyond the nominal thickness. If the
+  part is too large for the grid (a cell over a quarter of Silicone thickness or over 2/5 of Box
+  wall), the refusal names the limit: choose Square, or increase Silicone thickness if the
+  silicone limit was hit, increase Box wall (or reduce Silicone thickness) if the wall limit was
+  hit, or both if both were.
+- Gaps narrower than Box wall between cavities are closed into one cavity, so no thin webs are
+  left.
+- A body with many separate outlines whose prism would exceed the run's 256 host calls is refused
+  before editing: choose Square or simplify the part.
 - The modular box uses one kit per layer (each layer needs its own four corners) and the blocks
   go in pairs: one layer of the BBDINO kit makes sides of up to 177.2 mm square (or longer
   rectangles), so a bigger part is refused with what to do instead. The walls are plain bodies of

@@ -66,6 +66,11 @@ pub(crate) const LAYER_PAD_CELLS: f64 = 0.95;
 /// and `LAYER_PAD_CELLS`).
 const SIMPLIFY_CELLS: f64 = 0.75;
 
+/// Extra reach beyond `wall` for the prism box's outer outline, in cells: both the inside and
+/// outside outlines may move inward by up to the simplification tolerance, so the outer mask is
+/// grown by two tolerances to keep the wall at least `wall` thick after simplification.
+const WALL_PAD_CELLS: f64 = 2.0 * SIMPLIFY_CELLS;
+
 /// The most a loft chord may cut inside its raw slab loop, in cells.
 const CHORD_CELLS: f64 = 1.0;
 
@@ -182,36 +187,168 @@ pub fn prism(mesh: &Mesh, bounds: &Bounds, r: f64) -> Vec<Vec<(f64, f64)>> {
 }
 
 /// The part's shadow grown twice for a projected-prism pour box: the inside, grown by `r`, and the
-/// outside, grown by `r + wall` plus a couple of cells of margin so the wall between them is at
-/// least `wall`. Both are traced on the same grid, so the outside always encloses the inside. The
-/// cell is about `r / 32` (at least 0.2 mm) and at most half the wall, keeping the silicone
-/// thickness close to what was asked; it is coarser only when the grid limit forces it. Holes are
-/// filled, as in [`prism`].
-pub fn prism_box(mesh: &Mesh, bounds: &Bounds, r: f64, wall: f64) -> (Vec<Vec<(f64, f64)>>, Vec<Vec<(f64, f64)>>) {
-    let pad = LAYER_PAD_CELLS;
-    let mut c = prism_cell(bounds, r).min(r / 32.0).min(wall / 2.0).max(0.2);
+/// outside, grown from the closed inside by `wall`, returned as (inside loops, outside loops, cell
+/// size in mm). Both share one grid, so the outside always encloses the inside. The cell starts
+/// at `prism_cell` capped by `r / 32` and `wall / 2.5` (at least 0.2 mm); if the grid would pass
+/// 160,000 cells, the smallest coarser cell that fits is found by binary search (doubling an upper
+/// bound and then bisecting), so no oversized grid is ever built.
+///
+/// The inside mask is the part's shadow grown by `r` (plus the stepped-layer pad), then closed
+/// with a binary morphological closing of radius `wall / (2 c) + 0.5` cells using an exact squared
+/// Euclidean distance transform: narrow gaps between cavities are filled before tracing, so no
+/// solid web between two inside cavities is thinner than about `wall`. The closing is extensive
+/// (every occupied cell stays occupied). The outside mask is grown from the closed inside mask by
+/// `wall` plus the simplification margin (`2 * SIMPLIFY_CELLS` cells), not from the part, so the box
+/// wall stays at least `wall` thick after both outlines are simplified. Holes are filled as in
+/// [`prism`], and any island outline traced inside a filled hole is dropped from both outlines
+/// ([`outer_only`]).
+pub fn prism_box(mesh: &Mesh, bounds: &Bounds, r: f64, wall: f64) -> (Vec<Vec<(f64, f64)>>, Vec<Vec<(f64, f64)>>, f64) {
+    let c0 = prism_cell(bounds, r).min(r / 32.0).min(wall / 2.5).max(0.2);
     let grid = |c: f64| {
-        let e = r + wall + (pad + 4.0) * c;
+        let e = r + wall + (LAYER_PAD_CELLS + 4.0) * c;
         let nx = ((bounds.size(0) + 2.0 * e) / c).ceil() as usize + 1;
         let ny = ((bounds.size(1) + 2.0 * e) / c).ceil() as usize + 1;
         (e, nx, ny)
     };
-    for _ in 0..4 {
+    let fits = |c: f64| {
         let (_, nx, ny) = grid(c);
-        let cells = nx as f64 * ny as f64;
-        if cells > 160_000.0 {
-            c *= (cells / 160_000.0).sqrt();
-        } else {
-            break;
+        (nx as f64) * (ny as f64) <= 160_000.0
+    };
+    let mut c = c0;
+    if !fits(c) {
+        let mut lo = c0;
+        let mut hi = (bounds.size(0).max(bounds.size(1)).max(1.0) + r + wall).max(c0 * 2.0);
+        while !fits(hi) {
+            hi *= 2.0;
         }
+        for _ in 0..64 {
+            let mid = 0.5 * (lo + hi);
+            if fits(mid) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        c = hi;
     }
     let (e, nx, ny) = grid(c);
     let (u0, v0) = (bounds.min[0] - e, bounds.min[1] - e);
     let runs = material_runs(mesh, u0, v0, c, nx, ny);
     let material: Vec<bool> = runs.iter().map(|r| !r.is_empty()).collect();
-    let inside = occupied_within(&material, nx, ny, &near_offsets(r + pad * c, c));
-    let outside = occupied_within(&material, nx, ny, &near_offsets(r + wall + 2.0 * c + pad * c, c));
-    (trace(&inside, nx, ny, (u0, v0), c), trace(&outside, nx, ny, (u0, v0), c))
+    let inside_raw = occupied_within(&material, nx, ny, &near_offsets(r + LAYER_PAD_CELLS * c, c));
+    let closed = close_gaps(&inside_raw, nx, ny, wall / (2.0 * c) + 0.5);
+    let inside = outer_only(trace(&closed, nx, ny, (u0, v0), c));
+    let outer_mask = occupied_within(&closed, nx, ny, &near_offsets(wall + WALL_PAD_CELLS * c, c));
+    let outside = outer_only(trace(&outer_mask, nx, ny, (u0, v0), c));
+    (inside, outside, c)
+}
+
+/// Drops any loop whose first vertex lies inside another loop: the trace fills published holes but
+/// can also return an island outline inside a filled hole, which would double-count area.
+fn outer_only(loops: Vec<Vec<(f64, f64)>>) -> Vec<Vec<(f64, f64)>> {
+    let keep: Vec<bool> = (0..loops.len())
+        .map(|i| {
+            let Some(&p) = loops[i].first() else {
+                return false;
+            };
+            !loops.iter().enumerate().any(|(j, other)| j != i && point_in_polygon(p, other))
+        })
+        .collect();
+    loops.into_iter().zip(keep).filter_map(|(loop_, keep)| keep.then_some(loop_)).collect()
+}
+
+/// Binary morphological closing of a grid mask with radius `radius` cells (disk structuring
+/// element): dilate by the radius, then erode by the radius, both with exact squared Euclidean
+/// distance. No occupied cell is lost (closing is extensive); gaps narrower than about `2 * radius`
+/// cells are filled and small enclosed holes narrower than the radius are closed. Cells outside the
+/// grid are not treated as features, so the grid border neither dilates nor erodes the mask.
+fn close_gaps(occupied: &[bool], nx: usize, ny: usize, radius: f64) -> Vec<bool> {
+    let r2 = radius * radius;
+    let d_in = squared_distance(occupied, nx, ny);
+    let dilated: Vec<bool> = d_in.iter().map(|&d| d <= r2).collect();
+    let complement: Vec<bool> = dilated.iter().map(|&v| !v).collect();
+    let d_out = squared_distance(&complement, nx, ny);
+    (0..nx * ny).map(|k| occupied[k] || d_out[k] > r2).collect()
+}
+
+/// Exact squared Euclidean distance from each grid cell to the nearest `occupied` cell, in cell
+/// units: a 1D distance transform along each row, then along each column, O(nx * ny). Cells with
+/// no occupied cell get infinity. The grid border is not treated as an occupied feature.
+fn squared_distance(occupied: &[bool], nx: usize, ny: usize) -> Vec<f64> {
+    let n = nx * ny;
+    if n == 0 || !occupied.iter().any(|&v| v) {
+        return vec![f64::INFINITY; n];
+    }
+    let mut rows = vec![f64::INFINITY; n];
+    let mut line = vec![f64::INFINITY; ny.max(nx)];
+    for i in 0..nx {
+        for j in 0..ny {
+            line[j] = if occupied[i * ny + j] { 0.0 } else { f64::INFINITY };
+        }
+        let out = edt_1d(&line[..ny]);
+        rows[i * ny..(i + 1) * ny].copy_from_slice(&out);
+    }
+    let mut result = vec![f64::INFINITY; n];
+    for j in 0..ny {
+        for i in 0..nx {
+            line[i] = rows[i * ny + j];
+        }
+        let out = edt_1d(&line[..nx]);
+        for i in 0..nx {
+            result[i * ny + j] = out[i];
+        }
+    }
+    result
+}
+
+/// Felzenszwalb-Huttenlocher 1D squared Euclidean distance transform: `d[q] = min_p ((q - p)^2 +
+/// f[p])` over the finite sites `p`, in O(n). Non-finite sites are skipped; if none are finite,
+/// every `d[q]` is infinity.
+fn edt_1d(f: &[f64]) -> Vec<f64> {
+    let n = f.len();
+    let mut d = vec![f64::INFINITY; n];
+    let mut v = vec![0usize; n];
+    let mut z = vec![0.0f64; n + 1];
+    let mut k: isize = -1;
+    let intersect = |p: usize, q: usize| {
+        let (pf, qf) = (p as f64, q as f64);
+        ((f[q] + qf * qf) - (f[p] + pf * pf)) / (2.0 * (qf - pf))
+    };
+    for q in 0..n {
+        if !f[q].is_finite() {
+            continue;
+        }
+        if k < 0 {
+            k = 0;
+            v[0] = q;
+            z[0] = f64::NEG_INFINITY;
+            z[1] = f64::INFINITY;
+            continue;
+        }
+        let mut s = intersect(v[k as usize], q);
+        while k > 0 && s <= z[k as usize] {
+            k -= 1;
+            s = intersect(v[k as usize], q);
+        }
+        k += 1;
+        v[k as usize] = q;
+        z[k as usize] = s;
+        z[k as usize + 1] = f64::INFINITY;
+    }
+    if k >= 0 {
+        let last = k as usize;
+        let mut j = 0usize;
+        for (q, out) in d.iter_mut().enumerate() {
+            let qf = q as f64;
+            while j < last && z[j + 1] < qf {
+                j += 1;
+            }
+            let p = v[j];
+            let dx = qf - p as f64;
+            *out = dx * dx + f[p];
+        }
+    }
+    d
 }
 
 /// Total area enclosed by outer counter-clockwise loops (holes already filled), mm².
@@ -1056,7 +1193,7 @@ mod tests {
         let mesh = Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [30.0, 10.0, 6.0]), cuboid([0.0, 0.0, 0.0], [10.0, 30.0, 6.0])]);
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [30.0, 30.0, 6.0] };
         let (r, wall) = (4.0, 2.5);
-        let (inside, outside) = prism_box(&mesh, &bounds, r, wall);
+        let (inside, outside, cell) = prism_box(&mesh, &bounds, r, wall);
         assert_eq!(inside.len(), 1);
         assert_eq!(outside.len(), 1);
         let arms = [([0.0, 0.0], [30.0, 10.0]), ([0.0, 0.0], [10.0, 30.0])];
@@ -1070,8 +1207,138 @@ mod tests {
         // The notch is followed, not boxed in: the outline is much smaller than the grown box.
         assert!(loops_area(&inside) < 0.85 * (30.0 + 2.0 * r) * (30.0 + 2.0 * r), "the L notch was boxed in");
         assert!(loops_area(&outside) > loops_area(&inside));
-        // The wall carries a couple of grid cells of conservative margin, but nothing wild.
-        assert!(thickness <= wall + 2.0 * cell(&bounds, r) + 2.0, "prism wall {thickness} is far thicker than {wall}");
+        // The wall carries at most about a couple of grid cells of conservative overshoot beyond the requested wall.
+        assert!(thickness <= wall + 2.0 * cell, "prism wall {thickness} > {wall} + 2 cells of {cell}");
+    }
+
+    #[test]
+    fn the_prism_box_wall_scales_with_the_requested_wall_and_keeps_the_inside() {
+        let mesh = cuboid([0.0, 0.0, 0.0], [20.0, 20.0, 10.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [20.0, 20.0, 10.0] };
+        let r = 4.0;
+        let (thin_in, thin_out, thin_cell) = prism_box(&mesh, &bounds, r, 1.0);
+        let (thick_in, thick_out, thick_cell) = prism_box(&mesh, &bounds, r, 6.0);
+        for (inside, outside) in [(&thin_in, &thin_out), (&thick_in, &thick_out)] {
+            assert_eq!(inside.len(), 1);
+            assert_eq!(outside.len(), 1);
+            let clearance = boundary_distance(&inside[0], [0.0, 0.0], [20.0, 20.0]);
+            assert!(clearance >= r - 1e-6, "inside clearance {clearance} < {r}");
+            assert!(inside[0].iter().all(|&p| point_in_polygon(p, &outside[0])), "outside does not enclose inside");
+        }
+        let thin = polygon_ring_distance(&thin_out[0], &thin_in[0]);
+        let thick = polygon_ring_distance(&thick_out[0], &thick_in[0]);
+        assert!(thin >= 1.0 - 1e-6 && thin <= 1.0 + 2.0 * thin_cell, "wall 1.0 gave thickness {thin} (cell {thin_cell})");
+        assert!(thick >= 6.0 - 1e-6 && thick <= 6.0 + 2.0 * thick_cell, "wall 6.0 gave thickness {thick} (cell {thick_cell})");
+        // The thickness follows the requested wall instead of a hard-coded wall.
+        assert!((thick - thin - 5.0).abs() <= 2.0 * (thin_cell + thick_cell), "wall difference {} for 5 mm change", thick - thin);
+        let thin_area = loops_area(&thin_in);
+        let thick_area = loops_area(&thick_in);
+        assert!(
+            (thin_area - thick_area).abs() <= 0.05 * thin_area.max(thick_area),
+            "inside area changed with the wall: {thin_area} vs {thick_area}"
+        );
+    }
+
+    #[test]
+    fn a_narrow_gap_between_two_cavities_is_closed_and_keeps_the_wall_thickness() {
+        // Two 20 mm blocks with a 20 mm gap: grown by r = 9 the cavities leave only a 2 mm web,
+        // narrower than the 2.5 mm wall, so closing merges them into one inside outline and the
+        // outside is grown from that filled shape, leaving no fragile web and at least the wall.
+        let mesh = Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [20.0, 20.0, 10.0]), cuboid([40.0, 0.0, 0.0], [60.0, 20.0, 10.0])]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [60.0, 20.0, 10.0] };
+        let (r, wall) = (9.0, 2.5);
+        let (inside, outside, cell) = prism_box(&mesh, &bounds, r, wall);
+        assert_eq!(inside.len(), 1, "the narrow web was not closed");
+        assert_eq!(outside.len(), 1);
+        let thickness = polygon_ring_distance(&outside[0], &inside[0]);
+        assert!(thickness >= wall - 1e-6, "prism wall {thickness} < {wall}");
+        assert!(thickness <= wall + 2.0 * cell, "prism wall {thickness} > {wall} + 2 cells of {cell}");
+        // The inside is the merged grown rectangle, not two blocks joined by a thin web.
+        let area = loops_area(&inside);
+        assert!(area > 0.9 * (60.0 + 2.0 * r) * (20.0 + 2.0 * r), "merged inside area {area} is too small");
+        assert!(loops_area(&outside) > area);
+    }
+
+    #[test]
+    fn islands_inside_a_filled_hole_are_dropped_from_both_prism_box_outlines() {
+        // An 80 x 80 frame with 10 mm walls and a loose 10 x 10 block in its 60 x 60 hole: the trace
+        // fills the hole, which leaves a spurious island outline for the loose block; only the big
+        // filled grown square should remain.
+        let ring = Mesh::merged(&[
+            cuboid([0.0, 0.0, 0.0], [80.0, 10.0, 10.0]),
+            cuboid([0.0, 70.0, 0.0], [80.0, 80.0, 10.0]),
+            cuboid([0.0, 10.0, 0.0], [10.0, 70.0, 10.0]),
+            cuboid([70.0, 10.0, 0.0], [80.0, 70.0, 10.0]),
+        ]);
+        let mesh = Mesh::merged(&[ring, cuboid([35.0, 35.0, 0.0], [45.0, 45.0, 10.0])]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [80.0, 80.0, 10.0] };
+        let r = 3.0;
+        let (inside, outside, cell) = prism_box(&mesh, &bounds, r, 2.5);
+        assert_eq!(inside.len(), 1, "island not dropped from inside");
+        assert_eq!(outside.len(), 1, "island not dropped from outside");
+        let area = loops_area(&inside);
+        assert!(area > 0.9 * 86.0 * 86.0 && area < 1.1 * 86.0 * 86.0, "inside area {area} is not near the filled 86 mm square");
+        let (lo, hi) = loops_bounds_for_test(&inside[0]);
+        // A square fills its bounding box; adding the loose island would push the total area past it.
+        assert!(area < (hi.0 - lo.0) * (hi.1 - lo.1), "island area was double-counted: {area}");
+        assert!(loops_area(&outside) > area);
+        let thickness = polygon_ring_distance(&outside[0], &inside[0]);
+        assert!(thickness >= 2.5 - 1e-6, "prism wall {thickness} < 2.5");
+        assert!(thickness <= 2.5 + 2.0 * cell, "prism wall {thickness} > 2.5 + 2 cells of {cell}");
+    }
+
+    fn loops_bounds_for_test(ring: &[(f64, f64)]) -> ((f64, f64), (f64, f64)) {
+        let lo = ring.iter().fold((f64::INFINITY, f64::INFINITY), |a, p| (a.0.min(p.0), a.1.min(p.1)));
+        let hi = ring.iter().fold((f64::NEG_INFINITY, f64::NEG_INFINITY), |a, p| (a.0.max(p.0), a.1.max(p.1)));
+        (lo, hi)
+    }
+
+    #[test]
+    fn a_long_thin_part_gets_a_coarse_finite_prism_box_grid_within_the_cell_cap() {
+        // A 100 m x 1 m x 1 m bar: the old four-pass coarsening could leave > 160,000 cells; the
+        // binary search must find a cell that fits and the outline must still be traced.
+        let mesh = cuboid([0.0, 0.0, 0.0], [100000.0, 1.0, 1.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [100000.0, 1.0, 1.0] };
+        let (inside, outside, cell) = prism_box(&mesh, &bounds, 1.0, 1.0);
+        assert!(cell > 1.0, "expected a coarsened cell, got {cell}");
+        assert!(!inside.is_empty(), "inside outline is empty");
+        assert!(!outside.is_empty(), "outside outline is empty");
+        assert!(inside.iter().flatten().all(|&(x, y)| x.is_finite() && y.is_finite()), "non-finite inside coordinate");
+        assert!(outside.iter().flatten().all(|&(x, y)| x.is_finite() && y.is_finite()), "non-finite outside coordinate");
+        let x_hi = inside.iter().flatten().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        assert!(x_hi >= 100000.0, "inside outline does not span the bar: {x_hi}");
+    }
+
+    #[test]
+    fn a_small_part_with_large_silicone_keeps_the_prism_box_cell_within_the_guard() {
+        // A 10 mm cube with r = 40: the cell is capped by wall / 2.5 (1.0 mm), not wall / 2, so the
+        // prism box is not refused by the pour box's resolution guard.
+        let mesh = cuboid([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 10.0, 10.0] };
+        let (inside, outside, cell) = prism_box(&mesh, &bounds, 40.0, 2.5);
+        assert!(!inside.is_empty() && !outside.is_empty());
+        assert!(cell <= 1.0 + 1e-9, "cell {cell} exceeds wall / 2.5");
+        assert!(cell >= 0.2 - 1e-9, "cell {cell} is below the 0.2 mm floor");
+    }
+
+    #[test]
+    fn a_rotated_part_keeps_at_least_the_requested_wall_after_simplification() {
+        // These angles are where the unpadded outer wall actually came out thin in review probes
+        // (1.044 mm for 1.2 mm and 2.263 mm for 2.5 mm); 45 degrees happened to hide the bug.
+        for (x, y, z, r, wall, angle) in [(40.0, 15.0, 10.0, 10.0, 1.2, 2.37_f64), (200.0, 150.0, 40.0, 10.0, 2.5, 24.37)] {
+            let a = angle.to_radians();
+            let (s, c) = (a.sin(), a.cos());
+            let mut mesh = cuboid([0.0, 0.0, 0.0], [x, y, z]);
+            mesh.place(&[[c, -s, 0.0, 0.0], [s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]);
+            let (min, max) = mesh.bounds();
+            let bounds = Bounds { min, max };
+            let (inside, outside, cell) = prism_box(&mesh, &bounds, r, wall);
+            assert_eq!(inside.len(), 1, "{x}x{y} at {angle} deg inside loops");
+            assert_eq!(outside.len(), 1, "{x}x{y} at {angle} deg outside loops");
+            let thickness = polygon_ring_distance(&outside[0], &inside[0]);
+            assert!(thickness >= wall - 1e-6, "rotated {x}x{y} at {angle} deg prism wall {thickness} < {wall}");
+            assert!(thickness <= wall + 2.0 * cell + 1e-6, "rotated {x}x{y} at {angle} deg prism wall {thickness} > {wall} + 2 cells of {cell}");
+        }
     }
 
     #[test]

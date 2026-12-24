@@ -495,7 +495,7 @@
             "insert": {
               "type": "array",
               "title": "Insert",
-              "description": "Insert molding: a metal part (a nut, a disc) laid in the mold by hand, that the plastic is molded round. Place it in the part where it goes, drawn to its measured size: the mold closes on its bare faces and fills its holes. One part, one cavity. Left empty, no insert.",
+              "description": "Insert molding: a metal part (a nut, a disc), or for overmolding a plastic part molded before, laid in the mold by hand, that the plastic is molded round. Place it in the part where it goes, drawn to its measured size: the mold closes on its bare faces and fills its holes. One part, one cavity. Left empty, no insert.",
               "maxItems": 1,
               "x-solidcraft-selection": {
                 "accept": [
@@ -504,6 +504,22 @@
                 "version": 1
               },
               "x-solidcraft-section": "Insert molding"
+            },
+            "insert_material": {
+              "type": "string",
+              "title": "The insert is",
+              "description": "Metal (a nut, a pin), or a plastic part molded before: overmolding, a second plastic molded onto the first (a soft grip on a handle). Draw it as it comes out of its own mold.",
+              "default": "metal",
+              "oneOf": [
+                {
+                  "const": "metal",
+                  "title": "Metal"
+                },
+                {
+                  "const": "plastic",
+                  "title": "Plastic (overmolding)"
+                }
+              ]
             },
             "gate": {
               "type": "string",
@@ -1483,7 +1499,7 @@
             "shape": {
               "type": "string",
               "title": "Box shape",
-              "description": "Square: a rectangular box round the part's bounding box (the default). Projected prism: the box follows the part's outline as seen along Face down, with the silicone thickness all round, so a round or shaped part takes less silicone.",
+              "description": "Square: a rectangular box round the part's bounding box (the default). Projected prism: the box follows the part's outline as seen along Face down, with the silicone thickness all round it and past its highest point toward the open side; round or shaped parts can take less silicone than Square.",
               "default": "square",
               "oneOf": [
                 {
@@ -1500,7 +1516,7 @@
             "face_down": {
               "type": "string",
               "title": "Face down",
-              "description": "The side of the part that sits on the box floor. The box opens the opposite way, and a projected prism follows the part's shadow along this axis. -Z keeps an upright part upright.",
+              "description": "The side of the part that rests on the box floor; the box opens the opposite way, and a projected prism follows the part's shadow along this axis. -Z is the default (an upright part stays upright). The part is not moved or rotated.",
               "default": "-Z",
               "oneOf": [
                 {
@@ -1532,11 +1548,10 @@
             "gap": {
               "type": "number",
               "title": "Silicone thickness",
-              "description": "Silicone round the part (all round its projected outline for a projected prism) and over its top.",
+              "description": "Silicone between the part and the box walls (all round the projected outline for Projected prism), and past the part's highest point toward the open side, away from the face-down floor.",
               "default": 10,
               "minimum": 2,
-              "unit": "mm",
-              "x-solidcraft-section": "Box"
+              "unit": "mm"
             },
             "box_wall": {
               "type": "number",
