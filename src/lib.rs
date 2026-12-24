@@ -56,6 +56,7 @@ mod shell;
 mod shell_charge;
 mod silicone;
 mod silicone_mold;
+mod slides;
 mod slots;
 mod support_shell;
 mod survey;

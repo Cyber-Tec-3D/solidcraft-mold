@@ -122,7 +122,16 @@ The mesh can be in a component, turned or moved any way, and that component can 
   must open. Each slide's outer end slopes back from the parting at 2° more than its pin:
   the wedge behind it stays in the cavity insert as its **heel**, which locks the slide shut
   against the plastic's push and lifts clear before the pin starts to pull (the pin moves toward
-  the part to make room; when both won't fit, the slide has no heel and says so). Slides go the
+  the part to make room; when both won't fit, the slide has no heel and says so; nor has it one in
+  a wall so thin that the heel would cut into the slide's tip). Under an opening above the parting,
+  the slide reaches down to the parting, so no ledge of the cavity insert is left under it to catch
+  it; where the part is in the way of that, there is no slide and the reply says
+  why. If the pin is out of the slide before the slide is clear, the reply says so. A slide that
+  lies wholly under the parting has no angle pin, as the core insert over it is in the pin's way:
+  pull it with a cylinder or a spring. A slide never goes through the inside of the part and out
+  of its other wall: each window gets its own, or is listed as an undercut with the reason. So is
+  an opening whose slide would run into another slide or its pin, and one in a wall that curves
+  by more than 0.5 mm round it. Slides go the
   shortest clear way (never through the gate's side), and the
   alignment keys move along their sides to keep out of the slides' way. With several cavities
   each gets its own, only out through the layout's outer sides (never through another cavity or
