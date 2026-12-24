@@ -1427,6 +1427,26 @@ fn clear_of(rects: &[([f64; 2], [f64; 2])], at: (f64, f64), clear: f64) -> bool 
     })
 }
 
+/// The first two of the holes `(centre, radius)` that run into each other, with how far apart their
+/// centres must be: the sum of their radii. Holes that only touch do not.
+fn holes_that_meet(holes: &[((f64, f64), f64)]) -> Option<(usize, usize, f64)> {
+    (0..holes.len()).flat_map(|i| (i + 1..holes.len()).map(move |j| (i, j))).find_map(|(i, j)| {
+        let ((a, ra), (b, rb)) = (holes[i], holes[j]);
+        ((a.0 - b.0).hypot(a.1 - b.1) < ra + rb - 1e-6).then_some((i, j, ra + rb))
+    })
+}
+
+/// How far an automatic pour hole of the diameter `pour` keeps from a picked vent: its funnel opens
+/// to twice the hole's width (`ports::cut_port`) and must not take the vent.
+fn pour_to_vent(pour: f64, vent: f64) -> f64 {
+    pour + vent / 2.0
+}
+
+/// Whether a hole at `at` is at least `least` from every one of `points`.
+fn away_from(points: &[(f64, f64)], at: (f64, f64), least: f64) -> bool {
+    points.iter().all(|p| (p.0 - at.0).hypot(p.1 - at.1) >= least - 1e-6)
+}
+
 fn support_layer(o: &Options) -> f64 {
     o.silicone + o.support_offset
 }
@@ -3634,6 +3654,36 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             notes.push("the pour side is open: manual pour and vent points were not used".into());
         }
     } else {
+        // Two picked holes that run into each other are one opening.
+        let picked: Vec<[f64; 3]> = pour_world.iter().chain(&vent_world).copied().collect();
+        let holes: Vec<((f64, f64), f64)> =
+            manual_pours.iter().map(|&at| (at, o.pour / 2.0)).chain(manual_vents.iter().map(|&at| (at, o.vent_diameter / 2.0))).collect();
+        if let Some((i, j, least)) = holes_that_meet(&holes) {
+            let point = |k: usize| format!("({})", picked[k].map(|x| plan::round(x).to_string()).join(", "));
+            let first = if i < manual_pours.len() { "the pour point" } else { "the vent point" };
+            return Err(invalid(
+                "vents_at",
+                format!(
+                    "{first} {} and the vent point {} would open into one hole: seen from the {} side their centres must be at least {} mm apart; move one of them, or take it away",
+                    point(i),
+                    point(j),
+                    dir.label(),
+                    plan::round(least)
+                ),
+            ));
+        }
+        let off_vents = |at: (f64, f64)| away_from(&manual_vents, at, pour_to_vent(o.pour, o.vent_diameter));
+        // An automatic pour hole with no place left but in or beside a picked vent.
+        let vents_in_the_way = |place: &str| {
+            invalid(
+                "vents_at",
+                format!(
+                    "{place} is at least {} mm from every picked vent, which the {} mm pour hole's funnel needs to leave the vents open: move the vent points, pick a point for Pour spout at, or set a smaller Pour hole diameter",
+                    plan::round(pour_to_vent(o.pour, o.vent_diameter)),
+                    plan::round(o.pour)
+                ),
+            )
+        };
         let target_boxes = host::boxes(&[mold.as_str()])?;
         let target_port = ports::port_bounds(dir, &target_boxes);
         let thinner = thickness_changes && o.support_offset < -0.05;
@@ -3720,10 +3770,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 if fits.is_empty() {
                     return Err(refuse(format!("no point on the silicone beside the part fits a {} mm pour hole clear of the walls", plan::round(o.pour))));
                 }
+                if !fits.iter().any(|&p| off_vents(p)) {
+                    return Err(vents_in_the_way("no point on the silicone beside the part that fits the pour hole"));
+                }
                 let samples = ring::disc_samples(o.pour / 2.0);
                 let search = ring::PourSearch { first: &fits, fits: &fits, radius: o.pour / 2.0, middle };
                 let estimate = |p: (f64, f64)| estimated_open(&part_port, &columns, p, &samples, w_probe, o.silicone);
-                let Some((best, count)) = ring::find_pour(&search, |_| true, estimate, classify_inside)? else {
+                let Some((best, count)) = ring::find_pour(&search, off_vents, estimate, classify_inside)? else {
                     return Err(refuse(format!("no point on the silicone beside the part is open for a {} mm pour hole", plan::round(o.pour))));
                 };
                 if !ring::open_enough(count, samples.len()) {
@@ -3769,11 +3822,21 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let auto_spout: Option<(f64, f64, f64)> = if manual_spout.is_some() {
             None
         } else {
-            let placed = plan::spout_column_allowed(&sv.grid, &tops, middle, |c| clear(sv.grid.column(c), o.pour)).map(|c| {
-                let col = sv.grid.column(c);
-                let ((u, v), top) = if clear(middle, o.pour) { plan::centred_spout(col, tops[c], top_at(middle), middle) } else { (col, tops[c]) };
-                (u, v, top.unwrap_or(part_port_bounds.max[2]))
-            });
+            let place = |free: &dyn Fn((f64, f64)) -> bool| {
+                plan::spout_column_allowed(&sv.grid, &tops, middle, |c| free(sv.grid.column(c))).map(|c| {
+                    let col = sv.grid.column(c);
+                    let ((u, v), top) = if free(middle) { plan::centred_spout(col, tops[c], top_at(middle), middle) } else { (col, tops[c]) };
+                    (u, v, top.unwrap_or(part_port_bounds.max[2]))
+                })
+            };
+            let mut placed = place(&|at| clear(at, o.pour));
+            // It only gives way where it would take a picked vent.
+            if placed.is_some_and(|(u, v, _)| !off_vents((u, v))) {
+                placed = place(&|at| clear(at, o.pour) && off_vents(at));
+                if placed.is_none() {
+                    return Err(vents_in_the_way("no high point left for the pour hole"));
+                }
+            }
             if placed.is_none() {
                 notes.push(if insert_rects.is_empty() {
                     if key_rects.is_empty() {
@@ -5529,6 +5592,30 @@ mod tests {
         assert!(!clear_of(&rects, (10.5, 5.0), 1.0));
         assert!(clear_of(&rects, (12.0, 5.0), 1.5));
         assert!(clear_of(&rects, (14.0, 15.0), 2.5));
+    }
+
+    #[test]
+    fn picked_holes_meet_only_when_closer_than_their_radii_together() {
+        let (pour, vent) = (|u: f64| ((u, 0.0), 5.0), |u: f64| ((u, 0.0), 1.5));
+        // A vent on the pour point, two equal vents, and one that reaches into another.
+        assert_eq!(holes_that_meet(&[pour(0.0), vent(0.0)]), Some((0, 1, 6.5)));
+        assert_eq!(holes_that_meet(&[vent(4.0), vent(4.0)]), Some((0, 1, 3.0)));
+        assert_eq!(holes_that_meet(&[pour(0.0), vent(20.0), vent(9.0), vent(11.9)]), Some((2, 3, 3.0)));
+        // Touching is far enough, and one hole or none has nothing to meet.
+        assert_eq!(holes_that_meet(&[pour(0.0), vent(6.5), vent(9.5)]), None);
+        assert_eq!(holes_that_meet(&[pour(0.0)]), None);
+        assert_eq!(holes_that_meet(&[]), None);
+    }
+
+    #[test]
+    fn an_automatic_pour_hole_keeps_its_funnel_off_the_picked_vents() {
+        // A 10 mm hole's funnel is 20 mm wide at the mold's face, and the vent 3 mm.
+        let least = pour_to_vent(10.0, 3.0);
+        assert_eq!(least, 11.5);
+        let vents = [(0.0, 0.0), (40.0, 0.0)];
+        assert!(!away_from(&vents, (11.4, 0.0), least) && !away_from(&vents, (30.0, 0.0), least));
+        assert!(away_from(&vents, (11.5, 0.0), least) && away_from(&vents, (20.0, 0.0), least));
+        assert!(away_from(&[], (0.0, 0.0), least));
     }
 
     #[test]

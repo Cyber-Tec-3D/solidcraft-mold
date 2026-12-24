@@ -135,6 +135,9 @@ CASES: tuple[CaseSpec, ...] = (
     CaseSpec("silicone-mold-block-exposed-top-floor-pour-too-wide-refused", "sm12", "Block", is_refusal=True),
     CaseSpec("silicone-mold-block-exposed-top-floor-pour-16", "sm12", "Block", expected_vents=2),
     CaseSpec("silicone-mold-block-small-hole-exposed-top-floor", "sm12", "Drilled block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-vent-on-pour", "sm12", "Block", expected_vents=1),
+    CaseSpec("silicone-mold-block-exposed-top-floor-same-vents-refused", "sm12", "Block", is_refusal=True),
+    CaseSpec("silicone-mold-block-pour-and-vent-on-one-point-refused", "sm12", "Block", is_refusal=True),
     CaseSpec("silicone-mold-block-exposed-top-floor-manual-over-part-refused", "sm12", "Block", is_refusal=True),
     # SM-18 / SM-13: stepped-block (+ split-block)
     CaseSpec(
@@ -1114,6 +1117,13 @@ def check_sm12(
     inside_count = sum(1 for c in cls_sil if c == "inside")
     if not open_enough(inside_count, len(disc_pts)):
         res.failures.append(f"bottom-disc open share {inside_count}/{len(disc_pts)} below {MIN_OPEN_PERCENT}%")
+    # An automatic pour hole's funnel, twice its width at the mold's face, leaves every vent open.
+    vent_radius = 0.5 * float(params.get("vent_diameter", 3.0))
+    if not params.get("pour_at"):
+        for vp in params.get("vents_at") or []:
+            vu, vv, _ = to_local(tuple(float(x) for x in vp), axis, sign)
+            if math.hypot(vu - u, vv - v) < diameter + vent_radius:
+                res.failures.append(f"picked vent ({vu:.3f}, {vv:.3f}) is inside the pour hole's funnel at ({u:.3f}, {v:.3f})")
     res.notes.append(f"fill disc={inside_count}/{len(disc_pts)} ({inside_count * 100 // len(disc_pts)}%)")
 
     # Vents check: reply count + actual bore openings sliced at exposed_w + 0.25 (below funnel).

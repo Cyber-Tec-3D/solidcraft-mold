@@ -416,7 +416,8 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
 - **Manual ports**: in the tool, pick sketch points or face points for the pour spout and vents to
   replace the automatic placement (manual vents replace automatic vents, manual pour replaces the
   automatic spout); holes go down to the part (leaving a margin above it) or through the mold's
-  material plus 1 mm.
+  material plus 1 mm. Picked holes that would run into each other are refused, and the automatic pour
+  hole keeps its funnel clear of picked vents.
 - **Pour & Vents** (the `mold-ports` entry, also on the Mold tab): a stand-alone tool to cut pour holes
   (with a funnel) and air vents after the mold exists, along any world side, at picked sketch or face
   points, through any bodies picked (mold pieces, silicone, ...), either down to a picked part with a
