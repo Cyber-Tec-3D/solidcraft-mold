@@ -420,14 +420,6 @@ struct Pocket {
     holes: Vec<Vec<bool>>,
 }
 
-/// Where a flat split plane may go along one axis so that both halves slide off.
-enum Planes {
-    /// Along u or v: any plane between these two coordinates.
-    Across(f64, f64),
-    /// Along w: whether each ring may be in the lower half and in the upper half.
-    Up { lower: Vec<bool>, upper: Vec<bool> },
-}
-
 impl Pocket {
     fn build(mesh: &Mesh, bounds: Bounds, clearance: f64, count: usize, floor_top: f64, rim: f64) -> Pocket {
         let grid = GrowGrid::build(mesh, bounds, clearance, inner_cell(&bounds, clearance));
@@ -452,15 +444,15 @@ impl Pocket {
         open
     }
 
-    /// The planes along local axis 0 (u), 1 (v) and 2 (w) that let both halves slide off, or
-    /// `None` where the silicone locks.
+    /// Between which coordinates along local axis 0 (u), 1 (v) and 2 (w) a flat split plane lets
+    /// both halves slide off, or `None` where the silicone locks.
     ///
     /// Along w, the upper half's ring j passes all the silicone above ring j's bottom, so that
     /// silicone's outline must fit ring j's hole; the lower half's rings pass what is below their
     /// tops. Along u or v each ring only passes silicone at its own height, so in every grid row
     /// the cells from the silicone to the plane must all be open: that leaves one interval per
     /// row, and the plane must lie in all of them.
-    fn planes(&self) -> [Option<Planes>; 3] {
+    fn planes(&self) -> [Option<(f64, f64)>; 3] {
         let (nx, ny) = (self.grid.nx, self.grid.ny);
         let n = self.bands.len();
         let solid: Vec<Vec<bool>> = self.bands.iter().map(|&(a, b)| self.grid.material(a, b + RING_OVERLAP_MM)).collect();
@@ -490,7 +482,7 @@ impl Pocket {
         let cell = self.grid.cell;
         let coords = |axis: usize, origin: f64| {
             let (lo, hi) = across[axis];
-            (lo <= hi).then(|| Planes::Across(origin + lo as f64 * cell, origin + (hi + 1) as f64 * cell))
+            (lo <= hi).then(|| (origin + lo as f64 * cell, origin + (hi + 1) as f64 * cell))
         };
         let passes = |order: &mut dyn Iterator<Item = usize>| {
             let mut ok = vec![false; n];
@@ -507,13 +499,22 @@ impl Pocket {
         };
         let upper = passes(&mut (0..n).rev());
         let lower = passes(&mut (0..n));
-        [coords(0, self.grid.u0), coords(1, self.grid.v0), Some(Planes::Up { lower, upper })]
+        // The plane must lie above every ring the upper half can't have, and below every ring the
+        // lower half can't.
+        let up_lo = (0..n).rev().find(|&k| !upper[k]).map_or(f64::NEG_INFINITY, |k| self.bands[k].1 + RING_OVERLAP_MM);
+        let up_hi = (0..n).find(|&k| !lower[k]).map_or(f64::INFINITY, |k| self.bands[k].0);
+        [coords(0, self.grid.u0), coords(1, self.grid.v0), (up_lo <= up_hi).then_some((up_lo, up_hi))]
     }
 
-    /// The best flat split plane (local coordinate along the axis, balance = distance from the
-    /// middle as a fraction of the extent) along `local_axis` out of `planes`.
-    fn axis_plane(&self, local_axis: usize, planes: &Planes, o: &Options, bottom: f64, rim: f64) -> Option<(f64, f64)> {
+    /// The most balanced flat split plane (local coordinate along the axis, and its distance from
+    /// the middle as a fraction of the extent) between the coordinates `free`, in 8-92% of the axis.
+    fn axis_plane(&self, local_axis: usize, free: (f64, f64)) -> Option<(f64, f64)> {
         let size = self.bounds.size(local_axis).max(1e-6);
+        let from = self.bounds.min[local_axis];
+        let (lo, hi) = (free.0.max(from + 0.08 * size), free.1.min(from + 0.92 * size));
+        if lo > hi {
+            return None;
+        }
         let cell = (self.bounds.size(0).max(self.bounds.size(1)) / 240.0).clamp(0.22, 0.60);
         let mut n = (size / cell).ceil() as usize;
         let mut step = cell;
@@ -521,24 +522,13 @@ impl Pocket {
             n = n.clamp(24, 96);
             step = size / n as f64;
         }
-        let p_lo = ((n as f64 * 0.08).ceil() as usize).max(1);
-        let p_hi = ((n as f64 * 0.92).floor() as usize).min(n.saturating_sub(2));
-        let (_, _, pad_h) = pad_dims(o);
-        let coord_of = |p: usize| self.bounds.min[local_axis] + (p as f64 + 0.5) * step;
-        let works = |x: f64| match planes {
-            Planes::Across(lo, hi) => x >= *lo && x <= *hi,
-            Planes::Up { lower, upper } => {
-                if (o.keys || o.bolts) && (x - 0.5 * pad_h < bottom + 0.2 || x + 0.5 * pad_h > rim - 0.2) {
-                    return false;
-                }
-                self.bands.iter().enumerate().all(|(k, &(a, b))| (a >= x || lower[k]) && (b + RING_OVERLAP_MM <= x || upper[k]))
-            }
-        };
-        let balance_of = |p: usize| ((p as f64 + 0.5) / n as f64 - 0.5).abs();
-        (p_lo..=p_hi)
-            .filter(|&p| works(coord_of(p)))
-            .min_by(|&a, &b| balance_of(a).total_cmp(&balance_of(b)).then(a.cmp(&b)))
-            .map(|p| (coord_of(p), balance_of(p)))
+        let middle = (lo + hi) / 2.0;
+        (0..n)
+            .map(|p| (from + (p as f64 + 0.5) * step, ((p as f64 + 0.5) / n as f64 - 0.5).abs()))
+            .filter(|&(x, _)| x >= lo && x <= hi)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            // The room can be narrower than a step, with no step in it.
+            .or(Some((middle, ((middle - from) / size - 0.5).abs())))
     }
 }
 
@@ -565,7 +555,15 @@ fn pad_dims(o: &Options) -> (f64, f64, f64) {
 
 fn choose_split(o: &Options, pocket: &Pocket, dir: Direction, bottom: f64, rim: f64) -> Result<Option<SplitChoice>, PluginError> {
     let planes = pocket.planes();
-    let plane_along = |l: usize| planes[l].as_ref().and_then(|p| pocket.axis_plane(l, p, o, bottom, rim));
+    // A plane across the height also has to leave room for the key and bolt pads.
+    let half_pad = 0.5 * pad_dims(o).2;
+    let plane_along = |l: usize| {
+        let (mut lo, mut hi) = planes[l]?;
+        if l == 2 && (o.keys || o.bolts) {
+            (lo, hi) = (lo.max(bottom + 0.2 + half_pad), hi.min(rim - 0.2 - half_pad));
+        }
+        pocket.axis_plane(l, (lo, hi))
+    };
     let world_axis = |l: usize| if l == 2 { dir.axis } else if l == 0 { dir.u_axis() } else { dir.v_axis() };
     if let Some(ax) = o.split_pull {
         let local_axis = if ax == dir.axis {
@@ -577,10 +575,18 @@ fn choose_split(o: &Options, pocket: &Pocket, dir: Direction, bottom: f64, rim: 
         };
         return match plane_along(local_axis) {
             Some((plane, balance)) => Ok(Some(SplitChoice { local_axis, world_axis: ax, plane, balance })),
+            None if local_axis == 2 && planes[2].is_some_and(|free| pocket.axis_plane(2, free).is_some()) => Err(invalid(
+                "split_pull",
+                format!(
+                    "the split planes along {} that let both halves pull apart are too close to an end for the key and bolt pads (they need {} mm on each side of the plane): try another split_pull, thicken the base, or turn Registration keys and Bolt ears off",
+                    axis_name(ax),
+                    plan::round(half_pad)
+                ),
+            )),
             None => Err(invalid(
                 "split_pull",
                 format!(
-                    "the silicone locks along {}: no flat split plane square to {} lets both halves pull apart within the {} mm clearance (try another split_pull, or set Fit to Silhouette or Form)",
+                    "the silicone locks along {}: no flat split plane square to {} lets both halves pull apart within the {} mm clearance (try another split_pull, or set Fit to Silhouette)",
                     axis_name(ax),
                     axis_name(ax),
                     plan::round(o.clearance)
@@ -1207,7 +1213,7 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
         }
     };
     if s_local < 2 {
-        if height < 2.0 * pad_h + 2.0 {
+        if (o.keys || o.bolts) && height < 2.0 * pad_h + 2.0 {
             return Err(invalid("fit", format!("the shell is only {} mm tall, too short for the split keys and bolt ears (need at least {} mm): thicken the base or use fit: silhouette", plan::round(height), plan::round(2.0 * pad_h + 2.0))));
         }
         let s_axis = s_local;
@@ -1254,7 +1260,7 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
         }
     } else {
         reach = pad_h / 2.0;
-        if height < pad_h + 2.0 {
+        if (o.keys || o.bolts) && height < pad_h + 2.0 {
             return Err(invalid("fit", format!("the shell is only {} mm tall, too short for the split pads (need at least {} mm): use fit: silhouette or a thicker base", plan::round(height), plan::round(pad_h + 2.0))));
         }
         let half_w = pad_h / 2.0;
@@ -2140,5 +2146,99 @@ mod tests {
             let holes: Vec<usize> = slab.rings.iter().map(|(_, holes)| holes.len()).collect();
             assert_eq!(holes, [1], "slab {k}");
         }
+    }
+
+    #[test]
+    fn both_legs_of_an_arch_and_a_rod_in_a_tube_keep_the_right_holes() {
+        // Under the bridge, the ring that also reaches round the bridge runs into one outline
+        // for both legs; each leg must still get its own hole.
+        let c = crate::mesh::tests::cuboid;
+        let slabs_of = |mesh: &Mesh, rim: f64| ring_slabs(mesh, 0.3, 3.0, &Pocket::build(mesh, box_of(mesh), 0.3, 20, -0.3, rim));
+        let arch = Mesh::merged(&[
+            c([-20.0, 0.0, 0.0], [-12.0, 10.0, 80.0]),
+            c([12.0, 0.0, 0.0], [20.0, 10.0, 80.0]),
+            c([-20.0, 0.0, 80.0], [20.0, 10.0, 100.0]),
+        ]);
+        for (k, slab) in slabs_of(&arch, 100.0).iter().enumerate().filter(|(_, s)| s.w1 < 79.0) {
+            for leg in [(-16.0, 5.0), (16.0, 5.0)] {
+                let held = slab.rings.iter().any(|(_, holes)| holes.iter().any(|h| point_in_poly(leg, h)));
+                assert!(held, "slab {k}: no hole for the leg at {leg:?}");
+            }
+        }
+        // A rod in a square tube's bore, only part of the way up: one hole, the tube's, throughout.
+        let tube = Mesh::merged(&[
+            c([0.0, 0.0, 0.0], [40.0, 6.0, 40.0]),
+            c([0.0, 34.0, 0.0], [40.0, 40.0, 40.0]),
+            c([0.0, 6.0, 0.0], [6.0, 34.0, 40.0]),
+            c([34.0, 6.0, 0.0], [40.0, 34.0, 40.0]),
+            c([18.0, 18.0, 10.0], [22.0, 22.0, 30.0]),
+        ]);
+        for (k, slab) in slabs_of(&tube, 40.0).iter().enumerate() {
+            assert_eq!(slab.rings.iter().map(|(_, h)| h.len()).collect::<Vec<_>>(), [1], "slab {k}");
+        }
+    }
+
+    #[test]
+    fn what_the_split_check_calls_open_is_inside_the_hole_that_is_cut() {
+        // The hole is traced and simplified, which cuts corners; every cell the check lets the
+        // silicone pass through must still lie inside it, on slopes of any angle.
+        for turn in 0..24 {
+            let a = turn as f64 * 0.0655;
+            let mut mesh = crate::mesh::tests::cuboid([-22.0, -9.0, 0.0], [22.0, 9.0, 12.0]);
+            for p in &mut mesh.points {
+                *p = [p[0] * a.cos() - p[1] * a.sin(), p[0] * a.sin() + p[1] * a.cos(), p[2]];
+            }
+            let pocket = Pocket::build(&mesh, box_of(&mesh), 0.3, 6, -0.3, 12.0);
+            let g = &pocket.grid;
+            let loops = g.trace(&pocket.holes[3]);
+            let open = pocket.open(&pocket.holes[3]);
+            let mut worst = 0.0f64;
+            for c in (0..open.len()).filter(|&c| open[c]) {
+                let (i, j) = ((c / g.ny) as f64, (c % g.ny) as f64);
+                for (di, dj) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                    let p = (g.u0 + (i + di) * g.cell, g.v0 + (j + dj) * g.cell);
+                    let d = loops.iter().map(|l| depth_in(p, l)).fold(f64::NEG_INFINITY, f64::max);
+                    worst = worst.min(d);
+                }
+            }
+            assert!(worst > -1e-6, "turned {a:.2} rad: an open cell reaches {:.3} mm past the hole", -worst);
+        }
+    }
+
+    #[test]
+    fn a_split_plane_is_found_in_a_gap_narrower_than_the_search_step() {
+        // A wide foot 1 mm high under a drum: 8% of the height is at 1.52 mm and the foot stops
+        // the lower half at 1.63 mm. The steps on either side are at 1.42 and 1.64 mm.
+        let mesh = turned(&[(10.0, 0.0), (10.0, 1.0), (8.0, 1.0), (8.0, 19.0)], 48);
+        let c = split_of(&mesh, json!({"split_pull": "Z"})).unwrap().unwrap();
+        assert!(c.plane >= 1.52 && c.plane <= 1.63, "plane {}", c.plane);
+    }
+
+    #[test]
+    fn a_split_the_pads_have_no_room_for_says_so_and_works_without_them() {
+        // Only a plane right above the foot frees the halves, too near the base for large keys.
+        let mesh = turned(&[(10.0, 0.0), (10.0, 1.0), (8.0, 1.0), (8.0, 19.0)], 48);
+        let e = split_of(&mesh, json!({"split_pull": "Z", "key_diameter": 10.0})).unwrap_err();
+        assert!(format!("{e:?}").contains("too close to an end"), "{e:?}");
+        let bare = json!({"split_pull": "Z", "key_diameter": 10.0, "keys": false, "bolt_ears": false});
+        assert!(split_of(&mesh, bare).unwrap().is_some());
+        // A shell too short for the pads still splits when there are none.
+        let low = crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [40.0, 30.0, 6.0]);
+        let plan = |params: Value| {
+            let o = Options::read(&params).unwrap();
+            plan_split(box_of(&low), &o, Direction::TOP, 0, 20.0, -3.3, 6.0, &low).map(|p| p.pads.len())
+        };
+        assert!(plan(json!({})).is_err());
+        assert_eq!(plan(json!({"keys": false, "bolt_ears": false})).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_split_across_goes_off_centre_where_only_that_frees_the_halves() {
+        // A T in plan: a crossbar 12 mm deep, then a narrow stem. The half on the crossbar's side
+        // can't have any of the walls beside the stem.
+        let c = crate::mesh::tests::cuboid;
+        let t = Mesh::merged(&[c([0.0, 0.0, 0.0], [12.0, 40.0, 30.0]), c([12.0, 10.0, 0.0], [60.0, 30.0, 30.0])]);
+        let x = split_of(&t, json!({"split_pull": "X"})).unwrap().unwrap();
+        assert!(x.plane > 10.0 && x.plane < 13.0, "plane {}", x.plane);
     }
 }

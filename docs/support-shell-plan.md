@@ -85,9 +85,10 @@ loose slice). From that grid:
   Sliding across, a ring only passes silicone at its own height: in each grid row, every cell
   from the silicone to the plane must be open, which leaves one interval of planes per row, and
   the plane must lie in all of them. The most balanced plane that passes in 8-92% of the axis is
-  used; a horizontal plane also has to leave room for the key and bolt pads. The growth reaches
-  at least two cells past the silicone, so rounding of one cell never counts as a lock. A silicone
-  with no valid plane is refused, or falls back to silhouette in `auto`.
+  used, also where the room for it is narrower than a search step; a horizontal plane also has to
+  leave room for the key and bolt pads, and the refusal says so when that is what is missing. The
+  growth reaches at least two cells past the silicone, so rounding of one cell never counts as a
+  lock. A silicone with no valid plane is refused, or falls back to silhouette in `auto`.
 
 **Building.** The shell is built from stacked ring slabs (the outline builder): per height band,
 a sketch with the outer loop grown by `clearance + wall` and the inner pocket loop grown by
@@ -147,16 +148,18 @@ noting infill uses less), notes and `host_calls`. The run selects and fits what 
 
 ## Checks and validation
 
-Unit tests (211 total, 19 in `support_shell::tests` plus a manifest
+Unit tests (24 in `support_shell::tests` plus a manifest
 description regression test): drop-in box, wide-base lock, filled hollow cavity, ring slabs, ribs
 auto thresholds, box split at the centre, off-centre split pads / plane-at-the-end refusal, thin
 fin kept in pocket and silhouette, narrow foot has no stable silhouette seat, split pads anchor
 to the shape at their height, large bodies keep a finer pocket grid within the gap-note limit,
 the extent in a window against walls worked out by hand (a hexagon, a flat step), round-bottomed
 pots split at every size, a waist and lips that lock, rings that join round a ball, a hole
-for each of two prongs, and none for a post in a tray.
+for each of two prongs or an arch's legs, and none for a post in a tray or a rod in a tube, the
+split check's open cells inside the hole that is cut at any angle, a split off-centre, one in a
+gap narrower than the search step, and one the pads have no room for.
 
-Plugin cases (24 in `tests/support-shell-*.json` on seventeen cleaned silicone fixtures):
+Plugin cases (27 in `tests/support-shell-*.json` on nineteen cleaned silicone fixtures):
 
 | Case | What it checks |
 |---|---|
@@ -184,6 +187,9 @@ Plugin cases (24 in `tests/support-shell-*.json` on seventeen cleaned silicone f
 | `support-shell-hexagon` | hexagon block, 140 mm across corners, default ribs: all on the wall, one shell |
 | `support-shell-prongs-split` | two prongs 5 mm apart share a wall and have a hole each |
 | `support-shell-post` | a post in a tray's hollow adds no wall of its own |
+| `support-shell-tee-split` | a T in plan split across, off-centre where the stem meets the crossbar |
+| `support-shell-tee-split-pour-x` | the same T poured from +X: a split with the pour side turned |
+| `support-shell-foot-split-z` | a 1 mm foot under a drum: the only planes along Z are 0.1 mm apart |
 
 `tools/support_shell_check.py` runs the suite into saved designs and checks geometry beyond
 the JSON expectations: inputs keep volume and bbox, shell pieces closed and each exactly one
@@ -192,7 +198,7 @@ pre-existing silicone/insert peg overlap is allowed), `inspect.clearance` pairs 
 piece have no overlap and at least 0.3 mm gap, floor on the expected base plane, split halves do
 not overlap, points above the closed top are outside the shell, and ribbed cases stay one shell
 per piece after the floor is cut away; the halves of every split case also slide off past the
-silicone without touching it. 21 cases are checked.
+silicone without touching it. 24 cases are checked.
 A separate run cut the floor off the saved designs and measured the remaining wall-to-silicone
 gap with `inspect.clearance`: 0.43-0.73 mm on all 15 original checked cases at 0.3 mm requested
 (the reply's conservative `pocket_gap_max_mm` bound is 1.038 mm for their 0.25 mm grid).
@@ -318,7 +324,8 @@ The technical points on the plan and the thin-fin note were folded into the impl
    refused round-bottomed pots that split down the middle, and passed the pawn along Z, whose
    head can't get past its waist (77.7 mm3 into the silicone after 6 mm). Now each ring is
    checked against all the silicone it passes; see *Split release* above. The old
-   `support-shell-pawn-split-z` case is therefore a refusal. The other split cases keep their planes.
+   `support-shell-pawn-split-z` case is therefore a refusal. The raw
+   sweep's plane moves nearer the middle (15.1% to 19.3%); the other split cases keep theirs.
 3. **Rings join on nearly flat sides.** Near a ball's poles the outline grows by more than the
    wall from one slab to the next: at 130 mm two rings missed each other (2 closed shells), at
    100 mm they met by 0.09 mm. Each ring now reaches half a wall past its neighbours' holes.
@@ -332,6 +339,16 @@ The technical points on the plan and the thin-fin note were folded into the impl
 6. **What stands in a hollow is left alone.** A traced loop is filled, so a post in a tray, or a
    crumb in a hollow, lies inside one already; its own loop was drawn as well and came out solid,
    and the run ended on an internal error. Only the outermost loops count now. (Not in the review.)
+
+### Fourth review pass (the review on #76, checked against this version)
+
+1. **Planes between the search steps.** Planes were only tried at fixed steps, so room narrower
+   than a step could be missed: a 1 mm foot under a drum leaves 1.52 to 1.63 mm along Z and was
+   refused. The room itself is worked out now, and its middle is used when no step falls in it.
+2. **Refusals that help.** A locked split no longer suggests Tight, which locks too. Where a split
+   along the height only lacks room for the key and bolt pads, the message says that.
+3. **No pads, no height limit.** With keys and bolt ears both off, a low shell can be split; the
+   least height was asked for pads that were not there.
 
 ## Changes from the pre-implementation draft
 
