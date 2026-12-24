@@ -1,0 +1,11 @@
+{
+  "entry": "mold-base-trial",
+  "design": "empty.sc",
+  "params": {
+    "table_row": "Example 1,220,260,88,1o8,20,92,,,70,1"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "the cell under `Y GP` (cell 5) is `1o8`, not a number in mm"
+  }
+}

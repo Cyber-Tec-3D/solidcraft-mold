@@ -27,13 +27,19 @@
       "model.faces",
       "model.mesh",
       "occurrence.properties",
+      "parameters.add",
+      "parameters.group.assign",
+      "parameters.group.create",
+      "parameters.list",
       "plugin.preview",
       "select.set",
+      "sketch.circle.center",
       "sketch.create",
       "sketch.finish",
       "sketch.inspect",
       "sketch.line",
       "sketch.project",
+      "sketch.rectangle.two_point",
       "solid.box",
       "solid.combine",
       "solid.cone",
@@ -3518,6 +3524,277 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Color Amounts"
+          }
+        ]
+      },
+      {
+        "name": "mold-base-trial",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/mold-base-trial.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Mold Base",
+          "properties": {
+            "mold_width": {
+              "type": "number",
+              "title": "Mold width",
+              "description": "Width of all plates, along X. Made-up default, from no catalog.",
+              "default": 200,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-section": "Plates"
+            },
+            "mold_length": {
+              "type": "number",
+              "title": "Mold length",
+              "description": "Length of all plates, along Y.",
+              "default": 240,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "plate_a": {
+              "type": "number",
+              "title": "A plate",
+              "description": "Thickness of the A plate.",
+              "default": 50,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "plate_x1": {
+              "type": "number",
+              "title": "X-1 plate",
+              "description": "Thickness of the X-1 plate, between A and B.",
+              "default": 20,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "plate_b": {
+              "type": "number",
+              "title": "B plate",
+              "description": "Thickness of the B plate.",
+              "default": 60,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "support_plate": {
+              "type": "number",
+              "title": "Support plate",
+              "description": "Thickness of the support plate.",
+              "default": 30,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "riser": {
+              "type": "number",
+              "title": "Riser height",
+              "description": "Height of the risers.",
+              "default": 70,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "riser_width": {
+              "type": "number",
+              "title": "Riser width",
+              "description": "Width of each riser, along X.",
+              "default": 35,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "clamp_top": {
+              "type": "number",
+              "title": "Top clamp plate",
+              "description": "Thickness of the top clamp plate.",
+              "default": 25,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "clamp_bottom": {
+              "type": "number",
+              "title": "Bottom clamp plate",
+              "description": "Thickness of the bottom clamp plate.",
+              "default": 25,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "insert_width": {
+              "type": "number",
+              "title": "Insert width",
+              "description": "Insert, along X. Made-up default, from no catalog.",
+              "default": 90,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-section": "Insert"
+            },
+            "insert_length": {
+              "type": "number",
+              "title": "Insert length",
+              "description": "Insert, along Y.",
+              "default": 110,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "insert_a": {
+              "type": "number",
+              "title": "Insert depth in A",
+              "description": "How deep the insert sits in the A plate.",
+              "default": 25,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "insert_b": {
+              "type": "number",
+              "title": "Insert depth in B",
+              "description": "How deep the insert sits in the B plate.",
+              "default": 30,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "insert_clear": {
+              "type": "number",
+              "title": "Insert clearance",
+              "description": "Gap between the insert and its pocket, each side.",
+              "default": 0.05,
+              "minimum": 0,
+              "maximum": 10,
+              "unit": "mm"
+            },
+            "guide_pin_dia": {
+              "type": "number",
+              "title": "Guide pin diameter",
+              "description": "Diameter of the guide pins. Made-up default, from no catalog.",
+              "default": 18,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-section": "Guide pins"
+            },
+            "guide_pin_x": {
+              "type": "number",
+              "title": "Guide pins X",
+              "description": "Guide pins, from the middle along X.",
+              "default": 78,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "guide_pin_y": {
+              "type": "number",
+              "title": "Guide pins Y",
+              "description": "Guide pins, from the middle along Y.",
+              "default": 98,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "screw_dia": {
+              "type": "number",
+              "title": "Screw diameter",
+              "description": "Diameter of the clamping screws. Made-up default, from no catalog.",
+              "default": 12,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-section": "Clamping screws"
+            },
+            "screw_head_dia": {
+              "type": "number",
+              "title": "Screw head diameter",
+              "description": "Diameter of the screw heads.",
+              "default": 18,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "screw_head_height": {
+              "type": "number",
+              "title": "Screw head height",
+              "description": "Height of the screw heads, sunk in the bottom clamp plate.",
+              "default": 12,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "screw_depth": {
+              "type": "number",
+              "title": "Screw depth in B",
+              "description": "How far the screws go into the B plate.",
+              "default": 24,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "screw_x1": {
+              "type": "number",
+              "title": "Screws X1",
+              "description": "Clamping screws, from the middle along X.",
+              "default": 82,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "screw_y": {
+              "type": "number",
+              "title": "Screws Y",
+              "description": "Clamping screws, from the middle along Y.",
+              "default": 60,
+              "minimum": 0.1,
+              "maximum": 2000,
+              "unit": "mm"
+            },
+            "hole_clear": {
+              "type": "number",
+              "title": "Hole clearance",
+              "description": "Gap round the guide pins and screws, each side.",
+              "default": 0.1,
+              "minimum": 0,
+              "maximum": 10,
+              "unit": "mm"
+            },
+            "table_row": {
+              "type": "string",
+              "title": "Row",
+              "description": "One row copied from your table, cells split by tabs, semicolons or commas; all sizes in mm, places from the middle of the mold. Its sizes are used instead of the fields above. Made-up example: Example 1,220,260,88,108,20,92,,,70,1",
+              "default": "",
+              "maxLength": 4000,
+              "x-solidcraft-section": "From a table"
+            },
+            "table_columns": {
+              "type": "string",
+              "title": "Column names",
+              "description": "The names over that row, in its order. Known: Size, Width, Length, X GP, Y GP (guide pins), Pin 25 (guide pin diameter), UAS-X1, UAS-Y (screws). Others are left out, and the reply says so.",
+              "default": "Size,Width,Length,X GP,Y GP,Pin 25,UAS-X1,UAS-X2,UAS-X3,UAS-Y,End",
+              "maxLength": 4000
+            },
+            "editable_sizes": {
+              "type": "boolean",
+              "title": "Editable sizes",
+              "description": "Each size becomes a parameter that you can change later. Off: plain bodies, to compare.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Mold Base (trial)"
           }
         ]
       }

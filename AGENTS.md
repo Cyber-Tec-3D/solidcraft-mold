@@ -41,6 +41,10 @@ No host calls, unit tested natively:
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
 - `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
+- `src/mold_base_trial.rs`: a trial (#74), one entry: a mold base as sketches and extrudes on named
+  parameters. Its sizes, expressions, checks, volumes and the pasted row are pure and unit tested;
+  `make` draws them. `tools/mold_base_check.py` changes the parameters of a made base and compares
+  with a calculation by hand.
 - `src/binder.rs`: the sand core's binder, the amounts to weigh and its job sheet.
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).

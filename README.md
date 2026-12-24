@@ -593,6 +593,21 @@ would fill, so there is less resin. It changes nothing in the design. The help p
 [Adding color, and mold release](docs/color-and-release.md#color-amounts-in-moldcraft), says how
 to use the color and what is safe; your own resin's data sheet wins.
 
+## Mold base (trial)
+
+**Mold Base (trial)** (the `mold-base-trial` entry) answers one question: can the plugin make a mold
+base whose sizes you change afterwards? It makes the plates, one insert in its pocket, four guide
+pins and four clamping screws. The default sizes are made up. It is not a mold base to build from.
+
+- Each size is a parameter in the parameter table, group **Mold base** (`mold_width`, `plate_a`,
+  `insert_width`, `guide_pin_dia`, `screw_x1`, ...). Change one, and the plates, the pocket and the
+  holes follow. The tool is not needed again.
+- A size that can't work makes a sketch named **CHECK ...** fail in the timeline, and the name says
+  what is wrong. The body you see then can be wrong too, so look there after a change.
+- **Row** takes one row from your own table: `Size`, `Width`, `Length`, `X GP`, `Y GP`, `Pin 25`,
+  `UAS-X1`, `UAS-Y`, all in mm and from the middle of the mold.
+- One base in a design. The X-1 plate can't be left out by making it 0.
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with

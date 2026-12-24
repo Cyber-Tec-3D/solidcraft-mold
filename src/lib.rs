@@ -43,6 +43,7 @@ mod layout;
 mod mesh;
 mod mesh_part;
 mod modular;
+mod mold_base_trial;
 mod outline;
 mod parting;
 mod plan;
@@ -82,6 +83,7 @@ impl Guest for Plugin {
             "sand-core" => Ok(sandcore::make(&sandcore::Options::read(&params)?)?.to_string()),
             "shell-mold" => Ok(shell::make(&shell::Options::read(&params)?)?.to_string()),
             "color-amounts" => Ok(color::make(&color::Options::read(&params)?)?.to_string()),
+            "mold-base-trial" => Ok(mold_base_trial::make(&mold_base_trial::Options::read(&params)?)?.to_string()),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }
     }
@@ -105,7 +107,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 12);
+        assert_eq!(entries.len(), 13);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -128,6 +130,7 @@ mod tests {
                 "sand-core" => format!("{:?}", sandcore::Options::read(p)),
                 "shell-mold" => format!("{:?}", shell::Options::read(p)),
                 "color-amounts" => format!("{:?}", color::Options::read(p)),
+                "mold-base-trial" => format!("{:?}", mold_base_trial::Options::read(p)),
                 other => panic!("no entry `{other}` in the test"),
             };
             assert_eq!(read(&bare), read(&full), "`{name}` reads different defaults than its schema declares");
