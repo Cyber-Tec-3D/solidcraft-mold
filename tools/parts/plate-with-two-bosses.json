@@ -1,0 +1,1 @@
+{"commands":[{"command":"solid.box","params":{"length":60,"width":30,"height":10,"body_name":"Plate"}},{"command":"solid.cylinder","params":{"diameter":10,"height":18,"base":[15,15,0],"operation":"join","targets":["Plate"]}},{"command":"solid.cylinder","params":{"diameter":10,"height":18,"base":[45,15,0],"operation":"join","targets":["Plate"]}}]}

@@ -1,0 +1,1 @@
+{"commands":[{"command":"solid.cylinder","params":{"diameter":34,"height":8,"base":[0,0,0],"body_name":"Disc"}},{"command":"solid.cylinder","params":{"diameter":13.6,"height":14,"base":[0,0,0],"operation":"join","targets":["Disc"]}}]}

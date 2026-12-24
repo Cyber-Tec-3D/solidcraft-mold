@@ -1,0 +1,24 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "support_style": "plate",
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      }
+    ],
+    "silicone_wall": 4,
+    "shell_method": "loft",
+    "peg_lock": "both",
+    "peg_density": "dense"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "pick standard slab density, choose Stacked outlines without smoothing, or use the exact offset; or pick fewer supported faces, a lower Peg density or no pegs"
+  }
+}

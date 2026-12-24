@@ -1,0 +1,39 @@
+{
+  "entry": "silicone-mold",
+  "design": "bar-200-x-20.sc",
+  "params": {
+    "support_style": "plate",
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Bar",
+        "index": 5
+      }
+    ],
+    "peg_density": "dense"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "pegs": 13,
+            "peg_spacing_mm": 16.296
+          }
+        ],
+        "notes": [
+          "Support insert 1 has room for about 108 retention pegs at dense density, but 24 is the most for one insert at that density"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 456959.299
+      }
+    }
+  }
+}

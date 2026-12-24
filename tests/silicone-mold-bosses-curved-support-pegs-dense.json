@@ -1,0 +1,47 @@
+{
+  "entry": "silicone-mold",
+  "design": "plate-with-two-bosses.sc",
+  "params": {
+    "support_style": "block",
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Plate",
+        "index": 6
+      },
+      {
+        "type": "face",
+        "body": "Plate",
+        "index": 8
+      }
+    ],
+    "peg_lock": "both",
+    "peg_density": "dense"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "pegs": 3,
+            "peg_spacing_mm": 7.311
+          },
+          {
+            "body": "Support insert 2",
+            "pegs": 3,
+            "peg_spacing_mm": 7.311
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 6,
+      "total": {
+        "volume_mm3": 257645.071
+      }
+    }
+  }
+}

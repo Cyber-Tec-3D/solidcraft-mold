@@ -25,7 +25,9 @@
           "diameter": 10.0
         },
         "vents": 2,
-        "notes": []
+        "notes": [
+          "Support insert 1 got 0 of 4 retention pegs: the others would stand where it has no material behind the face, such as a pour hole or a vent"
+        ]
       }
     },
     "model": {
