@@ -1640,6 +1640,39 @@ fn holes_that_meet(holes: &[((f64, f64), f64)]) -> Option<(usize, usize, f64)> {
     })
 }
 
+/// Whether a hole along the pour passes beside the `block`, given in the pour's coordinates, and
+/// cuts none of it. One that only grazes it does too.
+fn hole_misses(block: &Bounds, (u, v): (f64, f64), radius: f64) -> bool {
+    let past = |x: f64, i: usize| (block.min[i] - x).max(x - block.max[i]).max(0.0);
+    past(u, 0).hypot(past(v, 1)) > radius - EXPOSED_HAIR
+}
+
+/// Refuses a picked pour or vent point whose hole through the mold would miss it: nothing would be
+/// cut, and the reply would still name the hole.
+fn check_picked_through(o: &Options, block: &Bounds, pours: &[[f64; 3]], vents: &[[f64; 3]]) -> Result<(), PluginError> {
+    let holes = [("pour_at", "pour", "Pour spout at", o.pour, pours), ("vents_at", "vent", "Vents at", o.vent_diameter, vents)];
+    for (field, kind, title, diameter, points) in holes {
+        let columns = ports::picked_columns(points, o.pour_from);
+        if let Some(k) = columns.iter().position(|&at| hole_misses(block, at, diameter / 2.0)) {
+            return Err(invalid(
+                field,
+                format!(
+                    "the {kind} point {} is beside the mold: seen from the {} side its {} mm hole would miss it. Pick a point over the mold for {title}, or leave {title} empty for an automatic one",
+                    point_words(points[k]),
+                    o.pour_from.label(),
+                    plan::round(diameter)
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A point as a message gives it: "(15, 10, 13)".
+fn point_words(p: [f64; 3]) -> String {
+    format!("({})", p.map(|x| plan::round(x).to_string()).join(", "))
+}
+
 /// How far an automatic pour hole of the diameter `pour` keeps from a picked vent: its funnel opens
 /// to twice the hole's width (`ports::cut_port`) and must not take the vent.
 fn pour_to_vent(pour: f64, vent: f64) -> f64 {
@@ -3617,6 +3650,24 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
         }
     }
+    // How the pour side is closed, and the holes picked for it. A floor caps it; it is open when the
+    // top is, or when it is the exposed face with no floor there.
+    let capped = o.floor == Some(pour);
+    let exposed_on_pour = o.exposed == Some(pour) && !capped;
+    let pour_open = o.open_top || exposed_on_pour;
+    let pour_world = ports::resolve_picks(&o.pour_at, "pour_at")?;
+    let vent_world = ports::resolve_picks(&o.vents_at, "vents_at")?;
+    if !pour_open && !capped && matches!(o.port_end, End::Through { .. }) {
+        let (mut lo, mut hi) = (wmin, wmax);
+        if let Some((fa, fs)) = o.floor {
+            if fs < 0.0 {
+                lo[fa] -= o.floor_thickness;
+            } else {
+                hi[fa] += o.floor_thickness;
+            }
+        }
+        check_picked_through(o, &ports::port_bounds(dir, &[(lo, hi)]), &pour_world, &vent_world)?;
+    }
     let mold = host::block(wmin, wmax, "Mold")?;
     // Set once a cut leaves the mold in separate lumps: its shells then no longer count hollows.
     let mut mold_lumps = false;
@@ -3828,9 +3879,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut spout = Value::Null;
     let mut vents = 0usize;
     let block_top_w = if dir.sign > 0.0 { wmax[dir.axis] } else { -wmin[dir.axis] };
-    let capped = o.floor == Some(pour);
-    let exposed_on_pour = o.exposed == Some(pour) && !capped;
-    let pour_open = o.open_top || exposed_on_pour;
     if exposed_on_pour {
         notes.push(format!("poured through the exposed {} face: no pour hole or vents", dir.label()));
     }
@@ -3847,8 +3895,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let opening = host::block(lo, hi, "Opening")?;
         mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [opening], "operation": "cut"}))?;
     }
-    let pour_world = ports::resolve_picks(&o.pour_at, "pour_at")?;
-    let vent_world = ports::resolve_picks(&o.vents_at, "vents_at")?;
     let manual_pours = ports::picked_columns(&pour_world, dir);
     let manual_vents = ports::picked_columns(&vent_world, dir);
     if pour_open {
@@ -3861,14 +3907,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let holes: Vec<((f64, f64), f64)> =
             manual_pours.iter().map(|&at| (at, o.pour / 2.0)).chain(manual_vents.iter().map(|&at| (at, o.vent_diameter / 2.0))).collect();
         if let Some((i, j, least)) = holes_that_meet(&holes) {
-            let point = |k: usize| format!("({})", picked[k].map(|x| plan::round(x).to_string()).join(", "));
             let first = if i < manual_pours.len() { "the pour point" } else { "the vent point" };
             return Err(invalid(
                 "vents_at",
                 format!(
                     "{first} {} and the vent point {} would open into one hole: seen from the {} side their centres must be at least {} mm apart; move one of them, or take it away",
-                    point(i),
-                    point(j),
+                    point_words(picked[i]),
+                    point_words(picked[j]),
                     dir.label(),
                     plan::round(least)
                 ),
@@ -5694,6 +5739,27 @@ mod tests {
         assert_eq!(calls(json!({"vents": 8, "vents_at": [[1, 2, 3]]})), sure(2) + maybe(2));
         assert_eq!(calls(json!({"vents": 8, "top": "open"})), sure(2) + maybe(1));
         assert_eq!(calls(json!({"vents": 8, "exposed_face": "+Z"})), sure(0));
+    }
+
+    #[test]
+    fn a_picked_hole_through_the_mold_has_to_meet_it() {
+        let block = Bounds { min: [-20.0, -15.0, 0.0], max: [50.0, 35.0, 40.0] };
+        for (at, misses) in [((15.0, 10.0), false), ((-24.0, 10.0), false), ((54.9, 10.0), false), ((55.0, 10.0), true), ((15.0, -20.5), true), ((1000.0, 1000.0), true)] {
+            assert_eq!(hole_misses(&block, at, 5.0), misses, "{at:?}");
+        }
+        // Off a corner by 4 mm each way: 5.7 mm from it.
+        assert!(hole_misses(&block, (54.0, 39.0), 5.0) && !hole_misses(&block, (53.0, 38.0), 5.0));
+        let o = Options::read(&json!({"port_depth": "through", "pour_from": "-Y"})).unwrap();
+        let says = |pours: &[[f64; 3]], vents: &[[f64; 3]]| {
+            let world = Bounds { min: [0.0; 3], max: [30.0, 20.0, 10.0] };
+            check_picked_through(&o, &ports::port_bounds(o.pour_from, &[(world.min, world.max)]), pours, vents).err().map(|e| format!("{e:?}"))
+        };
+        // How far out along the pour a point is does not matter.
+        assert_eq!(says(&[[15.0, -500.0, 5.0]], &[[2.0, 900.0, 2.0]]), None);
+        let text = says(&[[15.0, 0.0, 60.0]], &[]).unwrap();
+        assert!(text.contains("pour_at") && text.contains("the pour point (15, 0, 60) is beside the mold: seen from the -Y side its 10 mm hole"), "{text}");
+        let text = says(&[], &[[2.0, 0.0, 2.0], [-7.5, 0.0, 5.0]]).unwrap();
+        assert!(text.contains("vents_at") && text.contains("the vent point (-7.5, 0, 5)") && text.contains("its 3 mm hole"), "{text}");
     }
 
     /// All the work a run has for its keep-out masks.
