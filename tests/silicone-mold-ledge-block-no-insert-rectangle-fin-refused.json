@@ -1,0 +1,23 @@
+{
+  "entry": "silicone-mold",
+  "design": "ledge-block.sc",
+  "params": {
+    "silicone_wall": 4,
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Ledge block",
+        "index": 3
+      }
+    ],
+    "support_insert": false,
+    "support_offset": 2,
+    "support_footprint": "plate"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "leave a fin of mold only 0.3 mm thick under it"
+  }
+}

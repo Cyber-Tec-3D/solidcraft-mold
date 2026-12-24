@@ -34,6 +34,7 @@
           "ml": 25.42
         },
         "notes": [
+          "the rectangle round supported face 3 reaches past the part, with rigid mold under its edge: the silicone must flex there to let the mold go. Set Reinforcement footprint to Tight if it holds too fast",
           "Rectangular is for flat faces: the extra silicone over the curved ones follows the face",
           "the part has undercuts (top half near [-8.313,-1.313,0.0]): the flexible silicone can pull past them, but the rigid mother mold can lock there: try another Opens along or parting, turn on Doors, or split the part"
         ]

@@ -54,7 +54,7 @@ const MAX_PEGS: usize = 12;
 const MAX_PEGS_RUN: usize = 40;
 /// The least change in the silicone over supported faces that is made, mm.
 const CHANGES_LAYER: f64 = 0.05;
-/// The least mold wall left outside the silicone over a supported face, mm.
+/// The least mold wall left outside the silicone over a supported face, or under its rectangle, mm.
 const LEAST_WALL: f64 = 3.0;
 /// How thick a backing insert that follows a curved face is by default, mm (see `support_depth`).
 const BACKING_MM: f64 = 3.0;
@@ -344,7 +344,7 @@ impl Options {
         let support_insert = flag(p, "support_insert", true);
         let pegs = flag(p, "pegs", true);
         let has_support_faces = p.get("support_faces").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-        if has_support_faces && !support_insert && support_footprint == SupportFootprint::Plate && support_offset < -CHANGES_LAYER {
+        if has_support_faces && !support_insert && support_footprint == SupportFootprint::Plate && support_offset < 0.0 {
             return Err(invalid(
                 "support_footprint",
                 "without a backing insert, Rectangular only adds silicone: set Change in silicone over supported faces above 0, or set Reinforcement footprint to Tight to thin the silicone over the face itself",
@@ -1034,8 +1034,9 @@ fn combine_merge(target: &str, args: Value) -> Result<Value, PluginError> {
     Ok(reply)
 }
 
-/// The outline a flat supported face's insert is cut to: the real face outline for the tight
-/// footprint, or its exact bounding rectangle in the face plane for the plate footprint.
+/// The outline a flat supported face's insert is cut to (or, without one, its silicone changes over):
+/// the real face outline for the tight footprint, or its exact bounding rectangle in the face plane
+/// for the plate footprint.
 fn support_insert_footprint(g: &SupportGeom, footprint: SupportFootprint) -> (Vec<Vec<(f64, f64)>>, [f64; 2], [f64; 2]) {
     if footprint == SupportFootprint::Plate && !g.outline.is_empty() {
         let mut u0 = f64::INFINITY;
@@ -1114,17 +1115,17 @@ fn support_rectangle(g: &SupportGeom) -> Vec<(f64, f64)> {
 }
 
 /// The least distance from a flat supported face's rectangle, `t` thick, to the outside of the mold
-/// block. `open` is a side with no wall to keep (the exposed face), where only what reaches past the
-/// block counts.
-fn rectangle_wall(g: &SupportGeom, fp: &FacePlane, t: f64, wmin: [f64; 3], wmax: [f64; 3], open: Option<(usize, f64)>) -> f64 {
-    let mut least = f64::INFINITY;
+/// block, and the side (axis, sign) it is on. `open` is a side with no wall to keep: the exposed
+/// face, where the block ends the silicone anyway.
+fn rectangle_wall(g: &SupportGeom, fp: &FacePlane, t: f64, wmin: [f64; 3], wmax: [f64; 3], open: Option<(usize, f64)>) -> (f64, (usize, f64)) {
+    let mut least = (f64::INFINITY, (0, 1.0));
     for (u, v) in support_rectangle(g) {
         for w in [0.0, t] {
             let p = fp.along(fp.at(u, v), w);
             for i in 0..3 {
                 for (sign, gap) in [(-1.0, p[i] - wmin[i]), (1.0, wmax[i] - p[i])] {
-                    if open != Some((i, sign)) || gap < -0.01 {
-                        least = least.min(gap);
+                    if open != Some((i, sign)) && gap < least.0 {
+                        least = (gap, (i, sign));
                     }
                 }
             }
@@ -1133,13 +1134,25 @@ fn rectangle_wall(g: &SupportGeom, fp: &FacePlane, t: f64, wmin: [f64; 3], wmax:
     least
 }
 
-/// Whether the rectangle round a flat supported face stands past the face where the part drops away
-/// by more than the silicone layer, so that rigid mold reaches under the rectangle's edge.
-fn rectangle_overhangs(g: &SupportGeom, fp: &FacePlane, mesh: &Mesh, silicone: f64, support: f64) -> bool {
-    const ACROSS: usize = 24;
-    if g.outline.is_empty() {
-        return false;
-    }
+/// What a flat supported face's rectangle would do to the rigid mold and to the other faces.
+#[derive(Debug, Default, PartialEq)]
+struct UnderRectangle {
+    /// Rigid mold reaches under the rectangle: the part drops away there by more than the layer.
+    overhangs: bool,
+    /// Some of that mold touches no mold outside the rectangle (it stands in a hole or pocket).
+    loose: bool,
+    /// The thickness of mold too thin to stand between the layer below and the rectangle, mm.
+    fin: Option<f64>,
+    /// Another supported face lies under the rectangle, near enough for it to thicken the layer there.
+    covers: Option<usize>,
+}
+
+/// Looks at what is under the rectangle of flat supported face `k`, before any edit: a map, over the
+/// rectangle and the layer's width round it, of how high the silicone on the part reaches.
+fn under_rectangle(geoms: &[SupportGeom], k: usize, mesh: &Mesh, silicone: f64, support: f64) -> UnderRectangle {
+    let mut found = UnderRectangle::default();
+    let g = &geoms[k];
+    let Some(fp) = g.fp.as_ref() else { return found };
     let points = mesh
         .points
         .iter()
@@ -1151,29 +1164,95 @@ fn rectangle_overhangs(g: &SupportGeom, fp: &FacePlane, mesh: &Mesh, silicone: f
     let flat = Mesh { points, triangles: mesh.triangles.clone(), shift: [0.0; 3] };
     let columns = Columns::new(&flat);
     let (_, lo, hi) = support_insert_footprint(g, SupportFootprint::Plate);
-    let step = [0, 1].map(|i| (hi[i] - lo[i]) / ACROSS as f64);
-    // Of the points beside the face, those with no part within the layer's reach below them. The
-    // layer also wraps the face's own edge, so a point that near the face is not past it.
-    let near = |u: f64, v: f64| {
-        (0..16).any(|k| {
-            let (s, c) = (k as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
-            let r = if k < 8 { silicone } else { silicone / 2.0 };
-            inside_outline(&g.outline, u + r * c, v + r * s)
+    let size = [hi[0] - lo[0], hi[1] - lo[1]];
+    // Fine enough for the layer's round edge, and at most 256 cells along the rectangle.
+    let reach = silicone.max(support);
+    let step = (silicone / 10.0).max(reach / 24.0).max(size[0].max(size[1]) / 256.0);
+    let n = size.map(|s| (s / step).ceil().max(1.0) as usize);
+    let cell = [size[0] / n[0] as f64, size[1] / n[1] as f64];
+    let pad = cell.map(|c| (reach / c.max(step / 2.0)).ceil() as usize + 1);
+    let all = [n[0] + 2 * pad[0], n[1] + 2 * pad[1]];
+    let place = |i: usize, j: usize| (lo[0] + (i as f64 + 0.5 - pad[0] as f64) * cell[0], lo[1] + (j as f64 + 0.5 - pad[1] as f64) * cell[1]);
+    let within = |i: usize, j: usize| i >= pad[0] && i < pad[0] + n[0] && j >= pad[1] && j < pad[1] + n[1];
+    // The part's top in each cell, no higher than the face, and the layer over it there.
+    let mut tops = vec![None; all[0] * all[1]];
+    for i in 0..all[0] {
+        for j in 0..all[1] {
+            let (u, v) = place(i, j);
+            let Some(top) = columns.runs(u, v).iter().filter(|r| r.0 < support).map(|r| r.1.min(0.0)).reduce(f64::max) else { continue };
+            let p = fp.along(fp.at(u, v), top);
+            let other = geoms.iter().enumerate().position(|(m, h)| {
+                m != k
+                    && h.fp.as_ref().is_some_and(|hp| {
+                        let d = [0, 1, 2].map(|a| p[a] - hp.c[a]);
+                        dot(d, hp.n).abs() < 0.05 && dot(hp.n, fp.n) > 0.1 && inside_outline(&h.outline, dot(d, hp.e1), dot(d, hp.e2))
+                    })
+            });
+            if let Some(m) = other {
+                if within(i, j) && top < -CHANGES_LAYER && top > -support {
+                    found.covers.get_or_insert(m);
+                }
+            }
+            tops[i * all[1] + j] = Some((top, if other.is_some() { support } else { silicone }));
+        }
+    }
+    // How far the mold goes down from the face's plane before it meets the layer, in each cell.
+    let around = |i: usize, j: usize, r: f64| {
+        let d = cell.map(|c| (r / c) as usize);
+        (i.saturating_sub(d[0])..(i + d[0] + 1).min(all[0])).flat_map(move |a| (j.saturating_sub(d[1])..(j + d[1] + 1).min(all[1])).map(move |b| (a, b))).filter_map(move |(a, b)| {
+            let q = (a.abs_diff(i) as f64 * cell[0]).powi(2) + (b.abs_diff(j) as f64 * cell[1]).powi(2);
+            (q <= r * r).then_some((a, b, q))
         })
     };
-    (0..ACROSS * ACROSS).any(|k| {
-        let u = lo[0] + (k % ACROSS) as f64 * step[0] + step[0] / 2.0;
-        let v = lo[1] + (k / ACROSS) as f64 * step[1] + step[1] / 2.0;
-        !inside_outline(&g.outline, u, v)
-            && !near(u, v)
-            && !columns.runs(u, v).iter().any(|&(bottom, top)| top > -silicone - 0.05 && bottom < support)
-    })
+    let mut depth = vec![f64::INFINITY; tops.len()];
+    for i in 0..all[0] {
+        for j in 0..all[1] {
+            let Some((top, layer)) = tops[i * all[1] + j] else { continue };
+            for (a, b, q) in around(i, j, layer) {
+                let d = &mut depth[a * all[1] + b];
+                *d = d.min(-top - (layer * layer - q).sqrt());
+            }
+        }
+    }
+    let mold = |i: usize, j: usize| depth[i * all[1] + j] > 0.01;
+    // Mold joined to what is outside the rectangle, which goes on past the face's plane.
+    let mut joined = vec![false; depth.len()];
+    let mut next: Vec<(usize, usize)> = (0..all[0]).flat_map(|i| (0..all[1]).map(move |j| (i, j))).filter(|&(i, j)| !within(i, j) && mold(i, j)).collect();
+    for &(i, j) in &next {
+        joined[i * all[1] + j] = true;
+    }
+    while let Some((i, j)) = next.pop() {
+        for (a, b) in [(i.wrapping_sub(1), j), (i + 1, j), (i, j.wrapping_sub(1)), (i, j + 1)] {
+            if a < all[0] && b < all[1] && !joined[a * all[1] + b] && mold(a, b) {
+                joined[a * all[1] + b] = true;
+                next.push((a, b));
+            }
+        }
+    }
+    let mut area = 0.0;
+    for i in pad[0]..pad[0] + n[0] {
+        for j in pad[1]..pad[1] + n[1] {
+            if !mold(i, j) {
+                continue;
+            }
+            area += cell[0] * cell[1];
+            found.loose |= !joined[i * all[1] + j];
+            // A thin edge is held by the thicker mold beside it; a fin has none that near.
+            let d = depth[i * all[1] + j];
+            if d < LEAST_WALL - 0.01 && d < found.fin.unwrap_or(f64::INFINITY) && !around(i, j, LEAST_WALL).any(|(a, b, _)| mold(a, b) && (!within(a, b) || depth[a * all[1] + b] >= LEAST_WALL - 0.01)) {
+                found.fin = Some(d);
+            }
+        }
+    }
+    // The tip of a corner just past the layer holds nothing.
+    found.overhangs = area > 1.0;
+    found
 }
 
 /// The extra silicone of the rectangular footprint without a backing insert: a prism over each flat
 /// supported face's bounding rectangle, from the face out to the support layer, added to `target`
 /// (joined to the grown layer) or taken out of it (cut from the mold). It only ever adds silicone,
-/// so the layer over anything that rises inside the rectangle keeps its thickness.
+/// so the layer over anything that rises inside the rectangle never gets thinner.
 fn support_rectangles(o: &Options, f: Frame, support_geom: &[SupportGeom], target: &str, operation: &str) -> Result<(), PluginError> {
     for (k, g) in support_geom.iter().enumerate() {
         let Some(fp) = g.fp.as_ref() else { continue };
@@ -2294,6 +2373,11 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
                 est += 11 + 2 * g.outline.len();
             }
             if !o.support_insert {
+                // Beside a curved face, each face's thicker layer is a cap: a copy, its face taken
+                // off, thickened, and cut from the mold (with a merge).
+                if by_offset && o.support_offset > CHANGES_LAYER && support_geom.iter().any(|g| !g.is_flat()) {
+                    est += 5;
+                }
                 continue;
             }
             let base = if g.fp.is_none() {
@@ -2517,6 +2601,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // Curved supported faces are backed and shaped by tools that follow the face; flat ones keep
     // the original square-cut slab. Check the method and face count before any edit.
     let support_geom = support_geoms(&list, &support_idx, &mesh, centre)?;
+    if !o.support_insert && o.support_footprint == SupportFootprint::Plate && !support_idx.is_empty() && support_geom.iter().all(|g| !g.is_flat()) {
+        return Err(invalid(
+            "support_footprint",
+            "without a backing insert, Rectangular needs a flat supported face: pick a flat face, or set Reinforcement footprint to Tight, which follows a curved one",
+        ));
+    }
     let thickness_changes = !support_idx.is_empty() && o.support_offset.abs() > 0.05;
     let estimate = estimate_run_calls(o, &support_geom, &support_idx, insert_idx.len(), by_offset, &local, &bounds)?;
     if estimate > 256 {
@@ -2546,12 +2636,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     let curved_support = support_geom.iter().any(|g| !g.is_flat());
     let rectangles = adds_rectangles(o) && !support_idx.is_empty();
-    if rectangles && support_geom.iter().all(|g| !g.is_flat()) {
-        return Err(invalid(
-            "support_footprint",
-            "without a backing insert, Rectangular needs a flat supported face: pick a flat face, or set Reinforcement footprint to Tight, which follows a curved one",
-        ));
-    }
     let conformal = by_offset && curved_support && !support_idx.is_empty();
     if !by_offset && curved_support && (thickness_changes || o.support_insert) {
         return Err(PluginError::Unsupported(
@@ -2655,21 +2739,39 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut notes: Vec<String> = Vec::new();
     if rectangles {
         let t = support_layer(o);
-        for (g, &idx) in support_geom.iter().zip(&support_idx) {
+        for (k, (g, &idx)) in support_geom.iter().zip(&support_idx).enumerate() {
             let Some(fp) = g.fp.as_ref() else { continue };
-            let wall = rectangle_wall(g, fp, t, wmin, wmax, o.exposed);
+            let refuse = |why: String| Err(invalid("support_footprint", format!("the rectangle round supported face {idx}, with {} mm of silicone, would {why}", plan::round(t))));
+            if g.outline.is_empty() {
+                return Err(invalid("support_footprint", format!("the outline of supported face {idx} could not be read, so it has no rectangle: set Reinforcement footprint to Tight")));
+            }
+            if let Some((axis, sign)) = o.exposed {
+                let side = if sign < 0.0 { wmin[axis] } else { wmax[axis] };
+                if fp.n[axis] * sign > 0.999 && (fp.c[axis] - side) * sign > -0.01 {
+                    return Err(invalid("support_footprint", format!("supported face {idx} lies on the exposed side, which has no silicone to add to: pick another face, or another Exposed face")));
+                }
+            }
+            let (wall, side) = rectangle_wall(g, fp, t, wmin, wmax, o.exposed);
             if wall < LEAST_WALL - 1e-6 {
-                return Err(invalid(
-                    "support_footprint",
-                    format!(
-                        "the rectangle round supported face {idx}, with {} mm of silicone, would {}: set Reinforcement footprint to Tight, or {}",
-                        plan::round(t),
-                        if wall < 0.0 { "reach out of the mold".to_string() } else { format!("leave only {} mm of mold round it (at least {} mm is needed)", plan::round(wall), plan::round(LEAST_WALL)) },
-                        if o.open_top { "close the mold's top" } else { "add less silicone there" }
-                    ),
+                let what = if wall < 0.0 { "reach out of the mold".to_string() } else { format!("leave only {} mm of mold round it (at least {} mm is needed)", plan::round(wall), plan::round(LEAST_WALL)) };
+                let way = if o.open_top && side == pour { "close the mold's top" } else { "lower Change in silicone over supported faces" };
+                return refuse(format!("{what}: set Reinforcement footprint to Tight, or {way}"));
+            }
+            let under = under_rectangle(&support_geom, k, &mesh, o.silicone, t);
+            if under.loose {
+                return refuse("cut off the mold that stands in a hole or pocket there, leaving it loose inside the silicone: set Reinforcement footprint to Tight".into());
+            }
+            if let Some(m) = under.covers {
+                return refuse(format!("also thicken the silicone over supported face {}, which lies lower: set Reinforcement footprint to Tight, or leave one of the two unpicked", support_idx[m]));
+            }
+            if let Some(fin) = under.fin {
+                return refuse(format!(
+                    "leave a fin of mold only {} mm thick under it, where the part drops away a little more than the layer (at least {} mm is needed): set Reinforcement footprint to Tight, or change Silicone layer",
+                    plan::round(fin),
+                    plan::round(LEAST_WALL)
                 ));
             }
-            if rectangle_overhangs(g, fp, &mesh, o.silicone, t) {
+            if under.overhangs {
                 notes.push(format!(
                     "the rectangle round supported face {idx} reaches past the part, with rigid mold under its edge: the silicone must flex there to let the mold go. Set Reinforcement footprint to Tight if it holds too fast"
                 ));
@@ -2678,6 +2780,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if curved_support {
             notes.push("Rectangular is for flat faces: the extra silicone over the curved ones follows the face".into());
         }
+    } else if !o.support_insert && o.support_footprint == SupportFootprint::Plate && !support_idx.is_empty() {
+        notes.push("Rectangular changed nothing: without a backing insert it needs Change in silicone over supported faces above 0.05 mm".into());
     }
     let mold = host::block(wmin, wmax, "Mold")?;
     let silicone;
@@ -3522,7 +3626,27 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
         }
         if probed_ok.iter().filter(|&&ok| ok).count() < before_probe {
-            notes.push("a key left out where a hole or thin wall leaves no material for it".into());
+            // Say so when it is the extra silicone of a rectangle that takes a key's place.
+            let in_rectangle = |&(u, v): &(f64, f64)| {
+                let c = f.world(u, v, parting);
+                support_geom.iter().zip(&support_idx).find_map(|(g, &idx)| {
+                    let fp = g.fp.as_ref()?;
+                    let d = [0, 1, 2].map(|i| c[i] - fp.c[i]);
+                    let (_, lo, hi) = support_insert_footprint(g, SupportFootprint::Plate);
+                    let (a, b, w) = (dot(d, fp.e1), dot(d, fp.e2), dot(d, fp.n));
+                    (a > lo[0] - rt && a < hi[0] + rt && b > lo[1] - rt && b < hi[1] + rt && w > -rt && w < support_layer(o) + rt).then_some(idx)
+                })
+            };
+            let mut other = false;
+            for (c, _) in key_candidates.iter().zip(&probed_ok).filter(|(_, ok)| !**ok) {
+                match in_rectangle(c).filter(|_| rectangles) {
+                    Some(idx) => notes.push(format!("a key left out where the extra silicone over supported face {idx} leaves no material for it")),
+                    None => other = true,
+                }
+            }
+            if other {
+                notes.push("a key left out where a hole or thin wall leaves no material for it".into());
+            }
         }
         // Any three of the four walls key the halves one way only. With all four clear, leave out
         // the wall facing the pour side when there is one, so the pour hole and vent need not move
@@ -3924,28 +4048,103 @@ mod tests {
     fn a_rectangle_keeps_its_distance_to_the_outside_of_the_mold() {
         let (g, fp) = face_up(l_outline());
         let (lo, hi) = ([-14.0, -14.0, -34.0], [54.0, 54.0, 14.0]);
-        // 6 mm of silicone under a block that ends 14 mm up: 8 mm of wall.
-        assert!((rectangle_wall(&g, &fp, 6.0, lo, hi, None) - 8.0).abs() < 1e-9);
+        // 6 mm of silicone under a block that ends 14 mm up: 8 mm of wall, on that side.
+        let (wall, side) = rectangle_wall(&g, &fp, 6.0, lo, hi, None);
+        assert!((wall - 8.0).abs() < 1e-9 && side == (2, 1.0));
         // A block flush with the face's edge leaves none, unless that side is the exposed one.
         let flush = [0.0, -14.0, -34.0];
-        assert!(rectangle_wall(&g, &fp, 6.0, flush, hi, None).abs() < 1e-9);
-        assert!((rectangle_wall(&g, &fp, 6.0, flush, hi, Some((0, -1.0))) - 8.0).abs() < 1e-9);
-        // Past the block counts on the exposed side too.
-        assert!(rectangle_wall(&g, &fp, 6.0, [1.0, -14.0, -34.0], hi, Some((0, -1.0))) < 0.0);
+        assert_eq!(rectangle_wall(&g, &fp, 6.0, flush, hi, None), (0.0, (0, -1.0)));
+        assert!((rectangle_wall(&g, &fp, 6.0, flush, hi, Some((0, -1.0))).0 - 8.0).abs() < 1e-9);
+        // The face's own plane counts as well as the silicone's.
+        assert!((rectangle_wall(&g, &fp, 6.0, [-14.0, -14.0, -2.0], hi, None).0 - 2.0).abs() < 1e-9);
     }
 
     #[test]
     fn a_rectangle_overhangs_only_where_the_part_drops_away_by_more_than_the_layer() {
-        let (g, fp) = face_up(l_outline());
+        let l = [face_up(l_outline()).0];
         let arms = [box_mesh([0.0, 0.0, -20.0], [40.0, 15.0, 0.0]), box_mesh([0.0, 15.0, -20.0], [15.0, 40.0, 0.0])];
         let on = |z: f64| Mesh::merged(&[arms[0].clone(), arms[1].clone(), box_mesh([15.0, 15.0, -20.0], [40.0, 40.0, z])]);
-        // The L alone, or with a floor 6 mm down in its corner: mold under a 4 mm layer's edge.
-        assert!(rectangle_overhangs(&g, &fp, &Mesh::merged(&arms), 4.0, 6.0));
-        assert!(rectangle_overhangs(&g, &fp, &on(-6.0), 4.0, 6.0));
+        let look = |mesh: &Mesh| under_rectangle(&l, 0, mesh, 4.0, 6.0);
+        let overhangs = UnderRectangle { overhangs: true, ..Default::default() };
+        // The L alone, or with a floor 7.5 mm down in its corner: mold under a 4 mm layer's edge.
+        assert_eq!(look(&Mesh::merged(&arms)), overhangs);
+        assert_eq!(look(&on(-7.5)), overhangs);
+        // Less than 3 mm of it is a fin, however thin.
+        for (z, thick) in [(-6.5, 2.5), (-4.3, 0.3), (-4.04, 0.04)] {
+            assert!((look(&on(z)).fin.unwrap() - thick).abs() < 1e-6, "{z}");
+        }
         // A floor 4 mm down: the layer on it reaches the rectangle.
-        assert!(!rectangle_overhangs(&g, &fp, &on(-4.0), 4.0, 6.0));
+        assert_eq!(look(&on(-4.0)), UnderRectangle::default());
         // A face that is its own rectangle has nothing beside it.
-        let (whole, fp) = face_up(vec![(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]);
-        assert!(!rectangle_overhangs(&whole, &fp, &box_mesh([0.0, 0.0, -20.0], [40.0, 40.0, 0.0]), 4.0, 6.0));
+        let whole = [face_up(vec![(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]).0];
+        assert_eq!(under_rectangle(&whole, 0, &box_mesh([0.0, 0.0, -20.0], [40.0, 40.0, 0.0]), 4.0, 6.0), UnderRectangle::default());
+    }
+
+    #[test]
+    fn a_rectangle_over_a_hole_cuts_the_mold_in_it_loose() {
+        // A 40 mm square rim round a square hole, 20 mm deep.
+        let rim = |wide: f64| {
+            let (a, b) = (20.0 - wide / 2.0, 20.0 + wide / 2.0);
+            let mut g = face_up(vec![(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]).0;
+            g.outline.push(vec![(a, a), (b, a), (b, b), (a, b)]);
+            let mesh = Mesh::merged(&[
+                box_mesh([0.0, 0.0, -20.0], [40.0, a, 0.0]),
+                box_mesh([0.0, b, -20.0], [40.0, 40.0, 0.0]),
+                box_mesh([0.0, a, -20.0], [a, b, 0.0]),
+                box_mesh([b, a, -20.0], [40.0, b, 0.0]),
+            ]);
+            under_rectangle(&[g], 0, &mesh, 4.0, 6.0)
+        };
+        assert!(rim(20.0).loose);
+        assert!(rim(9.0).loose);
+        // The layer fills a hole no wider than twice its thickness.
+        assert_eq!(rim(7.5), UnderRectangle::default());
+    }
+
+    #[test]
+    fn a_rectangle_knows_the_other_supported_faces_under_it() {
+        let arms = [box_mesh([0.0, 0.0, -20.0], [40.0, 15.0, 0.0]), box_mesh([0.0, 15.0, -20.0], [15.0, 40.0, 0.0])];
+        let look = |z: f64| {
+            let mesh = Mesh::merged(&[arms[0].clone(), arms[1].clone(), box_mesh([15.0, 15.0, -20.0], [40.0, 40.0, z])]);
+            let (mut floor, mut fp) = face_up(vec![(15.0, 15.0), (40.0, 15.0), (40.0, 40.0), (15.0, 40.0)]);
+            fp.c[2] = z;
+            floor.fp = Some(fp);
+            under_rectangle(&[face_up(l_outline()).0, floor], 0, &mesh, 4.0, 6.0)
+        };
+        // A picked floor near enough to be thickened, level with the face, and out of reach: its own
+        // 6 mm layer (not 4) then leaves a fin, or enough mold.
+        assert_eq!(look(-3.0).covers, Some(1));
+        assert_eq!(look(0.0), UnderRectangle::default());
+        assert!(look(-6.3).covers.is_none() && (look(-6.3).fin.unwrap() - 0.3).abs() < 1e-6);
+        assert_eq!(look(-9.5), UnderRectangle { overhangs: true, ..Default::default() });
+    }
+
+    #[test]
+    fn the_estimate_counts_rectangles_and_the_caps_beside_a_curved_face() {
+        let mesh = box_mesh([0.0, 0.0, -20.0], [40.0, 40.0, 0.0]);
+        let bounds = Bounds { min: [0.0, 0.0, -20.0], max: [40.0, 40.0, 0.0] };
+        let est = |footprint: &str, curved: bool| {
+            let o = Options::read(&json!({"support_faces": [0, 1], "support_insert": false, "support_offset": 2, "support_footprint": footprint})).unwrap();
+            let mut geoms = vec![face_up(l_outline()).0, face_up(l_outline()).0];
+            if curved {
+                geoms[1].fp = None;
+            }
+            estimate_run_calls(&o, &geoms, &[0, 1], 0, true, &mesh, &bounds).unwrap()
+        };
+        assert_eq!(est("plate", false) - est("tight", false), 2 * RECTANGLE_CALLS);
+        assert_eq!(est("plate", true) - est("tight", true), RECTANGLE_CALLS);
+        assert_eq!(est("tight", true) - est("tight", false), 10);
+        assert!(RECTANGLE_CALLS >= 7);
+    }
+
+    #[test]
+    fn rectangular_without_an_insert_refuses_any_thinning() {
+        let read = |offset: f64, insert: bool| Options::read(&json!({"support_faces": [0], "support_insert": insert, "support_offset": offset, "support_footprint": "plate"}));
+        assert!(read(-0.01, false).is_err());
+        assert!(read(0.0, false).is_ok_and(|o| !adds_rectangles(&o)));
+        assert!(read(2.0, false).is_ok_and(|o| adds_rectangles(&o)));
+        // With an insert, the footprint is the insert's.
+        assert!(read(-0.01, true).is_ok());
+        assert!(read(2.0, true).is_ok_and(|o| !adds_rectangles(&o)));
     }
 }

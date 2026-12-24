@@ -391,10 +391,13 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   the face tightly. With **Backing insert** off, the footprint is where the extra silicone goes:
   **Tight** thickens (or thins) it over the face itself; **Rectangular** also fills the bounding
   rectangle round the face out to the same height, on the exact offset, stacked outline and smooth
-  layers. It only adds silicone, so the layer over a boss that rises inside the rectangle keeps its
-  thickness, and it needs an offset above 0 and a flat face: a negative offset, curved faces alone, or
-  a rectangle that leaves under 3 mm of mold is refused. Where the part drops away beside the face by
-  more than the layer, rigid mold reaches under the rectangle's edge, and the reply says so.
+  layers. It only adds silicone, so the layer over a boss that rises inside the rectangle never gets
+  thinner. It needs a flat face and an offset above 0.05 mm (at 0 the reply says nothing changed; a
+  negative offset, or curved faces alone, is refused). Where the part drops away beside the face by
+  more than the layer, rigid mold reaches under the rectangle's edge, and the reply says so. The run
+  is refused, before anything is built, where the rectangle would leave under 3 mm of mold round it or
+  a fin of mold under 3 mm beneath it, cut loose the mold standing in a hole or pocket wider than the
+  layer fills, or thicken the silicone over another supported face lower down: use **Tight** there.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
   port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**

@@ -27,7 +27,10 @@
         "silicone": {
           "body": "Silicone",
           "ml": 25.808
-        }
+        },
+        "notes": [
+          "Rectangular changed nothing: without a backing insert it needs Change in silicone over supported faces above 0.05 mm"
+        ]
       }
     },
     "model": {
