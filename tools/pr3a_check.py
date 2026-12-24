@@ -247,6 +247,7 @@ CASES: tuple[CaseSpec, ...] = (
     CaseSpec("silicone-mold-cup-exposed-floor-loft", "sm14", "Cup", expect_split_silicone=True),
     CaseSpec("silicone-mold-cup-exposed-floor-prism", "sm14", "Cup", expect_split_silicone=True),
     CaseSpec("silicone-mold-cup-exposed-floor-open-top", "sm14", "Cup", expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-bottom-pour-minus-z", "sm14", "Cup", expect_split_silicone=True),
     # SM-15: key-aware support offset
     CaseSpec(
         "silicone-mold-support-offset-keys-build",

@@ -699,26 +699,27 @@ fn pick_indices(items: &[Value], list: &[Value], field: &str) -> Result<Vec<usiz
 }
 
 /// [`combine_merge`] on the mother mold, setting `lumps` when the cut left it in separate lumps,
-/// which stay in its one body.
-fn mold_combine(mold: &str, lumps: &mut bool, args: Value) -> Result<(), PluginError> {
-    *lumps |= split_reply(&combine_merge(mold, args)?);
-    Ok(())
+/// which stay in its one body. Gives whether more than specks came off.
+fn mold_combine(mold: &str, lumps: &mut bool, args: Value) -> Result<bool, PluginError> {
+    let reply = combine_merge(mold, args)?;
+    *lumps |= split_reply(&reply);
+    Ok(split_in_earnest(mold, &reply))
 }
 
 /// The offset cut of the mother mold when the silicone over some faces is to be thicker or thinner
 /// than the layer: the cut is made with a copy of the part whose picked faces are moved by the
 /// offset (in for less, out for more), so the whole copy's offset by the layer leaves exactly the
-/// asked thickness over them.
-fn cut_with_support(o: &Options, mold: &str, lumps: &mut bool, part: &str, list: &[Value], picked: &[usize]) -> Result<(), PluginError> {
+/// asked thickness over them. Gives what `mold_combine` does.
+fn cut_with_support(o: &Options, mold: &str, lumps: &mut bool, part: &str, list: &[Value], picked: &[usize]) -> Result<bool, PluginError> {
     if picked.len() >= list.len() {
         return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
     }
     let points = support_face_points(list, picked)?;
     let tool = host::copy(part, "Support tool")?;
     run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_offset}))?;
-    mold_combine(mold, lumps, json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+    let split = mold_combine(mold, lumps, json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
     run("solid.remove", json!({"bodies": [tool]}))?;
-    Ok(())
+    Ok(split)
 }
 
 /// Points on the picked faces, for `solid.offset_face`.
@@ -1152,9 +1153,17 @@ fn split_reply(reply: &Value) -> bool {
     reply["created_bodies"].as_array().is_some_and(|a| !a.is_empty()) || reply["note"].as_str().is_some_and(|n| n.contains("split"))
 }
 
-/// The informational note for a silicone layer cut into separate pieces. `pieces` is the total
-/// number of pieces and `split_ml` the volume of the pieces cut off, when known (a host that only
-/// gives a split note leaves them unknown).
+/// Whether a combine reply says it split the `target` into bodies of which two or more are more
+/// than specks; so too when it gives no volumes.
+fn split_in_earnest(target: &str, reply: &Value) -> bool {
+    let created = created_bodies(reply);
+    let names: Vec<&str> = std::iter::once(target).chain(created.iter().map(String::as_str)).collect();
+    split_reply(reply) && (created.is_empty() || noted_volumes(reply, &names).is_none_or(|mm3| mm3.iter().filter(|&&v| v >= layout::DEBRIS_MM3).count() > 1))
+}
+
+/// The start of the note for a silicone layer cut into separate pieces, which `split_note_end`
+/// ends. `pieces` is the total number of pieces and `split_ml` the volume of the pieces cut off,
+/// when known (a host that only gives a split note leaves them unknown).
 fn silicone_split_note(pieces: Option<usize>, split_ml: Option<f64>) -> String {
     let detail = match (pieces, split_ml) {
         (Some(n), Some(ml)) => format!("into {n} separate pieces ({ml:.1} ml split off)"),
@@ -1162,7 +1171,42 @@ fn silicone_split_note(pieces: Option<usize>, split_ml: Option<f64>) -> String {
         (None, Some(ml)) => format!("into separate pieces ({ml:.1} ml split off)"),
         (None, None) => "into separate pieces".to_string(),
     };
-    format!("the silicone was cut {detail}: the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core")
+    format!("the silicone was cut {detail}")
+}
+
+/// What is known of the holes of a silicone layer's separate pieces.
+enum Filled {
+    /// Every one of so many pieces has a pour hole and a vent, or is open.
+    All(usize),
+    /// Some have not: `unfilled_pieces_note`.
+    Not(String),
+    /// Nothing, of so many pieces when that is known.
+    Unknown(Option<usize>),
+    /// There is one piece, and specks.
+    OnePiece,
+}
+
+/// The end of the note for a silicone layer cut into separate pieces.
+fn split_note_end(filled: &Filled) -> String {
+    match filled {
+        Filled::All(n) => format!(": it comes out in {n} pieces"),
+        Filled::Not(which) => {
+            format!(": the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core; {which}")
+        }
+        Filled::Unknown(n) => {
+            let count = n.map_or("separate".to_string(), |n| n.to_string());
+            format!(": it comes out in {count} pieces; check that each piece has a pour hole and a vent, as a piece without them cannot be filled")
+        }
+        Filled::OnePiece => ": all but one of them are specks".into(),
+    }
+}
+
+/// The note for a mold with an exposed face and no floor there, when `loose` lumps of it came off
+/// as the layer was cut: only a hollow of the part can keep a lump from the mold round it, and with
+/// a side open nothing holds it there. In a closed hollow (`closed`) nothing can.
+fn loose_mold_note(closed: bool) -> String {
+    let (how, held) = if closed { ("may stand", ". Outside a closed hollow, hold it") } else { ("stands", ": hold it") };
+    format!("part of the mold {how} loose inside the part, with only silicone round it{held} in place for the pour")
 }
 
 /// The informational note for a mold half that is one body with more than one closed shell. A shell
@@ -1311,6 +1355,8 @@ struct PouredFrom {
     open_top: bool,
     /// Whether the pour hole is at a picked point, and so stays where it is.
     picked: bool,
+    /// Whether part of the mold is in a hollow of the part, so that only the floor holds it.
+    held_by_floor: bool,
 }
 
 /// What the note about separate pieces of silicone adds when some have no pour hole or no vent:
@@ -1355,16 +1401,16 @@ fn unfilled_pieces_note(pieces: &[PieceHoles], from: &PouredFrom) -> Option<Stri
         let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
         let which = if pieces.iter().any(|p| p.closed) { "every piece outside a closed hollow" } else { "every piece" };
         text.push_str(&format!(": to fill {which}, {}", listed(&steps)));
+        if from.floor && from.held_by_floor {
+            let stands = if pieces.iter().any(|p| p.closed) { "may then stand" } else { "then stands" };
+            text.push_str(&format!(" (part of the mold {stands} loose inside the part: hold it in place for the pour)"));
+        }
         if from.capped && from.picked && pieces.len() <= MAX_VENTS && pieces.iter().all(|p| p.pour && p.vent_fits) {
             text.push_str(", or, as picked vents replace the automatic ones, pick a point over every piece for Vents at");
         }
     }
     Some(text)
 }
-
-/// What the note about separate pieces of silicone adds when it isn't known which piece the holes
-/// open into.
-const UNKNOWN_PIECES: &str = "check that each piece has a pour hole and a vent, as a piece without them cannot be filled";
 
 /// A hole cut in the mold for pouring or for air, along the pour direction from `start` outward.
 struct DrilledHole {
@@ -3595,6 +3641,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mold = host::block(wmin, wmax, "Mold")?;
     // Set once a cut leaves the mold in separate lumps: its shells then no longer count hollows.
     let mut mold_lumps = false;
+    // Whether cutting the layer left part of the mold apart from the rest, in a hollow of the part.
+    let mut loose = false;
     let silicone;
     let mut notes: Vec<String> = Vec::new();
     let mut silicone_split = SiliconeSplit::default();
@@ -3610,9 +3658,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut conformal_tools: Vec<Option<String>> = vec![None; support_geom.len()];
     if by_offset {
         if thickness_changes && !conformal {
-            cut_with_support(o, &mold, &mut mold_lumps, part, &list, &support_idx)?;
+            loose |= cut_with_support(o, &mold, &mut mold_lumps, part, &list, &support_idx)?;
         } else {
-            mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+            loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
             if conformal && thickness_changes && o.support_offset > 0.05 {
                 // Thicker silicone over picked faces: cut each face's cap out to the support layer.
                 for k in 0..support_idx.len() {
@@ -3622,7 +3670,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     support_temps.push(rest);
                     support_temps.push(surface.clone());
                     let cap = thicken_face(&surface, support_layer(o), "Support cap")?;
-                    mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
+                    loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
                     if o.support_insert {
                         let tool = thicken_face(&surface, support_layer(o) + o.support_depth, "Support insert tool")?;
                         conformal_tools[k] = Some(tool);
@@ -3683,11 +3731,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         } else {
             false
         };
-        mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
+        loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
         if flattened {
             // Trimming the layer to the contact plane can shave part of the part volume from the
             // grown body; cut that from the mold again so the cavity still clears the whole part.
-            mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+            loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true}))?;
         }
         step(0.5, "Working out the silicone")?;
         if o.exposed.is_some() {
@@ -4225,8 +4273,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     // Which piece of silicone each hole opens into, and which are left without.
+    let closed_hollow = (0..regions.count()).any(|k| regions.closed(k));
     if let Some(note) = split_note.map(|at| &mut notes[at]) {
-        if let (Some(pieces), Some(region_map)) = (&pieces, &region_map) {
+        let sizeable = silicone_split.sizeable().count();
+        let filled = if let (Some(pieces), Some(region_map)) = (&pieces, &region_map) {
             let columns = Columns::new(&part_port);
             // Silicone can only be inside the block, and above or below all of the part that a hole
             // meets: past the part's first face the hole is out of the mold.
@@ -4264,13 +4314,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let (pours, vented) = (opened(true), opened(false));
             let holes: Vec<PieceHoles> =
                 pieces.iter().map(|&(mm3, k)| PieceHoles { mm3, pour: pours[k], vent: vented[k], closed: regions.closed(k), vent_fits: vent_fits[k] }).collect();
-            let from = PouredFrom { exposed: o.exposed.map(side_label), floor: o.floor.is_some(), capped, open_top: o.open_top, picked: !manual_pours.is_empty() };
-            if let Some(more) = unfilled_pieces_note(&holes, &from) {
-                note.push_str(&format!("; {more}"));
-            }
-        } else if silicone_split.sizeable().count() != 1 {
-            note.push_str(&format!("; {UNKNOWN_PIECES}"));
-        }
+            let from = PouredFrom { exposed: o.exposed.map(side_label), floor: o.floor.is_some(), capped, open_top: o.open_top, picked: !manual_pours.is_empty(), held_by_floor: loose };
+            unfilled_pieces_note(&holes, &from).map_or(Filled::All(sizeable), Filled::Not)
+        } else if sizeable == 1 {
+            Filled::OnePiece
+        } else {
+            Filled::Unknown((sizeable > 1).then_some(sizeable))
+        };
+        note.push_str(&split_note_end(&filled));
+    }
+    if loose && o.exposed.is_some() && o.floor.is_none() {
+        notes.push(loose_mold_note(closed_hollow));
     }
 
     // Inserts cut out of the whole mold before it is split: a backing insert over each supported
@@ -4530,7 +4584,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         && shells > normal_silicone_shells(o.exposed.is_some())
         && split_note.is_none()
     {
-        notes.push(format!("{}; {UNKNOWN_PIECES}", silicone_split_note(None, None)));
+        notes.push(silicone_split_note(None, None) + &split_note_end(&Filled::Unknown(None)));
     }
 
     step(0.75, "Splitting the mold")?;
@@ -6057,27 +6111,52 @@ mod tests {
     }
 
     #[test]
-    fn the_silicone_split_note_says_the_pieces_how_much_and_the_fix() {
+    fn the_silicone_split_note_says_the_pieces_and_how_much() {
+        assert_eq!(silicone_split_note(Some(2), Some(15.468)), "the silicone was cut into 2 separate pieces (15.5 ml split off)");
+        assert_eq!(silicone_split_note(Some(3), None), "the silicone was cut into 3 separate pieces");
+        assert_eq!(silicone_split_note(None, Some(4.2)), "the silicone was cut into separate pieces (4.2 ml split off)");
+        assert_eq!(silicone_split_note(None, None), "the silicone was cut into separate pieces");
+    }
+
+    #[test]
+    fn only_silicone_with_an_unfilled_piece_cannot_be_poured() {
+        let cannot = "cannot be poured or released as one piece; open the enclosed space to the outside or add a core";
+        assert_eq!(split_note_end(&Filled::Not("the 2.0 ml piece has no vent".into())), format!(": the mold as made {cannot}; the 2.0 ml piece has no vent"));
+        assert_eq!(split_note_end(&Filled::All(2)), ": it comes out in 2 pieces");
+        let check = "check that each piece has a pour hole and a vent, as a piece without them cannot be filled";
+        assert_eq!(split_note_end(&Filled::Unknown(Some(3))), format!(": it comes out in 3 pieces; {check}"));
+        assert_eq!(split_note_end(&Filled::Unknown(None)), format!(": it comes out in separate pieces; {check}"));
+        assert_eq!(split_note_end(&Filled::OnePiece), ": all but one of them are specks");
+    }
+
+    #[test]
+    fn mold_that_only_a_floor_holds_is_said_to_come_loose_without_it() {
+        let piece = |ml: f64, open: bool| PieceHoles { mm3: ml * 1000.0, pour: open, vent: open, closed: false, vent_fits: true };
+        let from = PouredFrom { exposed: Some("Bottom (-Z)"), floor: true, capped: true, open_top: false, picked: false, held_by_floor: true };
+        let both = [piece(30.2, true), piece(15.5, false)];
+        let start = "the 15.5 ml piece has no pour hole and no vent: to fill every piece, ";
         assert_eq!(
-            silicone_split_note(Some(2), Some(15.468)),
-            "the silicone was cut into 2 separate pieces (15.5 ml split off): the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core"
+            unfilled_pieces_note(&both, &from).unwrap(),
+            format!("{start}set Exposed face to Bottom (-Z) and turn Base / floor over the exposed face off (part of the mold then stands loose inside the part: hold it in place for the pour)")
         );
-        assert_eq!(
-            silicone_split_note(Some(3), None),
-            "the silicone was cut into 3 separate pieces: the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core"
-        );
-        assert_eq!(
-            silicone_split_note(None, Some(4.2)),
-            "the silicone was cut into separate pieces (4.2 ml split off): the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core"
-        );
-        // Only the host note (no pieces or volumes): still generic, lowercase, no "sealed" overclaim.
-        let generic = silicone_split_note(None, None);
-        assert_eq!(
-            generic,
-            "the silicone was cut into separate pieces: the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core"
-        );
-        assert!(generic.starts_with("the silicone"));
-        assert!(!generic.contains("sealed"));
+        // Without a floor it is loose already, and has a note of its own.
+        assert_eq!(unfilled_pieces_note(&both, &PouredFrom { floor: false, capped: false, ..from }).unwrap(), format!("{start}set Pour from to Bottom (-Z)"));
+        assert_eq!(loose_mold_note(false), "part of the mold stands loose inside the part, with only silicone round it: hold it in place for the pour");
+        // It can as well be in the closed hollow, where it is loose with a floor too.
+        let closed = [both[0], both[1], PieceHoles { closed: true, ..piece(2.0, false) }];
+        assert!(unfilled_pieces_note(&closed, &from).unwrap().ends_with("off (part of the mold may then stand loose inside the part: hold it in place for the pour)"));
+        assert_eq!(loose_mold_note(true), "part of the mold may stand loose inside the part, with only silicone round it. Outside a closed hollow, hold it in place for the pour");
+    }
+
+    #[test]
+    fn a_speck_cut_from_the_mold_is_no_loose_part_of_it() {
+        let reply = |mm3: &str| json!({"created_bodies": ["Mold (1)"], "note": format!("`Mold` was split into 2 bodies: `Mold` (30,211 mm³) and `Mold (1)` ({mm3} mm³).")});
+        assert!(split_in_earnest("Mold", &reply("1,468")));
+        assert!(!split_in_earnest("Mold", &reply("0.01")));
+        // No volumes to go by.
+        assert!(split_in_earnest("Mold", &json!({"created_bodies": ["Mold (1)"]})));
+        assert!(split_in_earnest("Mold", &json!({"note": "`Mold` was split into 2 bodies"})));
+        assert!(!split_in_earnest("Mold", &json!({"created_bodies": []})));
     }
 
     /// A 12 mm cube with a 3 mm closed hollow: two regions, the outside first.
@@ -6128,7 +6207,7 @@ mod tests {
     #[test]
     fn the_note_names_each_piece_without_a_pour_hole_or_a_vent_and_the_way_to_fill_it() {
         let piece = |ml: f64, pour, vent| PieceHoles { mm3: ml * 1000.0, pour, vent, closed: false, vent_fits: true };
-        let capped = PouredFrom { exposed: Some("Bottom (-Z)"), floor: true, capped: true, open_top: false, picked: false };
+        let capped = PouredFrom { exposed: Some("Bottom (-Z)"), floor: true, capped: true, open_top: false, picked: false, held_by_floor: false };
         let note = |pieces: &[PieceHoles], from: &PouredFrom| unfilled_pieces_note(pieces, from).unwrap();
         let (outer, inner) = (piece(30.2, true, true), piece(15.468, false, false));
         assert_eq!(unfilled_pieces_note(&[outer, piece(15.5, true, true)], &capped), None);
