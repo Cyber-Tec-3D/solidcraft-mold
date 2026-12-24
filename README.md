@@ -363,10 +363,10 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   under the mold wall). Thicker silicone over a side face can reach into the wall where a registration
   key would sit: that key is left out, and a note names the offset that keeps it (2.1 mm with the
   default mold wall and keys). Over a free-form face the note only says that the key has no material
-  there, and a key that would not have been placed anyway gets no note. A **backing insert** stays
-  with the cured silicone: flat faces take the
-  real outline of the face on the part mesh (not its bounding rectangle), so the insert never reaches into
-  a neighbouring cavity or the silicone around it; curved faces use a conformal insert that follows
+  there, and a key that would not have been placed anyway gets no such note. A **backing insert**
+  stays with the cured silicone: flat faces take the real outline of the face on the part mesh (not
+  its bounding rectangle), so the insert never reaches into a neighbouring cavity or the silicone
+  around it; curved faces use a conformal insert that follows
   the face (a finite backing behind the real cavity for more silicone, or the filled cavity out to
   the wall for less). Mixed flat and curved faces work in one run.
 - **Support insert style**: **Block** (default) is the monolithic insert through the mold wall on a
@@ -450,19 +450,19 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   vent, with its volume, and says how to fill it, unless it is in a closed hollow of the part, which no
   hole reaches; where they cannot, it says to check each piece. The way it gives can be to leave the
   floor off, and where only the floor holds a part of the mold inside the part, the reply says that it
-  then stands loose and has to be held in place for the pour. While the silicone is in one piece, the places beside the part are looked for on
-  a grid of 20 by 20 cells over it, which can miss a rim or rib thinner than a cell (5 mm on a 100 mm
-  part): the run is then refused, or makes fewer vents or none and says so. Pick the pour point and the
-  vents yourself there.
+  then stands loose and has to be held in place for the pour. While the silicone is in one piece, the
+  places beside the part are looked for on a grid of 20 by 20 cells over it, which can miss a rim or
+  rib thinner than a cell (5 mm on a 100 mm part): the run is then refused, or makes fewer vents or
+  none and says so. Pick the pour point and the vents yourself there.
 - **Manual ports**: in the tool, pick sketch points or face points for the pour spout and vents to
   replace the automatic placement (manual vents replace automatic vents, manual pour replaces the
   automatic spout); holes go down to the part (leaving a margin above it) or through the mold's
   material plus 1 mm. A point whose hole through the mold would miss the mold is refused. With a floor
-  over the pour side they start just below the exposed face instead,
-  so a point over the part is refused: pick one on the silicone beside it. A pour hole picked where
-  less than 25% of it opens into silicone is made, with a note that it fills slowly. Picked holes that
-  would run into each other are refused. The automatic pour hole keeps its funnel clear of picked vents
-  (11.5 mm between centres at the default diameters); a run where they leave it no place is refused.
+  over the pour side they start just below the exposed face instead, so a point over the part is
+  refused: pick one on the silicone beside it. A pour hole picked where less than 25% of it opens into
+  silicone is made, with a note that it fills slowly. Picked holes that would run into each other are
+  refused. The automatic pour hole keeps its funnel clear of picked vents (11.5 mm between centres at
+  the default diameters); a run where they leave it no place is refused.
 - **Pour & Vents** (the `mold-ports` entry, also on the Mold tab): a stand-alone tool to cut pour holes
   (with a funnel) and air vents after the mold exists, along any world side, at picked sketch or face
   points, through any bodies picked (mold pieces, silicone, ...), either down to a picked part with a
