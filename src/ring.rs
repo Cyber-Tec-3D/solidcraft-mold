@@ -332,6 +332,15 @@ pub fn find_pour<E>(
     Ok(best)
 }
 
+/// What stands in the way, from what turns each place down (`true` per obstacle, in one order for all
+/// the places): the obstacles that alone keep a place from being used, or, when every place is turned
+/// down more than once, all that turn any down.
+pub fn in_the_way<const N: usize>(places: &[[bool; N]]) -> [bool; N] {
+    let any = |of: &dyn Fn(&[bool; N]) -> bool, k: usize| places.iter().any(|p| p[k] && of(p));
+    let alone = std::array::from_fn(|k| any(&|p| p.iter().filter(|&&x| x).count() == 1, k));
+    if alone.contains(&true) { alone } else { std::array::from_fn(|k| any(&|_| true, k)) }
+}
+
 /// Greedily takes up to `most` candidates in order, each at least `spacing` from `anchor` and
 /// from every candidate already taken.
 pub fn spaced(candidates: &[(f64, f64)], anchor: Option<(f64, f64)>, spacing: f64, most: usize) -> Vec<(f64, f64)> {
@@ -585,6 +594,17 @@ mod tests {
         assert_eq!((found.unwrap().0, calls.len()), ((10.0, 0.0), 2));
         let (found, calls) = searched(&points, &points, |p| p.0 > 75.0, everywhere);
         assert_eq!((found.unwrap().0, calls.len()), ((80.0, 0.0), 3));
+    }
+
+    #[test]
+    fn what_is_in_the_way_is_what_alone_turns_a_place_down() {
+        let (t, f) = (true, false);
+        // The second alone keeps one place from being used; the first never does.
+        assert_eq!(in_the_way(&[[t, t, f], [f, t, f]]), [f, t, f]);
+        assert_eq!(in_the_way(&[[t, f, f], [f, t, f], [f, f, f]]), [t, t, f]);
+        // Every place is turned down twice: both are named.
+        assert_eq!(in_the_way(&[[t, t, f]]), [t, t, f]);
+        assert_eq!(in_the_way::<3>(&[]), [f, f, f]);
     }
 
     #[test]

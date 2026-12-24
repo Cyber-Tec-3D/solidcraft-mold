@@ -1447,6 +1447,44 @@ fn away_from(points: &[(f64, f64)], at: (f64, f64), least: f64) -> bool {
     points.iter().all(|p| (p.0 - at.0).hypot(p.1 - at.1) >= least - 1e-6)
 }
 
+/// Of the key boxes `(footprint, top)` along the pour, the footprints of those a hole that starts at
+/// `start` and runs outward reaches: a key wholly below its start is out of its way.
+fn keys_reached(keys: &[(([f64; 2], [f64; 2]), f64)], start: f64) -> Vec<([f64; 2], [f64; 2])> {
+    keys.iter().filter(|(_, top)| *top > start).map(|&(rect, _)| rect).collect()
+}
+
+/// Words in a row: "a", "a and b", "a, b and c".
+fn listed(words: &[&str]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
+}
+
+/// What keeps a capped side's holes off the silicone beside the part, in the order `ring::in_the_way`
+/// is asked about them.
+const PORT_OBSTACLES: [&str; 3] = ["the walls", "the keys", "the inserts"];
+
+/// " clear of the walls and the keys", or nothing when none is in the way.
+fn clear_of_words(blocks: [bool; 3]) -> String {
+    let names: Vec<&str> = PORT_OBSTACLES.into_iter().zip(blocks).filter_map(|(name, on)| on.then_some(name)).collect();
+    if names.is_empty() { String::new() } else { format!(" clear of {}", listed(&names)) }
+}
+
+/// The note of a capped side that got `made` of the `asked` vents: whether the other holes are too
+/// near (`near`) and what else is in the way of the places left.
+fn capped_vents_note(made: usize, asked: usize, near: bool, blocks: [bool; 3]) -> String {
+    let clear = clear_of_words(blocks);
+    let what = match (near, clear.is_empty()) {
+        (true, true) => " far enough apart".to_string(),
+        (true, false) => format!(" far enough apart and{clear}"),
+        (false, true) => " open to it".to_string(),
+        (false, false) => clear,
+    };
+    format!("{made} of {asked} vents: no more places{what} were found on the silicone beside the part")
+}
+
 fn support_layer(o: &Options) -> f64 {
     o.silicone + o.support_offset
 }
@@ -3584,7 +3622,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             insert_rects.push(uv_rect(dir, lo, hi));
         }
     }
-    let mut key_rects: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    // The keys' footprints, each with how far the key reaches along the pour.
+    let mut key_boxes: Vec<(([f64; 2], [f64; 2]), f64)> = Vec::new();
     if let Some((d, clearance)) = o.keys
         && !at_face
     {
@@ -3597,9 +3636,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let reach = d / 2.0 + clearance + 0.5;
             let lo = [0, 1, 2].map(|i| c[i] - reach);
             let hi = [0, 1, 2].map(|i| c[i] + reach);
-            key_rects.push(uv_rect(dir, lo, hi));
+            key_boxes.push((uv_rect(dir, lo, hi), dir.local(lo)[2].max(dir.local(hi)[2])));
         }
     }
+    let key_rects: Vec<([f64; 2], [f64; 2])> = key_boxes.iter().map(|k| k.0).collect();
 
     // Pouring: from `pour_from` (world +Z by default). The side is open when the top is open or the
     // pour side is the exposed face (with no floor capping it); then there is no pour hole or
@@ -3703,13 +3743,39 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 }
                 Ok(out)
             };
-            let refuse = |why: String| -> PluginError {
+            // The holes start just under the exposed face, so they only have to miss the keys that
+            // reach up there. Places clear of every key are still taken first, so a mold that has
+            // one keeps its holes there.
+            let reached = keys_reached(&key_boxes, start_w);
+            // What turns a hole of the diameter `d` down at a point: `PORT_OBSTACLES`.
+            let blocked = |at: (f64, f64), d: f64| -> [bool; 3] {
+                [!ring::inside_block(at, d / 2.0, &block_port), !clear_of(&reached, at, d / 2.0 + 1.5), !clear_of(&insert_rects, at, d / 2.0 + 1.5)]
+            };
+            // The ring points a hole fits at, those clear of every key first, and how many those are.
+            let places = |d: f64| -> (Vec<(f64, f64)>, usize) {
+                let fits = ring_all.iter().copied().filter(|&p| blocked(p, d) == [false; 3]);
+                let (mut first, beside_keys): (Vec<_>, Vec<_>) = fits.partition(|&p| clear(p, d));
+                let clear_of_keys = first.len();
+                first.extend(beside_keys);
+                (first, clear_of_keys)
+            };
+            // How open a hole of the diameter `d` should be, of its bottom-disc samples.
+            let samples = ring::disc_samples(o.pour / 2.0);
+            let estimate = |p: (f64, f64)| layer_map().open_count(p, &samples);
+            let refuse = |why: String, blocks: [bool; 3]| -> PluginError {
+                let mut ways = vec!["pour from another side", "pick a point on the silicone beside the part for Pour spout at"];
+                if blocks[0] {
+                    ways.push("set a thicker Mold wall");
+                }
+                if blocks[1] {
+                    ways.push("turn Registration keys off");
+                }
+                if blocks[2] {
+                    ways.push("let Automatic ports at inserts pass through the insert");
+                }
                 invalid(
                     "pour_from",
-                    format!(
-                        "the floor on {} caps the pour side and {why}: pour from another side, pick a pour point on the silicone beside the part, or use a smaller pour diameter",
-                        dir.label()
-                    ),
+                    format!("the floor on {} caps the pour side and {why}: {}, or set a smaller Pour hole diameter", dir.label(), ways.join(", ")),
                 )
             };
             let bad_manual = |field: &str, at: (f64, f64)| -> PluginError {
@@ -3766,27 +3832,39 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             // Automatic spout: probe ring centres on the silicone, then score the best bottom discs.
             let mut spout_at = manual_spout;
             if spout_spec.is_none() {
-                let fits: Vec<(f64, f64)> = ring_all.iter().copied().filter(|&p| ring::inside_block(p, o.pour / 2.0, &block_port) && clear(p, o.pour)).collect();
+                let (fits, clear_of_keys) = places(o.pour);
                 if fits.is_empty() {
-                    return Err(refuse(format!("no point on the silicone beside the part fits a {} mm pour hole clear of the walls", plan::round(o.pour))));
+                    let blocks = ring::in_the_way(&ring_all.iter().map(|&p| blocked(p, o.pour)).collect::<Vec<_>>());
+                    return Err(refuse(
+                        format!("no point on the silicone beside the part fits a {} mm pour hole{}", plan::round(o.pour), clear_of_words(blocks)),
+                        blocks,
+                    ));
                 }
                 if !fits.iter().any(|&p| off_vents(p)) {
                     return Err(vents_in_the_way("no point on the silicone beside the part that fits the pour hole"));
                 }
-                let samples = ring::disc_samples(o.pour / 2.0);
-                let search = ring::PourSearch { first: &fits, fits: &fits, radius: o.pour / 2.0, middle };
-                let estimate = |p: (f64, f64)| layer_map().open_count(p, &samples);
-                let Some((best, count)) = ring::find_pour(&search, off_vents, estimate, classify_inside)? else {
-                    return Err(refuse(format!("no point on the silicone beside the part is open for a {} mm pour hole", plan::round(o.pour))));
+                let first = if clear_of_keys > 0 { &fits[..clear_of_keys] } else { &fits[..] };
+                let search = ring::PourSearch { first, fits: &fits, radius: o.pour / 2.0, middle };
+                let found = ring::find_pour(&search, off_vents, estimate, classify_inside)?;
+                let Some((best, _)) = found.filter(|&(_, count)| ring::open_enough(count, samples.len())) else {
+                    let roomy_at = |p: (f64, f64)| ring::open_enough(estimate(p), samples.len());
+                    if fits.iter().any(|&p| !off_vents(p) && roomy_at(p)) {
+                        return Err(vents_in_the_way("no point where enough of the pour hole opens into the silicone beside the part"));
+                    }
+                    // What keeps the hole from the places that would be open enough for it.
+                    let blocks = ring::in_the_way(&ring_all.iter().filter(|&&p| roomy_at(p)).map(|&p| blocked(p, o.pour)).collect::<Vec<_>>());
+                    let clear = clear_of_words(blocks);
+                    let why = match found {
+                        Some((_, count)) => format!(
+                            "the best point found on the silicone beside the part{clear} leaves only {}% of the {} mm pour hole opening into silicone (at least {}% is needed)",
+                            count * 100 / samples.len(),
+                            plan::round(o.pour),
+                            ring::MIN_OPEN_PERCENT
+                        ),
+                        None => format!("no point found on the silicone beside the part{clear} is open for a {} mm pour hole", plan::round(o.pour)),
+                    };
+                    return Err(refuse(why, blocks));
                 };
-                if !ring::open_enough(count, samples.len()) {
-                    let share = count * 100 / samples.len();
-                    return Err(refuse(format!(
-                        "the best point found on the silicone beside the part leaves only {share}% of the {} mm pour hole opening into silicone (at least {}% is needed)",
-                        plan::round(o.pour),
-                        ring::MIN_OPEN_PERCENT
-                    )));
-                }
                 spout_spec = Some((best.0, best.1, start_w, block_top_w));
                 spout_at = Some(best);
             }
@@ -3794,7 +3872,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             // Automatic vents: ring candidates that open into silicone, spaced from the spout and
             // from each other, clear of inserts/keys.
             if manual_vents.is_empty() && o.vents > 0 {
-                let candidates = ring::take_probes(&ring_all, |p| ring::inside_block(p, o.vent_diameter / 2.0, &block_port) && clear(p, o.vent_diameter));
+                let candidates = ring::take_probes(&places(o.vent_diameter).0, |_| true);
                 let inside = classify_inside(&candidates)?;
                 let survivors: Vec<(f64, f64)> = candidates.into_iter().zip(inside).filter_map(|(p, ok)| ok.then_some(p)).collect();
                 for (u, v) in ring::spaced(&survivors, spout_at, spacing, o.vents) {
@@ -3806,16 +3884,24 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 ports::cut_port(&[&mold], dir, (u, v), start, top, o.pour, true)?;
                 spout = json!({"at": dir.world(u, v, block_top_w).map(plan::round), "diameter": o.pour});
             }
+            let vent_at: Vec<(f64, f64)> = vent_specs.iter().map(|&(u, v, _, _)| (u, v)).collect();
             for (u, v, start, top) in vent_specs {
                 ports::cut_port(&[&mold], dir, (u, v), start, top, o.vent_diameter, false)?;
                 vents += 1;
             }
             if manual_vents.is_empty() && vents < o.vents {
-                notes.push(if insert_rects.is_empty() {
-                    format!("{vents} of {} vents: the silicone beside the part has no more room far enough apart", o.vents)
-                } else {
-                    format!("{vents} of {} vents: the silicone beside the part has no more room far enough apart and clear of the inserts", o.vents)
-                });
+                // The places that should open into silicone, by what turns each down.
+                let taken: Vec<(f64, f64)> = spout_at.into_iter().chain(vent_at.iter().copied()).collect();
+                let left: Vec<[bool; 4]> = ring_all
+                    .iter()
+                    .filter(|&&p| layer_map().open(p))
+                    .map(|&p| {
+                        let [walls, keys, inserts] = blocked(p, o.vent_diameter);
+                        [!away_from(&taken, p, spacing), walls, keys, inserts]
+                    })
+                    .collect();
+                let [near, blocks @ ..] = ring::in_the_way(&left);
+                notes.push(capped_vents_note(vents, o.vents, near, blocks));
             }
         } else {
         // Automatic spout: over the allowed columns, centred when the middle is free too.
@@ -5617,6 +5703,28 @@ mod tests {
         assert!(!away_from(&vents, (11.4, 0.0), least) && !away_from(&vents, (30.0, 0.0), least));
         assert!(away_from(&vents, (11.5, 0.0), least) && away_from(&vents, (20.0, 0.0), least));
         assert!(away_from(&[], (0.0, 0.0), least));
+    }
+
+    #[test]
+    fn a_hole_only_has_to_miss_the_keys_that_reach_its_start() {
+        let (low, high) = (([0.0, 0.0], [6.0, 6.0]), ([20.0, 0.0], [26.0, 6.0]));
+        let keys = [(low, 8.2), (high, 12.7)];
+        assert_eq!(keys_reached(&keys, 9.5), [high]);
+        assert_eq!(keys_reached(&keys, 8.2), [high]);
+        assert_eq!(keys_reached(&keys, 4.5), [low, high]);
+        assert!(keys_reached(&keys, 13.0).is_empty());
+    }
+
+    #[test]
+    fn the_capped_side_names_what_is_in_the_way_of_its_holes() {
+        let note = |near, blocks| capped_vents_note(1, 2, near, blocks);
+        let end = "were found on the silicone beside the part";
+        assert_eq!(note(true, [false; 3]), format!("1 of 2 vents: no more places far enough apart {end}"));
+        assert_eq!(note(false, [false, true, false]), format!("1 of 2 vents: no more places clear of the keys {end}"));
+        assert_eq!(note(true, [true, true, true]), format!("1 of 2 vents: no more places far enough apart and clear of the walls, the keys and the inserts {end}"));
+        assert_eq!(note(false, [false; 3]), format!("1 of 2 vents: no more places open to it {end}"));
+        assert_eq!(clear_of_words([true, false, true]), " clear of the walls and the inserts");
+        assert_eq!(clear_of_words([false; 3]), "");
     }
 
     #[test]
