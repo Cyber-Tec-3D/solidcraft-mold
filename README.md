@@ -362,7 +362,9 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
   under the mold wall). Thicker silicone over a side face can reach into the wall where a registration
   key would sit: that key is left out, and a note names the offset that keeps it (2.1 mm with the
-  default mold wall and keys). A **backing insert** stays with the cured silicone: flat faces take the
+  default mold wall and keys). Over a free-form face the note only says that the key has no material
+  there, and a key that would not have been placed anyway gets no note. A **backing insert** stays
+  with the cured silicone: flat faces take the
   real outline of the face on the part mesh (not its bounding rectangle), so the insert never reaches into
   a neighbouring cavity or the silicone around it; curved faces use a conformal insert that follows
   the face (a finite backing behind the real cavity for more silicone, or the filled cavity out to
@@ -384,7 +386,8 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   from the face, the layer within the silicone thickness of it is left as grown, so the silicone over
   and round it stays whole; there the insert keeps its nominal overall depth but is thinner along
   that protected band, by as much as the grown layer sits above the nominal support plane: a 1.5 mm
-  plate is about 0.5 mm thick round a 1 mm boss.
+  plate is about 0.5 mm thick round a 1 mm boss. What rises can be too detailed to work that band out
+  in one run: the face is then refused, with what to change.
   A face is refused when that silicone leaves too little mold behind it to cut an insert from (less
   than 15 % of the plate) or a pour hole leaves none: turn **Backing insert** off, use the **Block**
   style where a boss is in the way, or pick another face. Inserts are cut in the order the faces are
@@ -441,16 +444,21 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   silicone into separate pieces (a cup poured through a floor over its rim, a pocket in the exposed
   face), that pour hole goes to the piece round the part; where no place there takes 25% of it, to one
   where 25% opens into silicone in all, across the rim or inside it. The automatic vents go to the
-  piece the pour hole opens into (the one round the part if 25% of the hole, or half of what opens at
-  all, is there). The reply names every piece left without a pour hole or a vent, with its volume, and
-  says how to fill it. While the silicone is in one piece, the places beside the part are looked for on
+  piece the pour hole opens into: for an automatic hole the one round the part if 25% of the hole, or
+  half of what opens at all, is there, and else, as for a picked one, the piece under the hole's
+  middle. Where the pieces can be told apart, the reply names every piece left without a pour hole or a
+  vent, with its volume, and says how to fill it, unless it is in a closed hollow of the part, which no
+  hole reaches; where they cannot, it says to check each piece. The way it gives can be to leave the
+  floor off, and where only the floor holds a part of the mold inside the part, the reply says that it
+  then stands loose and has to be held in place for the pour. While the silicone is in one piece, the places beside the part are looked for on
   a grid of 20 by 20 cells over it, which can miss a rim or rib thinner than a cell (5 mm on a 100 mm
   part): the run is then refused, or makes fewer vents or none and says so. Pick the pour point and the
   vents yourself there.
 - **Manual ports**: in the tool, pick sketch points or face points for the pour spout and vents to
   replace the automatic placement (manual vents replace automatic vents, manual pour replaces the
   automatic spout); holes go down to the part (leaving a margin above it) or through the mold's
-  material plus 1 mm. With a floor over the pour side they start just below the exposed face instead,
+  material plus 1 mm. A point whose hole through the mold would miss the mold is refused. With a floor
+  over the pour side they start just below the exposed face instead,
   so a point over the part is refused: pick one on the silicone beside it. A pour hole picked where
   less than 25% of it opens into silicone is made, with a note that it fills slowly. Picked holes that
   would run into each other are refused. The automatic pour hole keeps its funnel clear of picked vents
