@@ -15,6 +15,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of the
   a box does.
 - **Blow mold**: two halves round a bottle, split along its axis, with the neck open for the
   blow pin, a pinch land and flash pocket under the base, vents and cooling, and what it holds.
+- **Vacuum form**: a male plug or a female mold for vacuum forming a plastic sheet, with vent
+  holes where air is trapped, a draft and undercut check, webbing warnings and a bed-size check.
 - **Sand frames**: the two wooden frames (cope and drag) for casting in sand, with the cut list and
   how much sand to have ready.
 - **Sand core**: the loose sand core that forms a hole in a metal casting, and the two-half box to
@@ -543,6 +545,32 @@ neck up.
 
 It refuses a bottle with its neck at the low end of the axis given, one open through its middle
 (a tube), an opening direction along the axis, and a flash pocket deeper than half the wall.
+
+## Vacuum form
+
+For vacuum forming (thermoforming): a heated plastic sheet is drawn over or into the mold and
+pulled tight by vacuum. Pick the part, the shape the formed sheet takes, drawn solid, and the way
+the sheet comes from (+Z by default).
+
+- **Male plug**: the part on a base, the margin wider all round, so the sheet wraps below the part
+  and is trimmed at the base's top; the formed part's inside is exact. Draw the part standing on
+  its open side.
+- **Female mold**: a block round the part, its top at the part's rim, the part cut into it and a
+  floor under it; the formed part's outside is exact. Draw the part open side up. A part with a
+  pocket or step in its top would leave a loose piece of the mold in the cavity, and is refused,
+  saying where.
+- **Vent holes** of the given diameter where the sheet traps air: at the foot of every wall and
+  the bottom of every pocket, read from a height map of the surface the sheet lies on, at least
+  the given spacing apart, straight down through the base, to print or drill.
+- **Draft check**: the area of walls steeper than the least draft given, and of faces that lean
+  over (undercuts: down-facing on a plug, up-facing in a cavity), with where the largest is.
+- **Webbing**: where the sheet must reach down into a gap deeper than the webbing ratio times its
+  width, it may fold into webs; the reply lists the places.
+- **Bed**: give your former's forming area and most depth, and a mold that doesn't fit is refused
+  with both sizes.
+
+The draft, vent size and spacing, webbing ratio and shrink are yours to set for your sheet and
+former: no number here is claimed as a rule for a material.
 
 ## Sand frames
 
