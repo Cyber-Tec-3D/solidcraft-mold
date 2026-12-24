@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
@@ -386,6 +387,21 @@ class MeshAndGeometryTests(unittest.TestCase):
         single_comps = chk.mesh_components(single_pts, single_tris)
         failures = chk.check_silicone_lumps(single_comps, expected_split=True)
         self.assertTrue(failures)
+
+    def test_floor_slice_with_a_broken_loop_is_taken_again_further_out(self) -> None:
+        pts, tris = _make_prism_hole_mesh((-15, -15), (45, 35), 10.0, 13.0, holes=[(3.75, 21.4, 8.0), (17.25, 21.4, 1.5)], sides=16)
+        whole = chk.slice_mesh_at_w
+
+        def broken(positions, triangles, w, axis, sign):
+            segs = whole(positions, triangles, w, axis, sign)
+            near = [s for s in segs if math.hypot(s[0][0] - 17.25, s[0][1] - 21.4) < 2.0]
+            return [s for s in segs if s is not near[0]] if w < breaks_below else segs
+
+        for breaks_below, vents_found in ((10.3, 1), (99.0, 0)):
+            with mock.patch.object(chk, "slice_mesh_at_w", broken):
+                spout, vents = chk.find_floor_holes(pts, tris, w_plane=10.25, axis=2, sign=1.0, spout_uv=(3.75, 21.4))
+            self.assertIsNotNone(spout)
+            self.assertEqual(len(vents), vents_found)
 
     def test_floor_slice_finds_spout_and_two_vents(self) -> None:
         pts, tris = _make_prism_hole_mesh(

@@ -837,8 +837,15 @@ def find_floor_holes(
     spout_uv: tuple[float, float],
     min_hole_area: float = 1.0,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    segs = slice_mesh_at_w(positions, triangles, w_plane, axis, sign)
-    loops, _ = chain_segments_into_loops(segs)
+    # A slice through mesh slivers can leave a loop open, and the hole would be missed: slice a hair
+    # further out until every loop closes, or take the first slice when none does.
+    loops: list[list[tuple[float, float]]] = []
+    for k, further in enumerate((0.0, 0.05, 0.1, 0.15)):
+        traced, broken = chain_segments_into_loops(slice_mesh_at_w(positions, triangles, w_plane + further, axis, sign))
+        if k == 0 or not broken:
+            loops = traced
+        if not broken:
+            break
     if not loops:
         return (None, [])
     info = []
