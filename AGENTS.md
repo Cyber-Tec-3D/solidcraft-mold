@@ -38,7 +38,8 @@ No host calls, unit tested natively:
 - `src/keepout.rs`: where the layer over a flat supported face may be made flat: the face's
   footprint less the silicone's reach round what rises from it.
 - `src/ring.rs`: candidate points on the silicone ring beside the part when a floor caps an exposed
-  pour side, and deterministic scoring/choice of their hole bottom discs.
+  pour side, and deterministic scoring/choice of their hole bottom discs; and which separate piece of
+  the silicone a point beside the part is in.
 - `src/pourbox.rs`: the pour box's shape choices and right-handed face-down frame (which side is
   down, which way is up, and local/world box mapping).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
