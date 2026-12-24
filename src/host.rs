@@ -32,6 +32,11 @@ pub fn placing_calls() -> usize {
     PLACING.with(Cell::get)
 }
 
+/// Counts a call that does not go through [`run`] or [`step`].
+pub fn count_call() {
+    CALLS.with(|c| c.set(c.get() + 1));
+}
+
 pub fn run(command: &str, args: Value) -> Result<Value, PluginError> {
     CALLS.with(|c| c.set(c.get() + 1));
     let reply = commands::run(command, &args.to_string())?;

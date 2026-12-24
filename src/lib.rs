@@ -25,7 +25,7 @@
 //! The layout (where things go) is worked out from numbers alone, in [`plan`] and the modules
 //! under it, and unit tested natively.
 
-wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
+wit_bindgen::generate!({ path: "wit", world: "command-dialog-plugin" });
 
 mod base;
 mod binder;
@@ -43,7 +43,8 @@ mod layout;
 mod mesh;
 mod mesh_part;
 mod modular;
-mod mold_base_trial;
+mod mold_base;
+mod mold_table;
 mod outline;
 mod parting;
 mod plan;
@@ -83,8 +84,22 @@ impl Guest for Plugin {
             "sand-core" => Ok(sandcore::make(&sandcore::Options::read(&params)?)?.to_string()),
             "shell-mold" => Ok(shell::make(&shell::Options::read(&params)?)?.to_string()),
             "color-amounts" => Ok(color::make(&color::Options::read(&params)?)?.to_string()),
-            "mold-base-trial" => Ok(mold_base_trial::make(&mold_base_trial::Options::read(&params)?)?.to_string()),
+            "mold-base" => Ok(mold_base::make(&mold_base::Options::read(&params)?)?.to_string()),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
+        }
+    }
+}
+
+/// The fields of a dialog that depend on what is in other fields, for the entries with a
+/// `dialog_hook` in the manifest. SolidCraft calls it as the dialog changes, and once before a
+/// script's run. It can't change the design or the settings.
+impl exports::craft::plugin::dialog_provider::Guest for Plugin {
+    fn update_fields(entry: String, values: String) -> Result<String, PluginError> {
+        host::start_run();
+        let values: Value = serde_json::from_str(&values).map_err(|e| invalid("values", e))?;
+        match entry.as_str() {
+            "mold-base" => Ok(mold_base::dialog(&values)?.to_string()),
+            _ => Ok("{}".into()),
         }
     }
 }
@@ -130,7 +145,7 @@ mod tests {
                 "sand-core" => format!("{:?}", sandcore::Options::read(p)),
                 "shell-mold" => format!("{:?}", shell::Options::read(p)),
                 "color-amounts" => format!("{:?}", color::Options::read(p)),
-                "mold-base-trial" => format!("{:?}", mold_base_trial::Options::read(p)),
+                "mold-base" => format!("{:?}", mold_base::Options::read(p)),
                 other => panic!("no entry `{other}` in the test"),
             };
             assert_eq!(read(&bare), read(&full), "`{name}` reads different defaults than its schema declares");
