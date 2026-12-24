@@ -79,6 +79,10 @@ jobs:
       - name: Test
         run: scripts/test.sh ./solidcraft-cli
 
+      # The pipe spool set, from its script and again with the tools: volumes, overlaps, openings.
+      - name: Check the sand casting set
+        run: python3 tools/check_pipe_spool_set.py ./solidcraft-cli
+
 
       - uses: actions/upload-artifact@v4
         with:

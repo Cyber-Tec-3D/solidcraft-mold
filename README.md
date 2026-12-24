@@ -612,6 +612,16 @@ would fill, so there is less resin. It changes nothing in the design. The help p
 [Adding color, and mold release](docs/color-and-release.md#color-amounts-in-moldcraft), says how
 to use the color and what is safe; your own resin's data sheet wins.
 
+## Example: a sand casting set
+
+![The mold opened, with every piece labeled: cope and drag, core, casting, pattern halves and core box](docs/pipe-spool-set.png)
+
+The cast iron pipe spool of the US Navy course *Patternmaker 3 & 2*, NAVTRA 10578-C (1973), figure
+14-2, pages 368-369, with all its mold's pieces in [one design](tests/pipe-spool-set.sc), made with
+**Sand core** and **Sand frames**. **It is not ready to pour**: sprue, runner, gates, risers and
+vents are missing. The order of work: ram the drag, turn it over, ram the cope, draw the pattern, set
+the core, close. [The pieces, the numbers and their sources](docs/pipe-spool-set.md).
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with

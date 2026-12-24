@@ -99,6 +99,7 @@ scripts/build.sh                                       # builds dist/solidcraft-
 solidcraft-cli plugin check dist/solidcraft-mold       # manifest and component
 python3 tools/dialog_check.py plugin.json              # every dialog drawable in the app
 scripts/test.sh                                        # every case in tests/, in batches
+python3 tools/check_pipe_spool_set.py                  # the sand casting set: volumes, overlaps, openings
 ```
 
 `scripts/test.sh` runs `solidcraft-cli plugin test --require-cases` on every case in `tests/`,
