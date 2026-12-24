@@ -1,0 +1,30 @@
+{
+  "entry": "silicone-mold",
+  "design": "step-beside-a-slant.sc",
+  "params": {
+    "shell_method": "outline",
+    "silicone_wall": 10,
+    "support_style": "block",
+    "pour_diameter": 8,
+    "vents": 0,
+    "keys": false,
+    "doors": false,
+    "pegs": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Stand",
+        "index": 5
+      },
+      {
+        "type": "face",
+        "body": "Stand",
+        "index": 7
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "supported face 2 has too little mold behind it for a backing insert: the insert behind supported face 1 takes the space behind it. Pick this face before that one in Faces needing solid support, leave one of the two out, or turn Backing insert off"
+  }
+}

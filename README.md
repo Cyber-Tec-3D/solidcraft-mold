@@ -326,10 +326,11 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   thinner along that protected band, where the grown layer sits above the nominal support plane.
   A face is refused when that silicone leaves too little mold behind it to cut an insert from (less
   than 15 % of the plate) or a pour hole leaves none: turn **Backing insert** off, use the **Block**
-  style where a boss is in the way, or pick another face. On the **open top** an insert needs thinner
-  silicone over the face (a negative offset), as the opening starts one full layer past it. On the
-  **exposed side** it needs a floor to be cut from, and the **Block** style a floor thicker than the
-  silicone over the face would be; a **Plate** does not fit there.
+  style where a boss is in the way, or pick another face. Inserts are cut in the order the faces are
+  picked: when one takes the whole place of the next, pick that next face first. On the **open top**
+  an insert needs thinner silicone over the face (a negative offset), as the opening starts one full
+  layer past it. On the **exposed side** it needs a floor to be cut from, and the **Block** style a
+  floor thicker than the silicone over the face would be; a **Plate** does not fit there.
   Curved faces always follow the face tightly.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
