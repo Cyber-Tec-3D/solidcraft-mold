@@ -4,7 +4,8 @@
   "params": {
     "body": [
       "Housing"
-    ]
+    ],
+    "walls": "top"
   },
   "expect": {
     "error": "invalid_input",
