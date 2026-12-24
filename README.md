@@ -477,7 +477,7 @@ without force.
   turning the assembly for any other side.
 - **Shell**: **clearance** 0.3 mm (0.1 to 1), **wall** 3 mm (2 to 6), **base thickness** 3 mm,
   **foot flange** 4 mm wider than the base (0 to 20), two opposing 8 mm **finger notches** in the
-  rim, at its middle or the nearest place with a pocket and no pad (`finger_notches` in the reply counts those that were cut), and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
+  rim, at its middle or the nearest place where they go straight through the wall and meet no pad (`finger_notches` in the reply counts those that were cut), and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
   120 mm up; on/off override). The fit follows the silicone's real outer shape with stacked ring
   slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
   The pocket uses a fine grid tied to the clearance (half the clearance or 0.25 mm,

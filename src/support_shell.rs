@@ -55,6 +55,8 @@ const NOTCH_DIAMETER: f64 = 8.0;
 /// Rows along the rim in which a place for the notches is sought, and steps to each side of one.
 const NOTCH_ROWS: usize = 400;
 const NOTCH_STEPS: usize = 8;
+/// Places along the rim that are compared for them, at most.
+const NOTCH_PLACES: usize = 60;
 const RIB_THICKNESS: f64 = 2.5;
 const RIB_SPACING: f64 = 35.0;
 const HEAVY_VOLUME_MM3: f64 = 150_000.0;
@@ -1239,34 +1241,43 @@ struct Notch {
 /// A height band of the wall as it is built: bottom, top, and its outlines with their holes.
 type Wall<'a> = (f64, f64, &'a [(Loop, Vec<Loop>)]);
 
+/// Where the line at `t` on local axis `t_axis` crosses the outlines `loops`, in order.
+fn crossings<'a>(loops: impl Iterator<Item = &'a Loop>, t_axis: usize, t: f64) -> Vec<f64> {
+    let mut hits = Vec::new();
+    for ring in loops {
+        for (k, &p) in ring.iter().enumerate() {
+            let q = ring[(k + 1) % ring.len()];
+            let ((pt, pn), (qt, qn)) = if t_axis == 0 { (p, q) } else { ((p.1, p.0), (q.1, q.0)) };
+            if (pt <= t) != (qt <= t) {
+                hits.push(pn + (t - pt) / (qt - pt) * (qn - pn));
+            }
+        }
+    }
+    hits.sort_by(f64::total_cmp);
+    hits
+}
+
 /// Along the line at `t` on local axis `t_axis`: the wall's outer and inner side on the low end,
 /// and its inner and outer side on the high end. `None` where the line meets no hole.
 fn wall_row(rings: &[(Loop, Vec<Loop>)], t_axis: usize, t: f64) -> Option<[f64; 4]> {
-    let ends = |loops: &mut dyn Iterator<Item = &Loop>| {
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for ring in loops {
-            for (k, &p) in ring.iter().enumerate() {
-                let q = ring[(k + 1) % ring.len()];
-                let ((pt, pn), (qt, qn)) = if t_axis == 0 { (p, q) } else { ((p.1, p.0), (q.1, q.0)) };
-                if (pt <= t) != (qt <= t) {
-                    let n = pn + (t - pt) / (qt - pt) * (qn - pn);
-                    lo = lo.min(n);
-                    hi = hi.max(n);
-                }
-            }
-        }
-        (lo <= hi).then_some((lo, hi))
-    };
-    let outer = ends(&mut rings.iter().map(|r| &r.0))?;
-    let inner = ends(&mut rings.iter().flat_map(|r| &r.1))?;
-    Some([outer.0, inner.0, inner.1, outer.1])
+    let outer = crossings(rings.iter().map(|r| &r.0), t_axis, t);
+    let inner = crossings(rings.iter().flat_map(|r| &r.1), t_axis, t);
+    Some([*outer.first()?, *inner.first()?, *inner.last()?, *outer.last()?])
+}
+
+/// How much wall lies between `start` and `end` on that line.
+fn wall_between(rings: &[(Loop, Vec<Loop>)], t_axis: usize, t: f64, start: f64, end: f64) -> f64 {
+    let sides = crossings(rings.iter().flat_map(|r| std::iter::once(&r.0).chain(&r.1)), t_axis, t);
+    sides.chunks_exact(2).map(|w| (w[1].min(end) - w[0].max(start)).max(0.0)).sum()
 }
 
 /// Where two opposing finger notches go in the rim. `notch_axis` is the local horizontal axis of
 /// the wall normal (0 = end walls normal u, 1 = side walls normal v). They are laid out on the
 /// wall as it is built, `walls` from the floor up, so they open the rim on any outline: from
 /// outside every wall in the notch's height into the pocket, but not into the wall across it.
-/// `pads` are added after the cut and would fill a notch again, so it keeps off them.
+/// `pads` are added after the cut and would fill a notch again, so it keeps off them. Where the
+/// line across the rim runs along a wall (the inside corner of an L, the web of a U) a notch would
+/// take its whole length off, so they go where they take about the least wall.
 fn plan_notches(walls: &[Wall], pads: &[Pad], o: &Options, safety: f64, notch_axis: usize) -> Vec<Notch> {
     let (Some(&(floor_top, ..)), Some(&(_, rim, rings))) = (walls.first(), walls.last()) else { return Vec::new() };
     let t_axis = 1 - notch_axis;
@@ -1290,38 +1301,53 @@ fn plan_notches(walls: &[Wall], pads: &[Pad], o: &Options, safety: f64, notch_ax
             }
         }
     }
-    // The one with room for the widest notch and, of those, the nearest to the middle: two prongs
-    // have none there.
+    // Those with room for the widest notch: two prongs have none in the middle.
     let radius_in = |s: &(f64, f64)| full.min((s.1 - s.0 - 2.0 * o.clearance - 2.0) / 2.0);
-    let off = |s: &(f64, f64)| (s.0 - middle).max(middle - s.1).max(0.0);
-    let best = stretches.into_iter().min_by(|a, b| radius_in(b).total_cmp(&radius_in(a)).then(off(a).total_cmp(&off(b))));
-    let Some((a, b)) = best else { return Vec::new() };
-    let radius = radius_in(&(a, b));
+    let radius = stretches.iter().map(radius_in).fold(0.0, f64::max);
     if radius < 1.0 {
         return Vec::new();
     }
-    let along = middle.clamp(a + radius, b - radius);
-    let Some(centre) = row(along) else { return Vec::new() };
     let below: Vec<&Wall> = walls.iter().filter(|w| w.1 > rim - radius).collect();
     let past = o.clearance + safety + 2.0;
-    // One end, seen with its wall on the low side: `side` turns a row round for the other one.
-    let cut = |side: &dyn Fn([f64; 4]) -> [f64; 4]| -> (f64, f64) {
-        let [mut outside, mut inside, mut across, _] = side(centre);
-        for way in [-1.0, 1.0] {
-            // On along the wall for as long as it is the same one.
-            let mut last = side(centre);
-            for k in 1..=NOTCH_STEPS {
-                let t = along + way * radius * k as f64 / NOTCH_STEPS as f64;
-                let Some(next) = row(t).map(side).filter(|n| n[0] <= last[1] && n[1] >= last[0]) else { break };
-                (inside, across) = (inside.max(next[1]), across.min(next[2]));
-                outside = below.iter().filter_map(|w| wall_row(w.2, t_axis, t).map(side)).filter(|n| n[0] <= next[1]).fold(outside, |out, n| out.min(n[0]));
-                last = next;
+    let steps = NOTCH_STEPS as i32;
+    let offset = |k: i32| radius * k as f64 / NOTCH_STEPS as f64;
+    let place = |along: f64| -> Option<(f64, Vec<Notch>)> {
+        let centre = row(along)?;
+        // One end, seen with its wall on the low side: `side` turns a row round for the other one.
+        let cut = |side: &dyn Fn([f64; 4]) -> [f64; 4]| -> (f64, f64) {
+            let [mut outside, mut inside, mut across, _] = side(centre);
+            for way in [-1, 1] {
+                // On along the wall for as long as it is the same one: its inside goes on without
+                // a jump, which a slope up to 76 degrees does.
+                let mut last = side(centre);
+                for k in 1..=steps {
+                    let t = along + offset(way * k);
+                    let same = |n: &[f64; 4]| n[0] <= last[1] && n[1] >= last[0] && n[1] - last[1] <= 4.0 * offset(1);
+                    let Some(next) = row(t).map(side).filter(same) else { break };
+                    (inside, across) = (inside.max(next[1]), across.min(next[2]));
+                    outside = below.iter().filter_map(|w| wall_row(w.2, t_axis, t).map(side)).filter(|n| n[0] <= next[1]).fold(outside, |out, n| out.min(n[0]));
+                    last = next;
+                }
             }
-        }
-        (outside - past, (inside + 0.5).min(across).max(side(centre)[1] + 0.2))
+            (outside - past, (inside + 0.5).min(across).max(side(centre)[1] + 0.2))
+        };
+        let (low, high) = (cut(&|r| r), cut(&|r| [-r[3], -r[2], -r[1], -r[0]]));
+        let notches = vec![Notch { radius, along, start: low.0, end: low.1 }, Notch { radius, along, start: -high.1, end: -high.0 }];
+        let taken = |n: &Notch| (-steps..=steps).map(|k| wall_between(rings, t_axis, along + 0.95 * offset(k), n.start, n.end)).fold(0.0, f64::max);
+        Some((notches.iter().map(taken).fold(0.0, f64::max), notches))
     };
-    let (low, high) = (cut(&|r| r), cut(&|r| [-r[3], -r[2], -r[1], -r[0]]));
-    vec![Notch { radius, along, start: low.0, end: low.1 }, Notch { radius, along, start: -high.1, end: -high.0 }]
+    // In each stretch its place nearest to the middle, and others evenly along it.
+    let mut places: Vec<(f64, Vec<Notch>)> = Vec::new();
+    let apart = ((hi - lo) / NOTCH_PLACES as f64).max(radius / 4.0);
+    for (a, b) in stretches.into_iter().filter(|s| radius_in(s) > radius - 1e-9) {
+        let (a, b) = (a + radius, (b - radius).max(a + radius));
+        let n = ((b - a) / apart).ceil() as usize;
+        places.extend(place(middle.clamp(a, b)));
+        places.extend((0..=n).filter_map(|k| place(a + (b - a) * k as f64 / n.max(1) as f64)));
+    }
+    let least = places.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let off = |p: &(f64, Vec<Notch>)| (p.1[0].along - middle).abs();
+    places.into_iter().filter(|p| p.0 <= 1.3 * least + 1.0).min_by(|a, b| off(a).total_cmp(&off(b))).map_or(Vec::new(), |p| p.1)
 }
 
 /// Cuts the notches in the rim: how many of them took something off the shell.
@@ -1415,8 +1441,7 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
         }
         let s_axis = s_local;
         let t = 1 - s_local;
-        // The clearance counts beside, above and below a pad too, so look that much further.
-        let s_win = (s_mid - pad_half - o.clearance, s_mid + pad_half + o.clearance);
+        let s_win = (s_mid - pad_half, s_mid + pad_half);
         let bands = ring_bands(bottom + o.base_thickness, rim, o.outline_density.slabs());
         let pocket_reach = o.clearance + outline::LAYER_PAD_CELLS * inner_cell(&bounds, o.clearance);
         let mut key_w = [rim - 0.5 - pad_h, rim - 0.5];
@@ -1435,6 +1460,8 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
             }
         }
         let zone_span = |w_band: [f64; 2], sign: f64| -> (f64, f64) {
+            // The clearance counts above and below a pad too, so look that much further. Not beside
+            // it: a half can't slide off past silicone that stands out there.
             let w = (w_band[0] - o.clearance, w_band[1] + o.clearance);
             let (mut t_lo, mut t_hi) = material_extent(mesh, s_axis, 2, t, s_win, w).unwrap_or((bounds.min[t], bounds.max[t]));
             if let Some(side) = wall_side(mesh, &bands, pocket_reach, w, s_axis, t, s_win, sign) {
@@ -1919,11 +1946,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         ribs_added = add_ribs(dir, &shell, local_bounds, o, &local_mesh, built.bottom, built.rim)?;
     }
     let notches_added = if o.notch {
+        // A rib in front of a notch comes off with it.
+        let safety = ref_safety + if ribs_on { pad_offsets(local_bounds, o).1 } else { 0.0 };
         let walls: Vec<Wall> = match &plan {
             BuildPlan::Outline { slabs, .. } => slabs.iter().map(|s| (s.w0, s.w1, &s.rings[..])).collect(),
             BuildPlan::Silhouette { pairs, .. } => vec![(built.floor_top, built.rim, &pairs[..])],
         };
-        cut_notches(dir, &shell, &plan_notches(&walls, chosen_split.as_ref().map_or(&[], |(_, sp)| &sp.pads), o, ref_safety, notch_axis), built.rim, notch_axis)?
+        cut_notches(dir, &shell, &plan_notches(&walls, chosen_split.as_ref().map_or(&[], |(_, sp)| &sp.pads), o, safety, notch_axis), built.rim, notch_axis)?
     } else {
         0
     };
@@ -2643,12 +2672,10 @@ mod tests {
     #[test]
     fn pads_keep_the_clearance_from_silicone_beside_above_and_below_them() {
         type Boxes = Vec<([f64; 3], [f64; 3])>;
-        let shapes: [(&str, Boxes, Value); 4] = [
+        let shapes: [(&str, Boxes, Value); 3] = [
             // A step 0.05 mm beside where the pad ends.
             ("beside", vec![([0.0; 3], [60.0, 20.0, 30.0]), ([36.05, 0.0, 0.0], [23.95, 40.0, 30.0])], json!({"fit": "split", "split_pull": "Z"})),
             ("beside, off centre", vec![([0.0; 3], [68.0, 20.0, 10.5]), ([0.0; 3], [60.0, 20.0, 110.0]), ([40.05, 0.0, 0.0], [19.95, 40.0, 110.0])], json!({"fit": "split", "split_pull": "Z", "bolt_ears": false})),
-            // The same along the pull of a split across.
-            ("beside, across", vec![([0.0; 3], [60.0, 20.0, 30.0]), ([20.0, 0.0, 0.0], [3.9, 20.2, 30.0])], json!({"fit": "split", "split_pull": "X"})),
             // A step 0.05 mm under the key pad.
             ("below", vec![([0.0; 3], [60.0, 60.0, 90.45]), ([0.0, 25.0, 0.0], [60.0, 10.0, 100.0])], json!({"fit": "split", "split_pull": "X"})),
         ];
@@ -2762,6 +2789,80 @@ mod tests {
         let plate = crate::mesh::tests::cuboid([-10.0, -1.5, 0.0], [10.0, 1.5, 10.0]);
         let points = plate.points.iter().map(|p| [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos, p[2]]).collect();
         assert_open("plate", &Mesh { points, ..plate }, 0);
+    }
+
+    /// The most wall a notch takes along one line across it: about a wall's thickness, not its length.
+    fn longest_cut(slabs: &[RingSlab], notch: &Notch, notch_axis: usize) -> f64 {
+        let mut longest = 0.0f64;
+        for k in -19..=19 {
+            let t = notch.along + notch.radius * k as f64 / 20.0;
+            let mut hits: Vec<f64> = Vec::new();
+            for ring in slabs.last().unwrap().rings.iter().flat_map(|r| std::iter::once(&r.0).chain(&r.1)) {
+                for (i, &p) in ring.iter().enumerate() {
+                    let q = ring[(i + 1) % ring.len()];
+                    let ((pt, pn), (qt, qn)) = if notch_axis == 1 { (p, q) } else { ((p.1, p.0), (q.1, q.0)) };
+                    if (pt <= t) != (qt <= t) {
+                        hits.push(pn + (t - pt) / (qt - pt) * (qn - pn));
+                    }
+                }
+            }
+            hits.sort_by(f64::total_cmp);
+            let cut: f64 = hits.chunks_exact(2).map(|w| (w[1].min(notch.end) - w[0].max(notch.start)).max(0.0)).sum();
+            longest = longest.max(cut);
+        }
+        longest
+    }
+
+    #[test]
+    fn a_finger_notch_goes_through_a_wall_and_not_along_it() {
+        type Boxes = Vec<([f64; 3], [f64; 3])>;
+        // In each of these the middle of the rim, one way or the other, is in a wall beside a pocket.
+        let teeth = [0.0, 10.0, 20.0, 30.0, 40.0].map(|x| ([x, 0.0, 0.0], [5.0, 40.0, 30.0]));
+        let shapes: [(&str, Boxes); 6] = [
+            // Every place on the teeth's side is narrower than a notch.
+            ("comb", teeth.into_iter().chain([([0.0, 30.0, 0.0], [45.0, 10.0, 30.0])]).collect()),
+            ("L", vec![([0.0; 3], [20.0, 42.0, 30.0]), ([0.0, 30.0, 0.0], [44.0, 12.0, 30.0])]),
+            ("two posts", vec![([0.0; 3], [75.0, 60.0, 12.0]), ([5.0, 5.0, 0.0], [30.0, 20.0, 60.0]), ([30.0, 35.0, 0.0], [40.0, 20.0, 60.0])]),
+            ("U, 10 mm apart", vec![([0.0; 3], [20.0, 45.0, 30.0]), ([30.0, 0.0, 0.0], [20.0, 45.0, 30.0]), ([0.0, 45.0, 0.0], [50.0, 10.0, 30.0])]),
+            ("U, 8 mm apart", vec![([0.0; 3], [20.0, 45.0, 30.0]), ([28.0, 0.0, 0.0], [20.0, 45.0, 30.0]), ([0.0, 45.0, 0.0], [48.0, 10.0, 30.0])]),
+            ("fins", vec![([0.0, 19.0, 0.0], [40.0, 2.0, 30.0]), ([19.0, 0.0, 0.0], [2.0, 40.0, 30.0])]),
+        ];
+        for (name, boxes) in shapes {
+            for notch_axis in [0, 1] {
+                let (slabs, cuts) = notched(&boxes_of(&boxes), notch_axis);
+                assert_eq!(cuts.len(), 2, "{name}, axis {notch_axis}");
+                for c in &cuts {
+                    let cut = longest_cut(&slabs, c, notch_axis);
+                    assert!(cut < 8.0, "{name}, axis {notch_axis}: the notch at {} takes {cut} mm of wall", c.along);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn finger_notches_start_outside_the_lower_rings_and_go_to_the_middle() {
+        // The wall comes out 0.75 mm for every mm down.
+        let (slabs, cuts) = notched(&turned(&[(50.0, 0.0), (3.0, 20.0)], 40), 0);
+        for s in slabs.iter().filter(|s| s.w1 > 20.0 - cuts[0].radius + 1e-9) {
+            let out = wall_row(&s.rings, 1, cuts[0].along).unwrap();
+            assert!(cuts[0].start < out[0] && cuts[1].end > out[3], "{}..{} does not clear {out:?}", cuts[0].start, cuts[1].end);
+        }
+        // Three equal posts in a row: the middle one gets the notches, in its own middle.
+        let post = |x: f64| ([x, 0.0, 0.0], [20.0, 20.0, 40.0]);
+        let (_, cuts) = notched(&boxes_of(&[([0.0; 3], [110.0, 20.0, 10.0]), post(0.0), post(40.0), post(90.0)]), 1);
+        assert!((cuts[0].along - 55.0).abs() < 1.0, "at {}", cuts[0].along);
+    }
+
+    #[test]
+    fn pads_follow_the_rings_of_the_asked_density() {
+        // Top band from z 379.985 at standard density and from 387.491 at high, with a pocket that
+        // reaches 0.5375 further down: the step at 386.9 is out of reach of the second only.
+        let mesh = boxes_of(&[([0.0; 3], [60.0, 60.0, 386.9]), ([0.0, 25.0, 0.0], [60.0, 10.0, 400.0])]);
+        for (density, side) in [("standard", 60.0), ("high", 35.0)] {
+            let pads = pads_of(&mesh, json!({"fit": "split", "split_pull": "X", "outline_density": density}));
+            let gaps: Vec<f64> = pads.iter().filter(|p| p.lo[2] > 300.0 && p.lo[1] > 30.0).map(|p| p.lo[1] - side).collect();
+            assert!(gaps.len() == 1 && gaps[0] > 0.3 && gaps[0] < 3.3, "{density}: {gaps:?}");
+        }
     }
 
     #[test]
