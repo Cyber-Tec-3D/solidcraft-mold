@@ -69,6 +69,53 @@ pub fn tap_depth(d: f64) -> f64 {
 
 /// The two plates round the inserts' block `blk`, meeting at `level`. Refused: the field to
 /// change and why.
+/// The holder's sizes to fit a press (#43): its length and width the largest mold the press takes
+/// across its clamp (a platen press's mold size; a vise press's largest mold, the side along the
+/// clamp the one the holder's plates stack up along, chosen for the largest footprint). The other
+/// sizes are `s`'s. Refused, with the field to point at: a press whose largest mold is not known,
+/// one too short along the clamp for the plates, or too small for the inserts and guide pins.
+pub fn fit_press(blk: &Bounds, level: f64, s: &Sizes, press: &crate::press::Press) -> Result<Sizes, (&'static str, String)> {
+    let worked_out = plan(blk, level, &Sizes { length: 0.0, width: 0.0, ..*s })?;
+    let stack = worked_out.a.max[2].max(worked_out.b.max[2]) - worked_out.a.min[2].min(worked_out.b.min[2]);
+    let name = press.name;
+    let (big, small) = if let Some([x, y]) = press.plan {
+        (x.max(y), x.min(y))
+    } else if let Some(sides) = press.largest {
+        // Each side in turn along the clamp, if the plates fit along it: the largest footprint.
+        let best = (0..3)
+            .filter(|&k| sides[k] + crate::press::TOL >= stack)
+            .map(|k| {
+                let (p, q) = (sides[(k + 1) % 3], sides[(k + 2) % 3]);
+                (p.max(q), p.min(q))
+            })
+            .max_by(|a, b| (a.0 * a.1).total_cmp(&(b.0 * b.1)));
+        match best {
+            Some(f) => f,
+            None => {
+                return Err((
+                    "holder_size",
+                    format!(
+                        "the holder's plates stack {} mm along the clamp, and the largest mold the {name} takes is {} x {} x {} mm: make the holder's back or the inserts thinner, or give the holder's size",
+                        round(stack),
+                        round(sides[0]),
+                        round(sides[1]),
+                        round(sides[2])
+                    ),
+                ));
+            }
+        }
+    } else {
+        return Err(("holder_size", format!("the largest mold the {name} takes is not known: give the holder's length and width instead")));
+    };
+    // The longer side along the inserts' longer side.
+    let (length, width) = if blk.size(0) >= blk.size(1) { (big, small) } else { (small, big) };
+    let fitted = Sizes { length, width, ..*s };
+    plan(blk, level, &fitted).map_err(|(field, e)| {
+        (if field == "holder_length" { "holder_size" } else { field }, format!("{e}; the {name} takes a holder of {} x {} mm at most", round(length), round(width)))
+    })?;
+    Ok(fitted)
+}
+
 pub fn plan(blk: &Bounds, level: f64, s: &Sizes) -> Result<Plan, (&'static str, String)> {
     let need = 2.0 * (s.guide + 6.0);
     let (bu, bv) = (blk.size(0) + 2.0 * s.clearance, blk.size(1) + 2.0 * s.clearance);
@@ -386,6 +433,37 @@ mod tests {
 
     fn blk() -> Bounds {
         Bounds { min: [-50.0, -40.0, -20.0], max: [50.0, 40.0, 25.0] }
+    }
+
+    #[test]
+    fn a_holder_sized_to_fit_the_press() {
+        // The plates stack 65 mm along the clamp (35 above the parting, 30 below).
+        // A platen press: its mold size, the longer side along the inserts' longer side.
+        let morgan = crate::press::listed("morgan-mrg-c1a").unwrap();
+        let s = fit_press(&blk(), 0.0, &sizes(), &morgan).unwrap();
+        assert!((s.length - 11.0 * 25.4).abs() < 1e-9 && (s.width - 8.0 * 25.4).abs() < 1e-9, "{s:?}");
+        assert_eq!((s.wall, s.back, s.guide), (15.0, 10.0, 6.0));
+        // A vise press, 8 x 5 x 5 in: a 5 in side along the clamp, 8 x 5 across.
+        let lns = crate::press::listed("lns-150a").unwrap();
+        let s = fit_press(&blk(), 0.0, &sizes(), &lns).unwrap();
+        assert!((s.length - 8.0 * 25.4).abs() < 1e-9 && (s.width - 5.0 * 25.4).abs() < 1e-9, "{s:?}");
+        // Too small for these inserts: says the size needed and the press's.
+        let galomb = crate::press::listed("galomb-b-100").unwrap();
+        let e = fit_press(&blk(), 0.0, &sizes(), &galomb).unwrap_err();
+        assert_eq!(e.0, "holder_size");
+        assert!(e.1.contains("must be at least") && e.1.contains("takes a holder of 101.6 x 63.5 mm at most"), "{}", e.1);
+        // The plates longer than any side of the press's largest mold.
+        let tall = Bounds { min: [-20.0, -20.0, -60.0], max: [20.0, 20.0, 60.0] };
+        let e = fit_press(&tall, 0.0, &sizes(), &galomb).unwrap_err();
+        assert!(e.1.contains("stack 140 mm along the clamp"), "{}", e.1);
+    }
+
+    #[test]
+    fn a_press_whose_largest_mold_is_not_known_cannot_size_the_holder() {
+        let typed = crate::press::read(&serde_json::json!({"press": "typed", "press_shot": 5})).unwrap().unwrap();
+        let e = fit_press(&blk(), 0.0, &sizes(), &typed).unwrap_err();
+        assert_eq!(e.0, "holder_size");
+        assert!(e.1.contains("not known"), "{}", e.1);
     }
 
     #[test]

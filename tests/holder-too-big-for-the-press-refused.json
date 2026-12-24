@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "holder_size": "press",
+    "press": "galomb-b-100"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "the Galomb B-100 takes a holder of 101.6 x 66.802 mm at most"
+  }
+}

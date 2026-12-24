@@ -1,0 +1,26 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "holder_size": "press",
+    "press": "lns-150a"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "holder": {
+          "size_mm": [
+            203.2,
+            127.0,
+            62.06
+          ]
+        }
+      }
+    }
+  }
+}

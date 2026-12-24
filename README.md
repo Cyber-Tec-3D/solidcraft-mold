@@ -155,7 +155,9 @@ The mesh can be in a component, turned or moved any way, and that component can 
   inserts (3D-printed, say) change from part to part. The inserts stand a little proud at the
   parting so the press clamps on them; the pockets have corner reliefs for the cutter that mills
   them, and room round each insert for a printed one's tolerance if you give it. The plates' size
-  is worked out, or yours (your press's mold size). The sprue and the press's seats are in the A
+  is worked out round the inserts, or yours, or **fits the press** chosen under Press: a platen
+  press's mold size, or a vise press's largest mold (the side along the clamp the plates stack
+  up along), refused with the size needed when the inserts don't fit in it. The sprue and the press's seats are in the A
   plate; bolts, ejector pins and cooling lines go on through; guide pins join the plates, one off
   the pattern; each insert is held by two screws from the back, and pry slots part the plates.
   What you print the inserts in is up to you. Not yet with side actions.
