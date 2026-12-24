@@ -28,6 +28,7 @@
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
 mod base;
+mod binder;
 mod blow;
 mod casting;
 mod color;
@@ -46,6 +47,7 @@ mod outline;
 mod parting;
 mod plan;
 mod ports;
+mod pourbox;
 mod press;
 mod sandcore;
 mod shell;
@@ -55,6 +57,7 @@ mod silicone_mold;
 mod slots;
 mod support_shell;
 mod survey;
+mod two_blocks;
 
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;

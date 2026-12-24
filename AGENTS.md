@@ -27,16 +27,21 @@ No host calls, unit tested natively:
 - `src/base.rs`: the mold base's plates and pins.
 - `src/press.rs`: the presses in the list (each number with its source, unknown left out), typed
   sizes, and the check of a mold against a press.
+- `src/two_blocks.rs` (`plan`): two plain blocks for a hand press, laid out with the feed in the
+  parting, and their sizes to saw and drill (`cut` cuts them, `refuse_undercuts` checks the part).
 - `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and
   screw places for inserts in a press frame (`make` cuts them).
 - `src/core_block.rs` (`plan`, `screw_places`): the changeable core's block, flange, pocket and
   screws (`make` cuts them and the variants' blocks).
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
-  outlines, simplification).
+  outlines, simplification, and the projected-prism outlines for the pour box).
+- `src/pourbox.rs`: the pour box's shape choices and right-handed face-down frame (which side is
+  down, which way is up, and local/world box mapping).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
 - `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
+- `src/binder.rs`: the sand core's binder, the amounts to weigh and its job sheet.
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
 - `src/support_shell.rs`: the support shell for a finished silicone (edge-marked filled slice
@@ -98,6 +103,12 @@ in batches (the CLI takes at most 256 cases from one package). It runs them insi
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open.
+
+## The manifest's size
+
+SolidCraft refuses a `plugin.json` over 128 KiB. The build writes the package's copy without its
+indentation (`scripts/build.sh` says its size, and warns over 90%); the repo's copy stays
+indented to read and edit. Keep field descriptions to what someone filling the dialog needs.
 
 ## Rules
 

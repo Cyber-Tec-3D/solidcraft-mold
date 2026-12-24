@@ -1,0 +1,18 @@
+{
+  "entry": "injection-mold",
+  "design": "ball.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "ejector_pins": 0,
+        "notes": [
+          "0 of 4 ejector pins: each needs a level place 5 mm across under the part, and it has none: its underside is round, sloped or too narrow; thinner pins may fit"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

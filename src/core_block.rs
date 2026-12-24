@@ -159,6 +159,12 @@ pub fn overlaps(a: &Bounds, b: &Bounds) -> bool {
     a.min[0] < b.max[0] && b.min[0] < a.max[0] && a.min[1] < b.max[1] && b.min[1] < a.max[1]
 }
 
+/// Whether a round hole of diameter `d` at (u, v) meets the box `b`, seen along the pull.
+fn meets(b: &Bounds, (u, v): (f64, f64), d: f64) -> bool {
+    let (x, y) = (u - u.clamp(b.min[0], b.max[0]), v - v.clamp(b.min[1], b.max[1]));
+    x * x + y * y < d * d / 4.0
+}
+
 /// A world box from a local one.
 fn world_box(f: Frame, b: &Bounds) -> ([f64; 3], [f64; 3]) {
     let (c0, c1) = (f.world(b.min[0], b.min[1], b.min[2]), f.world(b.max[0], b.max[1], b.max[2]));
@@ -326,7 +332,8 @@ pub fn make(c: &Ctx, variants: &[String], notes: &mut Vec<String>) -> Result<(St
     let block = host::rename(&block, "Core block")?;
     host::colour(&block, BLOCK_COLOUR)?;
 
-    // The variants: the region's box less each variant, the pins and tapping holes cut again.
+    // The variants: the region's box less each variant, the pins and tapping holes cut again (a
+    // pin beside the block can still go through its flange, which reaches past it all round).
     let mut made: Vec<String> = Vec::new();
     let step_u = p.counterbore.size(0) + 10.0;
     for (i, v) in variants.iter().enumerate() {
@@ -336,7 +343,7 @@ pub fn make(c: &Ctx, variants: &[String], notes: &mut Vec<String>) -> Result<(St
             run("solid.scale", json!({"bodies": [shape], "factor": c.factor, "origin": c.centre}))?;
         }
         host::cut(&body, &[&shape])?;
-        for &(u, w) in c.pins.iter().filter(|&&(u, w)| u > p.pocket.min[0] && u < p.pocket.max[0] && w > p.pocket.min[1] && w < p.pocket.max[1]) {
+        for &(u, w) in c.pins.iter().filter(|&&at| meets(&p.flange, at, c.pin_d)) {
             run("solid.cylinder", json!({
                 "diameter": c.pin_d, "height": c.level + 1.0 - (back - 1.0), "base": f.world(u, w, back - 1.0), "axis": f.axis_name(),
                 "operation": "cut", "targets": [body]
@@ -401,6 +408,15 @@ mod tests {
         assert!((p.counterbore.max[0] - 16.05).abs() < 1e-9);
         assert_eq!(p.counterbore.max[2], p.flange.max[2]);
         assert_eq!(p.screws.len(), 2);
+    }
+
+    #[test]
+    fn a_pin_meets_the_flange_where_any_of_its_circle_does() {
+        // The flange: u -13 to 16, v -11 to 11.
+        let p = plan(&region(), &blk(), 5.0, -6.0, &sizes()).unwrap();
+        for (at, hit) in [((0.0, 0.0), true), ((-12.0, 0.0), true), ((0.0, 12.4), true), ((0.0, 12.6), false), ((17.0, 12.0), true), ((17.1, 12.1), false)] {
+            assert_eq!(meets(&p.flange, at, 3.0), hit, "{at:?}");
+        }
     }
 
     #[test]

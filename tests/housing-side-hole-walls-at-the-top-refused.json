@@ -1,0 +1,14 @@
+{
+  "entry": "injection-mold",
+  "design": "housing-side-hole-sloped-wall.sc",
+  "params": {
+    "body": [
+      "Housing"
+    ],
+    "walls": "top"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "runs through a hole in the part's side"
+  }
+}

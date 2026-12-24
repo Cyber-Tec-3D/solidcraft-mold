@@ -1,0 +1,33 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "holder_size": "press",
+    "press": "morgan-mrg-c1a"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "holder": {
+          "size_mm": [
+            279.4,
+            203.2,
+            62.06
+          ],
+          "pocket_mm": [
+            120.0,
+            70.0
+          ]
+        }
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

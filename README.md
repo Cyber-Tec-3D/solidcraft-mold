@@ -94,7 +94,10 @@ The mesh can be in a component, turned or moved any way, and that component can 
   insert's edge; inside the part it goes through the part's own material, and across a hole as a
   shut-off. **Split vertical walls** along their middle, or at their bottom edge (a lid open
   underneath: the line goes round the rim, not across its side) or top edge. Or choose a flat
-  parting.
+  parting. Where the part reaches out only at a sharp edge at its very bottom or top (a side
+  sloping out to its base), the line runs 0.25 mm in from that edge, not on it. Where the surface would run through a hole in the part's side and leave a loose
+  piece of mold in it, the run is refused and says where: a flat parting through the hole's
+  middle, or at the widest, with side actions, makes it.
 - **Several cavities**: 2 to 8 copies of the part in two columns (an odd count leaves the last row half full), fed from one sprue in the
   middle by runners along each row and a cross runner between the columns, each gated on its -v
   side. With a parting that follows the outline, each cavity sits in a pocket that follows its
@@ -111,7 +114,9 @@ The mesh can be in a component, turned or moved any way, and that component can 
   sprue** into its top. The keys go on the other three sides.
 - **Side actions** (slides): where an insert would lock on the part (a hole or a hook in its side),
   a slide is cut out of the inserts: the locked piece and its way out to the mold's side, with a
-  body at least 12 mm square outside the part, sitting on the core at the parting. An **angle
+  body at least 12 mm square outside the part, sitting on the core at the parting. A thin piece
+  of an insert the slide's head leaves at a hole's far end goes into the slide; one that touches
+  no slide is refused, with where it is. An **angle
   pin** hole (15° by default, 5-25°) leans back through it into the cavity insert, so as the
   mold opens the pin drives the slide out; the reply gives the pin's size and how far the mold
   must open. Each slide's outer end slopes back from the parting at 2° more than its pin:
@@ -151,7 +156,9 @@ The mesh can be in a component, turned or moved any way, and that component can 
   inserts (3D-printed, say) change from part to part. The inserts stand a little proud at the
   parting so the press clamps on them; the pockets have corner reliefs for the cutter that mills
   them, and room round each insert for a printed one's tolerance if you give it. The plates' size
-  is worked out, or yours (your press's mold size). The sprue and the press's seats are in the A
+  is worked out round the inserts, or yours, or **fits the press** chosen under Press: a platen
+  press's mold size, or a vise press's largest mold (the side along the clamp the plates stack
+  up along), refused with the size needed when the inserts don't fit in it. The sprue and the press's seats are in the A
   plate; bolts, ejector pins and cooling lines go on through; guide pins join the plates, one off
   the pattern; each insert is held by two screws from the back, and pry slots part the plates.
   What you print the inserts in is up to you. Not yet with side actions.
@@ -174,6 +181,22 @@ The mesh can be in a component, turned or moved any way, and that component can 
   the plastic, which nothing would hold, or one that does not touch the part, is refused. For a
   round insert it checks the boss round it (at least 1.5 times its diameter) and the plastic
   under it (at least a sixth), from DuPont's design guide; no limits are claimed for other shapes.
+- **Two plain blocks** for a hand or bench press whose nozzle meets the parting line: two sawn
+  blocks, parted flat, for one part. The sprue and the runner are half in each block, the gate is in
+  one block, and a vent runs out opposite it. Two holes for loose pins (the alignment keys' sizes)
+  go through both blocks, drilled with the blocks clamped together, and placed so they close one
+  way only; two pry slots are at the other corners. The reply is the sheet to work from: the blocks
+  to saw, in whole millimetres, and every hole and slot measured from one corner, the same in both
+  blocks. With a press picked or typed in, blocks or a shot too big for it are refused with the
+  numbers (a press known by our estimate only gives a hint). The LNS page and the Galomb data sheet
+  don't say which way the vise closes on their largest mold, so blocks that go in one way only are
+  made, but called "may fit", with what to measure. On the Galomb the packing that brings the parting
+  under the nozzle counts too. For the LNS and the EMCO the distance from the backing plate to the
+  nozzle is not known: the reply lists it and says to measure it. Blocks too low for a typed press,
+  or that need more clamp force or opening than it has, are made with a note. A part with undercuts
+  is refused too: there are no side actions, ejector pins, cooling or bolts here. The vent depth
+  (0.02 mm) is our starting value, not from a manual: check it for your plastic. No mold from this
+  has been cut yet.
 - **Shot and press numbers**: the plastic a shot takes (parts and feed, in cm³ and grams from
   the plastic's density), the area it presses on seen along the opening direction, and the force
   to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
@@ -195,19 +218,26 @@ The mesh can be in a component, turned or moved any way, and that component can 
   | EMCO 999 | estimate, from [our drawing of it](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/12#issuecomment-7961486523) |
 
   The LNS, Galomb and EMCO are hand presses whose nozzle meets the parting line from the side, so
-  they can't fill this mold's sprue: the check says so.
+  they can't fill this mold's sprue: the check says so. Turn on **Two plain blocks** for them.
 
   Known limits: the opening checked is the least the mold needs (the part's height or what the
   angle pins need), with nothing added for the sprue, the runners or taking the part out, so give
   your press some extra. On the LNS, Galomb and EMCO the "largest mold" check turns the mold any
-  way, not only the way the vise closes. The shot counts the sprue through the holder's back or
+  way, not only the way the vise closes; two plain blocks are only turned round the sprue, which has
+  to point at the nozzle, and "fit" only if they pass both ways round. The shot counts the sprue through the holder's back or
   the mold base's top clamp plate as far as the deepest seat; a sprue bushing's own bore is not
   counted, and the shot can come out a little over the plastic really used. The Morgans' mold plan
   area is from the maker's general list and their opening stroke is not known. The EMCO numbers
   are our estimate. The shot total outside the press check leaves out the sprue through the holder
   or the top clamp plate.
-- **Ejector pin holes** up through the core to each part's underside, **cooling channels** in
-  both inserts, **shrink allowance** (0.5% by default), **alignment keys** and **bolt holes**.
+- **Ejector pin holes** up through the core to each part's underside, only where a level face is
+  over the whole pin and 1 mm round it (fewer pins, with a note, where there is no room; none
+  under a round or sloped underside). On a part with more than 250 faces, curved edges are read
+  more coarsely: check the pins beside round holes. Under a small lid the cooling channels can
+  leave room only along the middle, so the pins stand nearly in one line: turn cooling off to
+  spread them.
+- **Cooling channels** in both inserts, **shrink allowance** (0.5% by default), **alignment keys**
+  and **bolt holes**.
 - **Checks**, read off the inserts as made: undercuts left (where a side action is needed but
   none could be made) and draft.
 
@@ -217,11 +247,20 @@ design; the inserts keep their own steps.
 
 ## Silicone box
 
+- **Box shape**: **Square** (default) makes a rectangular box round the part's bounding box.
+  **Projected prism** follows the part's outline seen along the face-down axis, grown by the
+  silicone thickness, and extrudes it into a prism-shaped box with the wall outside it. A round
+  or shaped part then takes much less silicone (and wall material) than a square box; a pawn
+  with the default 10 mm thickness, for example, takes 89.1 ml against 108.1 ml.
+- **Face down**: which side of the part sits on the box floor; the box opens the opposite way.
+  `-Z` (bottom) is the default upright orientation; `+Z`, `-X`, `+X`, `-Y` and `+Y` put that
+  side down instead. A projected prism follows the part's shadow along this axis. The part is
+  never moved or turned: the box is built round it in that orientation.
+- **Silicone thickness** round the part (or its projected outline) and over its top; the
+  **box wall** and **floor**; and **split in two** so the box comes off the cured silicone.
 - The part stands **on the floor** (an open-faced mold: its base is where you pour later), or
   **up on a stalk**, so the silicone goes all round (cut it open; the stalk's hole is the pour
   hole).
-- **Silicone thickness** round and over the part, the box's wall and floor, and **split in
-  two** so the box comes off the cured silicone.
 - The result says how much silicone to mix, in ml and grams.
 
 ## Modular box
@@ -504,6 +543,11 @@ the hole.
   before you open the box.
 - The result gives the core's volume and its **length to diameter** between the prints. A long thin
   core can bend or break. The tool has no limit to check this against.
+- **Core hardening**, with CO2 or dried in the air, says which sodium silicate to use: Type N or plain
+  water glass generally does not set with CO2. The result gives the **amounts to weigh** for aluminum
+  and for brass or bronze, 10% spare included, from the core's volume and your **packed sand density**
+  (1.6 g/cm³ by default, our choice), and a **job sheet** with the steps and the safety lines. The help
+  page, [Sand cores: which binder](docs/sand-core-binder.md), has the sources.
 
 ## Shell mold
 

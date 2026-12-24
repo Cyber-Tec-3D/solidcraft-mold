@@ -9,12 +9,14 @@
 //!    to pack the sand, split through the core's axis, with the casting mold's keys and bolt holes;
 //! 5. check on the bodies themselves that the core takes none of the part, and whether the hole's
 //!    wall is whole;
-//! 6. compare each body's volume with the one worked out from the numbers.
+//! 6. compare each body's volume with the one worked out from the numbers;
+//! 7. from the core's volume, what to weigh and the job sheet ([`crate::binder`]).
 //!
 //! The core's own frame: `u` runs along it from its closed end in the box (0) to the open end,
 //! `w` is up as the box opens. The flat faces -w, so neither the box nor a mold parted through the
 //! axis square to `w` locks on it.
 
+use crate::binder::{self, Hardening};
 use crate::casting::{self, flag, num, positive};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
@@ -76,6 +78,9 @@ pub struct Options {
     pub wall: f64,
     pub keys: Option<(f64, f64)>,
     pub bolts: Option<f64>,
+    pub hardening: Hardening,
+    /// Packed sand, g/cm³.
+    pub sand_density: f64,
     pub hide_part: bool,
 }
 
@@ -103,6 +108,8 @@ impl Options {
             wall: positive(p, "wall", 12.0)?,
             keys: casting::keys(p, true, 6.0, 0.2)?,
             bolts: if flag(p, "bolts", true) { Some(positive(p, "bolt_diameter", 3.4)?) } else { None },
+            hardening: Hardening::read(p.get("hardening").and_then(Value::as_str).unwrap_or("co2")).ok_or_else(|| invalid("hardening", "must be co2 or air"))?,
+            sand_density: within("sand_density", binder::SAND_DENSITY, 0.5, 5.0, "g/cm³")?,
             hide_part: flag(p, "hide_part", true),
         })
     }
@@ -795,6 +802,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         notes.push(format!("a taper of {}° takes less than {LEAST_STEP} mm off this core's radius, so the core is made straight", o.taper));
     }
     notes.push("no shrink allowance is added: the core has the hole's size as drawn".into());
+    let sheet = binder::sheet(volumes[0] / 1000.0, o.sand_density, o.hardening, r(slender), p.vent.is_some());
+    notes.push(sheet.note);
     let size = [0, 1, 2].map(|i| r(blk.size(i)));
     Ok(json!({
         "summary": format!(
@@ -817,6 +826,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "keys": key_at.len(),
         "bolt_holes": bolt_holes,
         "vent_diameter_mm": p.vent,
+        "binder": sheet.figures,
+        "job_sheet": sheet.lines,
         "host_calls": host::calls(),
         "notes": notes,
     }))
@@ -1100,7 +1111,7 @@ mod tests {
         assert!(plan(0.67, 5.0, json!({"print_clearance": 0.05, "wall": 12.13})).is_ok());
         // A wall of 9.4004 mm is needed, and 9.4 mm would be refused.
         assert!(refusal(plan(16.0, 60.0, json!({"wall": 5, "key_diameter": 6.0004}))).contains("at least 9.401 mm"));
-        for bad in [json!({"taper": 11}), json!({"print_length": -1}), json!({"print_clearance": 0}), json!({"hole_face": [{"body": "Pipe"}]})] {
+        for bad in [json!({"taper": 11}), json!({"print_length": -1}), json!({"print_clearance": 0}), json!({"hardening": "oven"}), json!({"sand_density": 0}), json!({"hole_face": [{"body": "Pipe"}]})] {
             assert!(Options::read(&bad).is_err(), "{bad}");
         }
     }
