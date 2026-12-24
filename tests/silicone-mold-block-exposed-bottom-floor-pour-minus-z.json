@@ -28,7 +28,8 @@
           ],
           "diameter": 10.0
         },
-        "vents": 2
+        "vents": 2,
+        "notes": []
       }
     },
     "model": {
