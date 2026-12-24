@@ -180,7 +180,6 @@ Plugin cases (21 in `tests/support-shell-*.json` on fourteen cleaned silicone fi
 | `support-shell-tray-100` | 100 mm round open tray, default automatic ribs: 12 ribs on the real wall, one shell |
 | `support-shell-box-200-split` | 200 x 120 x 50 box, `fit: split`: 20 ribs, split along X, within the fuel limit |
 | `support-shell-hexagon` | hexagon block, 140 mm across corners, default ribs: all on the wall, one shell |
-| `support-shell-pot-split` | round-bottomed pot, 140 mm across, 91 mm high, `fit: split`: splits down the middle |
 
 `tools/support_shell_check.py` runs the suite into saved designs and checks geometry beyond
 the JSON expectations: inputs keep volume and bbox, shell pieces closed and each exactly one

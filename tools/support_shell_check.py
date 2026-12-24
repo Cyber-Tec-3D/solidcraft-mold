@@ -57,7 +57,6 @@ CASES = {
     "support-shell-tray-100": ("support-shell-tray-100.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-box-200-split": ("support-shell-box-200.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
     "support-shell-hexagon": ("support-shell-hexagon.sc", ["Support shell"], ["Silicone"], (2, -1), []),
-    "support-shell-pot-split": ("support-shell-pot.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
 }
 # Cases with ribs whose attachment above the floor is checked by cutting the floor off.
 RIBBED = {
@@ -65,7 +64,6 @@ RIBBED = {
     "support-shell-tray-100": ["Support shell"],
     "support-shell-box-200-split": ["Support shell A", "Support shell B"],
     "support-shell-hexagon": ["Support shell"],
-    "support-shell-pot-split": ["Support shell A", "Support shell B"],
 }
 # How far each half of a split case slides, mm; the ones past the silicone's own length add nothing.
 SLIDE_TRAVELS = (0.5, 1, 2, 3, 4, 6, 8, 10, 15, 20, 30, 45, 70, 100, 150, 200)

@@ -2020,14 +2020,22 @@ mod tests {
 
     #[test]
     fn round_bottomed_pots_split_down_the_middle_at_every_size() {
-        for d in [100.0f64, 140.0, 150.0, 160.0, 220.0] {
-            let r = d / 2.0;
+        // Each ring of facets is turned a little against the one below, as in SolidCraft's own
+        // meshes, so slices that should be alike differ by a cell. A check whose tolerance was
+        // under one cell refused all of these from 140 mm up.
+        for d in [100.0f64, 130.0, 140.0, 150.0, 160.0, 220.0] {
+            let (r, sides) = (d / 2.0, 48);
             let mut outline: Vec<(f64, f64)> = (1..=16)
                 .map(|k| k as f64 / 16.0 * std::f64::consts::FRAC_PI_2)
                 .map(|a| (r * a.sin(), r - r * a.cos()))
                 .collect();
             outline.push((r, 0.65 * d));
-            let c = split_of(&turned(&outline, 48), json!({})).unwrap().unwrap_or_else(|| panic!("a {d} mm pot splits"));
+            let mut pot = turned(&outline, sides);
+            for (k, p) in pot.points.iter_mut().enumerate() {
+                let (sin, cos) = ((k / sides) as f64 * 0.37 * std::f64::consts::TAU / sides as f64).sin_cos();
+                *p = [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos, p[2]];
+            }
+            let c = split_of(&pot, json!({})).unwrap().unwrap_or_else(|| panic!("a {d} mm pot splits"));
             assert!(c.local_axis < 2 && c.balance < 0.02, "{d} mm: axis {} at {}", c.local_axis, c.plane);
         }
     }
