@@ -253,21 +253,34 @@ design; the inserts keep their own steps.
 
 ## Silicone box
 
-- **Box shape**: **Square** (default) makes a rectangular box round the part's bounding box.
-  **Projected prism** follows the part's outline seen along the face-down axis, grown by the
-  silicone thickness, and extrudes it into a prism-shaped box with the wall outside it. A round
-  or shaped part then takes much less silicone (and wall material) than a square box; a pawn
-  with the default 10 mm thickness, for example, takes 89.1 ml against 108.1 ml.
-- **Face down**: which side of the part sits on the box floor; the box opens the opposite way.
+- **Box shape**: **Square** (default, the simple choice) makes a rectangular box round the part's
+  bounding box. **Projected prism** follows the part's outline seen along the face-down axis, grown
+  by the silicone thickness, and extrudes it into a prism-shaped box with the wall outside it. A
+  round or shaped part takes less silicone than a square box; a boxy or rectangular part may use
+  about the same or more, and the wall material is nearly the same either way. A pawn with the
+  default 10 mm thickness, for example, takes 89.1 ml of silicone as a prism against 108.1 ml as
+  a square.
+- **Face down**: the side of the part that rests on the box floor; the box opens the opposite way.
   `-Z` (bottom) is the default upright orientation; `+Z`, `-X`, `+X`, `-Y` and `+Y` put that
   side down instead. A projected prism follows the part's shadow along this axis. The part is
-  never moved or turned: the box is built round it in that orientation.
-- **Silicone thickness** round the part (or its projected outline) and over its top; the
-  **box wall** and **floor**; and **split in two** so the box comes off the cured silicone.
+  never moved or rotated: the box is built round it in that orientation.
+- **Silicone thickness** is between the part and the box walls (all round the projected outline
+  for Projected prism) and past the part's highest point toward the open side, away from the
+  face-down floor; the **box wall** sits outside the silicone, with the **box floor** and
+  **split in two** so the box comes off the cured silicone.
 - The part stands **on the floor** (an open-faced mold: its base is where you pour later), or
   **up on a stalk**, so the silicone goes all round (cut it open; the stalk's hole is the pour
   hole).
-- The result says how much silicone to mix, in ml and grams.
+- **Reply**: `shape` and `face_down` as chosen; `silicone_thickness_mm` is the requested
+  thickness, and `prism_grid_mm` (Projected prism only; null for Square) is the grid cell used to
+  trace it; `inside_mm` gives the extents across the floor's two axes and the depth along the
+  up/open axis (for Projected prism these are the outline's extents, not a full rectangle), and
+  `inside_area_mm2` is the area across the floor; `fill_axis` is the X, Y or Z coordinate axis
+  running up, and `fill_to` is the signed world coordinate of the fill plane on that axis (with
+  `+Z` face down, up is -Z, so `fill_to` is a negative Z value). The reply also says how much
+  silicone to mix, in ml and grams. The prism trace is conservative: the silicone and wall are at
+  least what you asked for, and filled narrow gaps or concave corners can add material beyond the
+  nominal thickness.
 
 ## Modular box
 
@@ -618,6 +631,19 @@ with the settings and the numbers to expect.
 
 ## Limits
 
+- Silicone box, **Projected prism**: separate projected outlines are refused before editing,
+  because they would make disconnected boxes; choose Square, or orient or join the part so it
+  projects to one outline.
+- The prism is traced on a grid: the silicone and wall are at least what you asked for, and
+  filled narrow gaps or concave corners can add material beyond the nominal thickness. If the
+  part is too large for the grid (a cell over a quarter of Silicone thickness or over 2/5 of Box
+  wall), the refusal names the limit: choose Square, or increase Silicone thickness if the
+  silicone limit was hit, increase Box wall (or reduce Silicone thickness) if the wall limit was
+  hit, or both if both were.
+- Gaps narrower than Box wall between cavities are closed into one cavity, so no thin webs are
+  left.
+- A body with many separate outlines whose prism would exceed the run's 256 host calls is refused
+  before editing: choose Square or simplify the part.
 - The modular box uses one kit per layer (each layer needs its own four corners) and the blocks
   go in pairs: one layer of the BBDINO kit makes sides of up to 177.2 mm square (or longer
   rectangles), so a bigger part is refused with what to do instead. The walls are plain bodies of
