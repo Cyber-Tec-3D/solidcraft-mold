@@ -1813,7 +1813,7 @@
             "support_footprint": {
               "type": "string",
               "title": "Reinforcement footprint",
-              "description": "Tight: the insert follows the real outline of the supported face (like a symbol shape), making full contact with the silicone. Plate: a rectangular insert whose face is the bounding rectangle around the face, giving a flat rectangular backing plate trimmed against the mold/silicone. Curved faces always follow the face tightly.",
+              "description": "Tight: follow the real outline of the supported face (like a symbol shape). Rectangular: the bounding rectangle round the face. It shapes the backing insert; without one, it is where the extra silicone goes, and Rectangular then needs a change above 0. Curved faces always follow the face tightly.",
               "default": "tight",
               "oneOf": [
                 {
@@ -1822,14 +1822,10 @@
                 },
                 {
                   "const": "plate",
-                  "title": "Rectangular plate"
+                  "title": "Rectangular"
                 }
               ],
-              "x-solidcraft-section": "Support",
-              "x-solidcraft-visible-when": {
-                "field": "support_insert",
-                "eq": true
-              }
+              "x-solidcraft-section": "Support"
             },
             "support_depth": {
               "type": "number",

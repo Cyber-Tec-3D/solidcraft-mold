@@ -383,12 +383,18 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   conformal backing on curved faces. A plate must leave mold wall behind it; a depth that does not
   fit is refused with the largest depth that does.
 - **Reinforcement footprint**: **Tight** (default) makes the insert follow the real outline of the
-  supported face on the part (for example a symbol-shaped face). **Plate** makes a rectangular
+  supported face on the part (for example a symbol-shaped face). **Rectangular** makes a rectangular
   insert whose face is the bounding rectangle around the supported face. On the stacked outline
   method the silicone over each supported flat face is flattened to the requested support thickness,
   so the insert is a clean prism in full contact with the silicone instead of a stair-notched plate;
   it stays outside the silicone boundary and trimmed against the mold. Curved faces always follow
-  the face tightly.
+  the face tightly. With **Backing insert** off, the footprint is where the extra silicone goes:
+  **Tight** thickens (or thins) it over the face itself; **Rectangular** also fills the bounding
+  rectangle round the face out to the same height, on the exact offset, stacked outline and smooth
+  layers. It only adds silicone, so the layer over a boss that rises inside the rectangle keeps its
+  thickness, and it needs an offset above 0 and a flat face: a negative offset, curved faces alone, or
+  a rectangle that leaves under 3 mm of mold is refused. Where the part drops away beside the face by
+  more than the layer, rigid mold reaches under the rectangle's edge, and the reply says so.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
   port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**
