@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import math
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -202,9 +205,42 @@ class ParsingTests(unittest.TestCase):
         with self.assertRaises(chk.CheckError):
             chk.parse_cli_results('{"unexpected": 1}')
 
-    def test_parse_classify_results_short_reply_is_unknown(self) -> None:
-        res = chk.parse_classify_results({"results": [{"class": "inside"}, {"class": "outside"}]}, expected_len=4)
-        self.assertEqual(res, ["inside", "outside", "unknown", "unknown"])
+
+
+class ClassifyReplyTests(unittest.TestCase):
+    def test_every_point_must_be_answered_with_a_known_class(self) -> None:
+        good = [{"class": "inside"}, {"class": "outside"}, {"class": "on", "face": "F1:-x"}]
+        self.assertEqual(chk.parse_classify_results({"results": good}, 3), ["inside", "outside", "on"])
+        for reply in (
+            {"results": good[:2]},  # short
+            {"results": [*good, {"class": "inside"}]},  # long
+            {"results": [good[0], good[1], {"class": "unknown"}]},
+            {"results": [good[0], good[1], {}]},
+            {"results": [good[0], good[1], "inside"]},
+            {},
+        ):
+            with self.subTest(reply=reply):
+                with self.assertRaises(chk.CheckError):
+                    chk.parse_classify_results(reply, 3)
+
+    def test_an_unanswered_overlap_sample_is_not_counted_as_no_overlap(self) -> None:
+        spec = chk.CaseSpec("tight", "sm18", "Stepped", allow_tight_unchecked=True)
+        box = {"bbox_min": (0.0, 0.0, 14.0), "bbox_max": (60.0, 40.0, 17.0)}
+
+        def short_silicone(cli, commands, design, work_dir, tag):
+            replies = []
+            for command in commands:
+                count = len(command["params"]["points"])
+                if command["params"]["body"] == "Silicone":
+                    count = 0
+                cls = "inside" if command["params"]["body"] == "Support insert 1" else "outside"
+                replies.append({"results": [{"class": cls}] * count})
+            return replies
+
+        res = chk.CaseResult(spec.name, spec.group)
+        with mock.patch.object(chk, "run_cli_commands", short_silicone):
+            with self.assertRaisesRegex(chk.CheckError, "classify"):
+                chk.verify_tight_unchecked_pair(spec, "cli", Path("x.sc"), {"Support insert 1": box}, Path("."), res)
 
 
 class InterferenceTests(unittest.TestCase):
@@ -468,6 +504,175 @@ class MeshAndGeometryTests(unittest.TestCase):
             self.assertTrue(14.05 <= z <= 16.95)
         chunks = chk.chunked(a, 250)
         self.assertEqual([len(c) for c in chunks], [250, 150])
+
+
+BOSS_SIDE = "silicone-mold-support-offset-keys-boss-side"  # geometry and key notes only
+KEYS_BUILD = "silicone-mold-support-offset-keys-build"  # also pins host_calls
+REFUSAL = "silicone-mold-support-offset-thin-wall-refused"
+
+
+class _FakeCli:
+    """Answers `plugin test` and `run` as the CLI does, in place of `subprocess.run`."""
+
+    def __init__(self, part: str, statuses: dict[str, str], write_designs: bool = True) -> None:
+        self.part = part
+        self.statuses = statuses
+        self.write_designs = write_designs
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[1] == "plugin":
+            out = Path(cmd[cmd.index("--out") + 1])
+            out.mkdir(parents=True, exist_ok=True)
+            cases = []
+            for name, status in self.statuses.items():
+                if self.write_designs:
+                    (out / f"{name}.sc").write_bytes(b"sc")
+                case = {"name": name, "status": status}
+                if status == "failed":
+                    case["message"] = "reply.result.vents is 2, and the test expects 3"
+                cases.append(case)
+            code = 1 if "failed" in self.statuses.values() else 0
+            return subprocess.CompletedProcess(cmd, code, json.dumps({"cases": cases}), "")
+        commands = json.loads(Path(cmd[2]).read_text(encoding="utf-8"))["commands"]
+        return subprocess.CompletedProcess(cmd, 0, json.dumps([self.answer(c) for c in commands]), "")
+
+    def answer(self, command):
+        if command["command"] == "inspect.measure":
+            box = {"min": [0, 0, 0], "max": [30, 20, 10]}
+            volumes = {self.part: chk.ANALYTIC_PART_VOLUMES[self.part], "Silicone": 1000.0, "Mold top": 5.0, "Mold bottom": 5.0}
+            return {"bodies": [{"name": n, "volume_mm3": v, "closed": True, "bbox": box} for n, v in volumes.items()]}
+        if command["command"] == "inspect.interference":
+            return {"count": 0, "budget_exceeded": False, "truncated": False, "unchecked": []}
+        assert command["command"] == "inspect.classify_points", command
+        inside = 3 if command["params"]["body"] == "Mold bottom" else 0
+        points = command["params"]["points"]
+        return {"results": [{"class": "inside" if i < inside else "outside"} for i in range(len(points))]}
+
+
+class RunTests(unittest.TestCase):
+    """`main` end to end, with the CLI faked."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.pkg = self.root / "pkg"
+        self.tests = self.root / "tests"
+        self.pkg.mkdir()
+        self.tests.mkdir()
+        manifest = {"runtime": {"entries": [{"name": "silicone-mold"}]}}
+        (self.pkg / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (self.pkg / "plugin.wasm").write_bytes(b"wasm")
+        (self.tests / "block.sc").write_bytes(b"sc")
+
+    def fixture(self, name: str, result: dict | None = None) -> None:
+        part = next(c.part for c in chk.CASES if c.name == name)
+        total = chk.ANALYTIC_PART_VOLUMES[part] + 1010.0
+        expect = {"error": "invalid_input", "message": "too thin"}
+        if result is not None:
+            expect = {"reply": {"result": result}, "model": {"body_count": 4, "total": {"volume_mm3": total}}}
+        case = {"entry": "silicone-mold", "design": "block.sc", "params": {}, "expect": expect}
+        (self.tests / f"{name}.json").write_text(json.dumps(case), encoding="utf-8")
+
+    def run_main(self, name: str, fake, *extra: str) -> tuple[int, dict]:
+        out = io.StringIO()
+        argv = ["--cli", "fake", "--pkg", str(self.pkg), "--tests-dir", str(self.tests), "--case", name, "--json", *extra]
+        with mock.patch.object(chk.subprocess, "run", fake), contextlib.redirect_stdout(out):
+            code = chk.main(argv)
+        payload = json.loads(out.getvalue())
+        return code, {**payload, "by_name": {r["name"]: r for r in payload["results"]}}
+
+    FULL = {"summary": "a 5 mm silicone layer (1.0 ml, about 1 g to mix).", "notes": []}
+
+    def test_a_case_plugin_test_passed_passes(self) -> None:
+        self.fixture(BOSS_SIDE, self.FULL)
+        code, payload = self.run_main(BOSS_SIDE, _FakeCli("Stepped", {BOSS_SIDE: "passed"}))
+        case = payload["by_name"][BOSS_SIDE]
+        self.assertEqual((code, case["status"], case["skips"], case["failures"]), (0, "PASS", [], []))
+
+    def test_a_case_plugin_test_failed_fails_with_its_reply_checks(self) -> None:
+        self.fixture(BOSS_SIDE, self.FULL)
+        code, payload = self.run_main(BOSS_SIDE, _FakeCli("Stepped", {BOSS_SIDE: "failed"}))
+        case = payload["by_name"][BOSS_SIDE]
+        self.assertEqual((code, case["status"], payload["passed"]), (1, "FAIL", 0))
+        self.assertIn("reply.result.vents is 2", " ".join(case["failures"]))
+
+    def test_a_case_missing_from_the_report_fails(self) -> None:
+        self.fixture(BOSS_SIDE, self.FULL)
+        code, payload = self.run_main(BOSS_SIDE, _FakeCli("Stepped", {}))
+        self.assertEqual((code, payload["by_name"][BOSS_SIDE]["status"]), (1, "FAIL"))
+
+    def test_what_the_fixture_does_not_expect_is_skipped(self) -> None:
+        self.fixture(BOSS_SIDE, {"summary": self.FULL["summary"]})
+        _, payload = self.run_main(BOSS_SIDE, _FakeCli("Stepped", {BOSS_SIDE: "passed"}))
+        skips = " | ".join(payload["by_name"][BOSS_SIDE]["skips"])
+        self.assertIn("speck note", skips)
+        self.assertIn("key-left-out note", skips)
+        self.assertEqual(payload["skipped_checks"], 2)
+
+    def test_host_calls_are_checked_on_a_verified_fixture(self) -> None:
+        self.fixture(KEYS_BUILD, {**self.FULL, "host_calls": 49})
+        code, payload = self.run_main(KEYS_BUILD, _FakeCli("Block", {KEYS_BUILD: "passed"}))
+        self.assertEqual(code, 1)
+        self.assertIn("host_calls=49", " ".join(payload["by_name"][KEYS_BUILD]["failures"]))
+
+    def test_a_design_left_by_an_earlier_run_is_not_checked_again(self) -> None:
+        self.fixture(BOSS_SIDE, self.FULL)
+        work = self.root / "work"
+        (work / "out").mkdir(parents=True)
+        (work / "out" / f"{BOSS_SIDE}.sc").write_bytes(b"old")
+        fake = _FakeCli("Stepped", {BOSS_SIDE: "failed"}, write_designs=False)
+        _, payload = self.run_main(BOSS_SIDE, fake, "--work-dir", str(work))
+        self.assertIn("saved design missing", " ".join(payload["by_name"][BOSS_SIDE]["failures"]))
+
+    def test_designs_dir_does_not_pass_a_refusal_it_did_not_run(self) -> None:
+        self.fixture(REFUSAL)
+        code, payload = self.run_main(REFUSAL, _FakeCli("Block", {}), "--designs-dir", str(self.root))
+        self.assertEqual(payload["by_name"][REFUSAL]["status"], "SKIP")
+        self.assertEqual((code, payload["passed"], payload["failed"], payload["skipped"]), (0, 0, 0, 1))
+
+    def test_designs_dir_skips_the_reply_checks(self) -> None:
+        self.fixture(KEYS_BUILD, {**self.FULL, "host_calls": 49})
+        (self.root / f"{KEYS_BUILD}.sc").write_bytes(b"sc")
+        _, payload = self.run_main(KEYS_BUILD, _FakeCli("Block", {}), "--designs-dir", str(self.root))
+        case = payload["by_name"][KEYS_BUILD]
+        self.assertEqual(case["failures"], [])
+        skips = " | ".join(case["skips"])
+        for check in ("speck note", "silicone volume", "key-left-out note", "host_calls"):
+            self.assertIn(check, skips)
+
+
+class CliFailureTests(unittest.TestCase):
+    def run_main(self, *argv: str) -> tuple[int, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = chk.main(list(argv))
+        return code, err.getvalue()
+
+    def one_error_line(self, *argv: str) -> str:
+        code, err = self.run_main(*argv)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertTrue(err.startswith("ERROR: "), err)
+        return err
+
+    def test_a_missing_cli_is_one_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # --designs-dir goes straight to `run`; without it the first call is `plugin test`.
+            err = self.one_error_line("--cli", "no-such-solidcraft-cli", "--designs-dir", tmp, "--case", BOSS_SIDE)
+        self.assertIn("no-such-solidcraft-cli", err)
+
+    def test_a_cli_that_fails_is_one_line(self) -> None:
+        def fail(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 3, "", "error: something broke\nusage:\n  many lines\n")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(chk.subprocess, "run", fail):
+            pkg = Path(tmp)
+            (pkg / "plugin.json").write_text((TOOLS_DIR.parent / "plugin.json").read_text(encoding="utf-8"), encoding="utf-8")
+            (pkg / "plugin.wasm").write_bytes(b"wasm")
+            for extra in (["--pkg", tmp], ["--designs-dir", tmp]):
+                with self.subTest(extra=extra[0]):
+                    self.assertIn("something broke", self.one_error_line("--cli", "bad", "--case", BOSS_SIDE, *extra))
 
 
 if __name__ == "__main__":

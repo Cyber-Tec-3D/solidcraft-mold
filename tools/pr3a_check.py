@@ -13,8 +13,14 @@ inside a temporary staged package, then inspects the saved `.sc` designs with
   4. SM-15 support-offset keys build (no key dropped, 3 keys present including -X face 2).
   5. Full `inspect.interference {}` clean across every checked build design (zero count,
      no budget_exceeded/truncated, empty unchecked except the documented Tight pair).
-  6. Refusal fixtures verified via `plugin test` (direct rollback marked TOOL-1 until
-     `solidcraft-cli` `plugin.run` syntax is confirmed).
+  6. Refusal fixtures: passed only when `plugin test` passed them in this run.
+
+What counts as checked: geometry is read from the saved designs. The plugin's reply is not
+saved, so a reply value is taken from the fixture's expected reply, and only when `plugin test`
+passed that case in this run and the fixture expects that value. A case `plugin test` failed
+fails here too. What cannot be checked is listed as SKIP and not counted as passed: with
+`--designs-dir` nothing is run by `plugin test`, so refusal cases are skipped, and so are the
+reply checks of the other cases (their geometry is still checked on the given designs).
 
 Usage:
   python tools/pr3a_check.py [--cli solidcraft-cli] [--pkg dist/solidcraft-mold]
@@ -297,10 +303,45 @@ class CaseResult:
     group: str
     failures: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    skips: list[str] = field(default_factory=list)
+    # Set when nothing of the case could be checked.
+    not_run: bool = False
 
     @property
-    def ok(self) -> bool:
-        return not self.failures
+    def status(self) -> str:
+        if self.failures:
+            return "FAIL"
+        return "SKIP" if self.not_run else "PASS"
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What this run's `plugin test` says of one case: "passed", "failed" or "not run"."""
+
+    verdict: str
+    message: str = ""
+
+
+NOT_RUN = Outcome("not run", "plugin test was not run (--designs-dir)")
+
+
+@dataclass(frozen=True)
+class Reply:
+    """A case's expected reply.result and whether this run's `plugin test` verified it."""
+
+    expected: dict[str, Any]
+    outcome: Outcome
+
+    def verified(self, key: str, check: str, res: CaseResult) -> tuple[bool, Any]:
+        """(True, value) when `plugin test` verified `key` for this case. Otherwise `check` cannot
+        run and is listed as skipped, unless the case failed, which fails its reply checks too."""
+        if self.outcome.verdict == "passed":
+            if key in self.expected:
+                return (True, self.expected[key])
+            res.skips.append(f"{check}: the fixture does not expect `{key}`, so plugin test did not verify it")
+        elif self.outcome.verdict == "not run":
+            res.skips.append(f"{check}: {self.outcome.message}")
+        return (False, None)
 
 
 # --- Pure geometry & frame helpers ---
@@ -537,13 +578,17 @@ def parse_measure_bodies(reply: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def parse_classify_results(reply: dict[str, Any], expected_len: int) -> list[str]:
-    raw = reply.get("results")
-    results = raw if isinstance(raw, list) else []
+    """One class per point asked, or an error: an unanswered point must not count as "outside"."""
+    results = reply.get("results")
+    if not isinstance(results, list) or len(results) != expected_len:
+        got = len(results) if isinstance(results, list) else "no"
+        raise CheckError(f"inspect.classify_points gave {got} results for {expected_len} points")
     out: list[str] = []
-    for i in range(expected_len):
-        item = results[i] if i < len(results) else None
+    for i, item in enumerate(results):
         cls = item.get("class") if isinstance(item, dict) else None
-        out.append(cls if isinstance(cls, str) else "unknown")
+        if cls not in ("inside", "outside", "on"):
+            raise CheckError(f"inspect.classify_points gave an unknown reply for point {i}: {one_line(repr(item))}")
+        out.append(cls)
     return out
 
 
@@ -918,6 +963,17 @@ def check_insert_volume(
 # --- CLI runner helpers ---
 
 
+def one_line(text: str, limit: int = 400) -> str:
+    return " ".join(text.split())[:limit]
+
+
+def run_cli(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=False)
+    except OSError as exc:
+        raise CheckError(f"cannot run the CLI `{cmd[0]}`: {exc.strerror or exc}") from exc
+
+
 def run_cli_commands(cli: str, commands: list[dict[str, Any]], design: Path | None, work_dir: Path, tag: str) -> list[dict[str, Any]]:
     script_path = work_dir / f"probe_{tag}.json"
     script_path.write_text(json.dumps({"commands": commands}), encoding="utf-8")
@@ -925,11 +981,11 @@ def run_cli_commands(cli: str, commands: list[dict[str, Any]], design: Path | No
     if design is not None:
         cmd.extend(["--in", str(design)])
     cmd.append("--results")
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=False)
+    proc = run_cli(cmd)
     if proc.returncode != 0:
         raise CheckError(
             f"solidcraft-cli run failed (exit {proc.returncode}) for {tag}: "
-            f"{(proc.stderr or proc.stdout).strip()[:400]}"
+            f"{one_line(proc.stderr or proc.stdout)}"
         )
     return parse_cli_results(proc.stdout)
 
@@ -1021,21 +1077,21 @@ def stage_package(pkg: Path, tests_dir: Path, specs: list[CaseSpec], work_dir: P
     return staged
 
 
-def run_plugin_tests(cli: str, staged_pkg: Path, out_dir: Path) -> tuple[bool, str]:
+def run_plugin_tests(cli: str, staged_pkg: Path, out_dir: Path) -> tuple[bool, dict[str, Outcome]]:
+    """Runs `plugin test`; returns whether it exited clean and each case's outcome by name."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [cli, "plugin", "test", str(staged_pkg), "--require-cases", "--out", str(out_dir)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=False)
-    output = (proc.stdout + ("\n" + proc.stderr if proc.stderr else "")).strip()
-    return (proc.returncode == 0, output)
-
-
-def load_fixture_reply(fixture: dict[str, Any], live_replies: dict[str, dict[str, Any]], case_name: str) -> tuple[dict[str, Any], str]:
-    if case_name in live_replies:
-        return (live_replies[case_name], "live")
-    expect_res = fixture.get("expect", {}).get("reply", {}).get("result", {})
-    if not isinstance(expect_res, dict):
-        expect_res = {}
-    return (expect_res, "fixture-expectation")
+    proc = run_cli([cli, "plugin", "test", str(staged_pkg), "--require-cases", "--json", "--out", str(out_dir)])
+    try:
+        cases = json.loads(proc.stdout)["cases"]
+        outcomes = {
+            c["name"]: Outcome({"passed": "passed", "skipped": "not run"}.get(c["status"], "failed"), c.get("message", ""))
+            for c in cases
+        }
+    except (ValueError, KeyError, TypeError) as exc:
+        raise CheckError(
+            f"solidcraft-cli plugin test gave no report (exit {proc.returncode}): {one_line(proc.stderr or proc.stdout)}"
+        ) from exc
+    return (proc.returncode == 0, outcomes)
 
 
 # --- Per-case invariant checks ---
@@ -1044,17 +1100,13 @@ def load_fixture_reply(fixture: dict[str, Any], live_replies: dict[str, dict[str
 def check_common(
     spec: CaseSpec,
     fixture: dict[str, Any],
-    reply: dict[str, Any],
-    reply_source: str,
+    reply: Reply,
     bodies: dict[str, dict[str, Any]],
     source_part_vol: float | None,
     res: CaseResult,
 ) -> None:
-    if reply_source != "live":
-        res.notes.append("reply source: fixture-expectation (TOOL-1: pass --replies for live plugin.run output)")
-
-    notes = reply.get("notes") if isinstance(reply.get("notes"), list) else []
-    if has_speck_note(notes):
+    ran, notes = reply.verified("notes", "speck note", res)
+    if ran and has_speck_note(notes):
         res.failures.append(f"unexpected speck note in reply: {notes}")
 
     expect_model = fixture.get("expect", {}).get("model", {})
@@ -1071,17 +1123,16 @@ def check_common(
     if sil is None or sil["volume_mm3"] is None:
         res.failures.append("missing Silicone body or volume_mm3 in inspect.measure")
     else:
-        reply_ml = None
-        if isinstance(reply.get("silicone"), dict) and isinstance(reply["silicone"].get("ml"), (int, float)):
-            reply_ml = float(reply["silicone"]["ml"])
-        elif isinstance(reply.get("summary"), str):
-            reply_ml = parse_silicone_ml_from_summary(reply["summary"])
-        if reply_ml is not None:
+        silicone = reply.expected.get("silicone")
+        key = "silicone" if isinstance(silicone, dict) and "ml" in silicone else "summary"
+        ran, value = reply.verified(key, "silicone volume against the reply", res)
+        if ran:
+            reply_ml = float(value["ml"]) if key == "silicone" else parse_silicone_ml_from_summary(value)
             actual_ml = sil["volume_mm3"] / 1000.0
-            if abs(actual_ml - reply_ml) > 0.001:
+            if reply_ml is None:
+                res.skips.append(f"silicone volume against the reply: the summary gives no ml: {value!r}")
+            elif abs(actual_ml - reply_ml) > 0.001:
                 res.failures.append(f"Silicone volume {actual_ml:.4f} ml != reply {reply_ml:.3f} ml")
-        else:
-            res.notes.append("could not extract silicone.ml from reply")
 
     part = bodies.get(spec.part)
     if part is None or part["volume_mm3"] is None:
@@ -1089,7 +1140,9 @@ def check_common(
     else:
         if part["closed"] is not True:
             res.failures.append(f"part `{spec.part}` closed={part['closed']!r} (expected True)")
-        if source_part_vol is not None and abs(part["volume_mm3"] - source_part_vol) > 1e-3:
+        if source_part_vol is None:
+            res.skips.append(f"part `{spec.part}` unchanged: its volume in the source design could not be measured")
+        elif abs(part["volume_mm3"] - source_part_vol) > 1e-3:
             res.failures.append(f"part `{spec.part}` volume changed: {part['volume_mm3']:.4f} vs source {source_part_vol:.4f}")
         analytic = ANALYTIC_PART_VOLUMES.get(spec.part)
         if analytic is not None and abs(part["volume_mm3"] - analytic) > 0.05:
@@ -1101,17 +1154,18 @@ def check_sm12(
     cli: str,
     design: Path,
     fixture: dict[str, Any],
-    reply: dict[str, Any],
+    reply: Reply,
     bodies: dict[str, dict[str, Any]],
     work_dir: Path,
     res: CaseResult,
 ) -> None:
+    # Where to probe comes from the fixture; what the probes find comes from the design.
     params = fixture.get("params", {})
-    pour_label = reply.get("pour_from") or params.get("pour_from") or "+Z"
+    pour_label = reply.expected.get("pour_from") or params.get("pour_from") or "+Z"
     axis, sign = parse_direction(pour_label)
-    pour_hole = reply.get("pour_hole")
+    pour_hole = reply.expected.get("pour_hole")
     if not isinstance(pour_hole, dict) or not isinstance(pour_hole.get("at"), list) or len(pour_hole["at"]) != 3:
-        res.failures.append(f"missing pour_hole.at in reply: {pour_hole!r}")
+        res.skips.append(f"pour path and vents: the fixture gives no pour_hole.at to probe: {pour_hole!r}")
         return
     at_world = tuple(float(x) for x in pour_hole["at"])
     diameter = float(pour_hole.get("diameter", params.get("pour_diameter", 10.0)))
@@ -1153,10 +1207,12 @@ def check_sm12(
         res.failures.append(f"bottom-disc centre {disc_pts[0]} not outside `{spec.part}`: {centre_part}")
     inside_count = sum(1 for c in cls_sil if c == "inside")
     share = inside_count * 100 // len(disc_pts)
-    noted = has_small_opening_note(reply.get("notes") or [], share)
     if spec.expect_small_opening:
-        if open_enough(inside_count, len(disc_pts)) or not noted:
-            res.failures.append(f"expected a pour hole under {MIN_OPEN_PERCENT}% open and a note of its {share}%: {reply.get('notes')!r}")
+        if open_enough(inside_count, len(disc_pts)):
+            res.failures.append(f"expected a pour hole under {MIN_OPEN_PERCENT}% open, got {share}%")
+        ran, notes = reply.verified("notes", "small pour opening note", res)
+        if ran and not has_small_opening_note(notes, share):
+            res.failures.append(f"expected a note that the pour hole is {share}% open: {notes!r}")
     elif not open_enough(inside_count, len(disc_pts)):
         res.failures.append(f"bottom-disc open share {inside_count}/{len(disc_pts)} below {MIN_OPEN_PERCENT}%")
     if spec.hollow is not None:
@@ -1171,8 +1227,8 @@ def check_sm12(
     res.notes.append(f"fill disc={inside_count}/{len(disc_pts)} ({inside_count * 100 // len(disc_pts)}%)")
 
     # Vents check: reply count + actual bore openings sliced at exposed_w + 0.25 (below funnel).
-    vents_count = reply.get("vents")
-    if vents_count != spec.expected_vents:
+    ran, vents_count = reply.verified("vents", "vent count in the reply", res)
+    if ran and vents_count != spec.expected_vents:
         res.failures.append(f"vents={vents_count!r} (expected {spec.expected_vents})")
 
     manual_vents = params.get("vents_at")
@@ -1390,17 +1446,19 @@ def check_sm14(
     spec: CaseSpec,
     cli: str,
     design: Path,
-    reply: dict[str, Any],
+    reply: Reply,
     bodies: dict[str, dict[str, Any]],
     work_dir: Path,
     res: CaseResult,
 ) -> None:
-    notes = reply.get("notes") if isinstance(reply.get("notes"), list) else []
-    if not has_split_silicone_note(notes):
-        res.failures.append(f"SM-14 reply notes missing split-silicone report: {notes!r}")
-    pieces, split_ml = parse_split_note_values(notes)
-    if pieces is None or pieces < 2 or split_ml is None or split_ml <= 0.0:
-        res.failures.append(f"SM-14 split note missing expected piece count/ml: {notes!r}")
+    pieces, split_ml = None, None
+    ran, notes = reply.verified("notes", "split-silicone note", res)
+    if ran:
+        if not has_split_silicone_note(notes):
+            res.failures.append(f"SM-14 reply notes missing split-silicone report: {notes!r}")
+        pieces, split_ml = parse_split_note_values(notes)
+        if pieces is None or pieces < 2 or split_ml is None or split_ml <= 0.0:
+            res.failures.append(f"SM-14 split note missing expected piece count/ml: {notes!r}")
 
     sil = bodies.get("Silicone")
     if sil is None or sil["shells"] is None:
@@ -1428,20 +1486,20 @@ def check_sm15(
     cli: str,
     design: Path,
     fixture: dict[str, Any],
-    reply: dict[str, Any],
-    reply_source: str,
+    reply: Reply,
     bodies: dict[str, dict[str, Any]],
     work_dir: Path,
     res: CaseResult,
 ) -> None:
-    notes = reply.get("notes") if isinstance(reply.get("notes"), list) else []
-    key_notes = [n for n in notes if has_key_left_out_note([n])]
-    expected = [spec.expect_key_note] if spec.expect_key_note else []
-    if key_notes != expected:
-        res.failures.append(f"key-left-out notes={key_notes!r} (expected {expected!r})")
-    if spec.expect_host_calls is not None and reply_source == "live":
-        hc = reply.get("host_calls")
-        if hc != spec.expect_host_calls:
+    ran, notes = reply.verified("notes", "key-left-out note", res)
+    if ran:
+        key_notes = [n for n in notes if has_key_left_out_note([n])]
+        expected = [spec.expect_key_note] if spec.expect_key_note else []
+        if key_notes != expected:
+            res.failures.append(f"key-left-out notes={key_notes!r} (expected {expected!r})")
+    if spec.expect_host_calls is not None:
+        ran, hc = reply.verified("host_calls", "host_calls", res)
+        if ran and hc != spec.expect_host_calls:
             res.failures.append(f"host_calls={hc!r} (expected {spec.expect_host_calls})")
 
     if spec.expect_keys_count is None:
@@ -1501,16 +1559,19 @@ def check_build_case(
     cli: str,
     design: Path,
     tests_dir: Path,
-    live_replies: dict[str, dict[str, Any]],
+    outcome: Outcome,
     source_vols: dict[str, float],
     work_dir: Path,
 ) -> CaseResult:
     res = CaseResult(spec.name, spec.group)
+    if outcome.verdict == "failed":
+        res.failures.append(f"plugin test failed this case, and its reply checks with it: {outcome.message}")
     if not design.is_file():
         res.failures.append(f"saved design missing: {design}")
         return res
     fixture = json.loads((tests_dir / f"{spec.name}.json").read_text(encoding="utf-8"))
-    reply, reply_source = load_fixture_reply(fixture, live_replies, spec.name)
+    expected = fixture.get("expect", {}).get("reply", {}).get("result", {})
+    reply = Reply(expected if isinstance(expected, dict) else {}, outcome)
     replies = run_cli_commands(
         cli,
         [
@@ -1524,13 +1585,13 @@ def check_build_case(
     bodies = parse_measure_bodies(replies[0])
     interf = replies[1]
 
-    check_common(spec, fixture, reply, reply_source, bodies, source_vols.get(spec.part), res)
+    check_common(spec, fixture, reply, bodies, source_vols.get(spec.part), res)
 
     allowed = {KNOWN_TIGHT_UNCHECKED} if spec.allow_tight_unchecked else set()
     expected_peg_overlap: tuple[frozenset[str], float] | None = None
     if spec.expected_peg_silicone_layer is not None:
         peg_count = spec.expected_peg_count
-        inserts = reply.get("inserts")
+        inserts = reply.expected.get("inserts")
         if isinstance(inserts, list) and inserts and isinstance(inserts[0], dict) and isinstance(inserts[0].get("pegs"), int):
             peg_count = inserts[0]["pegs"]
         if peg_count is not None and peg_count > 0:
@@ -1555,7 +1616,7 @@ def check_build_case(
     elif spec.group == "sm14":
         check_sm14(spec, cli, design, reply, bodies, work_dir, res)
     elif spec.group == "sm15":
-        check_sm15(spec, cli, design, fixture, reply, reply_source, bodies, work_dir, res)
+        check_sm15(spec, cli, design, fixture, reply, bodies, work_dir, res)
 
     if matched_allowed:
         verify_tight_unchecked_pair(spec, cli, design, bodies, work_dir, res)
@@ -1577,6 +1638,18 @@ def select_cases(case_filters: list[str], skip_sanity: bool) -> list[CaseSpec]:
     return specs
 
 
+def check_refusal_case(spec: CaseSpec, outcome: Outcome) -> CaseResult:
+    res = CaseResult(spec.name, spec.group)
+    if outcome.verdict == "failed":
+        res.failures.append(f"plugin test failed this case: {outcome.message}")
+    elif outcome.verdict == "not run":
+        res.not_run = True
+        res.skips.append(f"refusal: {outcome.message}")
+    else:
+        res.notes.append("refusal verified by plugin test")
+    return res
+
+
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description="Run PR3a MoldCraft geometry invariant checks.")
@@ -1585,7 +1658,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tests-dir", default=str(repo_root / "tests"), help="Directory containing test JSONs and .sc designs")
     parser.add_argument("--designs-dir", default=None, help="Reuse pre-saved plugin test --out designs instead of re-running plugin test")
     parser.add_argument("--work-dir", default=None, help="Keep staged package and probe scripts in this directory")
-    parser.add_argument("--replies", default=None, help="Optional JSON file mapping case name -> live plugin reply.result dict")
     parser.add_argument("--case", action="append", default=[], help="Check only specific case stem (repeatable)")
     parser.add_argument("--skip-sanity", action="store_true", help="Skip the 5 extra sanity pin cases")
     parser.add_argument("--json", action="store_true", help="Emit JSON summary to stdout")
@@ -1595,41 +1667,40 @@ def main(argv: list[str] | None = None) -> int:
         specs = select_cases(args.case, args.skip_sanity)
         pkg = Path(args.pkg).resolve()
         tests_dir = Path(args.tests_dir).resolve()
-        live_replies: dict[str, dict[str, Any]] = {}
-        if args.replies:
-            live_replies = json.loads(Path(args.replies).read_text(encoding="utf-8"))
-
         tmp_ctx = tempfile.TemporaryDirectory(prefix="pr3a-check-") if args.work_dir is None else None
         work_dir = Path(args.work_dir).resolve() if args.work_dir is not None else Path(tmp_ctx.name)
         work_dir.mkdir(parents=True, exist_ok=True)
         try:
             results: list[CaseResult] = []
+            outcomes: dict[str, Outcome] = {}
             if args.designs_dir is not None:
                 out_dir = Path(args.designs_dir).resolve()
-                plugin_test_ok = True
             else:
                 staged = stage_package(pkg, tests_dir, specs, work_dir)
                 out_dir = work_dir / "out"
-                plugin_test_ok, plugin_test_out = run_plugin_tests(args.cli, staged, out_dir)
-                if not plugin_test_ok:
-                    results.append(CaseResult("plugin-test", "suite", failures=[f"plugin test failed:\n{plugin_test_out}"]))
+                for spec in specs:
+                    # A kept --work-dir may hold an earlier run's design.
+                    (out_dir / f"{spec.name}.sc").unlink(missing_ok=True)
+                clean, outcomes = run_plugin_tests(args.cli, staged, out_dir)
+                # A selected case's failure is reported under its name; any other one here.
+                selected = {spec.name for spec in specs}
+                others = [f"{n}: {o.message}" for n, o in outcomes.items() if o.verdict == "failed" and n not in selected]
+                if not clean and not others and not any(o.verdict == "failed" for o in outcomes.values()):
+                    others = ["plugin test exited non-zero without naming a failed case"]
+                if others:
+                    results.append(CaseResult("plugin-test", "suite", failures=others))
 
             source_vols = measure_source_parts(args.cli, tests_dir, specs, work_dir)
 
             for spec in specs:
+                missing = NOT_RUN if args.designs_dir is not None else Outcome("failed", "plugin test reported no result for this case")
+                outcome = outcomes.get(spec.name, missing)
                 if spec.is_refusal:
-                    r = CaseResult(spec.name, spec.group)
-                    if args.designs_dir is not None:
-                        r.notes.append("skipped (using --designs-dir)")
-                    elif not plugin_test_ok:
-                        r.failures.append("see plugin-test failure above")
-                    else:
-                        r.notes.append("TOOL-1: refusal verified via plugin test (direct rollback probe awaits plugin.run CLI syntax)")
-                    results.append(r)
+                    results.append(check_refusal_case(spec, outcome))
                     continue
                 design = out_dir / f"{spec.name}.sc"
                 try:
-                    results.append(check_build_case(spec, args.cli, design, tests_dir, live_replies, source_vols, work_dir))
+                    results.append(check_build_case(spec, args.cli, design, tests_dir, outcome, source_vols, work_dir))
                 except CheckError as exc:
                     results.append(CaseResult(spec.name, spec.group, failures=[str(exc)]))
         finally:
@@ -1639,26 +1710,37 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    failed = [r for r in results if not r.ok]
+    count = collections.Counter(r.status for r in results)
+    skipped_checks = sum(len(r.skips) for r in results if not r.not_run)
     if args.json:
         payload = {
-            "ok": not failed,
+            "ok": not count["FAIL"],
             "cli": args.cli,
             "total": len(results),
-            "failed": len(failed),
-            "results": [{"name": r.name, "group": r.group, "ok": r.ok, "failures": r.failures, "notes": r.notes} for r in results],
+            "passed": count["PASS"],
+            "failed": count["FAIL"],
+            "skipped": count["SKIP"],
+            "skipped_checks": skipped_checks,
+            "results": [
+                {"name": r.name, "group": r.group, "status": r.status, "failures": r.failures, "skips": r.skips, "notes": r.notes}
+                for r in results
+            ],
         }
         print(json.dumps(payload, indent=2))
     else:
         for r in results:
-            status = "PASS" if r.ok else "FAIL"
-            print(f"[{status}] {r.name} ({r.group})")
+            print(f"[{r.status}] {r.name} ({r.group})")
             for note in r.notes:
                 print(f"  note: {note}")
+            for skip in r.skips:
+                print(f"  SKIP: {skip}")
             for fail in r.failures:
                 print(f"  FAIL: {fail}")
-        print(f"\nSummary: {len(results) - len(failed)}/{len(results)} passed, {len(failed)} failed")
-    return 1 if failed else 0
+        print(
+            f"\nSummary: {len(results)} cases: {count['PASS']} passed, {count['FAIL']} failed, {count['SKIP']} skipped. "
+            f"Checks skipped within the other cases: {skipped_checks}."
+        )
+    return 1 if count["FAIL"] else 0
 
 
 if __name__ == "__main__":
