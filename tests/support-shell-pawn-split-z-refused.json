@@ -1,0 +1,15 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-pawn.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "fit": "split",
+    "split_pull": "Z"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "the silicone locks along Z"
+  }
+}
