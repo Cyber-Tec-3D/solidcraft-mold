@@ -18,6 +18,8 @@ No host calls, unit tested natively:
   loft).
 - `src/layout.rs`: several cavities, runners, shot and clamp numbers, side actions' blocks,
   slivers (`SLIVER_MM3`).
+- `src/slides.rs`: two slides of an injection mold opened in steps, to see whether they or their
+  angle pins run into each other.
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
 - `src/modular.rs`: a mold box planned from a reusable snap-together kit: the kit's pieces and
@@ -106,7 +108,8 @@ python3 tools/check_pipe_spool_set.py                  # the sand casting set: v
 in batches (the CLI takes at most 256 cases from one package). It runs them inside SolidCraft's real plugin sandbox, on the test
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
-`--section y=0 --view back` cuts it open.
+`--section y=0 --view back` cuts it open. `tools/slide_check.py` opens a kept injection mold in steps
+and measures what its slide runs into.
 
 ## The manifest's size
 
