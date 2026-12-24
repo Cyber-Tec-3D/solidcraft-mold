@@ -3034,22 +3034,6 @@ fn capped_hole_start(exposed_w: f64) -> f64 {
     exposed_w - 0.5
 }
 
-/// How many of a hole's bottom-disc `samples` round `at` should open into silicone at the height `w`,
-/// worked out from the part's mesh alone: those off the part and within `layer` of it. `part` and
-/// `columns` are the part in the pour direction's coordinates.
-fn estimated_open(part: &Mesh, columns: &Columns, at: (f64, f64), samples: &[(f64, f64)], w: f64, layer: f64) -> usize {
-    let reach = layer + samples.iter().map(|s| s.0.hypot(s.1)).fold(0.0, f64::max);
-    let middle = [at.0, at.1, w];
-    let close: Vec<[[f64; 3]; 3]> = part
-        .triangles
-        .iter()
-        .map(|t| t.map(|i| part.points[i]))
-        .filter(|t| (0..3).all(|i| t.iter().any(|p| p[i] >= middle[i] - reach) && t.iter().any(|p| p[i] <= middle[i] + reach)))
-        .collect();
-    let open = |(u, v): (f64, f64)| !columns.runs(u, v).iter().any(|&(from, to)| from <= w && w <= to) && all_within(&[[u, v, w]], &close, layer);
-    samples.iter().filter(|s| open((at.0 + s.0, at.1 + s.1))).count()
-}
-
 /// A preflight estimate of the host calls a run will make, before any edit: the `made` calls before
 /// it, the layer, and what comes before and after the layer. A run whose `least` is over the limit
 /// can't fit and is refused with suggestions. One that may or may not fit is made, and
@@ -3703,6 +3687,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let w_probe = exposed_w - 0.25;
             let start_w = capped_hole_start(exposed_w);
             let block_port = ports::port_bounds(dir, &[(wmin, wmax)]);
+            // Read from the part only when a hole's opening has to be estimated.
+            let layer_map = std::cell::OnceCell::new();
+            let layer_map = || layer_map.get_or_init(|| ring::LayerMap::new(&columns, &part_port_bounds, w_probe, o.silicone));
             let ring_all = ring::ring_candidates(&sv, &tops, &columns, exposed_w, o.silicone);
             let classify_inside = |points: &[(f64, f64)]| -> Result<Vec<bool>, PluginError> {
                 let mut out = vec![false; points.len()];
@@ -3775,7 +3762,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 }
                 let samples = ring::disc_samples(o.pour / 2.0);
                 let search = ring::PourSearch { first: &fits, fits: &fits, radius: o.pour / 2.0, middle };
-                let estimate = |p: (f64, f64)| estimated_open(&part_port, &columns, p, &samples, w_probe, o.silicone);
+                let estimate = |p: (f64, f64)| layer_map().open_count(p, &samples);
                 let Some((best, count)) = ring::find_pour(&search, off_vents, estimate, classify_inside)? else {
                     return Err(refuse(format!("no point on the silicone beside the part is open for a {} mm pour hole", plan::round(o.pour))));
                 };
@@ -5637,23 +5624,6 @@ mod tests {
         assert_eq!(capped_port_calls(&o).most, 2);
         o.vents_at = vec![json!([5.0, -2.5, 13.0])];
         assert_eq!(capped_port_calls(&o).most, 1);
-    }
-
-    #[test]
-    fn a_hole_beside_the_part_is_estimated_by_what_is_off_the_part_and_within_the_layer() {
-        let part = Mesh::merged(&[crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [30.0, 20.0, 10.0])]);
-        let columns = Columns::new(&part);
-        let samples = ring::disc_samples(8.0);
-        let share = |at| 100 * estimated_open(&part, &columns, at, &samples, 9.75, 4.0) / samples.len();
-        // Over the part and away from it nothing is open.
-        assert_eq!((share((15.0, 10.0)), share((15.0, 40.0))), (0, 0));
-        // Beside a long side the strip of silicone takes a fifth of a 16 mm hole, so the points
-        // nearest the middle all fail; others round the ring have room for it.
-        let sv = Survey::new(&part, Bounds { min: [0.0; 3], max: [30.0, 20.0, 10.0] }, POUR_GRID);
-        let points = ring::ring_candidates(&sv, &sv.tops(), &columns, 10.0, 4.0);
-        assert!(points[..ring::MAX_SCORED].iter().all(|&p| share(p) == 20));
-        let best = ring::ranked(&points, |p| share(p), 1)[0];
-        assert_eq!((share(best), share((14.25, 21.4))), (28, 20));
     }
 
     #[test]

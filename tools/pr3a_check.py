@@ -133,6 +133,7 @@ CASES: tuple[CaseSpec, ...] = (
     CaseSpec("silicone-mold-disc-exposed-top-floor", "sm12", "Disc", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-top-floor-manual-ring", "sm12", "Block", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-top-floor-pour-too-wide-refused", "sm12", "Block", is_refusal=True),
+    CaseSpec("silicone-mold-chess-pawn-exposed-bottom-floor-pour-too-wide-refused", "sm12", "Chess pawn", is_refusal=True),
     CaseSpec("silicone-mold-block-exposed-top-floor-pour-16", "sm12", "Block", expected_vents=2),
     CaseSpec("silicone-mold-block-small-hole-exposed-top-floor", "sm12", "Drilled block", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-top-floor-vent-on-pour", "sm12", "Block", expected_vents=1),

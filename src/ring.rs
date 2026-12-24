@@ -180,6 +180,65 @@ pub fn take_probes(candidates: &[(f64, f64)], keep: impl Fn((f64, f64)) -> bool)
     candidates.iter().copied().filter(|&p| keep(p)).take(MAX_PROBES).collect()
 }
 
+/// Where the silicone should be at one height beside the part, worked out from the part alone: off it
+/// and within the layer of it. The part is read once, on a lattice of columns, so that asking about
+/// many holes stays cheap on a part of thousands of triangles.
+pub struct LayerMap<'a> {
+    columns: &'a Columns<'a>,
+    w: f64,
+    layer: f64,
+    from: (f64, f64),
+    step: (f64, f64),
+    n: (usize, usize),
+    /// How far below or above `w` the part's material is in each column, u by u; infinite where none is.
+    off: Vec<f64>,
+}
+
+impl<'a> LayerMap<'a> {
+    /// The map at the height `w` round a part with the given (u, v) `bounds`. The lattice runs from
+    /// edge to edge of the part, a hair inside, and is a twelfth of the layer or finer unless the
+    /// part is more than 240 of those across.
+    pub fn new(columns: &'a Columns<'a>, bounds: &Bounds, w: f64, layer: f64) -> Self {
+        const HAIR: f64 = 1e-4;
+        const MOST: f64 = 240.0;
+        let count = |k: usize| (bounds.size(k) * 12.0 / layer).ceil().clamp(1.0, MOST) as usize;
+        let n = (count(0) + 1, count(1) + 1);
+        let step = |k: usize, n: usize| (bounds.size(k) - 2.0 * HAIR).max(HAIR) / (n - 1) as f64;
+        let from = (bounds.min[0] + HAIR, bounds.min[1] + HAIR);
+        let step = (step(0, n.0), step(1, n.1));
+        let mut off = Vec::with_capacity(n.0 * n.1);
+        for i in 0..n.0 {
+            for j in 0..n.1 {
+                let runs = columns.runs(from.0 + i as f64 * step.0, from.1 + j as f64 * step.1);
+                off.push(runs.iter().map(|&(lo, hi)| (lo - w).max(w - hi).max(0.0)).fold(f64::INFINITY, f64::min));
+            }
+        }
+        LayerMap { columns, w, layer, from, step, n, off }
+    }
+
+    /// Whether the silicone should be at (u, v).
+    pub fn open(&self, (u, v): (f64, f64)) -> bool {
+        let range = |x: f64, from: f64, step: f64, n: usize| {
+            let at = |x: f64| ((x - from) / step).clamp(0.0, n as f64) as usize;
+            at(x - self.layer)..(at(x + self.layer) + 1).min(n)
+        };
+        let near = range(u, self.from.0, self.step.0, self.n.0).any(|i| {
+            let du = self.from.0 + i as f64 * self.step.0 - u;
+            range(v, self.from.1, self.step.1, self.n.1).any(|j| {
+                let dv = self.from.1 + j as f64 * self.step.1 - v;
+                let off = self.off[i * self.n.1 + j];
+                du * du + dv * dv + off * off <= self.layer * self.layer
+            })
+        });
+        near && !self.columns.runs(u, v).iter().any(|&(lo, hi)| lo <= self.w && self.w <= hi)
+    }
+
+    /// How many of a hole's bottom-disc `samples` round `at` should open into silicone.
+    pub fn open_count(&self, at: (f64, f64), samples: &[(f64, f64)]) -> usize {
+        samples.iter().filter(|s| self.open((at.0 + s.0, at.1 + s.1))).count()
+    }
+}
+
 /// The offsets (relative to the hole centre) of a bottom-disc sample: the centre, eight points at
 /// half the radius and sixteen at 0.9 of it, all within `radius`.
 pub fn disc_samples(radius: f64) -> Vec<(f64, f64)> {
@@ -434,6 +493,47 @@ mod tests {
         assert!(!open_enough(6, 25));
         assert!(open_enough(7, 25));
         assert!(!open_enough(0, 0));
+    }
+
+    #[test]
+    fn a_hole_beside_the_part_is_estimated_by_what_is_off_the_part_and_within_the_layer() {
+        let bounds = Bounds { min: [0.0; 3], max: [30.0, 20.0, 10.0] };
+        let part = cuboid(bounds.min, bounds.max);
+        let columns = Columns::new(&part);
+        let samples = disc_samples(8.0);
+        let map = LayerMap::new(&columns, &bounds, 9.75, 4.0);
+        let share = |at| 100 * map.open_count(at, &samples) / samples.len();
+        // Over the part and away from it nothing is open.
+        assert_eq!((share((15.0, 10.0)), share((15.0, 40.0))), (0, 0));
+        // Beside a long side the strip of silicone takes a fifth of a 16 mm hole, so the points
+        // nearest the middle all fail; others round the ring have room for it.
+        let sv = Survey::new(&part, bounds, 20);
+        let points = ring_candidates(&sv, &sv.tops(), &columns, 10.0, 4.0);
+        assert!(points[..MAX_SCORED].iter().all(|&p| share(p) == 20));
+        let best = ranked(&points, share, 1)[0];
+        assert_eq!((share(best), share((14.25, 21.4))), (28, 20));
+    }
+
+    #[test]
+    fn the_layer_reaches_round_a_part_that_widens_below() {
+        // A pyramid 10 wide and 10 high, looked at 1 mm under its tip, where it is 1 wide: the
+        // slope is 2.24 mm from (3, 0), and its own section 2.5 mm.
+        let part = pyramid_mesh(5.0, 10.0);
+        let columns = Columns::new(&part);
+        let bounds = Bounds { min: [-5.0, -5.0, 0.0], max: [5.0, 5.0, 10.0] };
+        let open = |layer: f64, at| LayerMap::new(&columns, &bounds, 9.0, layer).open(at);
+        assert!(open(2.4, (3.0, 0.0)) && !open(2.0, (3.0, 0.0)));
+        assert!(!open(2.4, (0.0, 0.0)));
+    }
+
+    #[test]
+    fn the_layer_is_read_on_a_lattice_that_stays_small() {
+        // The lattice stays small however large the part is.
+        let part = cuboid([0.0; 3], [2000.0, 1000.0, 10.0]);
+        let columns = Columns::new(&part);
+        let map = LayerMap::new(&columns, &Bounds { min: [0.0; 3], max: [2000.0, 1000.0, 10.0] }, 9.75, 5.0);
+        assert_eq!(map.off.len(), 241 * 241);
+        assert!(!map.open((1000.0, 500.0)));
     }
 
     /// A search along the u axis on a silicone that is open where `inside` says, with the calls made.
