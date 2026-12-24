@@ -1,0 +1,20 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "floor": true,
+    "floor_face": "-Z",
+    "floor_thickness": 3,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 5
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "supported face 1 is under the floor on the exposed side, where a backing insert would start 5 mm past the face, beyond the 3 mm floor: turn Backing insert off, or pick another face"
+  }
+}

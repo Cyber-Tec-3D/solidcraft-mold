@@ -2226,12 +2226,13 @@ fn backing_probes(o: &Options, mesh: &Mesh, list: &[Value], support_idx: &[usize
 }
 
 /// Whether enough of a backing insert's place is mold, with `inside` of the `probed` points through
-/// its `depth` in the mold: on average over the footprint, `MIN_BACKED_SHARE` of the depth. A block
-/// that runs out through a deep mold needs no more than one behind the plain wall (`shell`). Where
+/// `depth` mm in the mold: on average over the footprint, `MIN_BACKED_SHARE` of the depth, or of the
+/// insert's usual thickness (`usual`) when the depth looked through is more: a block can run far out
+/// through a deep mold, and an insert that follows its face is looked for from the face on. Where
 /// nothing `rises` from the face it is the user's own holes that thin the insert (automatic ports
 /// may pass through it), so any mold at all will do.
-fn backed(inside: usize, probed: usize, depth: f64, shell: f64, rises: bool) -> bool {
-    inside > 0 && (!rises || inside as f64 / probed as f64 * depth >= MIN_BACKED_SHARE * depth.min(shell))
+fn backed(inside: usize, probed: usize, depth: f64, usual: f64, rises: bool) -> bool {
+    inside > 0 && (!rises || inside as f64 / probed as f64 * depth >= MIN_BACKED_SHARE * depth.min(usual))
 }
 
 /// Looks at the mold where a backing insert is about to be cut from it, `depth` mm from the
@@ -2239,14 +2240,17 @@ fn backed(inside: usize, probed: usize, depth: f64, shell: f64, rises: bool) -> 
 /// inside SolidCraft, and what the silicone round a boss leaves can be an insert of slivers.
 fn check_backing(o: &Options, mold: &str, probe: &BackingProbe, label: &str, depth: f64, conformal: bool) -> Result<(), PluginError> {
     let layer = support_layer(o);
-    let points: Vec<[f64; 3]> = probe.at.iter().map(|&((p, n), w)| [0, 1, 2].map(|i| p[i] + n[i] * (layer + w * depth))).collect();
+    // An insert that follows its face is cut from everything past the face: under a floor that is
+    // the floor itself, right from the face.
+    let (start, through, usual) = if conformal { (0.0, layer + depth, depth) } else { (layer, depth, o.shell) };
+    let points: Vec<[f64; 3]> = probe.at.iter().map(|&((p, n), w)| [0, 1, 2].map(|i| p[i] + n[i] * (start + w * through))).collect();
     let inside = if points.is_empty() {
         0
     } else {
         let reply = run("inspect.classify_points", json!({"body": mold, "points": points}))?;
         reply["results"].as_array().into_iter().flatten().filter(|r| r["class"] == "inside").count()
     };
-    if backed(inside, points.len(), depth, o.shell, probe.rises) {
+    if backed(inside, points.len(), through, usual, probe.rises) {
         return Ok(());
     }
     Err(no_backing_error(o, label, probe.rises, conformal))
@@ -2261,35 +2265,68 @@ fn no_backing_error(o: &Options, label: &str, rises: bool, conformal: bool) -> P
     } else {
         "no mold behind it for a backing insert: a hole, an open side or another insert takes the space behind it"
     };
-    let block = if !rises || conformal || o.support_style == SupportStyle::Block {
-        ""
-    } else if o.pegs && o.peg_anchor == PegRootMode::Stake {
-        "set Support insert style to Monolithic block and Peg root to Clamped inside the insert, "
-    } else {
-        "set Support insert style to Monolithic block, "
-    };
+    let block = if !rises || conformal || o.support_style == SupportStyle::Block { "" } else { block_way(o) };
     invalid("support_faces", format!("{label} has {why}. Turn Backing insert off, {block}or pick another face"))
 }
 
-/// Refuses, before any edit, a backing insert over a face where the mold has no wall: on the exposed
-/// side, where the mold ends at the face (or its floor lies on it), or on the open top.
+/// How to change a plate insert to a block, which takes no staked pegs.
+fn block_way(o: &Options) -> &'static str {
+    if o.pegs && o.peg_anchor == PegRootMode::Stake {
+        "set Support insert style to Monolithic block and Peg root to Clamped inside the insert, "
+    } else {
+        "set Support insert style to Monolithic block, "
+    }
+}
+
+/// Refuses, before any edit, a backing insert over a face on the exposed side or on the open top
+/// when what it is cut from does not reach past where it starts. On the open top the mold ends at
+/// the opening, a full layer past the face, so only thinner silicone leaves some. On the exposed
+/// side only a floor lies past the face: a block needs one thicker than the silicone it leaves, a
+/// plate never fits (its pocket needs the wall), and an insert that follows its face takes the floor
+/// from the face on, but has no silicone to replace when it is to be thinner.
 fn check_support_sides(o: &Options, support_geom: &[SupportGeom], min: [f64; 3], max: [f64; 3]) -> Result<(), PluginError> {
     if !o.support_insert {
         return Ok(());
     }
+    let layer = support_layer(o);
+    let thinner = o.support_offset < -0.05;
+    let conformal = support_geom.iter().any(|g| !g.is_flat());
     let on = |g: &SupportGeom, (axis, sign): (usize, f64)| {
         let end = if sign > 0.0 { max[axis] } else { min[axis] };
         g.fp.is_some_and(|fp| fp.n[axis] * sign > 0.999 && (fp.c[axis] - end).abs() < 0.05)
     };
     for (k, g) in support_geom.iter().enumerate() {
-        let why = if o.exposed.is_some_and(|side| on(g, side)) {
-            "on the exposed side of the part, where no silicone goes, so there is nothing for a backing insert to hold"
-        } else if o.open_top && on(g, o.pour_from.as_side()) {
-            "on the side Top set to Open leaves open, where there is no mold to cut a backing insert from"
+        let (why, ways) = if o.exposed.is_some_and(|side| on(g, side)) {
+            let floor = "under the floor on the exposed side, where";
+            if o.floor.is_none() {
+                ("on the exposed side of the part, where the mold ends at the face, so there is no mold to cut a backing insert from".into(), "")
+            } else if conformal && thinner {
+                (
+                    format!("{floor} there is no silicone for a thinner layer's backing insert to replace"),
+                    "set Change in silicone over supported faces to 0 or more, ",
+                )
+            } else if conformal {
+                continue;
+            } else if layer >= o.floor_thickness - EXPOSED_HAIR {
+                (format!("{floor} a backing insert would start {} mm past the face, beyond the {} mm floor", plan::round(layer), plan::round(o.floor_thickness)), "")
+            } else if o.support_style == SupportStyle::Plate {
+                (format!("{floor} there is no room for a Face-depth plate"), block_way(o))
+            } else {
+                continue;
+            }
+        } else if o.open_top && on(g, o.pour_from.as_side()) && !thinner {
+            (
+                format!(
+                    "on the open top, where the opening starts {} mm past the face, inside the {} mm of silicone over it, so there is no mold to cut a backing insert from",
+                    plan::round(o.silicone),
+                    plan::round(layer)
+                ),
+                "make Change in silicone over supported faces negative, ",
+            )
         } else {
             continue;
         };
-        return Err(invalid("support_faces", format!("supported face {} is {why}: turn Backing insert off, or pick another face", k + 1)));
+        return Err(invalid("support_faces", format!("supported face {} is {why}: turn Backing insert off, {ways}or pick another face", k + 1)));
     }
     Ok(())
 }
@@ -4641,6 +4678,17 @@ mod tests {
             ("big-block-support-four-faces-vents", 10, None, None),
             ("big-block-support-six-faces", 10, None, None),
             ("block-20-prism", 8, Some(0), Some(6)),
+            ("block-floor-12-offset-support-same", 9, None, None),
+            ("block-floor-12-offset-support-thicker", 9, None, None),
+            ("block-floor-12-offset-support-thinner", 9, None, None),
+            ("block-floor-12-outline-support-same", 9, None, Some(102)),
+            ("block-floor-12-outline-support-thicker", 9, None, Some(102)),
+            ("block-floor-12-outline-support-thinner", 9, None, Some(102)),
+            ("block-floor-3-support-thinner", 9, None, None),
+            ("block-open-top-offset-support-plate-thinner", 9, None, None),
+            ("block-open-top-offset-support-thinner", 9, None, None),
+            ("block-open-top-outline-support-plate-thinner", 9, None, Some(102)),
+            ("block-open-top-outline-support-thinner", 9, None, Some(102)),
             ("block-loft-defaults", 8, Some(0), Some(97)),
             ("block-loft-dense", 8, Some(0), Some(149)),
             ("block-loft-support-thick", 9, Some(0), Some(97)),
@@ -4654,6 +4702,9 @@ mod tests {
             ("comb-outline", 8, Some(0), Some(102)),
             ("cone-curved-support", 10, Some(0), None),
             ("cone-prism", 8, None, Some(6)),
+            ("cylinder-floor-12-curved-support-thicker", 9, None, None),
+            ("cylinder-floor-3-curved-support", 9, None, None),
+            ("cylinder-open-top-curved-support-thinner", 9, None, None),
             ("figure-sphere-support", 10, Some(1), None),
             ("hollow-box-prism", 8, Some(1), Some(6)),
             ("pawn-curved-sphere-support", 10, Some(1), None),
@@ -4717,6 +4768,8 @@ mod tests {
         assert!(plate(36) && plate(80) && plate(240));
         // Nothing to look at is nothing to cut.
         assert!(!backed(0, 0, 1.5, 10.0, true));
+        // One that follows its face is looked for from the face on, 8 mm for a 3 mm insert.
+        assert!(backed(14, 240, 8.0, 3.0, true) && !backed(13, 240, 8.0, 3.0, true));
         // With nothing rising from the face, only a hole that takes all of it counts.
         assert!(backed(1, 240, 1.5, 10.0, false) && !backed(0, 240, 1.5, 10.0, false));
         // A block behind a tall boss runs 40 mm out, through silicone, to a 10 mm wall: it needs the
@@ -4795,22 +4848,77 @@ mod tests {
     }
 
     #[test]
-    fn a_backing_insert_is_refused_only_on_the_open_or_exposed_side_itself() {
+    fn a_backing_insert_on_the_open_or_exposed_side_needs_something_to_be_cut_from() {
         let (mesh, _, list) = box_part([30.0, 20.0, 10.0]);
-        let check = |params: Value, face: usize, max: [f64; 3]| {
-            let geoms = support_geoms(&list, &[face], &mesh, [15.0, 10.0, 5.0]).unwrap();
-            check_support_sides(&Options::read(&params).unwrap(), &geoms, [0.0; 3], max).is_ok()
-        };
         let part = [30.0, 20.0, 10.0];
-        assert!(!check(json!({"top": "open"}), 0, part));
-        assert!(!check(json!({"top": "open", "pour_from": "+X"}), 4, part));
-        assert!(!check(json!({"exposed_face": "-Z"}), 5, part));
-        assert!(!check(json!({"floor": true, "floor_face": "-Z"}), 5, part));
+        let curved = SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], outline: Vec::new(), flatten: Vec::new() };
+        let says = |params: Value, face: usize, with_curved: bool, max: [f64; 3]| {
+            let mut geoms = support_geoms(&list, &[face], &mesh, [15.0, 10.0, 5.0]).unwrap();
+            if with_curved {
+                geoms.push(curved.clone());
+            }
+            check_support_sides(&Options::read(&params).unwrap(), &geoms, [0.0; 3], max).err().map(|e| format!("{e:?}"))
+        };
+        let flat = |params: Value, face: usize| says(params, face, false, part);
+        let refused = |text: Option<String>, why: &str| assert!(text.as_ref().is_some_and(|t| t.contains(why)), "{text:?} does not say {why}");
+        // The open top: only thinner silicone leaves mold under the opening.
+        let open = |offset: f64| json!({"top": "open", "support_offset": offset, "keys": false});
+        refused(flat(open(0.0), 0), "make Change in silicone over supported faces negative");
+        refused(flat(open(2.0), 0), "inside the 7 mm of silicone");
+        refused(flat(open(-0.04), 0), "open top");
+        assert_eq!(flat(open(-1.0), 0), None);
+        assert_eq!(says(open(-1.0), 0, true, part), None);
+        refused(flat(json!({"top": "open", "pour_from": "+X"}), 4), "open top");
+        // The exposed side: nothing past the face, however thin the silicone.
+        for offset in [-4, 0, 2] {
+            refused(flat(json!({"exposed_face": "-Z", "support_offset": offset, "keys": false}), 5), "the mold ends at the face");
+        }
+        // With a floor, a block needs one thicker than the silicone it leaves, and a plate never fits.
+        let floor = |thickness: f64, offset: f64, style: &str| {
+            json!({"floor": true, "floor_face": "-Z", "floor_thickness": thickness, "support_offset": offset, "support_style": style, "keys": false})
+        };
+        refused(flat(floor(5.0, 0.0, "block"), 5), "beyond the 5 mm floor");
+        refused(flat(floor(3.0, -2.0, "block"), 5), "start 3 mm past the face");
+        assert_eq!(flat(floor(5.5, 0.0, "block"), 5), None);
+        assert_eq!(flat(floor(3.0, -3.0, "block"), 5), None);
+        assert_eq!(flat(floor(12.0, 2.0, "block"), 5), None);
+        refused(flat(floor(12.0, 0.0, "plate"), 5), "Monolithic block");
+        refused(flat(floor(3.0, 0.0, "plate"), 5), "beyond the 3 mm floor");
+        // With a curved face the insert is the floor itself, unless it is to replace silicone.
+        assert_eq!(says(floor(3.0, 0.0, "block"), 5, true, part), None);
+        assert_eq!(says(floor(3.0, 2.0, "plate"), 5, true, part), None);
+        refused(says(floor(12.0, -3.0, "block"), 5, true, part), "to 0 or more");
         // Another side, no insert, or a step below the top of a higher part.
-        assert!(check(json!({"top": "open"}), 4, part));
-        assert!(check(json!({"exposed_face": "-Z"}), 0, part));
-        assert!(check(json!({"top": "open", "support_insert": false}), 0, part));
-        assert!(check(json!({"top": "open"}), 0, [30.0, 20.0, 16.0]));
+        assert_eq!(flat(open(0.0), 4), None);
+        assert_eq!(flat(json!({"exposed_face": "-Z"}), 0), None);
+        assert_eq!(flat(json!({"top": "open", "support_insert": false}), 0), None);
+        assert_eq!(says(open(0.0), 0, false, [30.0, 20.0, 16.0]), None);
+    }
+
+    #[test]
+    fn a_face_is_left_unlooked_at_only_when_nothing_can_take_its_mold() {
+        let square = |r: f64| vec![(-r, -r), (r, -r), (r, r), (-r, r)];
+        let geom = |outline: Vec<Vec<(f64, f64)>>| SupportGeom { fp: None, lo: [-1.0; 2], hi: [1.0; 2], outline, flatten: Vec::new() };
+        let sure = |params: Value, g: &SupportGeom, conformal: bool, rises: bool| surely_backed(&Options::read(&params).unwrap(), g, conformal, rises);
+        // Pour 10 and two vents of 3 take at most 16 mm across the 141 mm diagonal: 23 % of the face.
+        let big = geom(vec![square(50.0)]);
+        assert!(sure(json!({}), &big, false, false));
+        assert!(!sure(json!({}), &big, false, true), "something rises");
+        assert!(!sure(json!({}), &geom(Vec::new()), false, false), "no outline");
+        assert!(!sure(json!({"top": "open"}), &big, false, false), "open top");
+        assert!(!sure(json!({"exposed_face": "-X"}), &big, false, false), "exposed side");
+        assert!(!sure(json!({"floor": true}), &big, false, false), "floor");
+        // The rectangle can reach past the face; an insert that follows the face never uses it.
+        assert!(!sure(json!({"support_footprint": "plate"}), &big, false, false), "rectangle");
+        assert!(sure(json!({"support_footprint": "plate"}), &big, true, false));
+        // The holes, over the outline's own diagonal and area: 85 % of 10,000 mm2 is 60.1 mm across.
+        assert!(sure(json!({"pour_diameter": 60, "vents": 0}), &big, false, false));
+        assert!(!sure(json!({"pour_diameter": 61, "vents": 0}), &big, false, false), "pour hole");
+        assert!(sure(json!({"vents": 8, "vent_diameter": 6}), &big, false, false));
+        assert!(!sure(json!({"vents": 8, "vent_diameter": 7}), &big, false, false), "vents");
+        let picked = vec![json!([0, 0, 0]); 8];
+        assert!(!sure(json!({"vents": 0, "vents_at": picked, "vent_diameter": 7}), &big, false, false), "picked vents");
+        assert!(!sure(json!({}), &geom(vec![square(50.0), square(45.0)]), false, false), "a rim's area");
     }
 
     #[test]

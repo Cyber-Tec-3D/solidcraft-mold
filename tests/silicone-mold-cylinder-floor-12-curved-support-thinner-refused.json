@@ -1,0 +1,30 @@
+{
+  "entry": "silicone-mold",
+  "design": "cylinder.sc",
+  "params": {
+    "floor": true,
+    "floor_face": "-Z",
+    "floor_thickness": 12,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Cylinder",
+        "index": 0
+      },
+      {
+        "type": "face",
+        "body": "Cylinder",
+        "index": 2
+      }
+    ],
+    "shell_method": "offset",
+    "support_offset": -3,
+    "keys": false,
+    "doors": false,
+    "pegs": false
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "supported face 2 is under the floor on the exposed side, where there is no silicone for a thinner layer's backing insert to replace: turn Backing insert off, set Change in silicone over supported faces to 0 or more, or pick another face"
+  }
+}

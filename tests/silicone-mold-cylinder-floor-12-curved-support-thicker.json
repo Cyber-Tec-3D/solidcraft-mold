@@ -1,0 +1,89 @@
+{
+  "entry": "silicone-mold",
+  "design": "cylinder.sc",
+  "params": {
+    "floor": true,
+    "floor_face": "-Z",
+    "floor_thickness": 12,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Cylinder",
+        "index": 0
+      },
+      {
+        "type": "face",
+        "body": "Cylinder",
+        "index": 2
+      }
+    ],
+    "shell_method": "offset",
+    "support_offset": 2,
+    "keys": false,
+    "doors": false,
+    "pegs": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shell_method": "offset",
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "comes_out": "+X",
+            "face": 0,
+            "kind": "support insert",
+            "pegs": 0,
+            "silicone_mm": 7.0
+          },
+          {
+            "body": "Support insert 2",
+            "comes_out": "-Z",
+            "face": 2,
+            "kind": "support insert",
+            "pegs": 0,
+            "silicone_mm": 7.0
+          }
+        ],
+        "vents": 2,
+        "notes": [],
+        "host_calls": 66
+      }
+    },
+    "model": {
+      "body_count": 6,
+      "bodies": [
+        {
+          "name": "Cylinder",
+          "closed": true,
+          "volume_mm3": 12870.37
+        },
+        {
+          "name": "Mold top",
+          "closed": true,
+          "volume_mm3": 58476.388
+        },
+        {
+          "name": "Silicone",
+          "closed": true,
+          "volume_mm3": 22452.847
+        },
+        {
+          "name": "Support insert 1",
+          "closed": true,
+          "volume_mm3": 10150.109
+        },
+        {
+          "name": "Support insert 2",
+          "closed": true,
+          "volume_mm3": 5067.075
+        },
+        {
+          "name": "Mold bottom",
+          "closed": true,
+          "volume_mm3": 50182.02
+        }
+      ]
+    }
+  }
+}

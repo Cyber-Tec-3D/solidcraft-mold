@@ -13,6 +13,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "supported face 1 is on the exposed side of the part, where no silicone goes, so there is nothing for a backing insert to hold: turn Backing insert off, or pick another face"
+    "message": "supported face 1 is on the exposed side of the part, where the mold ends at the face, so there is no mold to cut a backing insert from: turn Backing insert off, or pick another face"
   }
 }
