@@ -1,0 +1,53 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-block-closed.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "fit": "split",
+    "split_pull": "Z"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Support shell A and Support shell B round Silicone: two form-fit halves split along Z, with 0.3 mm clearance and a 3 mm wall.",
+        "fit": "split",
+        "split_pull": "Z",
+        "host_calls": 132,
+        "pieces": [
+          {
+            "name": "Support shell A",
+            "pull": "-Z",
+            "volume_mm3": 12966.051,
+            "shells": 1
+          },
+          {
+            "name": "Support shell B",
+            "pull": "+Z",
+            "volume_mm3": 6074.477,
+            "shells": 1
+          }
+        ],
+        "split_plane": {
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin": [
+            15.0,
+            10.0,
+            4.89
+          ]
+        }
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 31124.53952453164
+      }
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-pawn.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "fit": "silhouette"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "fit": "silhouette",
+        "host_calls": 23,
+        "pieces": [
+          {
+            "name": "Support shell",
+            "volume_mm3": 27977.907,
+            "bbox_mm": [
+              53.837,
+              53.838,
+              54.3
+            ],
+            "shells": 1
+          }
+        ],
+        "stable_seat": true
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 50724.53353181915
+      }
+    }
+  }
+}

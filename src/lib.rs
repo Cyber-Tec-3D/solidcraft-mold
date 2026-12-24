@@ -28,6 +28,7 @@
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
 mod base;
+mod binder;
 mod blow;
 mod casting;
 mod color;
@@ -47,6 +48,7 @@ mod outline;
 mod parting;
 mod plan;
 mod ports;
+mod pourbox;
 mod press;
 mod ring;
 mod sandcore;
@@ -55,7 +57,9 @@ mod shell_charge;
 mod silicone;
 mod silicone_mold;
 mod slots;
+mod support_shell;
 mod survey;
+mod two_blocks;
 
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;
@@ -74,6 +78,7 @@ impl Guest for Plugin {
             "modular-box" => Ok(modular::make(&modular::Options::read(&params)?)?.to_string()),
             "silicone-mold" => Ok(silicone_mold::make(&silicone_mold::Options::read(&params)?)?.to_string()),
             "mold-ports" => Ok(ports::make_manual(&ports::ManualOptions::read(&params)?)?.to_string()),
+            "support-shell" => Ok(support_shell::make(&support_shell::Options::read(&params)?)?.to_string()),
             "blow-mold" => Ok(blow::make(&blow::Options::read(&params)?)?.to_string()),
             "sand-frames" => Ok(flask::make(&flask::Options::read(&params)?)?.to_string()),
             "sand-core" => Ok(sandcore::make(&sandcore::Options::read(&params)?)?.to_string()),
@@ -102,7 +107,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 11);
+        assert_eq!(entries.len(), 12);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -119,6 +124,7 @@ mod tests {
                 "modular-box" => format!("{:?}", modular::Options::read(p)),
                 "silicone-mold" => format!("{:?}", silicone_mold::Options::read(p)),
                 "mold-ports" => format!("{:?}", ports::ManualOptions::read(p)),
+                "support-shell" => format!("{:?}", support_shell::Options::read(p)),
                 "blow-mold" => format!("{:?}", blow::Options::read(p)),
                 "sand-frames" => format!("{:?}", flask::Options::read(p)),
                 "sand-core" => format!("{:?}", sandcore::Options::read(p)),
@@ -128,5 +134,21 @@ mod tests {
             };
             assert_eq!(read(&bare), read(&full), "`{name}` reads different defaults than its schema declares");
         }
+    }
+
+    #[test]
+    fn the_manifest_summary_and_entry_help_stay_in_their_places() {
+        let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let summary = manifest["description"].as_str().unwrap();
+        assert!(summary.contains("support shell"), "the top-level description must mention the support shell: {summary}");
+        assert!(summary.chars().count() <= 240, "the top-level description must stay within 240 characters");
+        let casting = manifest["runtime"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "casting-mold")
+            .unwrap();
+        let body = casting["input_schema"]["properties"]["body"]["description"].as_str().unwrap();
+        assert!(body.starts_with("The parts to cast"), "casting-mold's body help must not be replaced by the plugin summary: {body}");
     }
 }

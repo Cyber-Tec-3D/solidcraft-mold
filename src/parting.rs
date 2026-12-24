@@ -41,6 +41,23 @@ impl Walls {
     }
 }
 
+/// The parting height where a ray leaves the part, from the heights `lo`..`hi` the part reaches
+/// out to there. A wall is split as `walls` says. A sharp edge at the part's very bottom or top
+/// (a side sloping out to its base, #59) is split 0.25 mm in from it, not on it: there the
+/// surface beyond would lie on the part's bottom or top face, which SolidCraft's booleans refuse.
+pub fn rim_height(walls: Walls, lo: f64, hi: f64, bottom: f64, top: f64) -> f64 {
+    let inset = (0.25f64).min((top - bottom) / 4.0);
+    if hi - lo < 2.0 * inset {
+        if lo - bottom < 0.01 {
+            return bottom + inset;
+        }
+        if top - hi < 0.01 {
+            return top - inset;
+        }
+    }
+    walls.pick(lo, hi)
+}
+
 /// How far out along a ray the surface reaches the parting height: just inside the outline.
 const STEP_IN: f64 = 0.985;
 
@@ -77,7 +94,7 @@ impl Outline {
             let angle = TAU * k as f64 / rays as f64;
             let (reach, lo, hi) = reach(local, centre, angle, eps).ok_or("the part is too thin to see from this direction")?;
             nearest = nearest.min(reach);
-            sections.push(Section { angle, reach, height: walls.pick(lo, hi), inside: Vec::new() });
+            sections.push(Section { angle, reach, height: rim_height(walls, lo, hi, a[2], b[2]), inside: Vec::new() });
         }
         let r0 = (0.02 * size).min(0.25 * nearest).max(1e-3);
         for s in &mut sections {
@@ -243,6 +260,22 @@ pub fn undercut(runs: &[(f64, f64)], h: f64, tol: f64) -> (f64, f64) {
 mod tests {
     use super::*;
     use crate::mesh::tests::cuboid;
+
+    #[test]
+    fn a_sharp_edge_at_the_bottom_or_top_is_split_a_little_in_from_it() {
+        // A side sloping out to its base: the part reaches out only at its bottom edge (lo = hi
+        // = 0). On it, the surface beyond would lie on the part's bottom face (#59).
+        for walls in [Walls::Middle, Walls::Top, Walls::Bottom] {
+            assert!((rim_height(walls, 0.0, 0.0, 0.0, 25.0) - 0.25).abs() < 1e-9);
+            assert!((rim_height(walls, 25.0, 25.0, 0.0, 25.0) - 24.75).abs() < 1e-9);
+        }
+        // A sharp edge part way up (a flange's) and a wall: as before.
+        assert_eq!(rim_height(Walls::Middle, 10.0, 10.0, 0.0, 25.0), 10.0);
+        assert_eq!(rim_height(Walls::Middle, 0.0, 25.0, 0.0, 25.0), 12.5);
+        assert!((rim_height(Walls::Top, 0.0, 25.0, 0.0, 25.0) - 24.75).abs() < 1e-9);
+        // A thin part: a quarter of its height in.
+        assert!((rim_height(Walls::Middle, 0.0, 0.0, 0.0, 0.4) - 0.1).abs() < 1e-9);
+    }
 
     #[test]
     fn a_box_parts_halfway_up_its_walls_all_round() {

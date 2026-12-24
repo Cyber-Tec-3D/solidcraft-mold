@@ -1,7 +1,8 @@
 # Sand cores: which binder, and how much to weigh
 
 A sand core is a piece of bonded sand that makes a hollow inside a metal casting. This page is for
-cores bonded with sodium silicate (water glass). MoldCraft does not make cores yet.
+cores bonded with sodium silicate (water glass). MoldCraft's **Sand Core** tool makes the core and its
+box, and works out the amounts below for you.
 
 **Read [Safety](#safety) first.** Numbers in square brackets are the [sources](#sources). The data
 sheet of your own binder wins over this page.

@@ -1,0 +1,32 @@
+{
+  "entry": "silicone-box",
+  "design": "comb.sc",
+  "params": {
+    "shape": "prism",
+    "face_down": "-Y",
+    "gap": 8
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shape": "prism",
+        "face_down": "-Y",
+        "silicone_thickness_mm": 8,
+        "inside_mm": [
+          50.75,
+          66.75,
+          18
+        ],
+        "fill_to": 18,
+        "silicone_ml": 51.9,
+        "silicone_g": 57
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 34044.15625
+      }
+    }
+  }
+}

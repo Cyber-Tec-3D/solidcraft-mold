@@ -27,22 +27,34 @@ No host calls, unit tested natively:
 - `src/base.rs`: the mold base's plates and pins.
 - `src/press.rs`: the presses in the list (each number with its source, unknown left out), typed
   sizes, and the check of a mold against a press.
+- `src/two_blocks.rs` (`plan`): two plain blocks for a hand press, laid out with the feed in the
+  parting, and their sizes to saw and drill (`cut` cuts them, `refuse_undercuts` checks the part).
 - `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and
   screw places for inserts in a press frame (`make` cuts them).
 - `src/core_block.rs` (`plan`, `screw_places`): the changeable core's block, flange, pocket and
   screws (`make` cuts them and the variants' blocks).
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
-  outlines, simplification).
+  outlines, simplification, and the projected-prism outlines for the pour box).
 - `src/keepout.rs`: where the layer over a flat supported face may be made flat: the face's
   footprint less the silicone's reach round what rises from it.
 - `src/ring.rs`: candidate points on the silicone ring beside the part when a floor caps an exposed
   pour side, and deterministic scoring/choice of their hole bottom discs.
+- `src/pourbox.rs`: the pour box's shape choices and right-handed face-down frame (which side is
+  down, which way is up, and local/world box mapping).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
 - `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
+- `src/binder.rs`: the sand core's binder, the amounts to weigh and its job sheet.
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
+- `src/support_shell.rs`: the support shell for a finished silicone (edge-marked filled slice
+  grid for the drop-in / looseness / stable-seat / split-axis checks, fine clearance-tied pocket
+  grid, stacked ring slabs and silhouette prisms, anchored split pads, ribs, notches, keys and
+  bolt ears; every shell piece checked to be one closed shell with `inspect.measure`; pure
+  helpers unit tested, host calls in `make`). External `tools/support_shell_check.py` runs
+  `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs, not in the
+  plugin, so they are not in `runtime.commands`.
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
@@ -51,8 +63,8 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,
-  `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold),
-  `src/shell.rs`: one entry each.
+    `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold),
+    `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
@@ -98,6 +110,12 @@ in batches (the CLI takes at most 256 cases from one package). It runs them insi
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open.
+
+## The manifest's size
+
+SolidCraft refuses a `plugin.json` over 128 KiB. The build writes the package's copy without its
+indentation (`scripts/build.sh` says its size, and warns over 90%); the repo's copy stays
+indented to read and edit. Keep field descriptions to what someone filling the dialog needs.
 
 ## Rules
 

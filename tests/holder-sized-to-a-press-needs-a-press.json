@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "press_frame": true,
+    "frame_length": 120,
+    "frame_width": 70,
+    "holder": true,
+    "parting": "widest",
+    "holder_size": "press"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "pick the press to fit the holder to"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "entry": "injection-mold",
+  "design": "cone.sc",
+  "params": {
+    "two_blocks": true,
+    "press": "lns-150a",
+    "wall": 12,
+    "key_diameter": 6,
+    "parting": "widest",
+    "shrink": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "verdict": "fits",
+          "not_known": [
+            "opening stroke",
+            "clamp force",
+            "distance from the backing plate to the nozzle"
+          ]
+        },
+        "notes": [
+          "the sprue is 5 mm wide, not 3.5 mm: it must be wider than the runner",
+          "LNS 150A: the maker's data does not give the distance from the backing plate to the nozzle's middle, so it is not checked that the parting comes under the nozzle. The bottom block is 12 mm thick and the top one 37 mm: measure that distance, and that the vise takes the blocks with any packing they need behind them, before you saw"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

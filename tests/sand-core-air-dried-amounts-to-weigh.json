@@ -1,0 +1,40 @@
+{
+  "entry": "sand-core",
+  "design": "flanged-pipe.sc",
+  "params": {
+    "hole_face": [
+      {
+        "type": "face",
+        "body": "Pipe",
+        "point": [
+          8,
+          0,
+          30
+        ]
+      }
+    ],
+    "vent": true,
+    "hardening": "air",
+    "sand_density": 1.5
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "core_volume_cm3": 30.629,
+        "binder": {
+          "hardening": "air",
+          "sand_g": 51,
+          "silicate_g": {
+            "aluminum": 1.6,
+            "brass_or_bronze": 2.3
+          },
+          "sand_density": 1.5,
+          "spare_percent": 10
+        }
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

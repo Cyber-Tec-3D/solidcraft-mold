@@ -1,0 +1,27 @@
+{
+  "entry": "injection-mold",
+  "design": "frame.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "ejector_pins": 4
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "bodies": [
+        {
+          "name": "Frame"
+        },
+        {
+          "name": "Cavity insert"
+        },
+        {
+          "name": "Core insert",
+          "volume_mm3": 350890.754559
+        }
+      ]
+    }
+  }
+}

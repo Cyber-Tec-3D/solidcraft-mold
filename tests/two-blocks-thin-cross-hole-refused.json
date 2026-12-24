@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "bar-thin-cross-hole.sc",
+  "params": {
+    "two_blocks": true,
+    "parting": "middle"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "two plain blocks could not come off it"
+  }
+}
