@@ -63,10 +63,20 @@ pub fn molded_with(part: &str, insert: &str, f: Frame, shrink: f64, overmold: bo
     run("solid.combine", json!({"target": joined, "tools": [copy], "operation": "join"}))?;
     let mu = host::measured(&joined)?;
     let shells = mu["kernel"]["shells"].as_u64().unwrap_or(1);
+    let area = |m: &Value| m["area_mm2"].as_f64().unwrap_or(0.0);
     if shells > 1 {
+        // Apart, the two keep all their faces; touching, the faces they share are gone, and the
+        // second shell is a space the two close in between them (#80).
+        if area(&mu) < (area(&mp) + area(&mi)) * (1.0 - 1e-6) - 0.01 {
+            return Err(invalid(
+                "insert",
+                format!(
+                    "`{part}` and `{insert}` close in an empty space between them (a hole in one that the other covers, drawn empty), which the mold cannot reach to fill or hold: fill that hole in the drawing, or leave it open to the outside"
+                ),
+            ));
+        }
         return Err(invalid("insert", format!("`{insert}` does not touch `{part}`: place the insert where the plastic goes round it")));
     }
-    let area = |m: &Value| m["area_mm2"].as_f64().unwrap_or(0.0);
     // Shared faces count in neither body's outside: what is left of the insert's own area there
     // is its bare metal, where the mold closes on it.
     let bare = ((area(&mu) - area(&mp) + area(&mi)) / 2.0).max(0.0);
