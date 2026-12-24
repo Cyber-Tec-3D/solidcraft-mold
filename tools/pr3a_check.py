@@ -94,6 +94,7 @@ ANALYTIC_PART_VOLUMES: dict[str, float] = {
     "Stepped": 60.0 * 40.0 * 10.0 + 10.0 * 10.0 * 6.0,
     "Split": 60.0 * 40.0 * 10.0 + 10.0 * 36.0 * 6.0,
     "Cup": math.pi * (20.0 * 20.0 * 30.0 - 17.0 * 17.0 * 29.0),
+    "Wide cup": math.pi * (90.0 * 90.0 * 150.0 - 87.0 * 87.0 * 147.0),
     "Low boss": 60.0 * 40.0 * 10.0 + 20.0 * 12.0 * 1.0,
 }
 
@@ -239,6 +240,7 @@ CASES: tuple[CaseSpec, ...] = (
     CaseSpec("silicone-mold-thin-tray-exposed-top-floor-pour-20", "sm12", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow_vents=(1.5, 1.5, 98.5, 98.5)),
     CaseSpec("silicone-mold-thin-tray-exposed-top-floor-picked-astride", "sm12", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
     CaseSpec("silicone-mold-thin-tray-with-post-exposed-top-floor", "sm12", "Post tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
+    CaseSpec("silicone-mold-wide-cup-exposed-top-floor-pour-16", "sm12", "Wide cup", expected_vents=2, expect_split_silicone=True, hollow_vents=(0.0, 0.0, 87.0)),
     # SM-14: hollow cup disconnected silicone
     CaseSpec("silicone-mold-cup-exposed-floor", "sm14", "Cup", expect_split_silicone=True),
     CaseSpec("silicone-mold-cup-exposed-floor-outline", "sm14", "Cup", expect_split_silicone=True),
