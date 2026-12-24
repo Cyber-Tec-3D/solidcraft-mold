@@ -390,9 +390,9 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   style where a boss is in the way, or pick another face. Inserts are cut in the order the faces are
   picked: when one takes the place of a later one, leave that later face out; picking it first also
   works if enough mold is then left behind the other. On the **open top** an insert needs thinner
-  silicone over the face (a negative offset), as the opening starts one full layer past it. On the
-  **exposed side** it needs a floor to be cut from, and the **Block** style a floor thicker than the
-  silicone over the face would be; a **Plate** does not fit there.
+  silicone over the face (a negative offset), as the opening starts one full layer past it. A flat
+  face on the **exposed side** takes none, with a floor or without: there is no silicone over it for
+  an insert to back.
   Curved faces always follow the face tightly.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a

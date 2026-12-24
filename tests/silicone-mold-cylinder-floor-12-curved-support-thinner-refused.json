@@ -25,6 +25,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "supported face 2 is under the floor on the exposed side, where there is no silicone for a thinner layer's backing insert to replace: turn Backing insert off, set Change in silicone over supported faces to 0 or more, or pick another face"
+    "message": "supported face 2 is on the exposed side of the part, where there is no silicone over it for an insert to back: turn Backing insert off, or pick another face"
   }
 }

@@ -2514,8 +2514,7 @@ fn points_inside(body: &str, points: &[[f64; 3]]) -> Result<usize, PluginError> 
 /// `earlier` are the backing inserts already cut, in the order of their faces, which come first.
 fn check_backing(o: &Options, mold: &str, probe: &BackingProbe, earlier: &[String], depth: f64, conformal: bool) -> Result<(), PluginError> {
     let layer = support_layer(o);
-    // An insert that follows its face is cut from everything past the face: under a floor that is
-    // the floor itself, right from the face.
+    // An insert that follows its face is cut from everything past the face.
     let (start, through, usual) = if conformal { (0.0, layer + depth, depth) } else { (layer, depth, o.shell) };
     let points: Vec<[f64; 3]> = probe.at.iter().map(|&((p, n), w)| [0, 1, 2].map(|i| p[i] + n[i] * (start + w * through))).collect();
     let inside = if points.is_empty() { 0 } else { points_inside(mold, &points)? };
@@ -2603,48 +2602,28 @@ fn block_way(o: &Options) -> &'static str {
     }
 }
 
-/// Refuses, before any edit, a backing insert over a face on the exposed side or on the open top
-/// when what it is cut from does not reach past where it starts. On the open top the mold ends at
-/// the opening, a full layer past the face, so only thinner silicone leaves some. On the exposed
-/// side only a floor lies past the face: a block needs one thicker than the silicone it leaves, a
-/// plate never fits (its pocket needs the wall), and an insert that follows its face takes the floor
-/// from the face on, but has no silicone to replace when it is to be thinner.
+/// Refuses, before any edit, a backing insert over a flat face on the exposed side, or on the open
+/// top when what it is cut from does not reach past where it starts. On the exposed side there is no
+/// silicone for an insert to back, with a floor or without: the floor lies against the face. On the
+/// open top the mold ends at the opening, a full layer past the face, so only thinner silicone leaves
+/// some.
 fn check_support_sides(o: &Options, support_geom: &[SupportGeom], min: [f64; 3], max: [f64; 3]) -> Result<(), PluginError> {
     if !o.support_insert {
         return Ok(());
     }
-    let layer = support_layer(o);
-    let thinner = o.support_offset < -0.05;
-    let conformal = support_geom.iter().any(|g| !g.is_flat());
     let on = |g: &SupportGeom, (axis, sign): (usize, f64)| {
         let end = if sign > 0.0 { max[axis] } else { min[axis] };
         g.fp.is_some_and(|fp| fp.n[axis] * sign > 0.999 && (fp.c[axis] - end).abs() < 0.05)
     };
     for (k, g) in support_geom.iter().enumerate() {
         let (why, ways) = if o.exposed.is_some_and(|side| on(g, side)) {
-            let floor = "under the floor on the exposed side, where";
-            if o.floor.is_none() {
-                ("on the exposed side of the part, where the mold ends at the face, so there is no mold to cut a backing insert from".into(), "")
-            } else if conformal && thinner {
-                (
-                    format!("{floor} there is no silicone for a thinner layer's backing insert to replace"),
-                    "set Change in silicone over supported faces to 0 or more, ",
-                )
-            } else if conformal {
-                continue;
-            } else if layer >= o.floor_thickness - EXPOSED_HAIR {
-                (format!("{floor} a backing insert would start {} mm past the face, beyond the {} mm floor", plan::round(layer), plan::round(o.floor_thickness)), "")
-            } else if o.support_style == SupportStyle::Plate {
-                (format!("{floor} there is no room for a Face-depth plate"), block_way(o))
-            } else {
-                continue;
-            }
-        } else if o.open_top && on(g, o.pour_from.as_side()) && !thinner {
+            ("on the exposed side of the part, where there is no silicone over it for an insert to back".into(), "")
+        } else if o.open_top && on(g, o.pour_from.as_side()) && o.support_offset >= -0.05 {
             (
                 format!(
                     "on the open top, where the opening starts {} mm past the face, inside the {} mm of silicone over it, so there is no mold to cut a backing insert from",
                     plan::round(o.silicone),
-                    plan::round(layer)
+                    plan::round(support_layer(o))
                 ),
                 "make Change in silicone over supported faces negative, ",
             )
@@ -5233,13 +5212,6 @@ mod tests {
             ("block-exposed-top-floor-pour-16", 8, Some(0), None),
             ("block-exposed-top-floor-manual-pour-16", 8, Some(0), None),
             ("block-exposed-top-floor-thicker-side-pour-24", 10, None, None),
-            ("block-floor-12-offset-support-same", 9, None, None),
-            ("block-floor-12-offset-support-thicker", 9, None, None),
-            ("block-floor-12-offset-support-thinner", 9, None, None),
-            ("block-floor-12-outline-support-same", 9, None, Some(102)),
-            ("block-floor-12-outline-support-thicker", 9, None, Some(102)),
-            ("block-floor-12-outline-support-thinner", 9, None, Some(102)),
-            ("block-floor-3-support-thinner", 9, None, None),
             ("block-open-top-offset-support-plate-thinner", 9, None, None),
             ("block-open-top-offset-support-thinner", 9, None, None),
             ("block-open-top-outline-support-plate-thinner", 9, None, Some(102)),
@@ -5259,7 +5231,6 @@ mod tests {
             ("cone-curved-support", 10, Some(0), None),
             ("cone-prism", 8, None, Some(6)),
             ("cup-exposed-floor-pour-minus-z", 8, None, None),
-            ("cylinder-floor-12-curved-support-thicker", 9, None, None),
             ("cylinder-floor-3-curved-support", 9, None, None),
             ("cylinder-open-top-curved-support-thinner", 9, None, None),
             ("figure-sphere-support", 10, Some(1), None),
@@ -5415,7 +5386,7 @@ mod tests {
     }
 
     #[test]
-    fn a_backing_insert_on_the_open_or_exposed_side_needs_something_to_be_cut_from() {
+    fn a_backing_insert_on_the_open_or_exposed_side_needs_silicone_to_back_and_mold_to_be_cut_from() {
         let (mesh, _, list) = box_part([30.0, 20.0, 10.0]);
         let part = [30.0, 20.0, 10.0];
         let curved = SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], outline: Vec::new(), flatten: Vec::new() };
@@ -5436,25 +5407,16 @@ mod tests {
         assert_eq!(flat(open(-1.0), 0), None);
         assert_eq!(says(open(-1.0), 0, true, part), None);
         refused(flat(json!({"top": "open", "pour_from": "+X"}), 4), "open top");
-        // The exposed side: nothing past the face, however thin the silicone.
+        // The exposed side has no silicone to back, whatever closes it and however the insert is made.
         for offset in [-4, 0, 2] {
-            refused(flat(json!({"exposed_face": "-Z", "support_offset": offset, "keys": false}), 5), "the mold ends at the face");
+            refused(flat(json!({"exposed_face": "-Z", "support_offset": offset, "keys": false}), 5), "no silicone over it for an insert to back");
+            for (thickness, style) in [(3, "block"), (12, "block"), (12, "plate")] {
+                let floor = json!({"floor": true, "floor_face": "-Z", "floor_thickness": thickness, "support_offset": offset, "support_style": style, "keys": false});
+                refused(flat(floor.clone(), 5), "no silicone over it for an insert to back");
+                refused(says(floor.clone(), 5, true, part), "no silicone over it for an insert to back");
+                assert_eq!(says(floor, 4, true, part), None);
+            }
         }
-        // With a floor, a block needs one thicker than the silicone it leaves, and a plate never fits.
-        let floor = |thickness: f64, offset: f64, style: &str| {
-            json!({"floor": true, "floor_face": "-Z", "floor_thickness": thickness, "support_offset": offset, "support_style": style, "keys": false})
-        };
-        refused(flat(floor(5.0, 0.0, "block"), 5), "beyond the 5 mm floor");
-        refused(flat(floor(3.0, -2.0, "block"), 5), "start 3 mm past the face");
-        assert_eq!(flat(floor(5.5, 0.0, "block"), 5), None);
-        assert_eq!(flat(floor(3.0, -3.0, "block"), 5), None);
-        assert_eq!(flat(floor(12.0, 2.0, "block"), 5), None);
-        refused(flat(floor(12.0, 0.0, "plate"), 5), "Monolithic block");
-        refused(flat(floor(3.0, 0.0, "plate"), 5), "beyond the 3 mm floor");
-        // With a curved face the insert is the floor itself, unless it is to replace silicone.
-        assert_eq!(says(floor(3.0, 0.0, "block"), 5, true, part), None);
-        assert_eq!(says(floor(3.0, 2.0, "plate"), 5, true, part), None);
-        refused(says(floor(12.0, -3.0, "block"), 5, true, part), "to 0 or more");
         // Another side, no insert, or a step below the top of a higher part.
         assert_eq!(flat(open(0.0), 4), None);
         assert_eq!(flat(json!({"exposed_face": "-Z"}), 0), None);

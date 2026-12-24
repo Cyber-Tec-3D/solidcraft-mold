@@ -10,11 +10,6 @@
         "type": "face",
         "body": "Cylinder",
         "index": 0
-      },
-      {
-        "type": "face",
-        "body": "Cylinder",
-        "index": 2
       }
     ],
     "shell_method": "offset",
@@ -35,23 +30,15 @@
             "kind": "support insert",
             "pegs": 0,
             "silicone_mm": 5.0
-          },
-          {
-            "body": "Support insert 2",
-            "comes_out": "-Z",
-            "face": 2,
-            "kind": "support insert",
-            "pegs": 0,
-            "silicone_mm": 5.0
           }
         ],
         "vents": 2,
         "notes": [],
-        "host_calls": 62
+        "host_calls": 50
       }
     },
     "model": {
-      "body_count": 6,
+      "body_count": 5,
       "bodies": [
         {
           "name": "Cylinder",
@@ -74,14 +61,9 @@
           "volume_mm3": 9192.551
         },
         {
-          "name": "Support insert 2",
-          "closed": true,
-          "volume_mm3": 1520.122
-        },
-        {
           "name": "Mold bottom",
           "closed": true,
-          "volume_mm3": 29569.698
+          "volume_mm3": 31089.821
         }
       ]
     }
