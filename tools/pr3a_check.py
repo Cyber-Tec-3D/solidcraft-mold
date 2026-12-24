@@ -219,6 +219,13 @@ CASES: tuple[CaseSpec, ...] = (
         expected_peg_silicone_layer=8.0,
         expected_peg_count=2,
     ),
+    CaseSpec(
+        "silicone-mold-support-offset-keys-pour-side",
+        "sm15",
+        "Block",
+        expect_keys_count=3,
+        missing_key_index=0,
+    ),
     CaseSpec("silicone-mold-support-offset-keys-boss-side", "sm15", "Stepped"),
     CaseSpec("silicone-mold-support-offset-keys-one-piece", "sm15", "Block"),
     CaseSpec("silicone-mold-support-offset-side-face-wall-refused", "sm15", "Block", is_refusal=True),

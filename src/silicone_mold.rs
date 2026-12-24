@@ -561,6 +561,27 @@ fn face_key_constrained(face: &Value, pull: [f64; 3]) -> bool {
     dot(n, pull).abs() < 0.999
 }
 
+/// The keys the mold gets, of the places found sound: any three of the four walls key the halves
+/// one way only. With all four sound, the wall facing the pour side is left out when there is one,
+/// so the pour hole and vent need not move off the middle of the part for a wall key.
+fn placed_keys(sound: &[bool], toward_pour: &[bool; 4]) -> Vec<usize> {
+    let mut valid: Vec<usize> = (0..sound.len()).filter(|&i| sound[i]).collect();
+    if valid.len() > 3
+        && let Some(pos) = valid.iter().position(|&i| toward_pour[i])
+    {
+        valid.remove(pos);
+    }
+    valid.truncate(3);
+    valid
+}
+
+/// Whether thinner silicone over the supported faces would bring a key back: one of those it alone
+/// has taken would be among the keys placed with it sound.
+fn silicone_costs_a_key(sound: &[bool], by_silicone: &[bool], toward_pour: &[bool; 4]) -> bool {
+    let would: Vec<bool> = sound.iter().zip(by_silicone).map(|(&a, &b)| a || b).collect();
+    placed_keys(&would, toward_pour).into_iter().any(|i| by_silicone[i])
+}
+
 /// The triangles of the picked faces over which thicker silicone can reach a registration key
 /// (`face_key_constrained`). A free-form face's triangles can't be told apart, so it gives none.
 fn side_face_triangles(mesh: &Mesh, list: &[Value], support_idx: &[usize], pull: [f64; 3]) -> Vec<[[f64; 3]; 3]> {
@@ -4356,6 +4377,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             bot_pts.extend(sample(c, rb, -1.0));
         }
         let mut probed_ok = vec![false; key_candidates.len()];
+        let (ua, va) = (f.u_axis(), f.v_axis());
+        let pv = dir.world(0.0, 0.0, 1.0);
+        let toward_pour = [ua.map(|x| -x), va.map(|x| -x), va, ua].map(|outward| dot(outward, pv) > 0.9);
         if !key_candidates.is_empty() {
             let tr = run("inspect.classify_points", json!({"body": top, "points": top_pts}))?;
             let br = run("inspect.classify_points", json!({"body": bottom, "points": bot_pts}))?;
@@ -4365,7 +4389,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let bound = key_offset_bound(o.shell, d, clearance);
             let thicker = if o.support_offset > bound + 1e-9 { side_face_triangles(&mesh, &list, &support_idx, f.normal()) } else { Vec::new() };
             let reach_silicone = extent_uv + o.support_offset + 0.1;
-            let (mut by_silicone, mut by_void) = (false, false);
+            let mut by_silicone = vec![false; key_candidates.len()];
+            let mut by_void = false;
             for (i, ok) in probed_ok.iter_mut().enumerate() {
                 let range = i * per..(i + 1) * per;
                 let missed: Vec<[f64; 3]> = range
@@ -4377,13 +4402,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 *ok = missed.is_empty();
                 if !*ok {
                     if all_within(&missed, &thicker, reach_silicone) {
-                        by_silicone = true;
+                        by_silicone[i] = true;
                     } else {
                         by_void = true;
                     }
                 }
             }
-            if by_silicone {
+            if silicone_costs_a_key(&probed_ok, &by_silicone, &toward_pour) {
                 notes.push(format!(
                     "a key left out where the thicker silicone over a supported face reaches it: set Change in silicone over supported faces to {} mm or less to keep it",
                     plan::round(bound)
@@ -4393,20 +4418,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 notes.push("a key left out where a hole or thin wall leaves no material for it".into());
             }
         }
-        // Any three of the four walls key the halves one way only. With all four clear, leave out
-        // the wall facing the pour side when there is one, so the pour hole and vent need not move
-        // off the middle of the part for a wall key.
-        let mut valid: Vec<usize> = (0..key_candidates.len()).filter(|&i| probed_ok[i]).collect();
-        if valid.len() > 3 {
-            let ua = f.u_axis();
-            let va = f.v_axis();
-            let outward = [ua.map(|x| -x), va.map(|x| -x), va, ua];
-            let pv = dir.world(0.0, 0.0, 1.0);
-            if let Some(pos) = valid.iter().position(|&i| (0..3).map(|k| outward[i][k] * pv[k]).sum::<f64>() > 0.9) {
-                valid.remove(pos);
-            }
-        }
-        valid.truncate(3);
+        let valid = placed_keys(&probed_ok, &toward_pour);
         let key_at: Vec<(f64, f64)> = valid.into_iter().map(|i| key_candidates[i]).collect();
         features::keys(&top, bottom, f, &key_at, |_, _| parting, d, clearance)?;
     }
@@ -5658,6 +5670,29 @@ mod tests {
         // A top face square to the pull is not counted, and nothing is in reach of no face.
         let top = side_face_triangles(&mesh, &list, &[0], pull);
         assert!(top.is_empty() && !all_within(&[[15.0, 10.0, 12.0]], &top, 8.1));
+    }
+
+    #[test]
+    fn the_thicker_silicone_is_named_only_when_a_thinner_one_brings_a_key_back() {
+        // Walls in the order -u, -v, +v, +u; `T` is a sound key, or one the silicone alone has taken.
+        const T: bool = true;
+        const F: bool = false;
+        let top_pour = [F; 4];
+        let from_first_wall = [T, F, F, F];
+        assert_eq!(placed_keys(&[T, T, T, T], &top_pour), [0, 1, 2]);
+        assert_eq!(placed_keys(&[T, T, T, T], &from_first_wall), [1, 2, 3]);
+        assert_eq!(placed_keys(&[T, F, T, T], &from_first_wall), [0, 2, 3]);
+        // The key taken would be placed: say so.
+        assert!(silicone_costs_a_key(&[F, T, T, T], &[T, F, F, F], &top_pour));
+        // With all four sound its wall faces the pour side and is left out anyway: say nothing.
+        assert!(!silicone_costs_a_key(&[F, T, T, T], &[T, F, F, F], &from_first_wall));
+        // Or it is the fourth of four with no wall facing the pour side.
+        assert!(!silicone_costs_a_key(&[T, T, T, F], &[F, F, F, T], &top_pour));
+        // One of each: the second would be placed.
+        assert!(silicone_costs_a_key(&[F, F, T, T], &[T, T, F, F], &from_first_wall));
+        // Facing the pour side but with another key lost to a hole, it is one of only three.
+        assert!(silicone_costs_a_key(&[F, F, T, T], &[T, F, F, F], &from_first_wall));
+        assert!(!silicone_costs_a_key(&[F, T, T, T], &[F; 4], &top_pour));
     }
 
     #[test]
