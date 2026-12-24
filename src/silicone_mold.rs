@@ -5845,6 +5845,16 @@ mod tests {
     }
 
     #[test]
+    fn a_face_too_detailed_to_flatten_is_refused_in_the_dialogs_words() {
+        let msg = format!("{:?}", flatten_outline("supported face 2", keepout::Mask::TooDetailed).unwrap_err());
+        assert!(msg.contains("over supported face 2 cannot be flattened in one run") && msg.contains("too detailed"), "{msg}");
+        let manifest = include_str!("../plugin.json");
+        for name in ["Silicone layer built by", "Exact offset", "Faces needing solid support"] {
+            assert!(msg.contains(name) && manifest.contains(&format!("\"{name}\"")), "{name}: {msg}");
+        }
+    }
+
+    #[test]
     fn a_no_op_support_pick_on_outline_does_not_work_out_flattening() {
         let no_op = Options::read(&json!({"silicone_wall": 4, "shell_method": "outline", "support_insert": false})).unwrap();
         assert!(!outline_flattens_support(&no_op, &[0], false));
