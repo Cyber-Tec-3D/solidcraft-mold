@@ -104,6 +104,12 @@ parts there, and checks the reply and the resulting bodies. `--out DIR` keeps ea
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open.
 
+## The manifest's size
+
+SolidCraft refuses a `plugin.json` over 128 KiB. The build writes the package's copy without its
+indentation (`scripts/build.sh` says its size, and warns over 90%); the repo's copy stays
+indented to read and edit. Keep field descriptions to what someone filling the dialog needs.
+
 ## Rules
 
 - **Add a test for what you fix**: a part made by a command script in `tools/parts/` (rebuild the
