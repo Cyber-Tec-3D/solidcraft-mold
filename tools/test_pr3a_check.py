@@ -207,6 +207,18 @@ class ParsingTests(unittest.TestCase):
 
 
 
+class NonFiniteTests(unittest.TestCase):
+    def test_a_measure_reply_with_a_number_that_is_none_fails(self) -> None:
+        body = {"name": "Silicone", "volume_mm3": 10.0, "closed": True, "bbox": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}}
+        self.assertEqual(chk.parse_measure_bodies({"bodies": [body]})["Silicone"]["volume_mm3"], 10.0)
+        for text in ("NaN", "Infinity", "-Infinity", "1e999"):
+            bad = json.loads(text)
+            for entry in ({**body, "volume_mm3": bad}, {**body, "bbox": {"min": [0.0, bad, 0.0], "max": [1.0, 1.0, 1.0]}}):
+                with self.subTest(entry), self.assertRaisesRegex(chk.CheckError, "Silicone.*not a finite number"):
+                    chk.parse_measure_bodies({"bodies": [entry]})
+            self.assertIsNone(chk.extract_interference_volume({"volume_mm3": bad}))
+
+
 class ClassifyReplyTests(unittest.TestCase):
     def test_every_point_must_be_answered_with_a_known_class(self) -> None:
         good = [{"class": "inside"}, {"class": "outside"}, {"class": "on", "face": "F1:-x"}]
@@ -452,6 +464,26 @@ class StagingTests(unittest.TestCase):
         cases = {"silicone-mold-cup-exposed-floor": ("silicone-mold", "cup.sc")}
         with self.assertRaisesRegex(chk.CheckError, "press-mold"):
             self._staged_files(["silicone-mold", "press-mold"], cases, "silicone-mold-cup-exposed-floor")
+
+    def test_a_design_outside_the_tests_folder_is_refused(self) -> None:
+        for name in ("../victim.txt", "..\\victim.txt", "sub/part.sc", "/part.sc", "C:part.sc", "..", ".", ""):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pkg, tests, work = root / "pkg", root / "tests", root / "work"
+                pkg.mkdir()
+                tests.mkdir()
+                (root / "victim.txt").write_text("kept", encoding="utf-8")
+                (work / "pkg").mkdir(parents=True)
+                (work / "pkg" / "victim.txt").write_text("kept", encoding="utf-8")
+                (pkg / "plugin.json").write_text(json.dumps({"runtime": {"entries": [{"name": "silicone-mold"}]}}), encoding="utf-8")
+                (pkg / "plugin.wasm").write_bytes(b"wasm")
+                (tests / "case.json").write_text(json.dumps({"entry": "silicone-mold", "design": name}), encoding="utf-8")
+                spec = chk.CaseSpec("case", "any", "Block")
+                with self.assertRaisesRegex(chk.CheckError, "bare file name"):
+                    chk.stage_package(pkg, tests, [spec], work)
+                with self.assertRaisesRegex(chk.CheckError, "bare file name"):
+                    chk.measure_source_parts("no-such-cli", tests, [spec], work)
+                self.assertEqual((work / "pkg" / "victim.txt").read_text(encoding="utf-8"), "kept")
 
     def test_the_real_manifest_and_fixtures_cover_every_entry(self) -> None:
         root = Path(__file__).resolve().parent.parent

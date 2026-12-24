@@ -39,7 +39,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 MAX_PROBES = 250
@@ -584,6 +584,14 @@ def parse_cli_results(raw_stdout: str) -> list[dict[str, Any]]:
     return replies
 
 
+def finite(value: Any, what: str) -> float:
+    """The number, or an error: a comparison with NaN is always false, so a check could pass on it."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise CheckError(f"inspect.measure gave {number} for {what}, not a finite number")
+    return number
+
+
 def parse_measure_bodies(reply: dict[str, Any]) -> dict[str, dict[str, Any]]:
     raw = reply.get("bodies")
     if not isinstance(raw, list):
@@ -598,10 +606,10 @@ def parse_measure_bodies(reply: dict[str, Any]) -> dict[str, dict[str, Any]]:
         kernel = entry.get("kernel") if isinstance(entry.get("kernel"), dict) else {}
         out[entry["name"]] = {
             "name": entry["name"],
-            "volume_mm3": float(entry["volume_mm3"]) if isinstance(entry.get("volume_mm3"), (int, float)) else None,
+            "volume_mm3": finite(entry["volume_mm3"], f"the volume of `{entry['name']}`") if isinstance(entry.get("volume_mm3"), (int, float)) else None,
             "closed": entry.get("closed"),
-            "bbox_min": tuple(float(v) for v in bmin) if isinstance(bmin, list) and len(bmin) == 3 else None,
-            "bbox_max": tuple(float(v) for v in bmax) if isinstance(bmax, list) and len(bmax) == 3 else None,
+            "bbox_min": tuple(finite(v, f"the box of `{entry['name']}`") for v in bmin) if isinstance(bmin, list) and len(bmin) == 3 else None,
+            "bbox_max": tuple(finite(v, f"the box of `{entry['name']}`") for v in bmax) if isinstance(bmax, list) and len(bmax) == 3 else None,
             "shells": int(kernel["shells"]) if isinstance(kernel.get("shells"), int) else None,
         }
     return out
@@ -654,7 +662,7 @@ def extract_interference_volume(entry: Any) -> float | None:
         return None
     for key in ("volume_mm3", "overlap_volume_mm3", "overlap_mm3", "volume"):
         val = entry.get(key)
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
             return float(val)
     return None
 
@@ -1073,6 +1081,17 @@ def entry_coverage_cases(manifest: dict[str, Any], tests_dir: Path, selected: li
     return cover
 
 
+def fixture_design(fixture: dict[str, Any], case_name: str) -> str | None:
+    """The fixture's design, which has to be a file of the tests folder itself: a path would read,
+    and stage, a file somewhere else."""
+    name = fixture.get("design")
+    if not isinstance(name, str):
+        return None
+    if name in ("", ".", "..") or PureWindowsPath(name).name != name:
+        raise CheckError(f"{case_name}: the design {name!r} is not a bare file name")
+    return name
+
+
 def stage_package(pkg: Path, tests_dir: Path, specs: list[CaseSpec], work_dir: Path) -> Path:
     staged = work_dir / "pkg"
     staged_tests = staged / "tests"
@@ -1096,8 +1115,8 @@ def stage_package(pkg: Path, tests_dir: Path, specs: list[CaseSpec], work_dir: P
             raise CheckError(f"fixture missing: {src_case}")
         shutil.copy2(src_case, staged_tests / src_case.name)
         fixture = json.loads(src_case.read_text(encoding="utf-8"))
-        design_name = fixture.get("design")
-        if isinstance(design_name, str):
+        design_name = fixture_design(fixture, case_name)
+        if design_name is not None:
             designs.add(design_name)
     for design_name in sorted(designs):
         src_design = tests_dir / design_name
@@ -1577,8 +1596,8 @@ def measure_source_parts(cli: str, tests_dir: Path, specs: list[CaseSpec], work_
         if spec.is_refusal:
             continue
         fixture = json.loads((tests_dir / f"{spec.name}.json").read_text(encoding="utf-8"))
-        design_name = fixture.get("design")
-        if isinstance(design_name, str) and spec.part not in seen:
+        design_name = fixture_design(fixture, spec.name)
+        if design_name is not None and spec.part not in seen:
             seen[spec.part] = (design_name, spec.name)
     out: dict[str, float] = {}
     for part, (design_name, _) in sorted(seen.items()):
