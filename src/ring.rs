@@ -286,6 +286,13 @@ impl Opening {
         open_enough(self.all, DISC_SAMPLES)
     }
 
+    /// The piece an automatic pour hole counts as opening into, and so where its vents go: the one it
+    /// is meant for (`main`) when enough of the hole, or at least half of what is open, opens there;
+    /// else the one `under` its middle.
+    pub fn piece(self, main: Option<usize>, under: Option<usize>) -> Option<usize> {
+        main.filter(|_| self.is_wanted() || 2 * self.wanted >= self.all).or(under)
+    }
+
     /// The order places are preferred in, the best highest: enough into the piece the hole is meant
     /// for, then enough into silicone in all, each by how much opens into that piece; last the rest,
     /// by how much is open at all.
@@ -901,6 +908,19 @@ mod tests {
         let search = PourSearch { first, fits, radius: 5.0, middle: (0.0, 0.0) };
         let found = find_pour(&search, allowed, estimate, open, |_| true).unwrap();
         (found.map(|(p, open)| (p, open.all)), calls.into_inner())
+    }
+
+    #[test]
+    fn the_vents_follow_the_pour_hole_to_the_piece_that_has_most_of_it() {
+        let piece = |wanted: usize, all: usize| Opening { wanted, all }.piece(Some(0), Some(1));
+        // 7 of the 25 samples are enough, whatever else is open.
+        assert_eq!(piece(7, 25), Some(0));
+        // Enough in neither piece: half of what is open or more, and less than half.
+        assert_eq!((piece(6, 12), piece(5, 10), piece(4, 8)), (Some(0), Some(0), Some(0)));
+        assert_eq!((piece(6, 13), piece(5, 11), piece(0, 9)), (Some(1), Some(1), Some(1)));
+        // The silicone in one piece, or no piece known there.
+        assert_eq!(Opening { wanted: 25, all: 25 }.piece(None, None), None);
+        assert_eq!(Opening { wanted: 0, all: 9 }.piece(Some(0), None), None);
     }
 
     #[test]

@@ -4123,7 +4123,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 };
                 spout_spec = Some((best.0, best.1, start_w, block_top_w));
                 spout_at = Some(best);
-                poured = main_piece.map(|(_, main)| main).filter(|_| open.is_wanted() || 2 * open.wanted >= open.all).or_else(|| region_at(best));
+                poured = open.piece(main_piece.map(|(_, main)| main), region_at(best));
             }
 
             // Automatic vents: ring candidates that open into the piece the pour hole opens into,
