@@ -1444,8 +1444,9 @@ fn support_insert_prism_calls(g: &SupportGeom, footprint: SupportFootprint) -> u
 /// meets a stair step just outside the plate corner), less the silicone layer's reach round any of
 /// the part that rises above the face: the layer there belongs to that boss or wall, not the face.
 /// A face with nothing left outside the keep-out is legitimately left as grown (no flattening);
-/// one whose masked outline cannot be drawn cleanly is refused with a reason and a fix.
-fn flatten_footprint(o: &Options, mesh: &Mesh, g: &SupportGeom, label: &str) -> Result<Vec<Vec<(f64, f64)>>, PluginError> {
+/// one whose masked outline cannot be drawn cleanly, or takes more than is left of the run's `work`,
+/// is refused with a reason and a fix.
+fn flatten_footprint(o: &Options, mesh: &Mesh, g: &SupportGeom, label: &str, work: &mut keepout::Work) -> Result<Vec<Vec<(f64, f64)>>, PluginError> {
     let Some(fp) = g.fp.as_ref() else { return Ok(Vec::new()) };
     if g.outline.is_empty() {
         return Ok(Vec::new());
@@ -1456,7 +1457,7 @@ fn flatten_footprint(o: &Options, mesh: &Mesh, g: &SupportGeom, label: &str) -> 
         footprint = vec![vec![(lo[0] - m, lo[1] - m), (hi[0] + m, lo[1] - m), (hi[0] + m, hi[1] + m), (lo[0] - m, hi[1] + m)]];
     }
     let raised = keepout::above(mesh, fp.c, fp.n, fp.e1, fp.e2, raised_tolerance(mesh));
-    flatten_outline(label, keepout::mask(&footprint, &raised, o.silicone))
+    flatten_outline(label, keepout::mask(&footprint, &raised, o.silicone, work))
 }
 
 /// Turns a keep-out result into the outline to flatten: the masked loops, none when everything of
@@ -1470,6 +1471,12 @@ fn flatten_outline(label: &str, masked: keepout::Mask) -> Result<Vec<Vec<(f64, f
             "support_faces",
             format!(
                 "the silicone layer over {label} cannot be flattened cleanly round the part geometry rising from it: its protected edge leaves a loop too narrow or touching itself. Use the exact offset layer, or pick a face whose raised features are spaced farther apart"
+            ),
+        )),
+        keepout::Mask::TooDetailed => Err(invalid(
+            "support_faces",
+            format!(
+                "the silicone layer over {label} cannot be flattened in one run: the part geometry rising from the face is too detailed. Set Silicone layer built by to Exact offset, leave the face out of Faces needing solid support, or take fine detail off the part there"
             ),
         )),
     }
@@ -3454,9 +3461,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     check_support_sides(o, &support_geom, min, max)?;
     let flattens_support = outline_flattens_support(o, &support_idx, by_offset);
     if flattens_support {
+        let mut work = keepout::Work::new(keepout::Work::PER_RUN);
         for (k, g) in support_geom.iter_mut().enumerate() {
             let label = format!("supported face {}", k + 1);
-            g.flatten = flatten_footprint(o, &mesh, g, &label)?;
+            g.flatten = flatten_footprint(o, &mesh, g, &label, &mut work)?;
         }
     }
     let inserts = insert_idx.len() + if o.support_insert { support_idx.len() } else { 0 };
@@ -5132,7 +5140,7 @@ mod tests {
         let mut geoms = support_geoms(&list, faces, &mesh, [0, 1, 2].map(|i| bounds.mid(i))).unwrap();
         if outline_flattens_support(&o, faces, by_offset) {
             for g in &mut geoms {
-                g.flatten = flatten_footprint(&o, &mesh, g, "supported face").unwrap();
+                g.flatten = flatten_footprint(&o, &mesh, g, "supported face", &mut work()).unwrap();
             }
         }
         let local = mesh.local(o.frame);
@@ -5672,6 +5680,11 @@ mod tests {
         assert_eq!(calls(json!({"vents": 8, "exposed_face": "+Z"})), sure(0));
     }
 
+    /// All the work a run has for its keep-out masks.
+    fn work() -> keepout::Work {
+        keepout::Work::new(keepout::Work::PER_RUN)
+    }
+
     #[test]
     fn flattening_keeps_off_a_boss_on_the_face_with_either_footprint() {
         // A 60 x 40 face at z = 10 with a 10 x 10 boss in its middle, the outline with its hole.
@@ -5688,7 +5701,7 @@ mod tests {
         let mut o = Options::read(&json!({"silicone_wall": 4})).unwrap();
         for (footprint, outer) in [(SupportFootprint::Tight, 2400.0), (SupportFootprint::Plate, 61.0 * 41.0)] {
             o.support_footprint = footprint;
-            let flat = flatten_footprint(&o, &mesh, &g, "supported face 1").unwrap();
+            let flat = flatten_footprint(&o, &mesh, &g, "supported face 1", &mut work()).unwrap();
             assert_eq!(flat.len(), 2);
             assert!((poly_area(&flat[0]) - outer).abs() < 1e-6, "{}", poly_area(&flat[0]));
             // The hole is the boss grown by the 4 mm layer (plus the margin and grid bound), not
@@ -5701,9 +5714,9 @@ mod tests {
         // With no boss the tight footprint is the face's own outline and the plate its rectangle.
         let plain = crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [60.0, 40.0, 10.0]);
         o.support_footprint = SupportFootprint::Tight;
-        assert_eq!(flatten_footprint(&o, &plain, &g, "supported face 1").unwrap(), g.outline);
+        assert_eq!(flatten_footprint(&o, &plain, &g, "supported face 1", &mut work()).unwrap(), g.outline);
         o.support_footprint = SupportFootprint::Plate;
-        let flat = flatten_footprint(&o, &plain, &g, "supported face 1").unwrap();
+        let flat = flatten_footprint(&o, &plain, &g, "supported face 1", &mut work()).unwrap();
         assert_eq!(flat, vec![vec![(-30.5, -20.5), (30.5, -20.5), (30.5, 20.5), (-30.5, 20.5)]]);
     }
 
@@ -5726,7 +5739,7 @@ mod tests {
         let mut o = Options::read(&json!({"silicone_wall": 4})).unwrap();
         for (footprint, outer) in [(SupportFootprint::Tight, 1e6), (SupportFootprint::Plate, 1001.0 * 1001.0)] {
             o.support_footprint = footprint;
-            let flat = flatten_footprint(&o, &mesh, &g, "supported face 1").unwrap();
+            let flat = flatten_footprint(&o, &mesh, &g, "supported face 1", &mut work()).unwrap();
             assert_eq!(flat.len(), 2, "{footprint:?}");
             assert!((poly_area(&flat[0]) - outer).abs() < 1e-3, "{}", poly_area(&flat[0]));
             let hole = &flat[1];

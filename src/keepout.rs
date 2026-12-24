@@ -29,6 +29,37 @@ const LEAST_AREA: f64 = 1.0;
 /// The most cells across the sampled grid. A face much wider than the layer is sampled coarser
 /// and its contour is widened by the error bound that goes with that cell size.
 const MOST_CELLS: f64 = 1000.0;
+/// Blocks of grid points up to this many each way are worked out point by point.
+const LEAF: usize = 4;
+/// About the fuel it takes to work out the distance to one triangle, to trace the contour past one
+/// grid point, and to compare a point or an edge with one other edge (measured on a plate with 20
+/// domes).
+const DISTANCE_FUEL: u64 = 700;
+const NODE_FUEL: u64 = 800;
+const PAIR_FUEL: u64 = 200;
+
+/// How much working out the masks of one run may still take, all its faces together, in about the
+/// plugin's fuel: SolidCraft ends a run that uses up its fuel, with a message that gives the user
+/// nothing to change, so a part too detailed for the masks is refused before that.
+pub struct Work {
+    left: u64,
+}
+
+impl Work {
+    /// Of the 20 billion a run has: the silicone layer and the holes of a detailed part take their
+    /// share too.
+    pub const PER_RUN: u64 = 8_000_000_000;
+
+    pub fn new(left: u64) -> Self {
+        Work { left }
+    }
+
+    /// Takes `n` steps of `each` fuel, or `None` when that is more than is left.
+    fn spend(&mut self, n: usize, each: u64) -> Option<()> {
+        self.left = self.left.checked_sub((n as u64).saturating_mul(each))?;
+        Some(())
+    }
+}
 
 /// What the keep-out leaves of a footprint.
 #[derive(Debug)]
@@ -40,6 +71,9 @@ pub enum Mask {
     /// No clean outline could be found in `TRIES` tries. The caller refuses with a reason and a
     /// fix; this is not the same as a face with nothing left to flatten.
     Unbuildable,
+    /// What rises from the face is too detailed to work out within the run's `Work`. The caller
+    /// refuses with a reason and a fix.
+    TooDetailed,
 }
 
 /// What of the mesh rises more than `tol` above the plane through `c` with normal `n`, as
@@ -89,14 +123,22 @@ fn contour_error(cell: f64) -> f64 {
 /// The footprint (outer loops and holes) less everything within `r` of the raised triangles.
 /// `Keep` gives the footprint exactly as given when nothing raised reaches it; `Protected` means
 /// nothing is left to flatten; `Unbuildable` means no clean, valid outline was found in `TRIES`
-/// tries.
-pub fn mask(footprint: &[Vec<Point>], raised: &[Triangle], r: f64) -> Mask {
+/// tries; `TooDetailed` means `work` ran out first.
+pub fn mask(footprint: &[Vec<Point>], raised: &[Triangle], r: f64, work: &mut Work) -> Mask {
     if footprint.is_empty() {
         return Mask::Keep(Vec::new());
     }
     if raised.is_empty() {
         return Mask::Keep(footprint.to_vec());
     }
+    masked(footprint, raised, r, work).unwrap_or(Mask::TooDetailed)
+}
+
+/// `mask` round raised geometry; `None` when `work` runs out.
+fn masked(footprint: &[Vec<Point>], raised: &[Triangle], r: f64, work: &mut Work) -> Option<Mask> {
+    let count = |loops: &[Vec<Point>]| loops.iter().map(Vec::len).sum::<usize>();
+    let edge = count(footprint);
+    work.spend(footprint.len() * edge, PAIR_FUEL)?;
     let subject = oriented(footprint);
     let near = bounds(footprint.iter().flatten());
     let span = (near.1.0 - near.0.0).max(near.1.1 - near.0.1);
@@ -105,26 +147,30 @@ pub fn mask(footprint: &[Vec<Point>], raised: &[Triangle], r: f64) -> Mask {
     // so the kept area never comes within `r` (plus the margin) of the raised geometry.
     let level = r + MARGIN + contour_error(cell);
     for attempt in 0..TRIES {
-        let mut keep = oriented(&within(raised, near, level + attempt as f64 * WIDER, cell));
+        let keep = within(raised, near, level + attempt as f64 * WIDER, cell, work)?;
+        let round = count(&keep);
+        work.spend(keep.len() * round + 4 * edge * round, PAIR_FUEL)?;
+        let mut keep = oriented(&keep);
         // A hair off, so a corner lying exactly on a footprint edge (a wall ending flush with the
         // face) falls on one side of it.
         for p in keep.iter_mut().flatten() {
             *p = (p.0 + 7.3e-5, p.1 + 11.9e-5);
         }
         if apart(&subject, &keep) {
-            return Mask::Keep(footprint.to_vec());
+            return Some(Mask::Keep(footprint.to_vec()));
         }
         let Some(left) = subtract(&subject, &keep) else { continue };
         let mut left: Loops = left.iter().map(|l| welded(l)).filter(|l| l.len() >= 3).collect();
+        work.spend(2 * count(&left) * count(&left), PAIR_FUEL)?;
         if pinched(&left, &subject) {
             continue;
         }
         left.sort_by(|a, b| area(b).abs().total_cmp(&area(a).abs()));
         let specks: Loops = left.iter().filter(|l| area(l) > 0.0 && area(l) < LEAST_AREA).cloned().collect();
         left.retain(|l| !specks.iter().any(|s| s == l || inside(std::slice::from_ref(s), l[0])));
-        return if left.is_empty() { Mask::Protected } else { Mask::Keep(left) };
+        return Some(if left.is_empty() { Mask::Protected } else { Mask::Keep(left) });
     }
-    Mask::Unbuildable
+    Some(Mask::Unbuildable)
 }
 
 fn bounds<'a>(points: impl Iterator<Item = &'a Point>) -> (Point, Point) {
@@ -191,10 +237,34 @@ fn to_triangle(p: Point, t: &Triangle) -> f64 {
     edges(t).map(|(a, b)| to_segment(p, a, b)).fold(f64::INFINITY, f64::min)
 }
 
+/// The square of `to_segment`, to within rounding: where `hypot` is a function of its own this is
+/// far cheaper, and enough to tell which distances are worth working out.
+fn square_to_segment(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
+    let (x, y) = (p.0 - a.0 - t * dx, p.1 - a.1 - t * dy);
+    x * x + y * y
+}
+
+/// The square of `to_triangle`, to within rounding.
+fn square_to_triangle(p: Point, t: &Triangle) -> f64 {
+    let side = |a: Point, b: Point| (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
+    let [a, b, c] = *t;
+    let (r, s, q) = (side(a, b), side(b, c), side(c, a));
+    // The three add up to twice the triangle's area.
+    if (r + s + q).abs() > 2e-9 && ((r >= 0.0 && s >= 0.0 && q >= 0.0) || (r <= 0.0 && s <= 0.0 && q <= 0.0)) {
+        return 0.0;
+    }
+    square_to_segment(p, a, b).min(square_to_segment(p, b, c)).min(square_to_segment(p, c, a))
+}
+
+/// Room for the rounding between a square and the distance itself.
+const ROUNDING: f64 = 1e-9;
+
 /// The outlines of everything within `level` of the triangles, as far as it matters to a
 /// footprint in `near`: the distance is sampled on a grid of `cell` and its contour traced
-/// (marching squares), so the loops never cross or share a point.
-fn within(raised: &[Triangle], near: (Point, Point), level: f64, cell: f64) -> Loops {
+/// (marching squares), so the loops never cross or share a point. `None` when `work` runs out.
+fn within(raised: &[Triangle], near: (Point, Point), level: f64, cell: f64, work: &mut Work) -> Option<Loops> {
     let (lo, hi) = bounds(raised.iter().flatten());
     let pad = level + 2.0 * cell;
     let x0 = (near.0.0 - 1.0 - cell).max(lo.0 - pad);
@@ -202,28 +272,18 @@ fn within(raised: &[Triangle], near: (Point, Point), level: f64, cell: f64) -> L
     let x1 = (near.1.0 + 1.0 + cell).min(hi.0 + pad);
     let y1 = (near.1.1 + 1.0 + cell).min(hi.1 + pad);
     if x1 <= x0 || y1 <= y0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     // Off the round numbers parts are drawn to, so no sample falls on the contour.
     let origin = (x0 - 0.317 * cell, y0 - 0.317 * cell);
     let nx = ((x1 - origin.0) / cell).ceil() as usize + 2;
     let ny = ((y1 - origin.1) / cell).ceil() as usize + 2;
-    let at = |i: usize, j: usize| (origin.0 + i as f64 * cell, origin.1 + j as f64 * cell);
-    let far = level + cell;
+    let grid = Grid { origin, cell, nx, ny, far: level + cell, deep: level - 2.0 * cell };
+    let (at, far) = (|i: usize, j: usize| grid.at(i, j), grid.far);
+    work.spend(nx * ny, NODE_FUEL)?;
     let mut d = vec![far; nx * ny];
-    for t in raised {
-        let (a, b) = bounds(t.iter());
-        let index = |x: f64, o: f64, n: usize| (((x - o) / cell).floor().max(0.0) as usize).min(n - 1);
-        for i in index(a.0 - far, origin.0, nx)..=index(b.0 + far, origin.0, nx) {
-            for j in index(a.1 - far, origin.1, ny)..=index(b.1 + far, origin.1, ny) {
-                let k = i * ny + j;
-                // Well inside already: no contour passes here.
-                if d[k] >= level - 2.0 * cell {
-                    d[k] = d[k].min(to_triangle(at(i, j), t));
-                }
-            }
-        }
-    }
+    let all: Vec<usize> = (0..raised.len()).collect();
+    grid.measure(&mut d, (0, nx), (0, ny), raised, &all, work)?;
     // The grid's border counts as outside, so every contour closes.
     for i in 0..nx {
         for j in 0..ny {
@@ -267,42 +327,126 @@ fn within(raised: &[Triangle], near: (Point, Point), level: f64, cell: f64) -> L
             ring.push(crossing(id));
             id = to;
         }
-        let ring = simplified(&ring, 0.02);
+        let ring = simplified(&ring, 0.02, work)?;
         if ring.len() >= 3 && area(&ring).abs() > 1e-6 {
             loops.push(ring);
         }
     }
-    loops
+    Some(loops)
+}
+
+/// The points the distance to the raised triangles is sampled at.
+struct Grid {
+    origin: Point,
+    cell: f64,
+    /// Points along u, and along v; point (i, j) is number `i * ny + j`.
+    nx: usize,
+    ny: usize,
+    /// Distances from here on are all the same: no contour passes there.
+    far: f64,
+    /// Points nearer than this are well inside, where no contour passes either.
+    deep: f64,
+}
+
+impl Grid {
+    fn at(&self, i: usize, j: usize) -> Point {
+        (self.origin.0 + i as f64 * self.cell, self.origin.1 + j as f64 * self.cell)
+    }
+
+    /// Lowers `d` to the distance from the nearest triangle at each point of the block `is` by `js`
+    /// (from, up to) where that is between `deep` and `far`; under `deep` it is only some distance
+    /// under it. Beside the grid's border, where a contour is closed off, that distance shapes the
+    /// contour: there it is the one to the first of the triangles that near. `close` are the
+    /// triangles that can be the nearest to a point of the block, in order. The block is quartered,
+    /// and each quarter keeps only those that can still be the nearest in it, so a detailed part
+    /// costs little more than the length of its contour. `None` when `work` runs out.
+    fn measure(&self, d: &mut [f64], is: (usize, usize), js: (usize, usize), raised: &[Triangle], close: &[usize], work: &mut Work) -> Option<()> {
+        let (ni, nj) = (is.1 - is.0, js.1 - js.0);
+        if ni == 0 || nj == 0 {
+            return Some(());
+        }
+        let (a, b) = (self.at(is.0, js.0), self.at(is.1 - 1, js.1 - 1));
+        let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        // No point of the block is farther than this from its middle.
+        let reach = (b.0 - a.0).hypot(b.1 - a.1) / 2.0 + 1e-9;
+        work.spend(close.len(), DISTANCE_FUEL)?;
+        let from: Vec<f64> = close.iter().map(|&t| square_to_triangle(middle, &raised[t]).sqrt()).collect();
+        let nearest = from.iter().copied().fold(f64::INFINITY, f64::min);
+        if nearest - reach > self.far {
+            return Some(());
+        }
+        let border = is.0 <= 1 || js.0 <= 1 || is.1 + 1 >= self.nx || js.1 + 1 >= self.ny;
+        let first_deep = border && nearest - reach < self.deep;
+        if nearest + reach < self.deep && !first_deep {
+            for i in is.0..is.1 {
+                d[i * self.ny + js.0..i * self.ny + js.1].fill(0.0);
+            }
+            return Some(());
+        }
+        let most = (nearest + 2.0 * reach).max(if first_deep { self.deep + reach } else { 0.0 }).min(self.far + reach);
+        let close: Vec<usize> = close.iter().zip(&from).filter(|&(_, &f)| f <= most).map(|(&t, _)| t).collect();
+        if ni <= LEAF && nj <= LEAF {
+            for i in is.0..is.1 {
+                for j in js.0..js.1 {
+                    let (p, k) = (self.at(i, j), i * self.ny + j);
+                    for &t in &close {
+                        if d[k] < self.deep {
+                            break;
+                        }
+                        work.spend(1, DISTANCE_FUEL)?;
+                        if square_to_triangle(p, &raised[t]) > d[k] * d[k] * (1.0 + ROUNDING) {
+                            continue;
+                        }
+                        d[k] = d[k].min(to_triangle(p, &raised[t]));
+                    }
+                }
+            }
+            return Some(());
+        }
+        let (i, j) = (is.0 + ni.div_ceil(2), js.0 + nj.div_ceil(2));
+        for is in [(is.0, i), (i, is.1)] {
+            for js in [(js.0, j), (j, js.1)] {
+                self.measure(d, is, js, raised, &close, work)?;
+            }
+        }
+        Some(())
+    }
 }
 
 /// A closed ring without the points within `tol` of the line between those kept (Douglas-Peucker).
-fn simplified(ring: &[Point], tol: f64) -> Vec<Point> {
-    fn split(p: &[Point], tol: f64, out: &mut Vec<Point>) {
+/// `None` when `work` runs out.
+fn simplified(ring: &[Point], tol: f64, work: &mut Work) -> Option<Vec<Point>> {
+    fn split(p: &[Point], tol: f64, out: &mut Vec<Point>, work: &mut Work) -> Option<()> {
+        work.spend(p.len(), NODE_FUEL)?;
         let (a, b) = (p[0], p[p.len() - 1]);
         let (mut worst, mut at) = (0.0, 0);
         for (k, &q) in p.iter().enumerate().take(p.len() - 1).skip(1) {
+            if square_to_segment(q, a, b) < worst * worst * (1.0 - ROUNDING) {
+                continue;
+            }
             let off = to_segment(q, a, b);
             if off > worst {
                 (worst, at) = (off, k);
             }
         }
         if worst > tol {
-            split(&p[..=at], tol, out);
-            split(&p[at..], tol, out);
+            split(&p[..=at], tol, out, work)?;
+            split(&p[at..], tol, out, work)?;
         } else {
             out.push(a);
         }
+        Some(())
     }
     if ring.len() < 4 {
-        return ring.to_vec();
+        return Some(ring.to_vec());
     }
     let gap = |p: Point| (p.0 - ring[0].0).hypot(p.1 - ring[0].1);
     let far = (1..ring.len()).max_by(|&a, &b| gap(ring[a]).total_cmp(&gap(ring[b]))).unwrap_or(1);
     let mut out = Vec::new();
-    split(&ring[..=far], tol, &mut out);
+    split(&ring[..=far], tol, &mut out, work)?;
     let back: Vec<Point> = ring[far..].iter().chain(&ring[..1]).copied().collect();
-    split(&back, tol, &mut out);
-    out
+    split(&back, tol, &mut out, work)?;
+    Some(out)
 }
 
 /// A loop without its edges shorter than `SHORT`.
@@ -323,9 +467,10 @@ fn welded(l: &[Point]) -> Vec<Point> {
 /// Whether a corner comes within `CLEAR` of an edge it is not an end of. What the footprint
 /// already had that close is its own.
 fn pinched(loops: &[Vec<Point>], subject: &[Vec<Point>]) -> bool {
+    let close = |p: Point, a: Point, b: Point| square_to_segment(p, a, b) < CLEAR * CLEAR * (1.0 + ROUNDING) && to_segment(p, a, b) < CLEAR;
     let own = |p: Point| subject.iter().flatten().any(|&q| q == p);
     loops.iter().flatten().any(|&p| {
-        loops.iter().flat_map(|l| edges(l)).any(|(a, b)| p != a && p != b && to_segment(p, a, b) < CLEAR && !(own(p) && own(a) && own(b)))
+        loops.iter().flat_map(|l| edges(l)).any(|(a, b)| p != a && p != b && close(p, a, b) && !(own(p) && own(a) && own(b)))
     })
 }
 
@@ -343,7 +488,9 @@ fn crossing(a: Point, b: Point, c: Point, d: Point) -> Option<(f64, f64)> {
 
 /// Whether the two sets of loops neither cross nor hold one another.
 fn apart(a: &[Vec<Point>], b: &[Vec<Point>]) -> bool {
-    a.iter().all(|x| !inside(b, x[0]) && b.iter().all(|y| !inside(a, y[0]) && edges(x).all(|(p, q)| edges(y).all(|(r, s)| crossing(p, q, r, s).is_none()))))
+    a.iter().all(|x| !inside(b, x[0]))
+        && b.iter().all(|y| !inside(a, y[0]))
+        && a.iter().all(|x| b.iter().all(|y| edges(x).all(|(p, q)| edges(y).all(|(r, s)| crossing(p, q, r, s).is_none()))))
 }
 
 /// `subject` less `keep`, both oriented: every edge is split where they cross, the subject's pieces outside `keep` and `keep`'s pieces inside the subject (reversed) are
@@ -505,6 +652,29 @@ mod tests {
         vec![rect(-30.0, -20.0, 30.0, 20.0)]
     }
 
+    /// The mask with all the work a run has.
+    fn mask(footprint: &[Vec<Point>], raised: &[Triangle], r: f64) -> Mask {
+        super::mask(footprint, raised, r, &mut Work::new(Work::PER_RUN))
+    }
+
+    /// `n` by `m` domes of the diameter `d` on a face `w` by `h`, `k` triangles round each and
+    /// `k / 4` up it.
+    fn domes((n, m): (usize, usize), d: f64, (w, h): (f64, f64), k: usize) -> Vec<Triangle> {
+        let mut out = Vec::new();
+        for (i, j) in (0..n).flat_map(|i| (0..m).map(move |j| (i, j))) {
+            let c = (w * ((i as f64 + 0.5) / n as f64 - 0.5), h * ((j as f64 + 0.5) / m as f64 - 0.5));
+            let at = |a: usize, b: usize| {
+                let (turn, up) = (std::f64::consts::TAU * a as f64 / k as f64, std::f64::consts::FRAC_PI_2 * b as f64 / (k / 4) as f64);
+                (c.0 + d / 2.0 * up.cos() * turn.cos(), c.1 + d / 2.0 * up.cos() * turn.sin())
+            };
+            for (a, b) in (0..k).flat_map(|a| (0..k / 4).map(move |b| (a, b))) {
+                out.push([at(a, b), at(a + 1, b), at(a + 1, b + 1)]);
+                out.push([at(a, b), at(a + 1, b + 1), at(a, b + 1)]);
+            }
+        }
+        out
+    }
+
     /// The kept loops, or a panic naming the other outcome.
     fn kept(m: Mask) -> Loops {
         match m {
@@ -633,6 +803,69 @@ mod tests {
         let few = kept(mask(&face(), &raised(&pins[..3]), 4.0));
         valid(&few);
         assert_eq!(few.len(), 4);
+    }
+
+    #[test]
+    fn the_sampled_distance_is_the_one_to_the_nearest_triangle_wherever_a_contour_can_pass() {
+        let mut boxes = raised(&[(-22.0, -14.0, -8.0, -13.0, 6.0), (-3.0, -9.0, 2.5, 11.0, 3.0), (3.0, 3.0, 3.2, 3.3, 2.0), (21.0, 8.0, 29.0, 19.0, 6.0)]);
+        boxes.extend(domes((3, 2), 7.0, (60.0, 40.0), 12));
+        for (raised, level, cell) in [(&boxes, 4.3, 0.61), (&boxes, 1.0, 0.3), (&boxes, 9.0, 1.7), (&domes((4, 3), 9.0, (60.0, 40.0), 16), 4.2, 0.47)] {
+            let (nx, ny) = ((63.0 / cell) as usize, (43.0 / cell) as usize);
+            let grid = Grid { origin: (-31.3, -21.7), cell, nx, ny, far: level + cell, deep: level - 2.0 * cell };
+            let mut d = vec![grid.far; nx * grid.ny];
+            let all: Vec<usize> = (0..raised.len()).collect();
+            grid.measure(&mut d, (0, nx), (0, grid.ny), raised, &all, &mut Work::new(Work::PER_RUN)).unwrap();
+            let (mut near, mut deep) = (0, 0);
+            for (k, &got) in d.iter().enumerate() {
+                let p = grid.at(k / grid.ny, k % grid.ny);
+                let plain = raised.iter().map(|t| to_triangle(p, t)).fold(grid.far, f64::min);
+                if plain < grid.deep {
+                    deep += 1;
+                    assert!(got < grid.deep, "{p:?}: {got}, not under {}", grid.deep);
+                    if k / ny == 1 || k / ny == nx - 2 || k % ny == 1 || k % ny == ny - 2 {
+                        assert_eq!(Some(got), raised.iter().map(|t| to_triangle(p, t)).find(|&d| d < grid.deep), "{p:?}");
+                    }
+                } else {
+                    near += usize::from(plain < grid.far);
+                    assert_eq!(got, plain, "{p:?}");
+                }
+            }
+            assert!(near > 100 && deep > 100, "{near} {deep}");
+        }
+    }
+
+    #[test]
+    fn twenty_domes_take_a_small_part_of_a_runs_work() {
+        let face = vec![rect(-50.0, -40.0, 50.0, 40.0)];
+        let mut work = Work::new(Work::PER_RUN);
+        let got = kept(super::mask(&face, &domes((4, 5), 9.0, (100.0, 80.0), 48), 4.0, &mut work));
+        valid(&got);
+        // The domes of a row are under two layers apart: each row is one band across the face.
+        assert_eq!(regions(&got), 5);
+        let took = Work::PER_RUN - work.left;
+        assert!(took < Work::PER_RUN / 2, "{took}");
+    }
+
+    #[test]
+    fn a_mask_ends_with_its_work_and_the_faces_of_a_run_share_it() {
+        let boss = raised(&[(-5.0, -5.0, 5.0, 5.0, 6.0)]);
+        let mut work = Work::new(Work::PER_RUN);
+        kept(super::mask(&face(), &boss, 4.0, &mut work));
+        let one = Work::PER_RUN - work.left;
+        // Enough for one face, and not for the next.
+        let mut work = Work::new(one + one / 2);
+        kept(super::mask(&face(), &boss, 4.0, &mut work));
+        assert!(matches!(super::mask(&face(), &boss, 4.0, &mut work), Mask::TooDetailed));
+        // Wherever it runs out, it never takes more than it was given.
+        for share in 0..20 {
+            let mut work = Work::new(one * share / 20);
+            assert!(matches!(super::mask(&face(), &boss, 4.0, &mut work), Mask::TooDetailed), "{share}");
+        }
+        // A face with nothing rising from it takes none.
+        assert_eq!(kept(super::mask(&face(), &[], 4.0, &mut Work::new(0))), face());
+        // The same triangle over and over cannot be told apart: the run ends in a refusal, and soon.
+        let many: Vec<Triangle> = boss.iter().copied().cycle().take(200_000).collect();
+        assert!(matches!(mask(&face(), &many, 4.0), Mask::TooDetailed));
     }
 
     #[test]
