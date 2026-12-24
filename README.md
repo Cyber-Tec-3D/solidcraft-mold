@@ -451,8 +451,8 @@ without force.
   rim, and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
   120 mm up; on/off override). The fit follows the silicone's real outer shape with stacked ring
   slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
-  The pocket uses a fine grid tied to the clearance (half the clearance, but at least
-  0.25 mm, coarsened only on very large bodies) and marks every grid cell a mesh edge touches, so
+  The pocket uses a fine grid tied to the clearance (half the clearance or 0.25 mm,
+  whichever is more; down to 0.22 mm on a small body, coarsened only on very large bodies) and marks every grid cell a mesh edge touches, so
   thin fins are kept. The floor gap is exactly the clearance; the reply reports `pocket_grid_mm`
   and `pocket_gap_max_mm` and adds a note when the grid can leave the side gap wider than the
   asked clearance by more than 0.75 mm. Split pads and external ribs follow the shape's real

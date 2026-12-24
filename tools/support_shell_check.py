@@ -106,7 +106,7 @@ def run_checks(design: Path, commands, tmp: Path, tag: str):
 def slide(stem: str, design: Path, moved, against, axis: int, sign: int, length: float, tmp: Path):
     """Slides the bodies `moved` until they are `length` away; what they run into on the way."""
     travels = [t for t in SLIDE_TRAVELS if t < length]
-    while travels[-1] + SLIDE_STEP < length:
+    while travels[-1] + SLIDE_STEP < length + 1:
         travels.append(travels[-1] + SLIDE_STEP)
     travels.append(length + 1)
     commands, at = [], 0

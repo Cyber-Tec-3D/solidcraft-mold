@@ -598,7 +598,9 @@ fn pads_height(o: &Options, local_axis: usize) -> f64 {
         (_, false, false) => 0.0,
         (2, _, _) => pad_h + 0.4,
         (_, true, true) => 2.0 * pad_h + 2.0,
-        _ => pad_h + 0.5,
+        // Keys keep 0.5 mm below the rim, bolts 0.2 mm.
+        (_, true, false) => pad_h + 0.5,
+        (_, false, true) => pad_h + 0.2,
     }
 }
 
@@ -819,8 +821,8 @@ fn add_box_local(target: &str, dir: Direction, lo: [f64; 3], hi: [f64; 3]) -> Re
     Ok(())
 }
 
-/// Fine grid cell for growing the pocket by the clearance: half the clearance (but not under
-/// 0.25 mm), coarsened only when the grid would pass SUPPORT_GRID_CELLS cells.
+/// Fine grid cell for growing the pocket by the clearance: half the clearance or 0.25 mm,
+/// whichever is more, and down to 0.22 mm on a body under 25 mm across, coarsened only when the grid would pass SUPPORT_GRID_CELLS cells.
 fn inner_cell(bounds: &Bounds, clearance: f64) -> f64 {
     let size = bounds.size(0).max(bounds.size(1));
     let target = (clearance * 0.5).max(0.25);
@@ -1633,8 +1635,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 return Err(PluginError::Unsupported(match no_split_reasons(dir, why) {
                     None => "the silicone locks along all three pull axes, so two halves cannot free it: a cradle with more pieces or side doors is needed, or set Fit to Silhouette".into(),
                     Some(reasons) => format!(
-                        "no two-piece split works here: {reasons}. {}set Fit to Silhouette",
-                        if why.iter().any(|w| matches!(w, NoSplit::Pads { .. })) { "Turn Registration keys and Bolt ears off, or " } else { "Name a split_pull for more, or " }
+                        "no two-piece split works here: {reasons}. {}",
+                        if why.iter().any(|w| matches!(w, NoSplit::Pads { .. })) { "Turn Registration keys and Bolt ears off, or set Fit to Silhouette" } else { "Set Fit to Silhouette" }
                     ),
                 }));
             }
@@ -2403,6 +2405,9 @@ mod tests {
         assert_eq!(pads([40.0, 30.0, 12.0], json!({"split_pull": "X", "keys": false})).unwrap(), 2);
         assert!(pads([40.0, 30.0, 12.0], json!({"split_pull": "X"})).is_err());
         assert_eq!(pads([20.0, 20.0, 7.0], json!({"split_pull": "Z"})).unwrap(), 4);
+        // 9.4 mm in all: enough for a row of bolts, not for keys, which stay further from the rim.
+        assert_eq!(pads([20.0, 20.0, 6.1], json!({"split_pull": "X", "keys": false})).unwrap(), 2);
+        assert!(pads([20.0, 20.0, 6.1], json!({"split_pull": "X", "bolt_ears": false})).is_err());
     }
 
     #[test]

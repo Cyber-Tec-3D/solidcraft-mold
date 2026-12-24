@@ -13,9 +13,9 @@ bond to or intersect the silicone, and lets the silicone go in and come out with
 
 Scope guard: the run only creates shell bodies (`Support shell`, or `Support shell A` and
 `Support shell B` when split). The picked silicone, any attached inserts and everything else in
-the design keep their geometry, placement and volume, checked before and after. The plugin itself
-only calls `inspect.measure` (already listed in `plugin.json`); `inspect.interference` and
-`inspect.clearance` are used only by the external checker `tools/support_shell_check.py`, which
+the design keep their geometry, placement and volume, checked before and after. The support shell
+itself only calls `inspect.measure` (already listed in `plugin.json`); for it,
+`inspect.interference` and `inspect.clearance` are used only by the external checker `tools/support_shell_check.py`, which
 runs them directly in SolidCraft CLI rather than inside the plugin sandbox, so
 `runtime.commands` does not change. Every run stays inside the 256-call budget and refuses
 before editing if it cannot.
@@ -98,7 +98,8 @@ loose slice). From that grid:
 **Building.** The shell is built from stacked ring slabs (the outline builder): per height band,
 a sketch with the outer loop grown by `clearance + wall` and the inner pocket loop grown by
 `clearance`, extruded and joined onto the flat floor/foot slab, then history removed. The pocket
-uses its own fine grid tied to the clearance (half the clearance, but at least 0.25 mm, capped
+uses its own fine grid tied to the clearance (half the clearance or 0.25 mm, whichever is
+more, and down to 0.22 mm on a body under 25 mm across; capped
 at 360,000 cells and coarsened only for very large bodies); the outer wall uses the silicone
 layer's outline grid. Both use edge-marked cells and the small stepped-layer padding, so thin
 fins are kept and stepping/tracing can never make the pocket smaller than the silicone. Each ring
@@ -268,7 +269,7 @@ The technical points on the plan and the thin-fin note were folded into the impl
    caught and fixed floating split pads on tapering bodies (the pawn and raw sweep split halves
    had 3 shells before; now 1).
 2. **Outline gap stays close to the clearance.** The pocket uses a finer grid tied to the
-   clearance (half the clearance, but at least 0.25 mm, 360,000-cell cap; 0.25 mm on the test
+   clearance (half the clearance or 0.25 mm, 0.22 mm on small bodies, 360,000-cell cap; 0.25 mm on the test
    fixtures, 0.34 mm on a 200 mm body) and edge-marked cells keep thin fins. The side gap is
    0.43-0.73 mm on the test fixtures rather than the old multiple millimetres; the reply reports
    `pocket_grid_mm` and a conservative `pocket_gap_max_mm`, and notes when the side gap can exceed
@@ -277,10 +278,9 @@ The technical points on the plan and the thin-fin note were folded into the impl
    the centre of mass; a narrow or rounded base sets `stable_seat: false` and gets a note that
    straight walls do not hold it level and to use Split for a form-fit pocket. The ball and tube
    fixtures exercise it.
-4. **Manifest commands.** The plugin itself uses only `inspect.measure`, already in
-   `runtime.commands`. `inspect.interference` and `inspect.clearance` are only used by the
-   external `tools/support_shell_check.py` through direct CLI runs on saved designs, not by the
-   plugin, so `plugin.json` needs no extra commands. This is stated in the plan and AGENTS.
+4. **Manifest commands.** The support shell itself uses only `inspect.measure`, already in
+   `runtime.commands` (as is `inspect.interference`, for the sand core and the flask). For the
+   shell, `inspect.interference` and `inspect.clearance` are only used by the external `tools/support_shell_check.py` through direct CLI runs on saved designs, so `plugin.json` needs no extra commands. This is stated in the plan and AGENTS.
 5. **Thin fins.** The support shell's fit grid, release grid, ring growth grid and silhouette
    prism all mark every cell a mesh edge passes through (reusing `outline::material_runs`), and a
    new `support-shell-thin-fin` fixture and plugin case verifies a 0.2 mm fin is fitted without
