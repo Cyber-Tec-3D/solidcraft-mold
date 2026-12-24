@@ -23,6 +23,7 @@
 //! `AUTO_OFFSET_MAX_FACES` faces); the prism is only built when picked.
 
 use crate::casting::{self, flag, num, positive};
+use crate::check::{self, Asked, Check, Kind};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
 use crate::host::{self, run, step};
@@ -265,6 +266,8 @@ pub struct Options {
     /// The gap round a door in its pocket, mm, so a printed door still slides.
     pub door_gap: f64,
     pub density: f64,
+    /// Ask Moldability about the part (#16).
+    pub check_first: bool,
     pub hide_part: bool,
     pub lay_out: bool,
 }
@@ -517,6 +520,7 @@ impl Options {
             max_pieces: max_pieces as usize,
             door_gap: num(p, "door_gap", 0.3).clamp(0.0, 2.0),
             density: num(p, "density", 1.1).clamp(0.5, 3.0),
+            check_first: flag(p, "check_first", true),
             hide_part: flag(p, "hide_part", true),
             lay_out: flag(p, "lay_out", false),
         })
@@ -3497,6 +3501,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if !specks.is_empty() {
         notes.push(format!("{} speck{} of under {} mmÂ³ left by the cuts removed", specks.len(), if specks.len() == 1 { "" } else { "s" }, layout::DEBRIS_MM3));
     }
+    // Last, with the host calls that are left over: the stacked layer takes all it can get, and the
+    // mold must come out the same with and without the check.
+    let at = check::on_part(parting, bounds.min[2], bounds.max[2], 0.0);
+    let mut first = Check::new(o.check_first, Asked { parts: vec![(part.clone(), at)], frame: f, kind: Kind::Silicone, follows: false, draft: None });
+    first.last(0.98, 3)?;
     step(1.0, "Done")?;
     host::reveal(&made)?;
 
@@ -3508,7 +3517,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let r = plan::round;
     let ml = silicone_mm3 / 1000.0;
     let side_name = |(a, s): (usize, f64)| format!("{}{}", if s < 0.0 { "-" } else { "+" }, ["X", "Y", "Z"][a]);
-    Ok(json!({
+    let mut reply = json!({
         "summary": format!(
             "Made {}{} round {part}, with a {} mm silicone layer ({} ml, about {} g to mix){}{}.",
             top, bottom.as_ref().map(|b| format!(" and {b}")).unwrap_or_default(),
@@ -3550,7 +3559,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "undercuts": undercut_reply,
         "notes": notes,
         "host_calls": host::calls(),
-    }))
+    });
+    first.tell(&mut reply);
+    Ok(reply)
 }
 
 #[cfg(test)]

@@ -279,13 +279,30 @@ def support_shell():
     return i
 
 
+def check_part():
+    # The part (blue) under a magnifying glass: looked at before any mold is made.
+    i = Icon("Check the part first", 2.7, 32, 27)
+    i.box(0, 0, -8, 12, 12, 7, faces=(A1, A2, A3))
+    cx, cy = i.p(8, 8, 3)
+    ring = [(cx + 13 * math.cos(2 * math.pi * k / 20), cy + 13 * math.sin(2 * math.pi * k / 20)) for k in range(20)]
+    c = math.cos(math.radians(45))
+    x, y, w = cx + 13 * c, cy + 13 * c, 2.2
+    grip = [(x + w * c, y - w * c), (x + 13 + w * c, y + 13 - w * c), (x + 13 - w * c, y + 13 + w * c), (x - w * c, y + w * c)]
+    i.path(grip, 'fill="%s"' % P3)
+    i.path(grip, STROKE % INK)
+    i.path(ring, 'fill="%s"' % P1)
+    i.path(ring, STROKE % INK)
+    # A tick in the glass.
+    i.path([(cx - 5.5, cy), (cx - 1.5, cy + 4.5), (cx + 6, cy - 5)], STROKE % A3, close=False)
+    return i
+
 
 def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icons")
     os.makedirs(out, exist_ok=True)
     for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("modular-box", modular), ("mold-ports", mold_ports),
                          ("blow-mold", blow_mold), ("sand-frames", sand_frames), ("sand-core", sand_core), ("shell-mold", shell),
-                         ("color-amounts", color_amounts), ("support-shell", support_shell)):
+                         ("color-amounts", color_amounts), ("support-shell", support_shell), ("check-part", check_part)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 

@@ -6,7 +6,8 @@
 //! ([`modular::make`]), a rigid mother mold with a tight silicone layer
 //! ([`silicone_mold::make`]), a stand-alone pour-hole and vent cutter
 //! ([`ports::make_manual`]), the wooden frames for sand casting ([`flask::make`]), a sand core
-//! with its core box ([`sandcore::make`]) and a rotocasting shell ([`shell::make`]). Everything is
+//! with its core box ([`sandcore::make`]) and a rotocasting shell ([`shell::make`]). A button and the
+//! main tools ask the Moldability plugin about the part first ([`check`]). Everything is
 //! built with SolidCraft's own commands (box, combine, split, loft, cylinder, ...), so the mold is
 //! ordinary bodies in the design, and one run is one undo step. The casting mold's steps:
 //!
@@ -31,6 +32,7 @@ mod base;
 mod binder;
 mod blow;
 mod casting;
+mod check;
 mod color;
 mod core_block;
 mod features;
@@ -71,6 +73,7 @@ impl Guest for Plugin {
         host::start_run();
         let params: Value = serde_json::from_str(&params).map_err(|e| invalid("params", e))?;
         match entry.as_str() {
+            "check-part" => Ok(check::make(&check::Options::read(&params)?)?.to_string()),
             "casting-mold" => Ok(casting::make(&casting::Options::read(&params)?)?.to_string()),
             "injection-mold" => Ok(injection::make(&injection::Options::read(&params)?)?.to_string()),
             "silicone-box" => Ok(silicone::make(&silicone::Options::read(&params)?)?.to_string()),
@@ -106,7 +109,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 12);
+        assert_eq!(entries.len(), 13);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -117,6 +120,7 @@ mod tests {
                 .collect();
             let (bare, full) = (json!({}), Value::Object(defaults));
             let read = |p: &Value| match name {
+                "check-part" => format!("{:?}", check::Options::read(p)),
                 "casting-mold" => format!("{:?}", casting::Options::read(p)),
                 "injection-mold" => format!("{:?}", injection::Options::read(p)),
                 "silicone-box" => format!("{:?}", silicone::Options::read(p)),

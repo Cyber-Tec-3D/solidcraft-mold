@@ -26,6 +26,7 @@
 
 use crate::base;
 use crate::casting::{self, flag, num, positive};
+use crate::check::{self, Asked, Check, Kind};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
 use crate::core_block;
@@ -154,6 +155,8 @@ pub struct Options {
     /// The press chosen from the list or typed in (#12), to check the mold against.
     pub press_check: Option<press::Press>,
     pub draft: f64,
+    /// Ask Moldability about the part (#16).
+    pub check_first: bool,
     pub show_draft: bool,
     pub hide_part: bool,
     pub lay_out: bool,
@@ -401,6 +404,7 @@ impl Options {
             press_clamp: num(p, "press_clamp", 0.0).max(0.0),
             press_check: press::read(p)?,
             draft: num(p, "draft_angle", 1.0).clamp(0.0, 30.0),
+            check_first: flag(p, "check_first", true),
             show_draft: flag(p, "show_draft", false),
             hide_part: flag(p, "hide_part", true),
             lay_out: flag(p, "lay_out", false),
@@ -799,6 +803,27 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 outlines[s.part].height_at(uc + (r + 1.0) * angle.cos(), vc + (r + 1.0) * angle.sin())
             }
         });
+    }
+    // Moldability is asked about each part once, with a flat plane: the mold's own, or the widest
+    // section for one that follows the outline.
+    let asked = prepared
+        .iter()
+        .enumerate()
+        .map(|(p, x)| {
+            let own = slots.iter().position(|s| s.part == p).filter(|_| o.flat.is_some()).map(|k| heights[k]);
+            let h = own.unwrap_or_else(|| parts[p].survey.widest(casting::HEIGHTS));
+            // Insert molding leaves the shrink allowance out.
+            let shrink = if insert.is_some() { 0.0 } else { o.shrink };
+            (x.part.clone(), check::on_part(h, parts[p].pb.min[2], parts[p].pb.max[2], shrink))
+        })
+        .collect();
+    let slides = o.side_actions || o.lifters.is_some();
+    let mut first = Check::new(o.check_first, Asked { parts: asked, frame: f, kind: Kind::Injection { slides }, follows: o.flat.is_none(), draft: Some(o.draft) });
+    // Before the mold if the estimate leaves the calls for it, else at the end with what is left: it
+    // takes none from the parting's rays or the side actions, so the mold is the same without it.
+    let sliders = if slider_budget > 0 { slider_budget * per_slide + 3 } else { 0 };
+    if base_calls + RESERVE + 3 * rays * np + 3 + sliders + first.calls() <= HOST_CALLS {
+        first.run(0.12, 0)?;
     }
     let base_height = heights[0];
     for (s, h) in slots.iter_mut().zip(&heights) {
@@ -1419,6 +1444,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             finish_base(o, p, fed.sprue, &rods, &bolt_at, cooled, &pockets, &mut notes)?
         }
     };
+    first.last(0.98, 3)?;
     step(1.0, "Done")?;
     let mut made: Vec<&str> = vec![cavity.as_str(), core.as_str()];
     if let Some(p) = &plates {
@@ -1523,7 +1549,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             json!({"kind": "follows the outline", "from": r(lo), "to": r(hi), "along": f.axis_name(), "rays": outlines[0].sections.len()})
         }
     };
-    Ok(json!({
+    let mut reply = json!({
         "summary": format!(
             "Made {cavity} and {core} for {}, {n} cavit{}, a {} x {} x {} mm block, opening along {}.{}",
             names.join(", "), if n == 1 { "y" } else { "ies" }, r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2]), f.axis_name(),
@@ -1561,7 +1587,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "draft": draft_reply,
         "undercuts": undercut_reply,
         "notes": notes,
-    }))
+    });
+    first.tell(&mut reply);
+    Ok(reply)
 }
 
 /// The plate above the inserts that the sprue runs on through, and how thick it is: the mold

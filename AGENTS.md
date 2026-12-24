@@ -61,6 +61,10 @@ Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's 
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
+- `src/check.rs`: **Check the part first**, one entry, and the same check in the casting, injection, silicone and
+  shell molds: asks the Moldability plugin through `plugin.run` (docs/moldability.md says what that
+  needs). Reading its replies and the wording are pure and unit tested. In a tool it uses only host
+  calls the mold leaves over, so it never changes the mold; keep that so.
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,
@@ -109,7 +113,9 @@ in batches (the CLI takes at most 256 cases from one package). It runs them insi
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open. `tools/slide_check.py` opens a kept injection mold in steps
-and measures what its slide runs into.
+and measures what its slide runs into. `tools/moldability_check.py MOLDABILITY.zip OLDER.zip` installs
+MoldCraft and Moldability together in a scratch folder and tries every case of `src/check.rs`: run it when you
+change that file (`plugin test` installs only this plugin, so CI sees only the case without Moldability).
 
 ## The manifest's size
 
