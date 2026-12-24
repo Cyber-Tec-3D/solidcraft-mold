@@ -181,8 +181,9 @@ pub fn take_probes(candidates: &[(f64, f64)], keep: impl Fn((f64, f64)) -> bool)
 }
 
 /// Where the silicone should be at one height beside the part, worked out from the part alone: off it
-/// and within the layer of it. The part is read once, on a lattice of columns, so that asking about
-/// many holes stays cheap on a part of thousands of triangles.
+/// and within the layer of what the layer is grown from: the part, its supported faces moved where the
+/// silicone over them is thicker or thinner. That is read once, on a lattice of columns, so that asking
+/// about many holes stays cheap on a part of thousands of triangles.
 pub struct LayerMap<'a> {
     columns: &'a Columns<'a>,
     w: f64,
@@ -190,15 +191,17 @@ pub struct LayerMap<'a> {
     from: (f64, f64),
     step: (f64, f64),
     n: (usize, usize),
-    /// How far below or above `w` the part's material is in each column, u by u; infinite where none is.
+    /// How far below or above `w` what the layer is grown from is in each column, u by u; infinite
+    /// where it is not.
     off: Vec<f64>,
 }
 
 impl<'a> LayerMap<'a> {
-    /// The map at the height `w` round a part with the given (u, v) `bounds`. The lattice runs from
-    /// edge to edge of the part, a hair inside, and is a twelfth of the layer or finer unless the
-    /// part is more than 240 of those across.
-    pub fn new(columns: &'a Columns<'a>, bounds: &Bounds, w: f64, layer: f64) -> Self {
+    /// The map at the height `w` beside the part's `columns`, for a layer grown from `grown_from` (the
+    /// part's own columns, or those of the part with faces moved) with the given (u, v) `bounds`. The
+    /// lattice runs from edge to edge of it, a hair inside, and is a twelfth of the layer or finer
+    /// unless it is more than 240 of those across.
+    pub fn new(columns: &'a Columns<'a>, grown_from: &Columns, bounds: &Bounds, w: f64, layer: f64) -> Self {
         const HAIR: f64 = 1e-4;
         const MOST: f64 = 240.0;
         let count = |k: usize| (bounds.size(k) * 12.0 / layer).ceil().clamp(1.0, MOST) as usize;
@@ -209,7 +212,7 @@ impl<'a> LayerMap<'a> {
         let mut off = Vec::with_capacity(n.0 * n.1);
         for i in 0..n.0 {
             for j in 0..n.1 {
-                let runs = columns.runs(from.0 + i as f64 * step.0, from.1 + j as f64 * step.1);
+                let runs = grown_from.runs(from.0 + i as f64 * step.0, from.1 + j as f64 * step.1);
                 off.push(runs.iter().map(|&(lo, hi)| (lo - w).max(w - hi).max(0.0)).fold(f64::INFINITY, f64::min));
             }
         }
@@ -510,7 +513,7 @@ mod tests {
         let part = cuboid(bounds.min, bounds.max);
         let columns = Columns::new(&part);
         let samples = disc_samples(8.0);
-        let map = LayerMap::new(&columns, &bounds, 9.75, 4.0);
+        let map = LayerMap::new(&columns, &columns, &bounds, 9.75, 4.0);
         let share = |at| 100 * map.open_count(at, &samples) / samples.len();
         // Over the part and away from it nothing is open.
         assert_eq!((share((15.0, 10.0)), share((15.0, 40.0))), (0, 0));
@@ -530,7 +533,7 @@ mod tests {
         let part = pyramid_mesh(5.0, 10.0);
         let columns = Columns::new(&part);
         let bounds = Bounds { min: [-5.0, -5.0, 0.0], max: [5.0, 5.0, 10.0] };
-        let open = |layer: f64, at| LayerMap::new(&columns, &bounds, 9.0, layer).open(at);
+        let open = |layer: f64, at| LayerMap::new(&columns, &columns, &bounds, 9.0, layer).open(at);
         assert!(open(2.4, (3.0, 0.0)) && !open(2.0, (3.0, 0.0)));
         assert!(!open(2.4, (0.0, 0.0)));
     }
@@ -540,7 +543,7 @@ mod tests {
         // The lattice stays small however large the part is.
         let part = cuboid([0.0; 3], [2000.0, 1000.0, 10.0]);
         let columns = Columns::new(&part);
-        let map = LayerMap::new(&columns, &Bounds { min: [0.0; 3], max: [2000.0, 1000.0, 10.0] }, 9.75, 5.0);
+        let map = LayerMap::new(&columns, &columns, &Bounds { min: [0.0; 3], max: [2000.0, 1000.0, 10.0] }, 9.75, 5.0);
         assert_eq!(map.off.len(), 241 * 241);
         assert!(!map.open((1000.0, 500.0)));
     }

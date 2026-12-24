@@ -594,6 +594,33 @@ fn side_face_triangles(mesh: &Mesh, list: &[Value], support_idx: &[usize], pull:
         .collect()
 }
 
+/// The part's mesh with some faces, each given as its triangles, moved `by` along their normals (out
+/// for more): what a layer with another thickness over those faces is grown from. The faces beside
+/// them stretch or shrink along, as every corner at a moved corner's place moves with it.
+fn with_faces_moved(mesh: &Mesh, faces: &[Vec<usize>], by: f64) -> Mesh {
+    let place = |p: [f64; 3]| p.map(|x| (x * 1e5).round() as i64);
+    let mut shift: std::collections::HashMap<[i64; 3], [f64; 3]> = std::collections::HashMap::new();
+    for face in faces {
+        let mut normals: std::collections::HashMap<[i64; 3], [f64; 3]> = std::collections::HashMap::new();
+        for &t in face {
+            let [a, b, c] = mesh.triangles[t].map(|i| mesh.points[i]);
+            let side = |to: [f64; 3]| [0, 1, 2].map(|i| to[i] - a[i]);
+            let Some(n) = unit(cross(side(b), side(c))) else { continue };
+            for p in [a, b, c] {
+                let sum = normals.entry(place(p)).or_default();
+                *sum = [0, 1, 2].map(|i| sum[i] + n[i]);
+            }
+        }
+        for (at, n) in normals {
+            let Some(n) = unit(n) else { continue };
+            let sum = shift.entry(at).or_default();
+            *sum = [0, 1, 2].map(|i| sum[i] + by * n[i]);
+        }
+    }
+    let points = mesh.points.iter().map(|&p| shift.get(&place(p)).map_or(p, |s| [0, 1, 2].map(|i| p[i] + s[i]))).collect();
+    Mesh { points, triangles: mesh.triangles.clone(), shift: mesh.shift }
+}
+
 /// Whether every one of `points` lies within `reach` of the `triangles`: a key whose failed probe
 /// points all do was taken by the silicone over those faces, and by nothing else.
 fn all_within(points: &[[f64; 3]], triangles: &[[[f64; 3]; 3]], reach: f64) -> bool {
@@ -3729,7 +3756,21 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let block_port = ports::port_bounds(dir, &[(wmin, wmax)]);
             // Read from the part only when a hole's opening has to be estimated.
             let layer_map = std::cell::OnceCell::new();
-            let layer_map = || layer_map.get_or_init(|| ring::LayerMap::new(&columns, &part_port_bounds, w_probe, o.silicone));
+            let layer_map = || {
+                layer_map.get_or_init(|| {
+                    if !thickness_changes {
+                        return ring::LayerMap::new(&columns, &columns, &part_port_bounds, w_probe, o.silicone);
+                    }
+                    let patches: Vec<Vec<usize>> = support_idx
+                        .iter()
+                        .filter_map(|&i| curved_patch(&mesh, list.len(), &list[i], host::triple(&list[i]["point"])?))
+                        .map(|(_, _, patch)| patch)
+                        .collect();
+                    let moved = dir.local_mesh(&with_faces_moved(&mesh, &patches, o.support_offset));
+                    let (lo, hi) = moved.bounds();
+                    ring::LayerMap::new(&columns, &Columns::new(&moved), &Bounds { min: lo, max: hi }, w_probe, o.silicone)
+                })
+            };
             let ring_all = ring::ring_candidates(&sv, &tops, &columns, exposed_w, o.silicone);
             let classify_inside = |points: &[(f64, f64)]| -> Result<Vec<bool>, PluginError> {
                 let mut out = vec![false; points.len()];
@@ -4927,6 +4968,7 @@ mod tests {
             ("block-20-prism", 8, Some(0), Some(6)),
             ("block-exposed-top-floor-pour-16", 8, Some(0), None),
             ("block-exposed-top-floor-manual-pour-16", 8, Some(0), None),
+            ("block-exposed-top-floor-thicker-side-pour-24", 10, None, None),
             ("block-floor-12-offset-support-same", 9, None, None),
             ("block-floor-12-offset-support-thicker", 9, None, None),
             ("block-floor-12-offset-support-thinner", 9, None, None),
@@ -5703,6 +5745,41 @@ mod tests {
         assert!(!away_from(&vents, (11.4, 0.0), least) && !away_from(&vents, (30.0, 0.0), least));
         assert!(away_from(&vents, (11.5, 0.0), least) && away_from(&vents, (20.0, 0.0), least));
         assert!(away_from(&[], (0.0, 0.0), least));
+    }
+
+    /// The share of a 24 mm pour hole at each of `at` estimated to open into a 3 mm layer round a
+    /// 30 x 20 x 10 block, with `by` more silicone over its +X face.
+    fn estimated_shares(by: f64, at: &[(f64, f64)]) -> Vec<usize> {
+        // Each triangle with its own corners, as a mesh with split edges has them.
+        let whole = crate::mesh::tests::cuboid([0.0; 3], [30.0, 20.0, 10.0]);
+        let points: Vec<[f64; 3]> = whole.triangles.iter().flatten().map(|&i| whole.points[i]).collect();
+        let triangles: Vec<[usize; 3]> = (0..whole.triangles.len()).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect();
+        let part = Mesh { points, triangles, shift: [0.0; 3] };
+        let side: Vec<usize> = (0..part.triangles.len()).filter(|&t| part.triangles[t].iter().all(|&i| part.points[i][0] == 30.0)).collect();
+        let moved = with_faces_moved(&part, &[side], by);
+        let (lo, hi) = moved.bounds();
+        assert_eq!((lo, hi), ([0.0; 3], [30.0 + by, 20.0, 10.0]));
+        let columns = Columns::new(&part);
+        let map = ring::LayerMap::new(&columns, &Columns::new(&moved), &Bounds { min: lo, max: hi }, 9.75, 3.0);
+        let samples = ring::disc_samples(12.0);
+        at.iter().map(|&p| 100 * map.open_count(p, &samples) / samples.len()).collect()
+    }
+
+    #[test]
+    fn thicker_silicone_over_a_side_leaves_a_pour_hole_more_room_there() {
+        let (thick, other) = ((31.95, 9.5), (-1.95, 9.5));
+        let same = estimated_shares(0.0, &[thick, other]);
+        assert!(same[0] < ring::MIN_OPEN_PERCENT && same[0] == same[1], "{same:?}");
+        let more = estimated_shares(4.0, &[thick, other]);
+        assert!(more[0] >= ring::MIN_OPEN_PERCENT && more[1] == same[1], "{more:?}");
+    }
+
+    #[test]
+    fn thinner_silicone_over_a_side_leaves_a_pour_hole_less_room_there() {
+        let (thin, other) = ((31.95, 9.5), (-1.95, 9.5));
+        let same = estimated_shares(0.0, &[thin, other]);
+        let less = estimated_shares(-2.0, &[thin, other]);
+        assert!(less[0] < same[0] && less[1] == same[1], "{same:?} {less:?}");
     }
 
     #[test]
