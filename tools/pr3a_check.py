@@ -109,10 +109,18 @@ class CaseSpec:
     expect_split_silicone: bool = False
     expect_keys_count: int | None = None
     require_key_index: int | None = None
+    missing_key_index: int | None = None
+    expect_key_note: str | None = None
     expect_host_calls: int | None = None
     check_stepped_pour: bool = False
     expected_peg_silicone_layer: float | None = None
     expected_peg_count: int | None = None
+
+
+THICKER_SILICONE_KEY_NOTE = (
+    "a key left out where the thicker silicone over a supported face reaches it: "
+    "set Change in silicone over supported faces to 2.1 mm or less to keep it"
+)
 
 
 CASES: tuple[CaseSpec, ...] = (
@@ -193,7 +201,27 @@ CASES: tuple[CaseSpec, ...] = (
         require_key_index=0,
         expect_host_calls=48,
     ),
-    CaseSpec("silicone-mold-support-offset-keys-refused", "sm15", "Block", is_refusal=True),
+    CaseSpec(
+        "silicone-mold-support-offset-keys-left-out",
+        "sm15",
+        "Block",
+        expect_keys_count=3,
+        missing_key_index=0,
+        expect_key_note=THICKER_SILICONE_KEY_NOTE,
+    ),
+    CaseSpec(
+        "silicone-mold-support-offset-keys-insert",
+        "sm15",
+        "Block",
+        expect_keys_count=3,
+        missing_key_index=0,
+        expect_key_note="a key left out where a backing insert is",
+        expected_peg_silicone_layer=8.0,
+        expected_peg_count=2,
+    ),
+    CaseSpec("silicone-mold-support-offset-keys-boss-side", "sm15", "Stepped"),
+    CaseSpec("silicone-mold-support-offset-keys-one-piece", "sm15", "Block"),
+    CaseSpec("silicone-mold-support-offset-side-face-wall-refused", "sm15", "Block", is_refusal=True),
     # Sanity pins
     CaseSpec(
         "silicone-mold-block-outline-support-step-block",
@@ -1320,13 +1348,17 @@ def check_sm15(
     res: CaseResult,
 ) -> None:
     notes = reply.get("notes") if isinstance(reply.get("notes"), list) else []
-    if has_key_left_out_note(notes):
-        res.failures.append(f"unexpected key-left-out note in reply: {notes!r}")
+    key_notes = [n for n in notes if has_key_left_out_note([n])]
+    expected = [spec.expect_key_note] if spec.expect_key_note else []
+    if key_notes != expected:
+        res.failures.append(f"key-left-out notes={key_notes!r} (expected {expected!r})")
     if spec.expect_host_calls is not None and reply_source == "live":
         hc = reply.get("host_calls")
         if hc != spec.expect_host_calls:
             res.failures.append(f"host_calls={hc!r} (expected {spec.expect_host_calls})")
 
+    if spec.expect_keys_count is None:
+        return
     params = fixture.get("params", {})
     shell = float(params.get("shell_wall", 10.0))
     silicone = float(params.get("silicone_wall", 5.0))
@@ -1348,10 +1380,12 @@ def check_sm15(
     )
     evals = evaluate_key_probes(cands, bot_c, top_c, sil_c, part_c)
     present = [e for e in evals if e["present"]]
-    if spec.expect_keys_count is not None and len(present) != spec.expect_keys_count:
+    if len(present) != spec.expect_keys_count:
         res.failures.append(f"present keys={len(present)} (expected {spec.expect_keys_count}): {evals}")
     if spec.require_key_index is not None and not evals[spec.require_key_index]["present"]:
         res.failures.append(f"required key[{spec.require_key_index}] missing: {evals[spec.require_key_index]}")
+    if spec.missing_key_index is not None and evals[spec.missing_key_index]["present"]:
+        res.failures.append(f"key[{spec.missing_key_index}] should be left out: {evals[spec.missing_key_index]}")
     res.notes.append(f"keys present={len(present)}/4 (indices={[e['index'] for e in present]})")
 
 
