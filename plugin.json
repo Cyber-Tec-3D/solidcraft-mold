@@ -495,7 +495,7 @@
             "insert": {
               "type": "array",
               "title": "Insert",
-              "description": "Insert molding: a metal part (a nut, a disc) laid in the mold by hand, that the plastic is molded round. Place it in the part where it goes, drawn to its measured size: the mold closes on its bare faces and fills its holes. One part, one cavity. Left empty, no insert.",
+              "description": "Insert molding: a metal part (a nut, a disc), or for overmolding a plastic part molded before, laid in the mold by hand, that the plastic is molded round. Place it in the part where it goes, drawn to its measured size: the mold closes on its bare faces and fills its holes. One part, one cavity. Left empty, no insert.",
               "maxItems": 1,
               "x-solidcraft-selection": {
                 "accept": [
@@ -504,6 +504,22 @@
                 "version": 1
               },
               "x-solidcraft-section": "Insert molding"
+            },
+            "insert_material": {
+              "type": "string",
+              "title": "The insert is",
+              "description": "Metal (a nut, a pin), or a plastic part molded before: overmolding, a second plastic molded onto the first (a soft grip on a handle). Draw it as it comes out of its own mold.",
+              "default": "metal",
+              "oneOf": [
+                {
+                  "const": "metal",
+                  "title": "Metal"
+                },
+                {
+                  "const": "plastic",
+                  "title": "Plastic (overmolding)"
+                }
+              ]
             },
             "gate": {
               "type": "string",

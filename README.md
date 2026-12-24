@@ -181,6 +181,12 @@ The mesh can be in a component, turned or moved any way, and that component can 
   the plastic, which nothing would hold, or one that does not touch the part, is refused. For a
   round insert it checks the boss round it (at least 1.5 times its diameter) and the plastic
   under it (at least a sixth), from DuPont's design guide; no limits are claimed for other shapes.
+- **Overmolding**: the same, with **The insert is: Plastic**: the insert is a plastic part
+  molded before (the first shot, the substrate) and the part is the second plastic molded onto
+  it, a soft grip on a handle, say. Make the first shot's own mold with Injection Mold on it alone.
+  The checks for a metal insert are left out; the notes say where the mold must seal on the
+  substrate, and that which plastics bond is for their makers' data sheets to say (no pairs are
+  named).
 - **Two plain blocks** for a hand or bench press whose nozzle meets the parting line: two sawn
   blocks, parted flat, for one part. The sprue and the runner are half in each block, the gate is in
   one block, and a vent runs out opposite it. Two holes for loose pins (the alignment keys' sizes)
