@@ -98,6 +98,7 @@ class CaseSpec:
     is_refusal: bool = False
     is_sanity: bool = False
     expected_vents: int = 0
+    expect_small_opening: bool = False
     support_depth: float | None = None
     support_plane_z: float = 14.0
     nominal_face_area: float | None = None
@@ -139,6 +140,7 @@ CASES: tuple[CaseSpec, ...] = (
     CaseSpec("silicone-mold-block-exposed-top-floor-vent-on-pour", "sm12", "Block", expected_vents=1),
     CaseSpec("silicone-mold-block-exposed-top-floor-same-vents-refused", "sm12", "Block", is_refusal=True),
     CaseSpec("silicone-mold-block-pour-and-vent-on-one-point-refused", "sm12", "Block", is_refusal=True),
+    CaseSpec("silicone-mold-block-exposed-top-floor-manual-pour-16", "sm12", "Block", expected_vents=2, expect_small_opening=True),
     CaseSpec("silicone-mold-block-exposed-top-floor-manual-over-part-refused", "sm12", "Block", is_refusal=True),
     # SM-18 / SM-13: stepped-block (+ split-block)
     CaseSpec(
@@ -430,6 +432,10 @@ def parse_silicone_ml_from_summary(summary: str) -> float | None:
 
 def has_speck_note(notes: list[str]) -> bool:
     return any("speck" in n.lower() for n in notes)
+
+
+def has_small_opening_note(notes: list[str], share: int) -> bool:
+    return any(n.startswith(f"only {share}% of the ") and "pour hole at the picked point" in n for n in notes)
 
 
 def has_key_left_out_note(notes: list[str]) -> bool:
@@ -1116,7 +1122,12 @@ def check_sm12(
     if centre_part != "outside":
         res.failures.append(f"bottom-disc centre {disc_pts[0]} not outside `{spec.part}`: {centre_part}")
     inside_count = sum(1 for c in cls_sil if c == "inside")
-    if not open_enough(inside_count, len(disc_pts)):
+    share = inside_count * 100 // len(disc_pts)
+    noted = has_small_opening_note(reply.get("notes") or [], share)
+    if spec.expect_small_opening:
+        if open_enough(inside_count, len(disc_pts)) or not noted:
+            res.failures.append(f"expected a pour hole under {MIN_OPEN_PERCENT}% open and a note of its {share}%: {reply.get('notes')!r}")
+    elif not open_enough(inside_count, len(disc_pts)):
         res.failures.append(f"bottom-disc open share {inside_count}/{len(disc_pts)} below {MIN_OPEN_PERCENT}%")
     # An automatic pour hole's funnel, twice its width at the mold's face, leaves every vent open.
     vent_radius = 0.5 * float(params.get("vent_diameter", 3.0))

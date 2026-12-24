@@ -3732,11 +3732,24 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 let mut all: Vec<(f64, f64)> = Vec::new();
                 all.extend(manual_pours.iter().copied());
                 all.extend(manual_vents.iter().copied());
+                let centres = all.len();
+                if let Some(at) = manual_spout {
+                    all.extend(ring::disc_samples(o.pour / 2.0).iter().map(|s| (at.0 + s.0, at.1 + s.1)));
+                }
                 let inside = classify_inside(&all)?;
                 let mut k = 0;
                 if let Some(&(u, v)) = manual_pours.first() {
                     if !inside[k] {
                         return Err(bad_manual("pour_at", (u, v)));
+                    }
+                    let disc = &inside[centres..];
+                    let open = disc.iter().filter(|&&x| x).count();
+                    if !ring::open_enough(open, disc.len()) {
+                        notes.push(format!(
+                            "only {}% of the {} mm pour hole at the picked point opens into the silicone beside the part, so it fills slowly: set a smaller Pour hole diameter, or move the Pour spout at point to where more of the hole is over the silicone",
+                            open * 100 / disc.len(),
+                            plan::round(o.pour)
+                        ));
                     }
                     spout_spec = Some((u, v, start_w, block_top_w));
                     k += 1;
@@ -4827,6 +4840,7 @@ mod tests {
             ("big-block-support-six-faces", 10, None, None),
             ("block-20-prism", 8, Some(0), Some(6)),
             ("block-exposed-top-floor-pour-16", 8, Some(0), None),
+            ("block-exposed-top-floor-manual-pour-16", 8, Some(0), None),
             ("block-floor-12-offset-support-same", 9, None, None),
             ("block-floor-12-offset-support-thicker", 9, None, None),
             ("block-floor-12-offset-support-thinner", 9, None, None),

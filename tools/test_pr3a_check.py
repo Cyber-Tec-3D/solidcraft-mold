@@ -165,6 +165,10 @@ class ParsingTests(unittest.TestCase):
         self.assertFalse(chk.has_speck_note(["all clean"]))
         self.assertTrue(chk.has_key_left_out_note(["a key left out where a hole or thin wall leaves no material for it"]))
         self.assertFalse(chk.has_key_left_out_note([]))
+        small = "only 20% of the 16 mm pour hole at the picked point opens into the silicone beside the part, so it fills slowly"
+        self.assertTrue(chk.has_small_opening_note([small], 20))
+        self.assertFalse(chk.has_small_opening_note([small], 24))
+        self.assertFalse(chk.has_small_opening_note([], 20))
 
         cup_note = (
             "the silicone was cut into 2 separate pieces (15.5 ml split off): "
