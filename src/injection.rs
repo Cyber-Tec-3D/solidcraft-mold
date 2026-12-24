@@ -1222,7 +1222,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             run("appearance.assign", json!({"bodies": slides, "color": SLIDER_COLOUR}))?;
         }
         // An opening over or under one of those in the same wall, that no slide takes, stays locked.
-        let missed = if sliders.is_empty() { Vec::new() } else { also_locked(&parts, &slots, &surface, &locked, &taken) };
+        let (missed, at) = if sliders.is_empty() { Default::default() } else { also_locked(&parts, &slots, &surface, &locked, &taken) };
+        for x in at {
+            let near = f.world(x[0], x[1], x[2]).map(plan::round);
+            notes.push(format!("no side action frees the undercut near {near:?}: it is right over or under another opening, and only one of the two gets a side action: move one of them to another wall, or free it by hand"));
+        }
         // A slide's head is placed from the survey's columns, which can stop a little short of a
         // hole's far end: a thin piece of the insert left there, loose (#59). It goes with the
         // side action it touches; one touching none is refused.
@@ -2311,9 +2315,11 @@ fn pin_of(body: &Box3, c: usize) -> f64 {
 
 /// Mold shut in between two pieces of the part, one over the other, which is neither `locked`
 /// already (a column says only its first there) nor in a box the slides take: it can't leave with
-/// either insert.
-fn also_locked(parts: &[Part], slots: &[Slot], surface: &Surface, locked: &[(usize, plan::Undercut, f64, f64)], taken: &[Box3]) -> Vec<(usize, plan::Undercut, f64, f64)> {
+/// either insert. And the middle of each such place.
+#[allow(clippy::type_complexity)]
+fn also_locked(parts: &[Part], slots: &[Slot], surface: &Surface, locked: &[(usize, plan::Undercut, f64, f64)], taken: &[Box3]) -> (Vec<(usize, plan::Undercut, f64, f64)>, Vec<[f64; 3]>) {
     let mut out = Vec::new();
+    let mut at = Vec::new();
     for (k, s) in slots.iter().enumerate() {
         let survey = &parts[s.part].survey;
         let least = (0.01 * survey.grid.bounds.size(2)).max(0.3);
@@ -2336,9 +2342,11 @@ fn also_locked(parts: &[Part], slots: &[Slot], surface: &Surface, locked: &[(usi
         }
         for t in layout::trapped(&survey.grid, &here, usize::MAX) {
             out.extend(t.members.iter().map(|&j| (k, here[j].0, here[j].1, here[j].2)));
+            let b = s.bounds(&t.bounds);
+            at.push([b.mid(0), b.mid(1), b.mid(2)]);
         }
     }
-    out
+    (out, at)
 }
 
 /// The foot of a slide of the part in slot `s` (`cb`: where it is in the mold), with its tip and

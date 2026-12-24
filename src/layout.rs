@@ -377,8 +377,9 @@ pub struct Tip {
 /// the wall's face behind the opening, which `b` (made of a grid's columns, `cell` long along the way)
 /// has only to half a cell. Further back, the tip would be wider than the opening behind the wall and
 /// catch on it; further out, the insert's steel left in the opening would. `line` and `grow` are as
-/// for [`through_a_wall`]. That place along the way's axis, and where the wall ends on its far side;
-/// None with no face behind it (a hole that ends in the part). Err: that face curves or leans so
+/// for [`through_a_wall`]. That place along the way's axis, and where the wall ends on its far side.
+/// A hole that ends in the part has no face behind it: just past its end, if that is further back than
+/// `b` has it (what is left there would stay in the part), else None. Err: that face curves or leans so
 /// much round the opening, in mm, that no straight tip fits it (see [`Tip::curve`]), or as much as the
 /// wall is thick.
 pub fn tip_in_wall(line: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, way: Way, grow: (f64, f64), cell: f64) -> Result<Option<Tip>, f64> {
@@ -410,7 +411,18 @@ pub fn tip_in_wall(line: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, way: 
         }
     }
     if hi < lo {
-        return Ok(None);
+        let (mut end, mut outside) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (x, w) in (0..N).flat_map(|i| (0..N).map(move |j| (between(c0, c1, i), between(w0, w1, j)))) {
+            for r in line(x, w).into_iter().map(|r| if way.sign > 0.0 { r } else { (-r.1, -r.0) }) {
+                if r.0 < start - cell && r.1 > start - cell && r.1 < far - 0.1 {
+                    end = end.min(r.1);
+                }
+                if r.0 < far {
+                    outside = outside.max(r.1);
+                }
+            }
+        }
+        return Ok((end < start && outside > end).then_some(Tip { from: (end - IN) * way.sign, wall_to: outside * way.sign, curve: 0.0 }));
     }
     let curve = (hi - level[0].0).max(0.0);
     let uneven = level.iter().any(|(lo, hi)| hi - lo > MOST);
@@ -679,6 +691,11 @@ mod tests {
         assert_eq!(tip_in_wall(&wall, &b(18.03, 20.0), plus, (0.6, 0.8), 1.25), Ok(Some(tip(18.03, 20.0))));
         // A hole that ends in the part has no face behind it.
         assert_eq!(tip_in_wall(&|_, _| vec![(-20.0, 20.0)], &b(12.0, 20.0), plus, (0.6, 0.8), 1.25), Ok(None));
+        // Unless it ends further back than the grid has it: 11.6 here, in a wall out to 20.
+        let blind = |u: f64, w: f64| vec![(-20.0, if u.abs() < 3.0 && (8.0..12.0).contains(&w) { 11.6 } else { 20.0 })];
+        let t = tip_in_wall(&blind, &b(12.0, 20.0), plus, (0.6, 0.8), 1.25).unwrap().unwrap();
+        assert!((t.from - 11.58).abs() < 1e-9 && t.wall_to == 20.0 && t.curve == 0.0, "{t:?}");
+        assert_eq!(tip_in_wall(&blind, &b(11.2, 20.0), plus, (0.6, 0.8), 1.25), Ok(None));
         // A round wall, 20 inside: 3.6 out from the middle it is 0.32 further back, 5.6 out 0.8.
         let round = |u: f64, _: f64| vec![((400.0 - u * u).sqrt(), 23.0)];
         let t = tip_in_wall(&round, &b(19.4, 23.0), plus, (0.6, 0.8), 1.25).unwrap().unwrap();
