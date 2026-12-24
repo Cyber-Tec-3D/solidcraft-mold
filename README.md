@@ -414,8 +414,9 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   automatic ones to high points off the square-cut inserts' footprints (a curved conformal insert is
   cut after the ports, so a port in line passes through it). Where the part cuts the silicone into
   separate pieces (a cup poured through a floor over its rim, a pocket in the exposed face), the
-  automatic holes of that side open into the largest piece, and the reply names every piece left
-  without a pour hole or a vent.
+  automatic pour hole of that side opens into the piece round the part, the automatic vents into the
+  piece the pour hole opens into, and the reply names every piece left without a pour hole or a vent
+  and says how to fill it.
 - **Manual ports**: in the tool, pick sketch points or face points for the pour spout and vents to
   replace the automatic placement (manual vents replace automatic vents, manual pour replaces the
   automatic spout); holes go down to the part (leaving a margin above it) or through the mold's
