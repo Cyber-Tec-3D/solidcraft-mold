@@ -6,9 +6,8 @@
 //! They also tell which separate piece of silicone a point is in, where the part cuts the layer apart.
 //! Pure Rust, no host calls: tested natively.
 
-use crate::mesh::{Columns, Mesh};
+use crate::mesh::{Columns, Mesh, cross, dot};
 use crate::plan::{Bounds, Grid};
-use crate::silicone_mold::triangle_distance;
 use crate::survey::Survey;
 use std::collections::HashMap;
 use std::f64::consts::FRAC_1_SQRT_2;
@@ -366,6 +365,34 @@ pub fn spaced(candidates: &[(f64, f64)], anchor: Option<(f64, f64)>, spacing: f6
     out
 }
 
+fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
+    let len = dot(v, v).sqrt();
+    (len > 1e-12).then(|| v.map(|x| x / len))
+}
+
+/// How far `p` is from the segment `a` to `b`.
+pub fn point_segment_distance(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let ab = [0, 1, 2].map(|i| b[i] - a[i]);
+    let ap = [0, 1, 2].map(|i| p[i] - a[i]);
+    let den = dot(ab, ab);
+    let t = if den > 1e-18 { (dot(ap, ab) / den).clamp(0.0, 1.0) } else { 0.0 };
+    let q = [0, 1, 2].map(|i| a[i] + ab[i] * t);
+    let d = [0, 1, 2].map(|i| p[i] - q[i]);
+    dot(d, d).sqrt()
+}
+
+/// How far `p` is from a triangle: its face, or the nearest edge or corner.
+pub fn triangle_distance(p: [f64; 3], &[a, b, c]: &[[f64; 3]; 3]) -> f64 {
+    let sides = [(a, b), (b, c), (c, a)];
+    let edge = |(from, to): ([f64; 3], [f64; 3])| [0, 1, 2].map(|i| to[i] - from[i]);
+    if let Some(n) = unit(cross(edge((a, b)), edge((a, c))))
+        && sides.iter().all(|&(from, to)| dot(cross(edge((from, to)), edge((from, p))), n) >= 0.0)
+    {
+        return dot(edge((a, p)), n).abs();
+    }
+    sides.iter().map(|&(from, to)| point_segment_distance(p, from, to)).fold(f64::INFINITY, f64::min)
+}
+
 /// Where silicone round the part can be without being one piece with the rest: the regions outside
 /// the part that the part, with the plane of its exposed face, keeps apart (inside a cup standing on
 /// its rim and round it; a closed hollow). The part is one connected solid, so each region touches
@@ -428,8 +455,7 @@ impl Regions {
             out.at_face[k] |= off.len() < 3;
             let ps = t.map(|i| mesh.points[i]);
             let [a, b, c] = ps.map(|p| [0, 1, 2].map(|i| p[i] - from[i]));
-            let square = [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]];
-            out.encloses[k] += facing * (a[0] * square[0] + a[1] * square[1] + a[2] * square[2]) / 6.0;
+            out.encloses[k] += facing * dot(a, cross(b, c)) / 6.0;
             for p in ps {
                 for i in 0..3 {
                     out.boxes[k].0[i] = out.boxes[k].0[i].min(p[i]);
@@ -874,6 +900,14 @@ mod tests {
         let probes = take_probes(&raw, |_| true);
         assert_eq!(probes.len(), MAX_PROBES);
         assert_eq!(probes, raw[..MAX_PROBES]);
+    }
+
+    #[test]
+    fn the_distance_to_a_triangle_is_to_its_face_edge_or_corner() {
+        let t = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        for (p, d) in [([2.0, 2.0, 3.0], 3.0), ([5.0, -4.0, 3.0], 5.0), ([13.0, -4.0, 0.0], 5.0), ([8.0, 8.0, 0.0], 18.0f64.sqrt())] {
+            assert!((triangle_distance(p, &t) - d).abs() < 1e-9, "{p:?} {}", triangle_distance(p, &t));
+        }
     }
 
     /// A 40 x 40 x 12 block, its corner at the origin, with a pocket of the given corners and depth

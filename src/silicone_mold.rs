@@ -34,7 +34,7 @@ use crate::mesh::{Columns, Mesh};
 use crate::outline;
 use crate::plan::{self, Bounds, Frame, Parting};
 use crate::ports::{self, Direction, End};
-use crate::ring;
+use crate::ring::{self, point_segment_distance, triangle_distance};
 use crate::survey::Survey;
 use serde_json::{Value, json};
 
@@ -2123,27 +2123,6 @@ impl CurveKind {
             }
         }
     }
-}
-
-fn point_segment_distance(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
-    let ab = [0, 1, 2].map(|i| b[i] - a[i]);
-    let ap = [0, 1, 2].map(|i| p[i] - a[i]);
-    let den = dot(ab, ab);
-    let t = if den > 1e-18 { (dot(ap, ab) / den).clamp(0.0, 1.0) } else { 0.0 };
-    let q = [0, 1, 2].map(|i| a[i] + ab[i] * t);
-    let d = [0, 1, 2].map(|i| p[i] - q[i]);
-    dot(d, d).sqrt()
-}
-
-pub(crate) fn triangle_distance(p: [f64; 3], &[a, b, c]: &[[f64; 3]; 3]) -> f64 {
-    let sides = [(a, b), (b, c), (c, a)];
-    let edge = |(from, to): ([f64; 3], [f64; 3])| [0, 1, 2].map(|i| to[i] - from[i]);
-    if let Some(n) = unit(cross(edge((a, b)), edge((a, c))))
-        && sides.iter().all(|&(from, to)| dot(cross(edge((from, to)), edge((from, p))), n) >= 0.0)
-    {
-        return dot(edge((a, p)), n).abs();
-    }
-    sides.iter().map(|&(from, to)| point_segment_distance(p, from, to)).fold(f64::INFINITY, f64::min)
 }
 
 /// A peg anchor on a supported face: the point on the face and its outward unit normal.
@@ -6271,14 +6250,6 @@ mod tests {
         // Facing the pour side but with another key lost to a hole, it is one of only three.
         assert!(silicone_costs_a_key(&[F, F, T, T], &[T, F, F, F], &from_first_wall));
         assert!(!silicone_costs_a_key(&[F, T, T, T], &[F; 4], &top_pour));
-    }
-
-    #[test]
-    fn the_distance_to_a_triangle_is_to_its_face_edge_or_corner() {
-        let t = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
-        for (p, d) in [([2.0, 2.0, 3.0], 3.0), ([5.0, -4.0, 3.0], 5.0), ([13.0, -4.0, 0.0], 5.0), ([8.0, 8.0, 0.0], 18.0f64.sqrt())] {
-            assert!((triangle_distance(p, &t) - d).abs() < 1e-9, "{p:?} {}", triangle_distance(p, &t));
-        }
     }
 
     #[test]
