@@ -1190,6 +1190,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Ok(kept.into_iter().unzip())
     };
     let (mut locked, unsure) = confirm(read())?;
+    // As it is told: what is not in the insert the surface says is in the other.
+    let told = |locked: Vec<Locked>| -> Vec<Locked> {
+        locked.into_iter().zip(&unsure).map(|((k, x, w0, w1), &other)| (k, plan::Undercut { top: x.top != other, ..x }, w0, w1)).collect()
+    };
     let mut channels: Vec<(f64, f64)> = cooling_lines.iter().map(|&v| (v, 0.0)).collect();
     let mut sliders: Vec<Value> = Vec::new();
     if slider_budget > 0 && !locked.is_empty() {
@@ -1225,8 +1229,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let moving: Vec<&str> = sliders.iter().filter_map(|x| x["body"].as_str()).collect();
         loose_into(&[&cavity, &core], &moving)?;
         // What the slides and lifters free, off the list.
-        locked = locked.into_iter().enumerate().filter(|(i, _)| !freed.contains(i)).map(|(_, x)| x).collect();
+        locked = told(locked).into_iter().enumerate().filter(|(i, _)| !freed.contains(i)).map(|(_, x)| x).collect();
         locked.extend(missed);
+    } else {
+        locked = told(locked);
     }
     if !locked.is_empty() {
         notes.extend(short_of_steps);
@@ -2618,6 +2624,25 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, locks_top: Option<bool>,
                     let p = [0, 1, 2].map(|x| lo[x] + (hi[x] - lo[x]) * t([i, j, l][x]));
                     points.push(f.world(p[0], p[1], p[2]));
                 }
+            }
+        }
+    }
+    // (And just over the bottom of the body and of the foot, where the parting's rise puts a layer of
+    // the core too thin for the points above.)
+    let mut floor = vec![(bmin, bmax, 8, 6)];
+    if let Some(&(w0, _, from)) = foot.and_then(|t| t.slabs.first()) {
+        let (mut lo, mut hi) = (path.0, path.1);
+        (lo[a], hi[a]) = (from.min(start), from.max(start));
+        lo[2] = w0;
+        floor.push((lo, hi, 4, 4));
+    }
+    for (lo, hi, along, across) in floor {
+        for i in 0..along {
+            for j in 0..across {
+                let mut p = [0.0, 0.0, lo[2] + 0.03];
+                p[a] = lo[a] + (hi[a] - lo[a]) * (i as f64 + 0.5) / along as f64;
+                p[c] = lo[c] + (hi[c] - lo[c]) * (j as f64 + 0.5) / across as f64;
+                points.push(f.world(p[0], p[1], p[2]));
             }
         }
     }

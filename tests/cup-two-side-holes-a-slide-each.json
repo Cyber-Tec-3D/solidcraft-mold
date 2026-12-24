@@ -45,7 +45,7 @@
           }
         ],
         "notes": [
-          "the wall behind side action 1's opening curves or leans by 0.352 mm round it, so up to that much of the core insert stands in the opening's edges: ease it by hand before you mold",
+          "the wall behind side action 1's opening curves or leans by 0.35 mm round it, so up to that much of the core insert stands in the opening's edges: ease it by hand before you mold",
           "the wall behind side action 2's opening curves or leans by 0.353 mm round it, so up to that much of the core insert stands in the opening's edges: ease it by hand before you mold",
           "73.448% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
         ]

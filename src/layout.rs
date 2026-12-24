@@ -367,7 +367,9 @@ pub struct Tip {
     /// Where it starts, and where the wall ends on its far side.
     pub from: f64,
     pub wall_to: f64,
-    /// How much the wall's face behind the opening curves or leans round it, mm.
+    /// How far the core insert, left in the opening behind the tip, stands out past the wall's face
+    /// under the opening, which has to pass it as the part is pushed off, mm: the face curves or
+    /// leans. (With draft the wall is further out down there, and passes.)
     pub curve: f64,
 }
 
@@ -377,7 +379,8 @@ pub struct Tip {
 /// catch on it; further out, the insert's steel left in the opening would. `line` and `grow` are as
 /// for [`through_a_wall`]. That place along the way's axis, and where the wall ends on its far side;
 /// None with no face behind it (a hole that ends in the part). Err: that face curves or leans so
-/// much round the opening, in mm, that no straight tip fits it.
+/// much round the opening, in mm, that no straight tip fits it (see [`Tip::curve`]), or as much as the
+/// wall is thick.
 pub fn tip_in_wall(line: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, way: Way, grow: (f64, f64), cell: f64) -> Result<Option<Tip>, f64> {
     // More than this (mm) is no slide's.
     const MOST: f64 = 0.5;
@@ -390,23 +393,33 @@ pub fn tip_in_wall(line: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, way: 
     let (c0, c1) = (b.min[c] - 0.98 * grow.0, b.max[c] + 0.98 * grow.0);
     let (w0, w1) = (b.min[2] - 0.98 * grow.1, b.max[2] + 0.98 * grow.1);
     let (mut lo, mut hi, mut out) = (f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for (x, w) in (0..N).flat_map(|i| [(between(c0, c1, i), w0), (between(c0, c1, i), w1), (c0, between(w0, w1, i)), (c1, between(w0, w1, i))]) {
+    // The wall's far side where it is furthest in.
+    let mut thin = f64::INFINITY;
+    // The face at each height, where it is furthest in and out.
+    let mut level = [(f64::INFINITY, f64::NEG_INFINITY); N];
+    for (x, w, j) in (0..N).flat_map(|i| {
+        let (x, w) = (between(c0, c1, i), between(w0, w1, i));
+        [(x, w0, 0), (x, w1, N - 1), (c0, w, i), (c1, w, i)]
+    }) {
         let runs = line(x, w).into_iter().map(|r| if way.sign > 0.0 { r } else { (-r.1, -r.0) });
         // The first of the part there from the opening's back on: a face behind it, if it is one.
         let Some(r) = runs.filter(|r| r.1 > start + 0.1).min_by(|x, y| x.0.total_cmp(&y.0)) else { continue };
         if r.0 > start - cell && r.0 < far - 0.1 {
-            (lo, hi, out) = (lo.min(r.0), hi.max(r.0), out.max(r.1));
+            (lo, hi, out, thin) = (lo.min(r.0), hi.max(r.0), out.max(r.1), thin.min(r.1));
+            level[j] = (level[j].0.min(r.0), level[j].1.max(r.0));
         }
     }
     if hi < lo {
         return Ok(None);
     }
-    if hi - lo > MOST {
+    let curve = (hi - level[0].0).max(0.0);
+    let uneven = level.iter().any(|(lo, hi)| hi - lo > MOST);
+    if curve > MOST || uneven || hi - lo > MOST && hi > thin - MOST {
         return Err(hi - lo);
     }
     // (Near enough already.)
     let at = if (0.0..=2.0 * IN).contains(&(start - hi)) { start } else { hi + IN };
-    Ok(Some(Tip { from: at * way.sign, wall_to: out * way.sign, curve: hi - lo }))
+    Ok(Some(Tip { from: at * way.sign, wall_to: out * way.sign, curve }))
 }
 
 /// Whether the boxes together hold all of the column at (u, v) from `w0` to `w1`.
@@ -672,6 +685,20 @@ mod tests {
         assert!((t.curve - 0.32).abs() < 0.01 && (t.from - 20.02).abs() < 0.01, "{t:?}");
         let wide = Bounds { min: [-5.0, 19.0, 8.0], max: [5.0, 23.0, 12.0] };
         assert!(tip_in_wall(&round, &wide, plus, (0.6, 0.8), 1.25).is_err_and(|e| (e - 0.8).abs() < 0.03));
+        // A flat wall with draft, further in going up: what the core leaves in the opening passes the
+        // wall under it. Leaning the other way it would catch, and leaning by all its thickness no
+        // straight tip is in it.
+        let leaning = |by: f64| move |_: f64, w: f64| vec![(18.0 - by * (w - 10.0), 20.0 - by * (w - 10.0))];
+        let t = tip_in_wall(&leaning(0.04), &b(17.8, 20.2), plus, (0.6, 0.8), 1.25).unwrap().unwrap();
+        assert!(t.curve == 0.0 && (t.from - 18.13).abs() < 0.01, "{t:?}");
+        let t = tip_in_wall(&leaning(-0.04), &b(17.8, 20.2), plus, (0.6, 0.8), 1.25).unwrap().unwrap();
+        assert!((t.curve - 0.22).abs() < 0.01, "{t:?}");
+        assert!(tip_in_wall(&leaning(0.15), &b(17.8, 20.2), plus, (0.6, 0.8), 1.25).is_ok());
+        assert!(tip_in_wall(&leaning(-0.15), &b(17.8, 20.2), plus, (0.6, 0.8), 1.25).is_err());
+        assert!(tip_in_wall(&leaning(0.35), &b(17.8, 20.2), plus, (0.6, 0.8), 1.25).is_err());
+        // Beside a corner, where the opening in the next wall ends 1 mm before the face.
+        let corner = |u: f64, w: f64| vec![(if u > 3.2 && (8.0..12.0).contains(&w) { 17.0 } else { 18.0 }, 20.0)];
+        assert!(tip_in_wall(&corner, &b(17.8, 20.2), plus, (0.6, 0.8), 1.25).is_err_and(|e| (e - 1.0).abs() < 0.01));
     }
 
     #[test]

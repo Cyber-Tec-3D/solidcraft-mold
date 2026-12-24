@@ -19,7 +19,7 @@
               1.0,
               0.0
             ],
-            "travel_mm": 5.445,
+            "travel_mm": 5.42,
             "heel": {
               "from_height": 0.36
             }
@@ -32,7 +32,7 @@
               1.0,
               0.0
             ],
-            "travel_mm": 5.445,
+            "travel_mm": 5.42,
             "heel": {
               "from_height": 0.36
             }
@@ -49,19 +49,19 @@
         },
         {
           "name": "Core insert",
-          "volume_mm3": 1122343.30404
+          "volume_mm3": 1122613.584325
         },
         {
           "name": "Cavity insert",
-          "volume_mm3": 1736093.266093
+          "volume_mm3": 1736057.791152
         },
         {
           "name": "Side action 1",
-          "volume_mm3": 8903.899593
+          "volume_mm3": 8790.148822
         },
         {
           "name": "Side action 2",
-          "volume_mm3": 8903.899593
+          "volume_mm3": 8790.148822
         }
       ]
     }
