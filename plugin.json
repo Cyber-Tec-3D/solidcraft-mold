@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Molds round a part: injection inserts, casting, blow, rotocasting shell and support shell, silicone box/mold, modular box, sand frames and core, pour/vents.",
   "min_host_version": "0.68.0",
   "updates": {
