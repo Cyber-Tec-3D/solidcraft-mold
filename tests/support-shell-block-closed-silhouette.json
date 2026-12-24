@@ -1,0 +1,31 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-block-closed.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "fit": "silhouette"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "fit": "silhouette",
+        "host_calls": 23,
+        "pieces": [
+          {
+            "name": "Support shell",
+            "volume_mm3": 14425.876,
+            "bbox_mm": [
+              53.837,
+              43.8,
+              21.3
+            ],
+            "shells": 1
+          }
+        ],
+        "stable_seat": true
+      }
+    }
+  }
+}

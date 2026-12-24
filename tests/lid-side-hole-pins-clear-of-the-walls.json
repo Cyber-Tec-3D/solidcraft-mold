@@ -1,0 +1,30 @@
+{
+  "entry": "injection-mold",
+  "design": "lid-side-hole.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "ejector_pins": 4
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "bodies": [
+        {
+          "name": "Lid"
+        },
+        {
+          "name": "Cavity insert"
+        },
+        {
+          "name": "Core insert",
+          "volume_mm3": 97845.24
+        },
+        {
+          "name": "Side action 1"
+        }
+      ]
+    }
+  }
+}

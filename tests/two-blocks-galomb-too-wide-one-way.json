@@ -1,0 +1,31 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "press": "galomb-b-100",
+    "pull": "Y",
+    "gate_side": "+Z",
+    "wall": 18,
+    "parting": "middle",
+    "shrink": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "verdict": "may fit: measure which way the vise closes"
+        },
+        "notes": [
+          "the sprue is 5 mm wide, not 3.5 mm: it must be wider than the runner",
+          "Galomb B-100: the maker's data gives 63.5 x 101.6 mm across the nozzle, but not which of them the vise closes along. The blocks, 56 mm closed (59.75 mm with the packing) and 66 mm wide, go in only if it closes along the 63.5 mm and is open for 101.6 mm beside it: measure the vise before you saw",
+          "Galomb B-100: the nozzle's middle is 31.75 mm from the backing plate, and the bottom block is 28 mm thick, so put 3.75 mm of packing behind it to bring the parting under the nozzle",
+          "72.727% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

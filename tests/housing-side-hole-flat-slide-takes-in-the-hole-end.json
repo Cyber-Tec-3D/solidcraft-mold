@@ -1,0 +1,27 @@
+{
+  "entry": "injection-mold",
+  "design": "housing-side-hole-sloped-wall.sc",
+  "params": {
+    "body": [
+      "Housing"
+    ],
+    "parting": "widest"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "side_actions": [
+          {
+            "kind": "slide"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 333289.864
+      }
+    }
+  }
+}

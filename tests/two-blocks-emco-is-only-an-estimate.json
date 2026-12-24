@@ -1,0 +1,31 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "press": "emco-999",
+    "pull": "X",
+    "gate_side": "+Z"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "source": "estimate",
+          "verdict": "does not fit, by our estimate"
+        },
+        "block_mm": [
+          62,
+          52,
+          50
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 153945.14
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "press": "galomb-b-100",
+    "gate_side": "-Y",
+    "shrink": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "verdict": "fits"
+        },
+        "two_blocks": {
+          "saw_mm": {
+            "top": [
+              60,
+              60,
+              20
+            ],
+            "bottom": [
+              60,
+              60,
+              20
+            ]
+          }
+        },
+        "notes": [
+          "the sprue is 5 mm wide, not 3.5 mm: it must be wider than the runner",
+          "Galomb B-100: the nozzle's middle is 31.75 mm from the backing plate, and the bottom block is 20 mm thick, so put 11.75 mm of packing behind it to bring the parting under the nozzle",
+          "45.455% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}

@@ -59,7 +59,7 @@ const REACH_CELLS: f64 = 1.8;
 /// from the simplified trace without lofting, so only the simplification tolerance (`0.75`) and a
 /// small margin are needed. Padding them for a loft chord made simple shapes about a cell thicker
 /// than necessary (17% more silicone on a plain block).
-const LAYER_PAD_CELLS: f64 = 0.95;
+pub(crate) const LAYER_PAD_CELLS: f64 = 0.95;
 
 /// Douglas-Peucker tolerance for the traced outlines, in cells: collapses grid staircases along
 /// curves and corners to straight runs while keeping the layer outside `r` (see `REACH_CELLS`
@@ -101,7 +101,7 @@ pub fn prism_cell(bounds: &Bounds, r: f64) -> f64 {
 /// cell's square, with the vertical reach left at that horizontal separation. Distance is between
 /// the cell squares, not their centres, so a cell next to a material cell covers its full reach
 /// (no half-cell or diagonal slip at corners).
-fn near_offsets(reach: f64, c: f64) -> Vec<(i64, i64, f64)> {
+pub(crate) fn near_offsets(reach: f64, c: f64) -> Vec<(i64, i64, f64)> {
     let lim = (reach / c).floor() as i64 + 1;
     let mut near: Vec<(i64, i64, f64)> = Vec::new();
     for di in -lim..=lim {
@@ -177,18 +177,60 @@ pub fn prism(mesh: &Mesh, bounds: &Bounds, r: f64) -> Vec<Vec<(f64, f64)>> {
     let ny = ((bounds.size(1) + 2.0 * extent(bounds, r)) / c).ceil() as usize + 1;
     let runs = material_runs(mesh, u0, v0, c, nx, ny);
     let material: Vec<bool> = runs.iter().map(|r| !r.is_empty()).collect();
-    let near = near_offsets(reach, c);
-    // Every material cell is occupied; a cell outside gets marked by the nearest material cells,
-    // which sit on the material boundary, so only boundary material cells need to stamp offsets.
-    let mut occupied = material.clone();
+    let occupied = occupied_within(&material, nx, ny, &near_offsets(reach, c));
+    trace(&occupied, nx, ny, (u0, v0), c)
+}
+
+/// The part's shadow grown twice for a projected-prism pour box: the inside, grown by `r`, and the
+/// outside, grown by `r + wall` plus a couple of cells of margin so the wall between them is at
+/// least `wall`. Both are traced on the same grid, so the outside always encloses the inside. The
+/// cell is about `r / 32` (at least 0.2 mm) and at most half the wall, keeping the silicone
+/// thickness close to what was asked; it is coarser only when the grid limit forces it. Holes are
+/// filled, as in [`prism`].
+pub fn prism_box(mesh: &Mesh, bounds: &Bounds, r: f64, wall: f64) -> (Vec<Vec<(f64, f64)>>, Vec<Vec<(f64, f64)>>) {
+    let pad = LAYER_PAD_CELLS;
+    let mut c = prism_cell(bounds, r).min(r / 32.0).min(wall / 2.0).max(0.2);
+    let grid = |c: f64| {
+        let e = r + wall + (pad + 4.0) * c;
+        let nx = ((bounds.size(0) + 2.0 * e) / c).ceil() as usize + 1;
+        let ny = ((bounds.size(1) + 2.0 * e) / c).ceil() as usize + 1;
+        (e, nx, ny)
+    };
+    for _ in 0..4 {
+        let (_, nx, ny) = grid(c);
+        let cells = nx as f64 * ny as f64;
+        if cells > 160_000.0 {
+            c *= (cells / 160_000.0).sqrt();
+        } else {
+            break;
+        }
+    }
+    let (e, nx, ny) = grid(c);
+    let (u0, v0) = (bounds.min[0] - e, bounds.min[1] - e);
+    let runs = material_runs(mesh, u0, v0, c, nx, ny);
+    let material: Vec<bool> = runs.iter().map(|r| !r.is_empty()).collect();
+    let inside = occupied_within(&material, nx, ny, &near_offsets(r + pad * c, c));
+    let outside = occupied_within(&material, nx, ny, &near_offsets(r + wall + 2.0 * c + pad * c, c));
+    (trace(&inside, nx, ny, (u0, v0), c), trace(&outside, nx, ny, (u0, v0), c))
+}
+
+/// Total area enclosed by outer counter-clockwise loops (holes already filled), mm².
+pub fn loops_area(loops: &[Vec<(f64, f64)>]) -> f64 {
+    loops.iter().map(|ring| signed_area(ring).abs()).sum()
+}
+
+/// Every material cell is occupied; a cell outside gets marked by the nearest material cells, which
+/// sit on the material boundary, so only boundary material cells need to stamp their offsets.
+fn occupied_within(material: &[bool], nx: usize, ny: usize, near: &[(i64, i64, f64)]) -> Vec<bool> {
+    let at = |i: i64, j: i64| i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < ny && material[i as usize * ny + j as usize];
+    let mut occupied = material.to_vec();
     if material.iter().any(|&m| m) {
-        let at = |i: i64, j: i64| i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < ny && material[i as usize * ny + j as usize];
         for i in 0..nx as i64 {
             for j in 0..ny as i64 {
                 if !at(i, j) || (at(i - 1, j) && at(i + 1, j) && at(i, j - 1) && at(i, j + 1)) {
                     continue;
                 }
-                for &(di, dj, _) in &near {
+                for &(di, dj, _) in near {
                     let (a, b) = (i + di, j + dj);
                     if a >= 0 && b >= 0 && (a as usize) < nx && (b as usize) < ny {
                         occupied[a as usize * ny + b as usize] = true;
@@ -197,14 +239,14 @@ pub fn prism(mesh: &Mesh, bounds: &Bounds, r: f64) -> Vec<Vec<(f64, f64)>> {
             }
         }
     }
-    trace(&occupied, nx, ny, (u0, v0), c)
+    occupied
 }
 
 /// The part's material along w in every grid cell: a vertical column at each cell's centre gives
 /// exact runs, and every cell a mesh edge touches (even where no centre column hits it, as for a
 /// fin thinner than a cell) gets that edge's w range; vertical triangles give their full w span.
 /// Runs are sorted and overlapping ones merged.
-fn material_runs(mesh: &Mesh, u0: f64, v0: f64, c: f64, nx: usize, ny: usize) -> Vec<Vec<(f64, f64)>> {
+pub(crate) fn material_runs(mesh: &Mesh, u0: f64, v0: f64, c: f64, nx: usize, ny: usize) -> Vec<Vec<(f64, f64)>> {
     let columns = Columns::new(mesh);
     let mut runs: Vec<Vec<(f64, f64)>> = (0..nx * ny).map(|k| columns.runs(u0 + ((k / ny) as f64 + 0.5) * c, v0 + ((k % ny) as f64 + 0.5) * c)).collect();
     for t in &mesh.triangles {
@@ -737,7 +779,7 @@ fn resample_star(poly: &[(f64, f64)], centre: (f64, f64), samples: usize) -> Opt
 type Vertex = (i64, i64);
 
 /// The outer boundaries of the occupied cells, simplified.
-fn trace(occupied: &[bool], nx: usize, ny: usize, origin: (f64, f64), c: f64) -> Vec<Vec<(f64, f64)>> {
+pub(crate) fn trace(occupied: &[bool], nx: usize, ny: usize, origin: (f64, f64), c: f64) -> Vec<Vec<(f64, f64)>> {
     let at = |i: i64, j: i64| i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < ny && occupied[i as usize * ny + j as usize];
     // Each occupied cell's edge against an empty cell, directed so the cell is on its left.
     let mut edges: Vec<(Vertex, Vertex)> = Vec::new();
@@ -992,6 +1034,44 @@ mod tests {
         let s = slabs(&mesh, &bounds, r, 32);
         assert!(s.iter().all(|slab| slab.loops.len() == 1));
         assert!(smooth_sections(&s, &bounds, 96, cell).is_none());
+    }
+
+    /// Smallest distance between two non-crossing closed polygons: the closest pair of boundary
+    /// points is a vertex of one and the nearest point on an edge of the other.
+    fn polygon_ring_distance(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
+        let mut best = f64::INFINITY;
+        for &p in a {
+            best = best.min(distance_to_polygon(p, b));
+        }
+        for &p in b {
+            best = best.min(distance_to_polygon(p, a));
+        }
+        best
+    }
+
+    #[test]
+    fn projected_prism_box_keeps_the_silicone_and_wall_round_an_l_shape() {
+        // An L-shaped footprint: the projection should keep the notch, grow by the silicone
+        // thickness, and leave at least the box wall between inside and outside all round.
+        let mesh = Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [30.0, 10.0, 6.0]), cuboid([0.0, 0.0, 0.0], [10.0, 30.0, 6.0])]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [30.0, 30.0, 6.0] };
+        let (r, wall) = (4.0, 2.5);
+        let (inside, outside) = prism_box(&mesh, &bounds, r, wall);
+        assert_eq!(inside.len(), 1);
+        assert_eq!(outside.len(), 1);
+        let arms = [([0.0, 0.0], [30.0, 10.0]), ([0.0, 0.0], [10.0, 30.0])];
+        let clearance = boundary_distance_to_rects(&inside[0], &arms);
+        assert!(clearance >= r - 1e-6, "inside clearance {clearance} < {r}");
+        assert!(inside[0].iter().all(|&p| point_in_polygon(p, &outside[0])), "outside does not enclose inside");
+        let thickness = polygon_ring_distance(&outside[0], &inside[0]);
+        assert!(thickness >= wall - 1e-6, "prism wall {thickness} < {wall}");
+        let outside_clearance = boundary_distance_to_rects(&outside[0], &arms);
+        assert!(outside_clearance >= r + wall - 1e-6, "outside clearance {outside_clearance} < {}", r + wall);
+        // The notch is followed, not boxed in: the outline is much smaller than the grown box.
+        assert!(loops_area(&inside) < 0.85 * (30.0 + 2.0 * r) * (30.0 + 2.0 * r), "the L notch was boxed in");
+        assert!(loops_area(&outside) > loops_area(&inside));
+        // The wall carries a couple of grid cells of conservative margin, but nothing wild.
+        assert!(thickness <= wall + 2.0 * cell(&bounds, r) + 2.0, "prism wall {thickness} is far thicker than {wall}");
     }
 
     #[test]

@@ -14,7 +14,14 @@ cargo build --release --target wasm32-unknown-unknown
 rm -rf "dist/$id" "dist/$id.zip"
 mkdir -p "dist/$id"
 wasm-tools component new target/wasm32-unknown-unknown/release/plugin.wasm -o "dist/$id/plugin.wasm"
-cp plugin.json "dist/$id/"
+# The package's plugin.json without the indentation, which is a third of the file: SolidCraft
+# refuses a manifest over 128 KiB. plugin.json in the repo stays indented to read and edit.
+python3 -c 'import json, sys; json.dump(json.load(open(sys.argv[1], encoding="utf-8")), open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))' plugin.json "dist/$id/plugin.json"
+size=$(wc -c < "dist/$id/plugin.json")
+echo "plugin.json in the package: $size bytes (SolidCraft takes 131072 at most)"
+if [ "$size" -gt 117964 ]; then
+  echo "::warning::plugin.json in the package is $size bytes, over 90% of SolidCraft's 128 KiB: shorten long field descriptions"
+fi
 cp -R tests "dist/$id/"
 # Files plugin.json refers to, such as icons, go in assets/ and ship in the zip.
 if [ -d assets ]; then cp -R assets "dist/$id/"; fi

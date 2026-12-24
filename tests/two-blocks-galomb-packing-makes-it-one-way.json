@@ -1,0 +1,29 @@
+{
+  "entry": "injection-mold",
+  "design": "cone.sc",
+  "params": {
+    "two_blocks": true,
+    "press": "galomb-b-100",
+    "wall": 12,
+    "key_diameter": 6,
+    "parting": "widest",
+    "shrink": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "verdict": "may fit: measure which way the vise closes"
+        },
+        "two_blocks": {
+          "drill": {
+            "pin_length_at_most": 49
+          }
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
