@@ -34,9 +34,11 @@ No host calls, unit tested natively:
 - `src/core_block.rs` (`plan`, `screw_places`): the changeable core's block, flange, pocket and
   screws (`make` cuts them and the variants' blocks).
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
-  outlines, simplification, and the projected-prism outlines for the pour box).
+  outlines, simplification, and the projected-prism outlines for the pour box, with `close_gaps`
+  and `outer_only`).
 - `src/pourbox.rs`: the pour box's shape choices and right-handed face-down frame (which side is
-  down, which way is up, and local/world box mapping).
+  down, which way is up, and local/world box mapping), and `prism_tail_calls` (the prism's
+  host-call budget helper).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
@@ -51,12 +53,13 @@ No host calls, unit tested natively:
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
 - `src/support_shell.rs`: the support shell for a finished silicone (edge-marked filled slice
-  grid for the drop-in / looseness / stable-seat / split-axis checks, fine clearance-tied pocket
-  grid, stacked ring slabs and silhouette prisms, anchored split pads, ribs, notches, keys and
+  grid for the drop-in / looseness / stable-seat checks, fine clearance-tied pocket grid whose
+  holes the split check slides past the silicone, stacked ring slabs and silhouette prisms, anchored split pads, ribs, notches, keys and
   bolt ears; every shell piece checked to be one closed shell with `inspect.measure`; pure
   helpers unit tested, host calls in `make`). External `tools/support_shell_check.py` runs
-  `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs, not in the
-  plugin, so they are not in `runtime.commands`.
+  `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs; the support
+  shell itself needs neither in `runtime.commands` (the sand core and the flask use
+  `inspect.interference`).
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
@@ -107,6 +110,7 @@ scripts/build.sh                                       # builds dist/solidcraft-
 solidcraft-cli plugin check dist/solidcraft-mold       # manifest and component
 python3 tools/dialog_check.py plugin.json              # every dialog drawable in the app
 scripts/test.sh                                        # every case in tests/, in batches
+python3 tools/check_pipe_spool_set.py                  # the sand casting set: volumes, overlaps, openings
 ```
 
 `scripts/test.sh` runs `solidcraft-cli plugin test --require-cases` on every case in `tests/`,
