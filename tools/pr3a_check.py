@@ -94,6 +94,7 @@ ANALYTIC_PART_VOLUMES: dict[str, float] = {
     "Stepped": 60.0 * 40.0 * 10.0 + 10.0 * 10.0 * 6.0,
     "Split": 60.0 * 40.0 * 10.0 + 10.0 * 36.0 * 6.0,
     "Cup": math.pi * (20.0 * 20.0 * 30.0 - 17.0 * 17.0 * 29.0),
+    "Low boss": 60.0 * 40.0 * 10.0 + 20.0 * 12.0 * 1.0,
 }
 
 
@@ -147,6 +148,8 @@ CASES: tuple[CaseSpec, ...] = (
     CaseSpec("silicone-mold-block-exposed-top-floor", "sm12", "Block", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-bottom-floor-pour-minus-z", "sm12", "Block", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-top-floor-outline", "sm12", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-loft", "sm12", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-prism", "sm12", "Block", expected_vents=2),
     CaseSpec("silicone-mold-disc-exposed-top-floor", "sm12", "Disc", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-top-floor-manual-ring", "sm12", "Block", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-top-floor-pour-too-wide-refused", "sm12", "Block", is_refusal=True),
@@ -218,6 +221,16 @@ CASES: tuple[CaseSpec, ...] = (
         collar_probes=((23.0, 20.0, 15.0), (37.0, 20.0, 15.0)),
         check_stepped_pour=True,
     ),
+    # The same on a layer lofted smooth, round a 1 mm boss: the silicone beside it stays 1 mm higher.
+    CaseSpec(
+        "silicone-mold-low-boss-loft-support",
+        "sm18",
+        "Low boss",
+        support_depth=1.5,
+        nominal_face_area=2160.0,
+        cap_probe=(30.0, 20.0, 14.5),
+        collar_probes=((17.0, 20.0, 14.5), (43.0, 20.0, 14.5), (30.0, 11.0, 14.5), (30.0, 29.0, 14.5)),
+    ),
     CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
     CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-pour", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
     CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-inside", "sm12", "Cup", expected_vents=2, expect_split_silicone=True),
@@ -229,6 +242,8 @@ CASES: tuple[CaseSpec, ...] = (
     # SM-14: hollow cup disconnected silicone
     CaseSpec("silicone-mold-cup-exposed-floor", "sm14", "Cup", expect_split_silicone=True),
     CaseSpec("silicone-mold-cup-exposed-floor-outline", "sm14", "Cup", expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-floor-loft", "sm14", "Cup", expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-floor-prism", "sm14", "Cup", expect_split_silicone=True),
     CaseSpec("silicone-mold-cup-exposed-floor-open-top", "sm14", "Cup", expect_split_silicone=True),
     # SM-15: key-aware support offset
     CaseSpec(
