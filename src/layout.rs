@@ -361,6 +361,47 @@ pub fn through_a_wall(line: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, wa
     beside(b.min[c], part.min[c]) && beside(b.max[c], part.max[c]) && (over(b.min[2], part.min[2]) || over(b.max[2], part.max[2]))
 }
 
+/// The region `b` as wide as its opening really is, for a slide along `axis`. A slide's tip reaches half
+/// a `cell` past the region on each side; where the opening gets shallow toward its side (a blind hole
+/// in a round wall), the grid's columns can miss more of it than that, and the mold there would stay
+/// locked in the part. `column` gives the part's runs along the pull at (u, v). Less than
+/// [`DEBRIS_MM3`] missed on a side is left as it is.
+pub fn whole_width(column: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, axis: usize, cell: (f64, f64)) -> Bounds {
+    const STEP: f64 = 0.05;
+    const ALONG: usize = 40;
+    let c = 1 - axis;
+    let (long, across) = if axis == 0 { cell } else { (cell.1, cell.0) };
+    let (from, to) = (b.min[axis] - long, b.max[axis] + long);
+    let dx = (to - from) / ALONG as f64;
+    // The mold shut in between two pieces of the part at the region's heights, all along, mm².
+    let shut = |x: f64| -> f64 {
+        (0..ALONG)
+            .map(|i| {
+                let t = from + dx * (i as f64 + 0.5);
+                let runs = if axis == 0 { column(t, x) } else { column(x, t) };
+                runs.windows(2).map(|r| (r[0].1, r[1].0)).filter(|g| g.0 < b.max[2] && g.1 > b.min[2]).map(|g| (g.1 - g.0).max(0.0)).sum::<f64>() * dx
+            })
+            .sum()
+    };
+    let missed = |edge: f64, sign: f64| {
+        let (mut reach, mut volume) = (0.0, 0.0);
+        // (Two cells at most: columns further off than that would have seen it.)
+        for i in 0..(2.0 * across / STEP).ceil() as usize {
+            let area = shut(edge + sign * STEP * (i as f64 + 0.5));
+            if area <= 1e-6 {
+                break;
+            }
+            (reach, volume) = (STEP * (i + 1) as f64, volume + area * STEP);
+        }
+        // (One that ends in the first step is as good as reached.)
+        if reach > 1.5 * STEP && volume > DEBRIS_MM3 { reach } else { 0.0 }
+    };
+    let mut out = *b;
+    out.min[c] -= missed(b.min[c] - across / 2.0, -1.0);
+    out.max[c] += missed(b.max[c] + across / 2.0, 1.0);
+    out
+}
+
 /// A side action's tip in the wall its opening goes through: places along the way's axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tip {
@@ -675,6 +716,26 @@ mod tests {
         // No wall over there at all, or one lower than the window: free.
         assert!(!through_a_wall(&|v, w| line((9.0, 9.0))(v, w).into_iter().filter(|r| r.0 < 0.0).collect(), &b, plus, (0.6, 0.8), &part));
         assert!(!through_a_wall(&|_, w| if w < 6.0 { vec![(-20.0, -18.0), (18.0, 20.0)] } else { vec![(-20.0, -18.0)] }, &b, plus, (0.6, 0.8), &part));
+    }
+
+    #[test]
+    fn a_shallow_side_of_an_opening_is_part_of_it() {
+        // A round bar along w, 22.9 mm in radius, with a hole along v at u 7 to 13 and 25 to 31 high, in to v 18.
+        let column = |u: f64, v: f64| {
+            if u.hypot(v) > 22.9 {
+                return vec![];
+            }
+            let half = (9.0 - (u - 10.0).powi(2)).max(0.0).sqrt();
+            if v < 18.0 || half == 0.0 { vec![(0.0, 40.0)] } else { vec![(0.0, 28.0 - half), (28.0 + half, 40.0)] }
+        };
+        let b = |u1: f64| Bounds { min: [7.0, 18.0, 25.0], max: [u1, 21.0, 31.0] };
+        let cell = (1.25, 1.25);
+        // The columns stopped at 11.1, so the tip would end at 11.725: it takes in the rest, to 13.
+        let wide = whole_width(&column, &b(11.1), 1, cell);
+        assert!((wide.max[0] + 0.625 - 13.0).abs() <= 0.06, "{wide:?}");
+        assert_eq!((wide.min, wide.max[1], wide.max[2]), (b(11.1).min, 21.0, 31.0));
+        // Wide enough already: the same.
+        assert_eq!(whole_width(&column, &b(12.5), 1, cell), b(12.5));
     }
 
     #[test]

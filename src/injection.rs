@@ -80,6 +80,9 @@ const AFTER_SLIDES: usize = 17;
 /// off the outline, which the loft follows only so closely. Its heel starts at least as far over the
 /// slide's bottom: with its edge in that face, the cut leaves the heel on the slide.
 const FOOT_BELOW: f64 = 0.2;
+/// The least of a slide's body a heel leaves at its top, along the way out, mm. With less, the heel
+/// would cut the slide's tip off its body.
+const HEEL_LEAVES: f64 = 1.0;
 /// The steepest angle pin the option takes, degrees.
 const MAX_PIN_ANGLE: f64 = 25.0;
 
@@ -2103,8 +2106,11 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
         let cell = (survey.grid.bounds.size(0) / survey.grid.n as f64, survey.grid.bounds.size(1) / survey.grid.n as f64);
         let reach_w = tip_grown(survey.grid.bounds.size(2));
         for (rank, t) in regions.iter().enumerate() {
+            // As wide as its opening is, for a slide along u and one along v.
+            let wide = [0, 1].map(|a| layout::whole_width(&|u, v| columns[p].runs(u, v), &t.bounds, a, cell));
             // The ways the part itself lets this region out (on the part, not turned).
-            let free = ways_out(&part.local, &part.pb, &t.bounds, tol);
+            let mut free = ways_out(&part.local, &part.pb, &t.bounds, tol);
+            free.retain(|w| wide[w.axis] == t.bounds || ways_out(&part.local, &part.pb, &wide[w.axis], tol).contains(w));
             let opens_outside = !free_ways(&part.local, &t.bounds, tol).is_empty();
             for (k, s) in slots.iter().enumerate().filter(|(_, s)| s.part == p) {
                 // The region where this cavity has it in the mold.
@@ -2132,9 +2138,9 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                     notes.push(format!("no side action for the undercut near {near:?}: a run has no steps left for more"));
                     continue;
                 }
-                let shape = |way: Way| path_of(&b, cell, reach_w, blk, way);
+                let shape = |way: Way| path_of(&s.bounds(&wide[s.way_to_part(way).axis]), cell, reach_w, blk, way);
                 // Its tip from the face of the wall behind the opening, and how far out the wall reaches.
-                let tip = |way: Way| tip_of(part, s, &t.bounds, way);
+                let tip = |way: Way| tip_of(part, s, &wide[s.way_to_part(way).axis], way);
                 let travel = |w: &Way| if w.sign > 0.0 { blk.max[w.axis] - b.max[w.axis] } else { b.min[w.axis] - blk.min[w.axis] };
                 let through_key = |w: &Way| {
                     let (min, max) = shape(*w);
@@ -2574,7 +2580,9 @@ fn plan_slide(o: &Options, m: &Moving, (b, wall): (&Bounds, Option<f64>), cb: &B
         m.surface.at(pt[0], pt[1])
     };
     let sunk = !tall_enough && (0..5).all(|i| outer(i) > bmax[2] - 2.0);
-    let has_heel = tall_enough && (heel_fits || pin_note.is_some());
+    // (Beside a pin that fits, the heel leaves more than this.)
+    let leaves = length - heel_w - (bmax[2] - w_par) * lean;
+    let has_heel = tall_enough && if pin_note.is_some() { leaves >= HEEL_LEAVES } else { heel_fits };
     let mut boxes = vec![path, (bmin, bmax)];
     boxes.extend(foot_boxes(path, way, foot));
     // (They end at the block's side.)
@@ -2687,6 +2695,9 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, locks_top: Option<bool>,
         None
     } else if !tall_enough {
         notes.push(format!("side action {made} has no heel: the parting rises nearly to its top where the heel would go (try a thicker wall or a flat parting)"));
+        None
+    } else if plan.moves.heel.is_none() && plan.pin_note.is_some() {
+        notes.push(format!("side action {made} has no heel: the room outside the part is too short for one, which would cut into the slide's tip: make the wall thicker, or hold the slide shut with its cylinder or a lock of its own"));
         None
     } else if plan.moves.heel.is_none() {
         notes.push(format!("side action {made} has no heel: no room for one beside its angle pin (make the wall thicker)"));
