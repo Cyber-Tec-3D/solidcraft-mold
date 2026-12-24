@@ -443,16 +443,16 @@ without force.
   gives a form-fit pocket that follows the bottom.
 - **Pour side** is any of the six world sides, like the silicone mold: the floor is on the
   opposite side and the rim is open at the pour side. The shell never places or cuts pour holes
-  or vents; any ports the silicone already has on its pour side stay exposed. Only `+Z` puts the
-  base parallel to the XY plane in world coordinates; the reply gives the base side and a note on
+  or vents; any ports the silicone already has on its pour side stay exposed. Only `+Z` and
+  `-Z` put the base parallel to the XY plane in world coordinates; the reply gives the base side and a note on
   turning the assembly for any other side.
 - **Shell**: **clearance** 0.3 mm (0.1 to 1), **wall** 3 mm (2 to 6), **base thickness** 3 mm,
   **foot flange** 4 mm wider than the base (0 to 20), two opposing 8 mm **finger notches** in the
-  rim, and external **ribs** for heavy assemblies (automatic: volume over 150 ml or a span over
-  120 mm; on/off override). The fit follows the silicone's real outer shape with stacked ring
+  rim, and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
+  120 mm up; on/off override). The fit follows the silicone's real outer shape with stacked ring
   slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
-  The pocket uses a fine grid tied to the clearance (about half the clearance, or at least
-  0.22 mm, coarsened only on very large bodies) and marks every grid cell a mesh edge touches, so
+  The pocket uses a fine grid tied to the clearance (half the clearance, but at least
+  0.25 mm, coarsened only on very large bodies) and marks every grid cell a mesh edge touches, so
   thin fins are kept. The floor gap is exactly the clearance; the reply reports `pocket_grid_mm`
   and `pocket_gap_max_mm` and adds a note when the grid can leave the side gap wider than the
   asked clearance by more than 0.75 mm. Split pads and external ribs follow the shape's real

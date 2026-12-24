@@ -15,7 +15,8 @@ staged package (or uses an existing --out DIR) and checks on the saved designs:
      above the floor instead of standing loose on the foot.
   6. Split halves slide clear of the silicone: in every split case each half moves along the pull
      the reply gives until it is past the silicone, and `inspect.interference` stays empty all
-     the way (a waist can pass at 1 to 2 mm of travel and catch at 6).
+     the way (a waist can pass at 1 to 2 mm of travel and catch at 6). In a one-piece case the
+     silicone, with its inserts, lifts out on the pour side the same way.
 
 The cases are checked side by side (--jobs, default 3: the CLI itself uses several threads).
 
@@ -62,6 +63,9 @@ CASES = {
     "support-shell-tee-split-pour-x": ("support-shell-tee.sc", ["Support shell A", "Support shell B"], ["Silicone"], (0, -1), []),
     "support-shell-foot-split-z": ("support-shell-foot.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
     "support-shell-hexagon": ("support-shell-hexagon.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-tower": ("support-shell-tower.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-arch": ("support-shell-arch.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-pin-auto": ("support-shell-pin.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
 }
 # Cases with ribs whose attachment above the floor is checked by cutting the floor off.
 RIBBED = {
@@ -70,8 +74,10 @@ RIBBED = {
     "support-shell-box-200-split": ["Support shell A", "Support shell B"],
     "support-shell-hexagon": ["Support shell"],
 }
-# How far each half of a split case slides, mm; the ones past the silicone's own length add nothing.
-SLIDE_TRAVELS = (0.5, 1, 2, 3, 4, 6, 8, 10, 15, 20, 30, 45, 70, 100, 150, 200)
+# How far a half of a split case, or the silicone of a one-piece case, slides at first, mm; from
+# there on every SLIDE_STEP mm until it is clear.
+SLIDE_TRAVELS = (0.5, 1, 2, 3, 4, 6, 8, 10, 15, 20, 30)
+SLIDE_STEP = 15
 ALLOWED_PREEXISTING = {("Silicone", "Support insert 1")}
 
 
@@ -97,29 +103,40 @@ def run_checks(design: Path, commands, tmp: Path, tag: str):
     return json.loads(out.read_text(encoding="utf-8"))
 
 
+def slide(stem: str, design: Path, moved, against, axis: int, sign: int, length: float, tmp: Path):
+    """Slides the bodies `moved` until they are `length` away; what they run into on the way."""
+    travels = [t for t in SLIDE_TRAVELS if t < length]
+    while travels[-1] + SLIDE_STEP < length:
+        travels.append(travels[-1] + SLIDE_STEP)
+    travels.append(length + 1)
+    commands, at = [], 0
+    for travel in travels:
+        move = [0, 0, 0]
+        move[axis] = sign * (travel - at)
+        at = travel
+        commands.append({"command": "solid.move", "params": {"bodies": moved, "translate": move}})
+        # `against` leaves out what stays where it is, such as the other half.
+        commands.append({"command": "inspect.interference", "params": {"bodies": moved, "against": against}})
+    pull = "-+"[sign > 0] + "XYZ"[axis]
+    what, failures = f"{stem}: `{', '.join(moved)}` slid", []
+    replies = run_checks(design, commands, tmp, f"{stem}-{moved[0][-1]}-slide")
+    for travel, hit in zip(travels, replies[1::2]):
+        if hit["unchecked"] or hit.get("truncated") or hit["budget_exceeded"]:
+            failures.append(f"{what} {travel:g} mm along {pull}: check incomplete")
+        for h in hit["interferences"]:
+            failures.append(f"{what} {travel:g} mm along {pull} runs {h['volume_mm3']:.3g} mm3 into {h['a']} / {h['b']}")
+    return failures
+
+
 def slide_failures(stem: str, design: Path, inputs, bodies, tmp: Path):
-    """Slides each half off along the pull the case's reply gives; what it runs into on the way."""
+    """Slides each half off along the pull the case's reply gives."""
     expect = json.loads((TESTS / f"{stem}.json").read_text(encoding="utf-8"))["expect"]["reply"]["result"]
     failures = []
     for piece in expect["pieces"]:
         name, pull = piece["name"], piece["pull"]
         axis, sign = "XYZ".index(pull[1]), 1 if pull[0] == "+" else -1
         length = max(bodies[n]["bbox"]["max"][axis] for n in inputs) - min(bodies[n]["bbox"]["min"][axis] for n in inputs)
-        travels = [t for t in SLIDE_TRAVELS if t < length] + [length + 1]
-        commands, at = [], 0
-        for travel in travels:
-            move = [0, 0, 0]
-            move[axis] = sign * (travel - at)
-            at = travel
-            commands.append({"command": "solid.move", "params": {"bodies": [name], "translate": move}})
-            # `against` leaves the other half out: it stays where it is.
-            commands.append({"command": "inspect.interference", "params": {"bodies": [name], "against": inputs}})
-        replies = run_checks(design, commands, tmp, f"{stem}-{name[-1]}-slide")
-        for travel, hit in zip(travels, replies[1::2]):
-            if hit["unchecked"] or hit.get("truncated") or hit["budget_exceeded"]:
-                failures.append(f"{stem}: `{name}` slid {travel:g} mm along {pull}: check incomplete")
-            for h in hit["interferences"]:
-                failures.append(f"{stem}: `{name}` slid {travel:g} mm along {pull} runs {h['volume_mm3']:.3g} mm3 into {h['a']} / {h['b']}")
+        failures += slide(stem, design, [name], inputs, axis, sign, length, tmp)
     return failures
 
 
@@ -238,6 +255,10 @@ def check_case(stem: str, out_dir: Path, root: Path, run: bool):
                 failures.append(f"{stem}: after cutting the floor off, ribs leave {extra_shells} closed shells instead of {len(shells)} (ribs are not joined to the wall)")
     if len(shells) == 2:
         failures += slide_failures(stem, design, inputs, res_b, tmp)
+    else:
+        # The silicone, with its inserts, has to lift out on the pour side, away from the base.
+        length = max(res_b[n]["bbox"]["max"][base_axis] for n in inputs) - min(res_b[n]["bbox"]["min"][base_axis] for n in inputs)
+        failures += slide(stem, design, inputs, shells, base_axis, -base_sign, length, tmp)
     print(f"checked {stem}")
     return failures
 
