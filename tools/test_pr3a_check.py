@@ -236,7 +236,7 @@ class ClassifyReplyTests(unittest.TestCase):
                     chk.parse_classify_results(reply, 3)
 
     def test_an_unanswered_overlap_sample_is_not_counted_as_no_overlap(self) -> None:
-        spec = chk.CaseSpec("tight", "sm18", "Stepped", allow_tight_unchecked=True)
+        spec = chk.CaseSpec("tight", "raised-face", "Stepped", allow_unchecked=True)
         box = {"bbox_min": (0.0, 0.0, 14.0), "bbox_max": (60.0, 40.0, 17.0)}
 
         def short_silicone(cli, commands, design, work_dir, tag):
@@ -252,7 +252,7 @@ class ClassifyReplyTests(unittest.TestCase):
         res = chk.CaseResult(spec.name, spec.group)
         with mock.patch.object(chk, "run_cli_commands", short_silicone):
             with self.assertRaisesRegex(chk.CheckError, "classify"):
-                chk.verify_tight_unchecked_pair(spec, "cli", Path("x.sc"), {"Support insert 1": box}, Path("."), res)
+                chk.verify_unchecked_pair(spec, "cli", Path("x.sc"), {"Support insert 1": box}, Path("."), res)
 
 
 class UncheckedPairTests(unittest.TestCase):
@@ -296,7 +296,7 @@ class UncheckedPairTests(unittest.TestCase):
         with (
             mock.patch.object(chk, "run_cli_commands", run),
             mock.patch.object(chk, "check_common"),
-            mock.patch.object(chk, "check_sm18"),
+            mock.patch.object(chk, "check_raised_face"),
         ):
             chk.check_build_case(spec, "cli", Path(__file__), tests, chk.Outcome("passed"), {}, Path("."), res)
         return res, tags
@@ -434,7 +434,7 @@ class StagingTests(unittest.TestCase):
             for case_name, (entry, design) in cases.items():
                 (tests / f"{case_name}.json").write_text(json.dumps({"entry": entry, "design": design}), encoding="utf-8")
                 (tests / design).write_bytes(b"sc")
-            spec = chk.CaseSpec(spec_name, "sm14", "Cup", expect_split_silicone=True)
+            spec = chk.CaseSpec(spec_name, "split-silicone", "Cup", expect_split_silicone=True)
             staged = chk.stage_package(pkg, tests, [spec], work)
             return {p.name for p in (staged / "tests").iterdir()}
 
@@ -825,11 +825,11 @@ class RunTests(unittest.TestCase):
 
 class SplitSiliconeNoteTests(unittest.TestCase):
     def test_a_skipped_note_check_reports_no_values(self) -> None:
-        spec = chk.CaseSpec("cup", "sm14", "Cup", expect_split_silicone=True)
+        spec = chk.CaseSpec("cup", "split-silicone", "Cup", expect_split_silicone=True)
         res = chk.CaseResult(spec.name, spec.group)
         mesh = [{"positions": [], "triangles": []}]
         with mock.patch.object(chk, "run_cli_commands", lambda *a: mesh):
-            chk.check_sm14(spec, "cli", Path("x.sc"), chk.Reply({}, chk.NOT_RUN), {"Silicone": {"shells": 2}}, Path("."), res)
+            chk.check_split_silicone(spec, "cli", Path("x.sc"), chk.Reply({}, chk.NOT_RUN), {"Silicone": {"shells": 2}}, Path("."), res)
         notes = " | ".join(res.notes)
         self.assertIn("kernel.shells=2", notes)
         self.assertNotIn("None", notes)

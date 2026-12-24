@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Offline PR3a invariant checker for MoldCraft (standard library only).
+"""Offline geometry checker for the silicone mold's cases (standard library only).
 
-Runs the selected PR3a fixtures (and sanity pins) via `solidcraft-cli plugin test --out`
+Runs a set of the silicone mold's fixtures (and sanity pins) via `solidcraft-cli plugin test --out`
 inside a temporary staged package, then inspects the saved `.sc` designs with
 `solidcraft-cli run ... --in <design.sc> --results` to verify geometry invariants that
 `plugin test` JSON expectations cannot assert:
-  1. SM-12 floor-capped exposed pour fill path (axis open, 25-point bottom disc, vents, volumes).
-  2. SM-18/SM-13 stepped-block (+ split-block) insert thickness/volume, detached lumps via
-     connected mesh components, boss/collar probes, pour path, and Tight coincident-face
-     separation sampling for the documented Silicone <-> Support insert 1 unchecked pair.
-  3. SM-14 hollow cup split-silicone note, kernel.shells > 1, and >= 2 positive mesh lumps.
-  4. SM-15 support-offset keys build (no key dropped, 3 keys present including -X face 2).
+  1. Capped pour: the holes through a floor over the exposed pour side (axis open, 25-point bottom
+     disc, vents, volumes).
+  2. Raised face: the backing insert over a face with a boss or a wall on it (thickness, volume),
+     detached lumps via connected mesh components, boss/collar probes, pour path, and sampling of
+     the Silicone <-> Support insert 1 pair where inspect.interference leaves it unchecked.
+  3. Split silicone: the note, kernel.shells > 1, and >= 2 positive mesh lumps.
+  4. Support keys: the keys kept and left out where the silicone over a supported face changes.
   5. Full `inspect.interference {}` clean across every checked build design (zero count,
-     no budget_exceeded/truncated, empty unchecked except the documented Tight pair).
+     no budget_exceeded/truncated, empty unchecked except the documented pair).
   6. Refusal fixtures: passed only when `plugin test` passed them in this run.
 
 What counts as checked: geometry is read from the saved designs. The plugin's reply is not
@@ -80,7 +81,7 @@ DIRECTIONS_16: tuple[tuple[float, float], ...] = (
     (C22, -S22),
 )
 
-KNOWN_TIGHT_UNCHECKED = frozenset({"Silicone", "Support insert 1"})
+INSERT_AND_SILICONE = frozenset({"Silicone", "Support insert 1"})
 
 ANALYTIC_PART_VOLUMES: dict[str, float] = {
     "Block": 30.0 * 20.0 * 10.0,
@@ -124,7 +125,7 @@ class CaseSpec:
     # Points (x, y, z) of the insert's contact with the silicone where that is not support_plane_z:
     # round a boss the silicone stands higher and the insert is thinner.
     stepped_contacts: tuple[tuple[float, float, float], ...] = ()
-    allow_tight_unchecked: bool = False
+    allow_unchecked: bool = False
     expect_split_silicone: bool = False
     # A hollow in the exposed face, round (u, v, radius) or square (u0, v0, u1, v1), that the pour
     # hole and vents must keep out of.
@@ -148,56 +149,56 @@ THICKER_SILICONE_KEY_NOTE = (
 
 
 CASES: tuple[CaseSpec, ...] = (
-    # SM-12: floor-capped exposed pour fill path
-    CaseSpec("silicone-mold-block-exposed-top-floor-wall5", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-top-floor", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-bottom-floor-pour-minus-z", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-top-floor-outline", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-top-floor-loft", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-top-floor-prism", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-disc-exposed-top-floor", "sm12", "Disc", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-top-floor-manual-ring", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-top-floor-pour-too-wide-refused", "sm12", "Block", is_refusal=True),
-    CaseSpec("silicone-mold-chess-pawn-exposed-bottom-floor-pour-too-wide-refused", "sm12", "Chess pawn", is_refusal=True),
-    CaseSpec("silicone-mold-block-exposed-top-floor-pour-16", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-block-small-hole-exposed-top-floor", "sm12", "Drilled block", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-top-floor-vent-on-pour", "sm12", "Block", expected_vents=1),
-    CaseSpec("silicone-mold-block-exposed-top-floor-same-vents-refused", "sm12", "Block", is_refusal=True),
-    CaseSpec("silicone-mold-block-pour-and-vent-on-one-point-refused", "sm12", "Block", is_refusal=True),
-    CaseSpec("silicone-mold-block-exposed-top-floor-manual-pour-16", "sm12", "Block", expected_vents=2, expect_small_opening=True),
-    CaseSpec("silicone-mold-block-10-exposed-top-floor-keys", "sm12", "Small block", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-top-floor-keys", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-small-cube-exposed-top-floor-one-vent", "sm12", "Cube", expected_vents=1),
-    CaseSpec("silicone-mold-block-exposed-top-floor-thicker-side-pour-24", "sm12", "Block", expected_vents=2),
-    CaseSpec("silicone-mold-block-exposed-top-floor-manual-over-part-refused", "sm12", "Block", is_refusal=True),
-    # SM-18 / SM-13: stepped-block (+ split-block)
+    # Capped pour: a floor over the exposed pour side
+    CaseSpec("silicone-mold-block-exposed-top-floor-wall5", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-bottom-floor-pour-minus-z", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-outline", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-loft", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-prism", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-disc-exposed-top-floor", "capped-pour", "Disc", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-manual-ring", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-pour-too-wide-refused", "capped-pour", "Block", is_refusal=True),
+    CaseSpec("silicone-mold-chess-pawn-exposed-bottom-floor-pour-too-wide-refused", "capped-pour", "Chess pawn", is_refusal=True),
+    CaseSpec("silicone-mold-block-exposed-top-floor-pour-16", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-small-hole-exposed-top-floor", "capped-pour", "Drilled block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-vent-on-pour", "capped-pour", "Block", expected_vents=1),
+    CaseSpec("silicone-mold-block-exposed-top-floor-same-vents-refused", "capped-pour", "Block", is_refusal=True),
+    CaseSpec("silicone-mold-block-pour-and-vent-on-one-point-refused", "capped-pour", "Block", is_refusal=True),
+    CaseSpec("silicone-mold-block-exposed-top-floor-manual-pour-16", "capped-pour", "Block", expected_vents=2, expect_small_opening=True),
+    CaseSpec("silicone-mold-block-10-exposed-top-floor-keys", "capped-pour", "Small block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-keys", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-small-cube-exposed-top-floor-one-vent", "capped-pour", "Cube", expected_vents=1),
+    CaseSpec("silicone-mold-block-exposed-top-floor-thicker-side-pour-24", "capped-pour", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-exposed-top-floor-manual-over-part-refused", "capped-pour", "Block", is_refusal=True),
+    # Raised face: a boss or a wall on the supported face
     CaseSpec(
         "silicone-mold-stepped-block-outline-support-tight-1p5",
-        "sm18",
+        "raised-face",
         "Stepped",
         support_depth=1.5,
         nominal_face_area=2300.0,
         cap_probe=(30.0, 20.0, 18.0),
         collar_probes=((23.0, 20.0, 15.0), (37.0, 20.0, 15.0), (30.0, 13.0, 15.0), (30.0, 27.0, 15.0)),
         face_adjacent_uvs=((5.0, 5.0), (5.0, 35.0), (55.0, 5.0), (55.0, 35.0), (10.0, 20.0), (50.0, 20.0)),
-        allow_tight_unchecked=True,
+        allow_unchecked=True,
         check_stepped_pour=True,
     ),
     CaseSpec(
         "silicone-mold-stepped-block-outline-support-tight-3",
-        "sm18",
+        "raised-face",
         "Stepped",
         support_depth=3.0,
         nominal_face_area=2300.0,
         cap_probe=(30.0, 20.0, 18.0),
         collar_probes=((23.0, 20.0, 15.0), (37.0, 20.0, 15.0), (30.0, 13.0, 15.0), (30.0, 27.0, 15.0)),
         face_adjacent_uvs=((5.0, 5.0), (5.0, 35.0), (55.0, 5.0), (55.0, 35.0), (10.0, 20.0), (50.0, 20.0)),
-        allow_tight_unchecked=True,
+        allow_unchecked=True,
         check_stepped_pour=True,
     ),
     CaseSpec(
         "silicone-mold-stepped-block-outline-support-plate-1p5",
-        "sm18",
+        "raised-face",
         "Stepped",
         support_depth=1.5,
         nominal_face_area=2300.0,
@@ -207,7 +208,7 @@ CASES: tuple[CaseSpec, ...] = (
     ),
     CaseSpec(
         "silicone-mold-stepped-block-outline-support-plate-3",
-        "sm18",
+        "raised-face",
         "Stepped",
         support_depth=3.0,
         nominal_face_area=2300.0,
@@ -217,7 +218,7 @@ CASES: tuple[CaseSpec, ...] = (
     ),
     CaseSpec(
         "silicone-mold-split-block-outline-support-tight-3",
-        "sm18",
+        "raised-face",
         "Split",
         support_depth=3.0,
         nominal_face_area=2040.0,
@@ -229,7 +230,7 @@ CASES: tuple[CaseSpec, ...] = (
     # The same on a layer lofted smooth, round a 1 mm boss: the silicone beside it stays 1 mm higher.
     CaseSpec(
         "silicone-mold-low-boss-loft-support",
-        "sm18",
+        "raised-face",
         "Low boss",
         support_depth=1.5,
         nominal_face_area=2160.0,
@@ -241,28 +242,28 @@ CASES: tuple[CaseSpec, ...] = (
             (16.5, 20.0, 15.0), (18.0, 16.0, 15.0), (19.5, 24.0, 15.0), (40.5, 16.0, 15.0), (42.0, 24.0, 15.0), (43.5, 20.0, 15.0),
             (24.0, 10.5, 15.0), (30.0, 12.0, 15.0), (36.0, 13.5, 15.0), (24.0, 26.5, 15.0), (30.0, 28.0, 15.0), (36.0, 29.5, 15.0),
         ),
-        allow_tight_unchecked=True,
+        allow_unchecked=True,
     ),
-    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
-    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-pour", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
-    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-inside", "sm12", "Cup", expected_vents=2, expect_split_silicone=True),
-    CaseSpec("silicone-mold-block-blind-pocket-exposed-top-floor", "sm12", "Pocket block", expected_vents=2, expect_split_silicone=True, hollow=(20.0, 20.0, 6.0)),
-    CaseSpec("silicone-mold-thin-tray-exposed-top-floor-prism", "sm12", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
-    CaseSpec("silicone-mold-thin-tray-exposed-top-floor-pour-20", "sm12", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow_vents=(1.5, 1.5, 98.5, 98.5)),
-    CaseSpec("silicone-mold-thin-tray-exposed-top-floor-picked-astride", "sm12", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
-    CaseSpec("silicone-mold-thin-tray-with-post-exposed-top-floor", "sm12", "Post tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
-    CaseSpec("silicone-mold-wide-cup-exposed-top-floor-pour-16", "sm12", "Wide cup", expected_vents=2, expect_split_silicone=True, hollow_vents=(0.0, 0.0, 87.0)),
-    # SM-14: hollow cup disconnected silicone
-    CaseSpec("silicone-mold-cup-exposed-floor", "sm14", "Cup", expect_split_silicone=True),
-    CaseSpec("silicone-mold-cup-exposed-floor-outline", "sm14", "Cup", expect_split_silicone=True),
-    CaseSpec("silicone-mold-cup-exposed-floor-loft", "sm14", "Cup", expect_split_silicone=True),
-    CaseSpec("silicone-mold-cup-exposed-floor-prism", "sm14", "Cup", expect_split_silicone=True),
-    CaseSpec("silicone-mold-cup-exposed-floor-open-top", "sm14", "Cup", expect_split_silicone=True),
-    CaseSpec("silicone-mold-cup-exposed-bottom-pour-minus-z", "sm14", "Cup", expect_split_silicone=True),
-    # SM-15: key-aware support offset
+    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z", "capped-pour", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
+    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-pour", "capped-pour", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
+    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-inside", "capped-pour", "Cup", expected_vents=2, expect_split_silicone=True),
+    CaseSpec("silicone-mold-block-blind-pocket-exposed-top-floor", "capped-pour", "Pocket block", expected_vents=2, expect_split_silicone=True, hollow=(20.0, 20.0, 6.0)),
+    CaseSpec("silicone-mold-thin-tray-exposed-top-floor-prism", "capped-pour", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
+    CaseSpec("silicone-mold-thin-tray-exposed-top-floor-pour-20", "capped-pour", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow_vents=(1.5, 1.5, 98.5, 98.5)),
+    CaseSpec("silicone-mold-thin-tray-exposed-top-floor-picked-astride", "capped-pour", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
+    CaseSpec("silicone-mold-thin-tray-with-post-exposed-top-floor", "capped-pour", "Post tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
+    CaseSpec("silicone-mold-wide-cup-exposed-top-floor-pour-16", "capped-pour", "Wide cup", expected_vents=2, expect_split_silicone=True, hollow_vents=(0.0, 0.0, 87.0)),
+    # Split silicone: a hollow cup's separate pieces
+    CaseSpec("silicone-mold-cup-exposed-floor", "split-silicone", "Cup", expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-floor-outline", "split-silicone", "Cup", expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-floor-loft", "split-silicone", "Cup", expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-floor-prism", "split-silicone", "Cup", expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-floor-open-top", "split-silicone", "Cup", expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-bottom-pour-minus-z", "split-silicone", "Cup", expect_split_silicone=True),
+    # Support keys: which keys the changed silicone over a face leaves
     CaseSpec(
         "silicone-mold-support-offset-keys-build",
-        "sm15",
+        "support-keys",
         "Block",
         expect_keys_count=3,
         require_key_index=0,
@@ -270,7 +271,7 @@ CASES: tuple[CaseSpec, ...] = (
     ),
     CaseSpec(
         "silicone-mold-support-offset-keys-left-out",
-        "sm15",
+        "support-keys",
         "Block",
         expect_keys_count=3,
         missing_key_index=0,
@@ -278,7 +279,7 @@ CASES: tuple[CaseSpec, ...] = (
     ),
     CaseSpec(
         "silicone-mold-support-offset-keys-insert",
-        "sm15",
+        "support-keys",
         "Block",
         expect_keys_count=3,
         missing_key_index=0,
@@ -288,14 +289,14 @@ CASES: tuple[CaseSpec, ...] = (
     ),
     CaseSpec(
         "silicone-mold-support-offset-keys-pour-side",
-        "sm15",
+        "support-keys",
         "Block",
         expect_keys_count=3,
         missing_key_index=0,
     ),
-    CaseSpec("silicone-mold-support-offset-keys-boss-side", "sm15", "Stepped"),
-    CaseSpec("silicone-mold-support-offset-keys-one-piece", "sm15", "Block"),
-    CaseSpec("silicone-mold-support-offset-side-face-wall-refused", "sm15", "Block", is_refusal=True),
+    CaseSpec("silicone-mold-support-offset-keys-boss-side", "support-keys", "Stepped"),
+    CaseSpec("silicone-mold-support-offset-keys-one-piece", "support-keys", "Block"),
+    CaseSpec("silicone-mold-support-offset-side-face-wall-refused", "support-keys", "Block", is_refusal=True),
     # Sanity pins
     CaseSpec(
         "silicone-mold-block-outline-support-step-block",
@@ -1202,7 +1203,7 @@ def check_common(
             res.failures.append(f"part `{spec.part}` volume {part['volume_mm3']:.4f} != analytic {analytic:.4f}")
 
 
-def check_sm12(
+def check_capped_pour(
     spec: CaseSpec,
     cli: str,
     design: Path,
@@ -1363,7 +1364,7 @@ def check_outside_hollow(
     return []
 
 
-def check_sm18(
+def check_raised_face(
     spec: CaseSpec,
     cli: str,
     design: Path,
@@ -1443,7 +1444,7 @@ def check_sm18(
             res.failures.append(f"pour end {sil_end[0]}: Silicone={p_sil[0]}, ins={p_ins[-1]}, part={p_part[-1]}")
 
 
-def verify_tight_unchecked_pair(
+def verify_unchecked_pair(
     spec: CaseSpec,
     cli: str,
     design: Path,
@@ -1472,10 +1473,10 @@ def verify_tight_unchecked_pair(
             if cp == "inside":
                 part_overlap += 1
     if ins_interior < 50:
-        res.failures.append(f"KNOWN-UNCHECKED sampling got too few interior insert points: {ins_interior}")
+        res.failures.append(f"UNCHECKED BY THE HOST: sampling got too few interior insert points: {ins_interior}")
     if sil_overlap or part_overlap:
         res.failures.append(
-            f"KNOWN-UNCHECKED Silicone <-> Support insert 1 overlap detected: "
+            f"UNCHECKED BY THE HOST: Silicone <-> Support insert 1 overlap detected: "
             f"silicone={sil_overlap}/{ins_interior}, part={part_overlap}/{ins_interior}"
         )
 
@@ -1492,12 +1493,12 @@ def verify_tight_unchecked_pair(
             if b_ins[i] != "outside" or b_sil[i] != "inside":
                 res.failures.append(f"face-adjacent below ({u},{v},{z - 0.05}): ins={b_ins[i]}, sil={b_sil[i]}")
     res.notes.append(
-        f"KNOWN-UNCHECKED Silicone <-> Support insert 1 verified separated "
+        f"UNCHECKED BY THE HOST: Silicone <-> Support insert 1 verified separated "
         f"({ins_interior} interior samples, 0 overlaps)"
     )
 
 
-def check_sm14(
+def check_split_silicone(
     spec: CaseSpec,
     cli: str,
     design: Path,
@@ -1510,10 +1511,10 @@ def check_sm14(
     ran, notes = reply.verified("notes", "split-silicone note", res)
     if ran:
         if not has_split_silicone_note(notes):
-            res.failures.append(f"SM-14 reply notes missing split-silicone report: {notes!r}")
+            res.failures.append(f"reply notes missing split-silicone report: {notes!r}")
         pieces, split_ml = parse_split_note_values(notes)
         if pieces is None or pieces < 2 or split_ml is None or split_ml <= 0.0:
-            res.failures.append(f"SM-14 split note missing expected piece count/ml: {notes!r}")
+            res.failures.append(f"split-silicone note missing expected piece count/ml: {notes!r}")
 
     sil = bodies.get("Silicone")
     if sil is None or sil["shells"] is None:
@@ -1537,7 +1538,7 @@ def check_sm14(
     res.notes.append(f"Silicone components={len(comps)} ({comp_summary})")
 
 
-def check_sm15(
+def check_support_keys(
     spec: CaseSpec,
     cli: str,
     design: Path,
@@ -1644,7 +1645,7 @@ def check_build_case(
 
     check_common(spec, fixture, reply, bodies, source_vols.get(spec.part), res)
 
-    allowed = {KNOWN_TIGHT_UNCHECKED} if spec.allow_tight_unchecked else set()
+    allowed = {INSERT_AND_SILICONE} if spec.allow_unchecked else set()
     expected_peg_overlap: tuple[frozenset[str], float] | None = None
     if spec.expected_peg_silicone_layer is not None:
         peg_count = spec.expected_peg_count
@@ -1653,7 +1654,7 @@ def check_build_case(
             peg_count = inserts[0]["pegs"]
         if peg_count is not None and peg_count > 0:
             exp_vol = analytic_peg_volume_mm3(spec.expected_peg_silicone_layer, peg_count)
-            expected_peg_overlap = (KNOWN_TIGHT_UNCHECKED, exp_vol)
+            expected_peg_overlap = (INSERT_AND_SILICONE, exp_vol)
     interf_fails, matched_allowed = check_interference(interf, allowed, expected_peg_overlap=expected_peg_overlap)
     res.failures.extend(interf_fails)
     if expected_peg_overlap is not None and not interf_fails:
@@ -1664,20 +1665,20 @@ def check_build_case(
             f"{actual_vol:.3f} mm3 (matches analytic {exp_vol:.3f} mm3 for retention pegs)"
         )
 
-    if spec.group == "sm12":
-        check_sm12(spec, cli, design, fixture, reply, bodies, work_dir, res)
+    if spec.group == "capped-pour":
+        check_capped_pour(spec, cli, design, fixture, reply, bodies, work_dir, res)
         if spec.expect_split_silicone:
-            check_sm14(spec, cli, design, reply, bodies, work_dir, res)
-    elif spec.group == "sm18":
-        check_sm18(spec, cli, design, bodies, work_dir, res)
-    elif spec.group == "sm14":
-        check_sm14(spec, cli, design, reply, bodies, work_dir, res)
-    elif spec.group == "sm15":
-        check_sm15(spec, cli, design, fixture, reply, bodies, work_dir, res)
+            check_split_silicone(spec, cli, design, reply, bodies, work_dir, res)
+    elif spec.group == "raised-face":
+        check_raised_face(spec, cli, design, bodies, work_dir, res)
+    elif spec.group == "split-silicone":
+        check_split_silicone(spec, cli, design, reply, bodies, work_dir, res)
+    elif spec.group == "support-keys":
+        check_support_keys(spec, cli, design, fixture, reply, bodies, work_dir, res)
 
     if matched_allowed:
-        verify_tight_unchecked_pair(spec, cli, design, bodies, work_dir, res)
-    elif spec.allow_tight_unchecked:
+        verify_unchecked_pair(spec, cli, design, bodies, work_dir, res)
+    elif spec.allow_unchecked:
         res.notes.append("Silicone <-> Support insert 1 checked cleanly by inspect.interference")
 
 
@@ -1717,7 +1718,7 @@ def check_refusal_case(spec: CaseSpec, tests_dir: Path, outcome: Outcome) -> Cas
 
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser(description="Run PR3a MoldCraft geometry invariant checks.")
+    parser = argparse.ArgumentParser(description="Check the geometry of the silicone mold's saved designs.")
     parser.add_argument("--cli", default="solidcraft-cli", help="Path or command name for solidcraft-cli")
     parser.add_argument("--pkg", default=str(repo_root / "dist" / "solidcraft-mold"), help="Built plugin package dir")
     parser.add_argument("--tests-dir", default=str(repo_root / "tests"), help="Directory containing test JSONs and .sc designs")
@@ -1732,7 +1733,7 @@ def main(argv: list[str] | None = None) -> int:
         specs = select_cases(args.case, args.skip_sanity)
         pkg = Path(args.pkg).resolve()
         tests_dir = Path(args.tests_dir).resolve()
-        tmp_ctx = tempfile.TemporaryDirectory(prefix="pr3a-check-") if args.work_dir is None else None
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="silicone-mold-check-") if args.work_dir is None else None
         work_dir = Path(args.work_dir).resolve() if args.work_dir is not None else Path(tmp_ctx.name)
         work_dir.mkdir(parents=True, exist_ok=True)
         try:
