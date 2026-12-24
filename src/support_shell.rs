@@ -644,32 +644,18 @@ fn point_in_poly(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
     inside
 }
 
-/// The first ring of each outer loop the inner loops contained in it (the wall's hole).
-fn pair_loops(outer: Vec<Vec<(f64, f64)>>, inner: Vec<Vec<(f64, f64)>>) -> Vec<(Vec<(f64, f64)>, Option<Vec<(f64, f64)>>)> {
-    let mut used = vec![false; inner.len()];
+type Loop = Vec<(f64, f64)>;
+
+/// Each outer loop with the inner loops in it, the largest first: a wall and its holes. Two
+/// prongs side by side share one outer loop and have a hole each.
+fn pair_loops(outer: Vec<Loop>, inner: Vec<Loop>) -> Vec<(Loop, Vec<Loop>)> {
+    let mut left = inner;
     let mut out = Vec::new();
     for o in outer {
-        let seed = o.first().copied().unwrap_or((0.0, 0.0));
-        let (u, v) = o.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
-        let centroid = (u / o.len().max(1) as f64, v / o.len().max(1) as f64);
-        let mut best: Option<(usize, f64)> = None;
-        for (k, inn) in inner.iter().enumerate() {
-            if used[k] {
-                continue;
-            }
-            let probe = inn.first().copied().unwrap_or((0.0, 0.0));
-            if point_in_poly(probe, &o) || point_in_poly(seed, inn) || point_in_poly(centroid, inn) {
-                let a = signed_area(inn).abs();
-                if best.is_none_or(|b| a > b.1) {
-                    best = Some((k, a));
-                }
-            }
-        }
-        let hole = best.map(|(k, _)| {
-            used[k] = true;
-            inner[k].clone()
-        });
-        out.push((o, hole));
+        let (mut holes, rest): (Vec<Loop>, Vec<Loop>) = left.into_iter().partition(|hole| hole.first().is_some_and(|&p| point_in_poly(p, &o)));
+        left = rest;
+        holes.sort_by(|a, b| signed_area(b).abs().total_cmp(&signed_area(a).abs()));
+        out.push((o, holes));
     }
     out
 }
@@ -880,7 +866,7 @@ fn grown_shadow_loops(mesh: &Mesh, bounds: Bounds, radius: f64) -> Vec<Vec<(f64,
 struct RingSlab {
     w0: f64,
     w1: f64,
-    rings: Vec<(Vec<(f64, f64)>, Option<Vec<(f64, f64)>>)>,
+    rings: Vec<(Loop, Vec<Loop>)>,
 }
 
 /// Stacked ring slabs for the outline shell: per height band, the outer outline grown by
@@ -972,7 +958,7 @@ fn combine_merge(target: &str, args: Value) -> Result<Value, PluginError> {
 }
 
 /// A sketch with several closed loops (outer rings and optional holes) extruded into a body.
-fn extrude_profiles(dir: Direction, profiles: &[(Vec<(f64, f64)>, Option<Vec<(f64, f64)>>)], z0: f64, height: f64, name: &str) -> Result<String, PluginError> {
+fn extrude_profiles(dir: Direction, profiles: &[(Loop, Vec<Loop>)], z0: f64, height: f64, name: &str) -> Result<String, PluginError> {
     let basis = plane_basis(dir, z0);
     let reply = run("sketch.create", json!({
         "plane": {"origin": basis.origin, "x_dir": basis.x_dir, "y_dir": basis.y_dir},
@@ -984,7 +970,7 @@ fn extrude_profiles(dir: Direction, profiles: &[(Vec<(f64, f64)>, Option<Vec<(f6
         if points.len() >= 3 {
             run("sketch.line", json!({"points": points, "closed": true}))?;
         }
-        if let Some(hole) = inner {
+        for hole in inner {
             let points = to_sketch(hole, basis.flip, false);
             if points.len() >= 3 {
                 run("sketch.line", json!({"points": points, "closed": true}))?;
@@ -1016,7 +1002,7 @@ struct ShellBuild {
 
 fn build_outline_shell(dir: Direction, slabs: &[RingSlab], floor_loops: &[Vec<(f64, f64)>], bottom: f64, floor_top: f64, rim: f64) -> Result<ShellBuild, PluginError> {
     let mut bodies: Vec<String> = Vec::new();
-    let floor_profiles: Vec<(Vec<(f64, f64)>, Option<Vec<(f64, f64)>>)> = floor_loops.iter().cloned().map(|l| (l, None)).collect();
+    let floor_profiles: Vec<(Loop, Vec<Loop>)> = floor_loops.iter().cloned().map(|l| (l, Vec::new())).collect();
     if floor_profiles.is_empty() {
         return Err(PluginError::Unsupported("the silicone has no outline to build a floor from".into()));
     }
@@ -1038,11 +1024,11 @@ fn build_outline_shell(dir: Direction, slabs: &[RingSlab], floor_loops: &[Vec<(f
     Ok(ShellBuild { body: first, rim, floor_top, bottom })
 }
 
-fn build_silhouette_shell(dir: Direction, base_loops: &[Vec<(f64, f64)>], pairs: &[(Vec<(f64, f64)>, Option<Vec<(f64, f64)>>)], bottom: f64, floor_top: f64, rim: f64) -> Result<ShellBuild, PluginError> {
+fn build_silhouette_shell(dir: Direction, base_loops: &[Vec<(f64, f64)>], pairs: &[(Loop, Vec<Loop>)], bottom: f64, floor_top: f64, rim: f64) -> Result<ShellBuild, PluginError> {
     if base_loops.is_empty() || pairs.is_empty() {
         return Err(PluginError::Unsupported("the silicone has no outline to build a silhouette cradle from".into()));
     }
-    let base_profiles: Vec<(Vec<(f64, f64)>, Option<Vec<(f64, f64)>>)> = base_loops.iter().cloned().map(|l| (l, None)).collect();
+    let base_profiles: Vec<(Loop, Vec<Loop>)> = base_loops.iter().cloned().map(|l| (l, Vec::new())).collect();
     let base = extrude_profiles(dir, &base_profiles, bottom, floor_top - bottom, "Shell base")?;
     let wall = extrude_profiles(dir, pairs, floor_top - 0.2, rim - floor_top + 0.2, "Shell wall")?;
     join_bodies(&base, &[wall], true)?;
@@ -1068,6 +1054,11 @@ fn ribs_on(mode: Ribs, volume: f64, bounds: Bounds) -> bool {
         Ribs::Off => false,
         Ribs::Auto => heavy,
     }
+}
+
+/// The closed lines a sketch of these walls and holes takes, one host call each.
+fn sketch_lines(rings: &[(Loop, Vec<Loop>)]) -> usize {
+    rings.iter().map(|(_, holes)| 1 + holes.len()).sum()
 }
 
 fn rib_count(bounds: Bounds, enabled: bool) -> usize {
@@ -1160,7 +1151,7 @@ fn cut_notches(dir: Direction, shell: &str, bounds: Bounds, o: &Options, safety:
 
 enum BuildPlan {
     Outline { slabs: Vec<RingSlab>, floor_loops: Vec<Vec<(f64, f64)>>, bottom: f64, floor_top: f64, rim: f64 },
-    Silhouette { base: Vec<Vec<(f64, f64)>>, pairs: Vec<(Vec<(f64, f64)>, Option<Vec<(f64, f64)>>)>, bottom: f64, floor_top: f64, rim: f64 },
+    Silhouette { base: Vec<Vec<(f64, f64)>>, pairs: Vec<(Loop, Vec<Loop>)>, bottom: f64, floor_top: f64, rim: f64 },
 }
 
 struct Pad {
@@ -1640,10 +1631,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut est = 14usize; // progress, rename, colour, final measure, reveal and headroom
     match &plan {
         BuildPlan::Outline { slabs, floor_loops, .. } => {
-            est += 3 + floor_loops.len() + slabs.iter().map(|s| 3 + 2 * s.rings.len()).sum::<usize>() + 2;
+            est += 3 + floor_loops.len() + slabs.iter().map(|s| 3 + sketch_lines(&s.rings)).sum::<usize>() + 2;
         }
         BuildPlan::Silhouette { base, pairs, .. } => {
-            est += 3 + base.len() + 3 + 2 * pairs.len() + 3;
+            est += 3 + base.len() + 3 + sketch_lines(pairs) + 3;
         }
     }
     est += rib_count(local_bounds, ribs_on);
@@ -1839,7 +1830,7 @@ mod tests {
             assert!(!s.rings.is_empty());
             for (outer, inner) in &s.rings {
                 assert!(signed_area(outer) > 0.0);
-                let inner = inner.as_ref().expect("a ring slab has an inner loop");
+                let inner = inner.first().expect("a ring slab has an inner loop");
                 assert!(signed_area(inner) > 0.0);
                 assert!(signed_area(outer) > signed_area(inner));
             }
@@ -1847,7 +1838,7 @@ mod tests {
         // The outer loop reaches out by about clearance + wall, the inner by about clearance.
         let mid = &slabs[3].rings[0];
         let outer_lo = mid.0.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-        let inner_lo = mid.1.as_ref().unwrap().iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let inner_lo = mid.1[0].iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
         assert!(outer_lo < -2.5 && outer_lo > -5.0, "outer {outer_lo}");
         assert!(inner_lo <= 0.05 && inner_lo > -1.2, "inner {inner_lo}");
     }
@@ -1905,7 +1896,7 @@ mod tests {
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [40.0, 20.0, 10.0] };
         let slabs = ring_slabs(&mesh, 0.3, 3.0, &Pocket::build(&mesh, bounds, 0.3, 10, -0.3, 10.0));
         let mid = &slabs[5].rings[0];
-        let inner_hi = mid.1.as_ref().expect("inner loop").iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        let inner_hi = mid.1[0].iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
         assert!(inner_hi > 39.5, "pocket misses the fin: reaches only {inner_hi}");
         let shadow = grown_shadow_loops(&mesh, bounds, 0.3);
         let sil_hi = shadow.iter().flatten().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
@@ -2098,11 +2089,29 @@ mod tests {
             let slabs = ring_slabs(&mesh, 0.3, wall, &Pocket::build(&mesh, b, 0.3, 20, b.min[2] - 0.3, b.max[2]));
             for (k, pair) in slabs.windows(2).enumerate() {
                 for (ring, next) in [(&pair[0], &pair[1]), (&pair[1], &pair[0])] {
-                    let hole = next.rings[0].1.as_ref().unwrap();
+                    let hole = &next.rings[0].1[0];
                     let least = hole.iter().map(|&p| depth_in(p, &ring.rings[0].0)).fold(f64::INFINITY, f64::min);
                     assert!(least >= 0.5, "{d} mm ball, rings {k} and {}: overlap {least:.2} mm", k + 1);
                 }
             }
         }
+    }
+
+    #[test]
+    fn two_prongs_in_one_wall_each_get_their_hole() {
+        // Two 17.5 mm prongs 5 mm apart on a plate: their walls run into one outline.
+        let c = crate::mesh::tests::cuboid;
+        let mesh = Mesh::merged(&[
+            c([0.0, 0.0, 0.0], [40.0, 20.0, 8.0]),
+            c([0.0, 0.0, 8.0], [17.5, 20.0, 28.0]),
+            c([22.5, 0.0, 8.0], [40.0, 20.0, 28.0]),
+        ]);
+        let slabs = ring_slabs(&mesh, 0.3, 3.0, &Pocket::build(&mesh, box_of(&mesh), 0.3, 20, -0.3, 28.0));
+        let top = &slabs[19].rings;
+        assert_eq!((top.len(), top[0].1.len()), (1, 2));
+        for prong in [(8.75, 10.0), (31.25, 10.0)] {
+            assert!(top[0].1.iter().any(|hole| point_in_poly(prong, hole)), "no hole for the prong at {prong:?}");
+        }
+        assert_eq!(sketch_lines(top), 3);
     }
 }

@@ -56,6 +56,7 @@ CASES = {
     "support-shell-ball-silhouette": ("support-shell-ball.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-tray-100": ("support-shell-tray-100.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-box-200-split": ("support-shell-box-200.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-prongs-split": ("support-shell-prongs.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
     "support-shell-hexagon": ("support-shell-hexagon.sc", ["Support shell"], ["Silicone"], (2, -1), []),
 }
 # Cases with ribs whose attachment above the floor is checked by cutting the floor off.

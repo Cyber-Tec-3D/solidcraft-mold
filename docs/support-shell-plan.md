@@ -147,14 +147,16 @@ noting infill uses less), notes and `host_calls`. The run selects and fits what 
 
 ## Checks and validation
 
-Unit tests (203 total on merged `main` + this PR, 11 in `support_shell::tests` plus a manifest
+Unit tests (210 total, 18 in `support_shell::tests` plus a manifest
 description regression test): drop-in box, wide-base lock, filled hollow cavity, ring slabs, ribs
 auto thresholds, box split at the centre, off-centre split pads / plane-at-the-end refusal, thin
 fin kept in pocket and silhouette, narrow foot has no stable silhouette seat, split pads anchor
-to the shape at their height, and large bodies keep a finer pocket grid within the gap-note
-limit.
+to the shape at their height, large bodies keep a finer pocket grid within the gap-note limit,
+the extent in a window against walls worked out by hand (a hexagon, a flat step), round-bottomed
+pots split at every size, a waist and lips that lock, rings that join round a ball, and a hole
+for each of two prongs.
 
-Plugin cases (21 in `tests/support-shell-*.json` on fourteen cleaned silicone fixtures):
+Plugin cases (23 in `tests/support-shell-*.json` on sixteen cleaned silicone fixtures):
 
 | Case | What it checks |
 |---|---|
@@ -180,6 +182,7 @@ Plugin cases (21 in `tests/support-shell-*.json` on fourteen cleaned silicone fi
 | `support-shell-tray-100` | 100 mm round open tray, default automatic ribs: 12 ribs on the real wall, one shell |
 | `support-shell-box-200-split` | 200 x 120 x 50 box, `fit: split`: 20 ribs, split along X, within the fuel limit |
 | `support-shell-hexagon` | hexagon block, 140 mm across corners, default ribs: all on the wall, one shell |
+| `support-shell-prongs-split` | two prongs 5 mm apart share a wall and have a hole each |
 
 `tools/support_shell_check.py` runs the suite into saved designs and checks geometry beyond
 the JSON expectations: inputs keep volume and bbox, shell pieces closed and each exactly one
@@ -318,6 +321,9 @@ The technical points on the plan and the thin-fin note were folded into the impl
    its pull until it is past the silicone. It also passes `bodies` and `against` to
    `inspect.interference`; the `pairs` and `min_volume` it used before are not parameters of that
    command and were ignored.
+5. **Every hole in a wall is cut.** Where two prongs stand close, their walls run into one outline,
+   and only its largest hole was cut: the shell ran 6437 mm3 into the other prong. Each outline
+   now gets all the holes in it. (Not in the review; found while checking the split.)
 
 ## Changes from the pre-implementation draft
 
