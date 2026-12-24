@@ -1,0 +1,32 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-pot.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "fit": "split"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "fit": "split",
+        "pieces": [
+          {
+            "name": "Support shell A",
+            "pull": "-X",
+            "shells": 1
+          },
+          {
+            "name": "Support shell B",
+            "pull": "+X",
+            "shells": 1
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

@@ -78,20 +78,16 @@ loose slice). From that grid:
   `stable_seat: false` and notes that a rounded or narrow bottom can rock or sit tilted in
   straight walls. A flat block, pawn, cup and thin-fin body pass; the rounded ball and lying tube
   fixtures are flagged.
-- **Split release**: a finer filled-voxel solid hull (same outer shape, holes closed; about
-  span/240 across, clamped 0.22-0.60 mm) is cut into slices along each local axis; a flat split
-  plane works when every occupied cell in every slice stays within the plane slice grown by the
-  pocket clearance plus 0.02 mm and a fifth of the voxel diagonal (including the slice
-  thickness). Candidate planes cover 8-92% of each axis and are tried from the
-  middle outward, stopping at the first passing plane (the most balanced one, with the same
-  lower-coordinate tie-break), so common centre splits check one plane; a horizontal plane also
-  has to leave room for the key and bolt pads. The tighter tolerance and finer grid reject a
-  plane with even a small rub: the raw-sweep corner's old +Y plane (1.4 mm3 rub while sliding)
-  is now refused, and it splits along its clean Z plane at 15.1% near the base instead. Pawn
-  explicit Z splits at 20.3% (fixture), smoothed wedge at 70.2% along X (stepped 70.3%), cone
-  smooth at 27.6% along Z, `Dust+Corner.sc` `Silicone` Z at 15.1%; a silicone with no valid
-  plane (for example the thin hand-built `Body6 (1)`, 14.2% fill) is refused or falls back to
-  silhouette with `stable_seat: false`.
+- **Split release**: checked on the pocket that gets built (each ring slab's hole on the pocket
+  grid, filled and drawn in by one cell), not on a model with a tolerance of its own. Sliding
+  along the height, the upper half's ring passes all the silicone above that ring's bottom and
+  the lower half's all below its top, so the outline of that silicone must fit the ring's hole.
+  Sliding across, a ring only passes silicone at its own height: in each grid row, every cell
+  from the silicone to the plane must be open, which leaves one interval of planes per row, and
+  the plane must lie in all of them. The most balanced plane that passes in 8-92% of the axis is
+  used; a horizontal plane also has to leave room for the key and bolt pads. The growth reaches
+  at least two cells past the silicone, so rounding of one cell never counts as a lock. A silicone
+  with no valid plane is refused, or falls back to silhouette in `auto`.
 
 **Building.** The shell is built from stacked ring slabs (the outline builder): per height band,
 a sketch with the outer loop grown by `clearance + wall` and the inner pocket loop grown by
@@ -99,7 +95,9 @@ a sketch with the outer loop grown by `clearance + wall` and the inner pocket lo
 uses its own fine grid tied to the clearance (about half the clearance, at least 0.22 mm, capped
 at 360,000 cells and coarsened only for very large bodies); the outer wall uses the silicone
 layer's outline grid. Both use edge-marked cells and the small stepped-layer padding, so thin
-fins are kept and stepping/tracing can never make the pocket smaller than the silicone. The floor
+fins are kept and stepping/tracing can never make the pocket smaller than the silicone. Each ring
+also reaches half a wall past the holes above and below it, so rings still join where the
+silicone's side lies nearly flat (near a ball's poles). The floor
 gap is exactly `clearance`; on the walls the gap is at least `clearance` and typically close to
 it: cutting the floor away and measuring with `inspect.clearance` gave 0.43-0.73 mm side walls on
 all 15 original fixtures at 0.3 mm requested. The reply reports `pocket_grid_mm` and
@@ -114,8 +112,8 @@ pocket as a second body/shell), and the silhouette pocket is one extruded ring o
 After the run, `inspect.measure` reports `kernel.shells` for every piece: the plugin refuses a
 piece that does not have exactly one closed shell and puts `shells: 1` in each reply piece;
 `tools/support_shell_check.py` checks the same on the saved designs. Split pads and keys are
-measured from the assembly's real extent in the pad's own height window (via an edge-marked
-material grid) rather than the whole-body bounding box: on a tapering pawn or raw sweep the top
+measured from the assembly's real extent in the pad's own height window (the mesh clipped to
+it) rather than the whole-body bounding box: on a tapering pawn or raw sweep the top
 key pads used to sit free in the air (3 shells per half), and now overlap the wall at that height
 (1 shell per half). Ribs are outside gusset boxes joined to the outer wall and foot; notches are
 two cylinders through opposite rim walls; split adds external key/bolt pads across the chosen
@@ -170,7 +168,7 @@ Plugin cases (21 in `tests/support-shell-*.json` on fourteen cleaned silicone fi
 | `support-shell-pawn-auto` | auto escalates to split along X (silhouette only 13% full), halves and pulls |
 | `support-shell-pawn-silhouette` | explicit silhouette one-piece on a locking shape |
 | `support-shell-pawn-form-refused` | `form` refuses the lock before editing with the fix |
-| `support-shell-pawn-split-z` | horizontal split along Z near the base (20.3% along Z), halves and pulls |
+| `support-shell-pawn-split-z-refused` | `split_pull: Z` is refused: the head can't pass the waist, whatever the plane |
 | `support-shell-sweep-loft` | smoothed/lofted sweep-corner silicone splits along Z at 50% (regression: old check refused it) |
 | `support-shell-raw-sweep` | auto escalates on the stacked-outline raw sweep corner body to split along Z at 15.1% near the base (clean release; the old +Y plane was refused after the rub fix) |
 | `support-shell-tilted-split-refused` | a tilted box with no flat X/Y/Z plane within clearance is refused early |
@@ -181,6 +179,8 @@ Plugin cases (21 in `tests/support-shell-*.json` on fourteen cleaned silicone fi
 | `support-shell-ball-silhouette` | rounded ball silicone has no stable silhouette seat: `stable_seat: false` and the note |
 | `support-shell-tray-100` | 100 mm round open tray, default automatic ribs: 12 ribs on the real wall, one shell |
 | `support-shell-box-200-split` | 200 x 120 x 50 box, `fit: split`: 20 ribs, split along X, within the fuel limit |
+| `support-shell-hexagon` | hexagon block, 140 mm across corners, default ribs: all on the wall, one shell |
+| `support-shell-pot-split` | round-bottomed pot, 140 mm across, 91 mm high, `fit: split`: splits down the middle |
 
 `tools/support_shell_check.py` runs the suite into saved designs and checks geometry beyond
 the JSON expectations: inputs keep volume and bbox, shell pieces closed and each exactly one
@@ -297,6 +297,28 @@ The technical points on the plan and the thin-fin note were folded into the impl
    base is chosen instead; both halves slide off without touching the silicone. The Dust+Corner
    `Silicone` still splits along Z at 15.1% (checked clean), so the tighter check did not cost
    that body its split.
+
+### Third review pass (head 7342547)
+
+1. **Ribs and pads on any outline.** `material_extent` clips the mesh to its window instead of
+   marking a grid seen along the measured axis. Seen that way a flat top or bottom face is
+   edge-on and each of its triangles counted at full width, so a rib went out to a far corner
+   (a 140 mm hexagon came out as 9 closed shells). Clipping is exact: the solid's farthest point
+   in a window that is open along the measured axis lies on its surface, so flat steps partway
+   up are right too. Ribs are also measured only up to the rim, not on silicone above it.
+2. **Split release is checked on the pocket itself.** The old check compared each slice with the
+   slice at the plane, with a tolerance that fell below one grid cell from about 140 mm. It
+   refused round-bottomed pots that split down the middle, and passed the pawn along Z, whose
+   head can't get past its waist (77.7 mm3 into the silicone after 6 mm). Now each ring is
+   checked against all the silicone it passes; see *Split release* above. The old
+   `support-shell-pawn-split-z` case is therefore a refusal. The other split cases keep their planes.
+3. **Rings join on nearly flat sides.** Near a ball's poles the outline grows by more than the
+   wall from one slab to the next: at 130 mm two rings missed each other (2 closed shells), at
+   100 mm they met by 0.09 mm. Each ring now reaches half a wall past its neighbours' holes.
+4. **The checker slides every split case.** `tools/support_shell_check.py` moves each half along
+   its pull until it is past the silicone. It also passes `bodies` and `against` to
+   `inspect.interference`; the `pairs` and `min_volume` it used before are not parameters of that
+   command and were ignored.
 
 ## Changes from the pre-implementation draft
 

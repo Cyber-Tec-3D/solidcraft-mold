@@ -1,0 +1,7 @@
+{"commands":[
+ {"command":"solid.sphere","params":{"diameter":140,"center":[0,0,70],"body_name":"Silicone"}},
+ {"command":"solid.box","params":{"length":280,"width":280,"height":140,"center":[0,0,140],"operation":"cut","targets":["Silicone"]}},
+ {"command":"solid.cylinder","params":{"diameter":140,"height":21,"base":[0,0,70],"operation":"join","targets":["Silicone"]}},
+ {"command":"solid.sphere","params":{"diameter":124,"center":[0,0,70],"operation":"cut","targets":["Silicone"]}},
+ {"command":"solid.cylinder","params":{"diameter":124,"height":91,"base":[0,0,70],"operation":"cut","targets":["Silicone"]}}
+]}
