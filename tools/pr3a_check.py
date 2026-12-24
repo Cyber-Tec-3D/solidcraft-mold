@@ -1111,12 +1111,16 @@ def check_common(
 
     expect_model = fixture.get("expect", {}).get("model", {})
     expect_count = expect_model.get("body_count")
-    if isinstance(expect_count, int) and len(bodies) != expect_count:
+    if not isinstance(expect_count, int):
+        res.skips.append("body_count: the fixture does not pin it")
+    elif len(bodies) != expect_count:
         res.failures.append(f"body_count={len(bodies)} (expected {expect_count}): {sorted(bodies)}")
 
     expect_total = expect_model.get("total", {}).get("volume_mm3")
     actual_total = sum(b["volume_mm3"] for b in bodies.values() if b["volume_mm3"] is not None)
-    if isinstance(expect_total, (int, float)) and abs(actual_total - float(expect_total)) > 1e-2:
+    if not isinstance(expect_total, (int, float)):
+        res.skips.append("total volume: the fixture does not pin it")
+    elif abs(actual_total - float(expect_total)) > 1e-2:
         res.failures.append(f"total volume_mm3={actual_total:.6f} (expected {float(expect_total):.6f})")
 
     sil = bodies.get("Silicone")
@@ -1165,7 +1169,7 @@ def check_sm12(
     axis, sign = parse_direction(pour_label)
     pour_hole = reply.expected.get("pour_hole")
     if not isinstance(pour_hole, dict) or not isinstance(pour_hole.get("at"), list) or len(pour_hole["at"]) != 3:
-        res.skips.append(f"pour path and vents: the fixture gives no pour_hole.at to probe: {pour_hole!r}")
+        res.failures.append(f"the fixture must pin pour_hole.at, or the pour path and vents are not checked: {pour_hole!r}")
         return
     at_world = tuple(float(x) for x in pour_hole["at"])
     diameter = float(pour_hole.get("diameter", params.get("pour_diameter", 10.0)))
@@ -1466,7 +1470,8 @@ def check_sm14(
     elif sil["shells"] <= 1:
         res.failures.append(f"Silicone kernel.shells={sil['shells']} (expected > 1 for hollow exposed cup)")
     else:
-        res.notes.append(f"Silicone kernel.shells={sil['shells']} (note: pieces={pieces}, split_ml={split_ml})")
+        said = f" (note: pieces={pieces}, split_ml={split_ml})" if ran else ""
+        res.notes.append(f"Silicone kernel.shells={sil['shells']}{said}")
 
     mesh_reply = run_cli_commands(
         cli,
@@ -1562,13 +1567,14 @@ def check_build_case(
     outcome: Outcome,
     source_vols: dict[str, float],
     work_dir: Path,
-) -> CaseResult:
-    res = CaseResult(spec.name, spec.group)
+    res: CaseResult,
+) -> None:
+    """Adds to `res` as it goes, so a probe that raises leaves what was already found."""
     if outcome.verdict == "failed":
         res.failures.append(f"plugin test failed this case, and its reply checks with it: {outcome.message}")
     if not design.is_file():
         res.failures.append(f"saved design missing: {design}")
-        return res
+        return
     fixture = json.loads((tests_dir / f"{spec.name}.json").read_text(encoding="utf-8"))
     expected = fixture.get("expect", {}).get("reply", {}).get("result", {})
     reply = Reply(expected if isinstance(expected, dict) else {}, outcome)
@@ -1622,7 +1628,6 @@ def check_build_case(
         verify_tight_unchecked_pair(spec, cli, design, bodies, work_dir, res)
     elif spec.allow_tight_unchecked:
         res.notes.append("Silicone <-> Support insert 1 checked cleanly by inspect.interference")
-    return res
 
 
 def select_cases(case_filters: list[str], skip_sanity: bool) -> list[CaseSpec]:
@@ -1638,11 +1643,20 @@ def select_cases(case_filters: list[str], skip_sanity: bool) -> list[CaseSpec]:
     return specs
 
 
-def check_refusal_case(spec: CaseSpec, outcome: Outcome) -> CaseResult:
+def check_refusal_case(spec: CaseSpec, tests_dir: Path, outcome: Outcome) -> CaseResult:
     res = CaseResult(spec.name, spec.group)
     if outcome.verdict == "failed":
         res.failures.append(f"plugin test failed this case: {outcome.message}")
-    elif outcome.verdict == "not run":
+    # `plugin test` passing means a refusal only if the fixture asks for one.
+    try:
+        fixture = json.loads((tests_dir / f"{spec.name}.json").read_text(encoding="utf-8"))
+        if not fixture.get("expect", {}).get("error"):
+            res.failures.append("the fixture expects no error, so no refusal is checked")
+    except (OSError, ValueError) as exc:
+        res.failures.append(f"cannot read the fixture: {one_line(str(exc))}")
+    if res.failures:
+        return res
+    if outcome.verdict == "not run":
         res.not_run = True
         res.skips.append(f"refusal: {outcome.message}")
     else:
@@ -1672,6 +1686,8 @@ def main(argv: list[str] | None = None) -> int:
         work_dir.mkdir(parents=True, exist_ok=True)
         try:
             results: list[CaseResult] = []
+            # What `plugin test` found wrong outside the selected cases: a failure, but not a case.
+            suite_failures: list[str] = []
             outcomes: dict[str, Outcome] = {}
             if args.designs_dir is not None:
                 out_dir = Path(args.designs_dir).resolve()
@@ -1687,8 +1703,7 @@ def main(argv: list[str] | None = None) -> int:
                 others = [f"{n}: {o.message}" for n, o in outcomes.items() if o.verdict == "failed" and n not in selected]
                 if not clean and not others and not any(o.verdict == "failed" for o in outcomes.values()):
                     others = ["plugin test exited non-zero without naming a failed case"]
-                if others:
-                    results.append(CaseResult("plugin-test", "suite", failures=others))
+                suite_failures = others
 
             source_vols = measure_source_parts(args.cli, tests_dir, specs, work_dir)
 
@@ -1696,13 +1711,15 @@ def main(argv: list[str] | None = None) -> int:
                 missing = NOT_RUN if args.designs_dir is not None else Outcome("failed", "plugin test reported no result for this case")
                 outcome = outcomes.get(spec.name, missing)
                 if spec.is_refusal:
-                    results.append(check_refusal_case(spec, outcome))
+                    results.append(check_refusal_case(spec, tests_dir, outcome))
                     continue
                 design = out_dir / f"{spec.name}.sc"
+                res = CaseResult(spec.name, spec.group)
                 try:
-                    results.append(check_build_case(spec, args.cli, design, tests_dir, outcome, source_vols, work_dir))
+                    check_build_case(spec, args.cli, design, tests_dir, outcome, source_vols, work_dir, res)
                 except CheckError as exc:
-                    results.append(CaseResult(spec.name, spec.group, failures=[str(exc)]))
+                    res.failures.append(str(exc))
+                results.append(res)
         finally:
             if tmp_ctx is not None:
                 tmp_ctx.cleanup()
@@ -1714,13 +1731,14 @@ def main(argv: list[str] | None = None) -> int:
     skipped_checks = sum(len(r.skips) for r in results if not r.not_run)
     if args.json:
         payload = {
-            "ok": not count["FAIL"],
+            "ok": not (count["FAIL"] or suite_failures),
             "cli": args.cli,
             "total": len(results),
             "passed": count["PASS"],
             "failed": count["FAIL"],
             "skipped": count["SKIP"],
             "skipped_checks": skipped_checks,
+            "suite_failures": suite_failures,
             "results": [
                 {"name": r.name, "group": r.group, "status": r.status, "failures": r.failures, "skips": r.skips, "notes": r.notes}
                 for r in results
@@ -1728,6 +1746,10 @@ def main(argv: list[str] | None = None) -> int:
         }
         print(json.dumps(payload, indent=2))
     else:
+        if suite_failures:
+            print("[FAIL] plugin-test (suite)")
+            for fail in suite_failures:
+                print(f"  FAIL: {fail}")
         for r in results:
             print(f"[{r.status}] {r.name} ({r.group})")
             for note in r.notes:
@@ -1739,8 +1761,9 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"\nSummary: {len(results)} cases: {count['PASS']} passed, {count['FAIL']} failed, {count['SKIP']} skipped. "
             f"Checks skipped within the other cases: {skipped_checks}."
+            + (" The plugin test also failed outside these cases." if suite_failures else "")
         )
-    return 1 if count["FAIL"] else 0
+    return 1 if count["FAIL"] or suite_failures else 0
 
 
 if __name__ == "__main__":
