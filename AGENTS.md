@@ -45,12 +45,13 @@ No host calls, unit tested natively:
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
   both the silicone mold's manual/automatic ports and the stand-alone `mold-ports` entry).
 - `src/support_shell.rs`: the support shell for a finished silicone (edge-marked filled slice
-  grid for the drop-in / looseness / stable-seat / split-axis checks, fine clearance-tied pocket
-  grid, stacked ring slabs and silhouette prisms, anchored split pads, ribs, notches, keys and
+  grid for the drop-in / looseness / stable-seat checks, fine clearance-tied pocket grid whose
+  holes the split check slides past the silicone, stacked ring slabs and silhouette prisms, anchored split pads, ribs, notches, keys and
   bolt ears; every shell piece checked to be one closed shell with `inspect.measure`; pure
   helpers unit tested, host calls in `make`). External `tools/support_shell_check.py` runs
-  `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs, not in the
-  plugin, so they are not in `runtime.commands`.
+  `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs; the support
+  shell itself needs neither in `runtime.commands` (the sand core and the flask use
+  `inspect.interference`).
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.

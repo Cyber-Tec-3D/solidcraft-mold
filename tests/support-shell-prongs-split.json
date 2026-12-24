@@ -1,0 +1,38 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-prongs.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "fit": "split"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "fit": "split",
+        "split_pull": "Y",
+        "pieces": [
+          {
+            "name": "Support shell A",
+            "pull": "-Y",
+            "volume_mm3": 10997.964,
+            "shells": 1
+          },
+          {
+            "name": "Support shell B",
+            "pull": "+Y",
+            "volume_mm3": 11074.605,
+            "shells": 1
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 42472.568107568906
+      }
+    }
+  }
+}
