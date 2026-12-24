@@ -78,6 +78,7 @@ KNOWN_TIGHT_UNCHECKED = frozenset({"Silicone", "Support insert 1"})
 
 ANALYTIC_PART_VOLUMES: dict[str, float] = {
     "Block": 30.0 * 20.0 * 10.0,
+    "Drilled block": 40.0 * 40.0 * 12.0 - math.pi * 2.0 * 2.0 * 12.0,
     "Disc": math.pi * 15.0 * 15.0 * 10.0,
     "Stepped": 60.0 * 40.0 * 10.0 + 10.0 * 10.0 * 6.0,
     "Split": 60.0 * 40.0 * 10.0 + 10.0 * 36.0 * 6.0,
@@ -132,6 +133,8 @@ CASES: tuple[CaseSpec, ...] = (
     CaseSpec("silicone-mold-disc-exposed-top-floor", "sm12", "Disc", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-top-floor-manual-ring", "sm12", "Block", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-top-floor-pour-too-wide-refused", "sm12", "Block", is_refusal=True),
+    CaseSpec("silicone-mold-block-exposed-top-floor-pour-16", "sm12", "Block", expected_vents=2),
+    CaseSpec("silicone-mold-block-small-hole-exposed-top-floor", "sm12", "Drilled block", expected_vents=2),
     CaseSpec("silicone-mold-block-exposed-top-floor-manual-over-part-refused", "sm12", "Block", is_refusal=True),
     # SM-18 / SM-13: stepped-block (+ split-block)
     CaseSpec(

@@ -14,6 +14,8 @@ use std::f64::consts::FRAC_1_SQRT_2;
 pub const MAX_PROBES: usize = 250;
 /// The most surviving ring points whose hole bottom discs are sampled for open share.
 pub const MAX_SCORED: usize = 8;
+/// The most ring points scored in the second look, when none of the first passes.
+pub const MAX_RESCORED: usize = 10;
 /// The least share of a hole's bottom disc that must be open into silicone, in percent.
 pub const MIN_OPEN_PERCENT: usize = 25;
 /// How close to the exposed plane a column top must be to count as the exposed face.
@@ -208,6 +210,69 @@ pub fn pick_best(scored: &[((f64, f64), usize)], middle: (f64, f64)) -> Option<(
     })
 }
 
+/// The best `most` of the points not scored yet, by `estimate` (how many of the hole's samples should
+/// open into silicone): the highest first, and among equals the order they came in.
+pub fn ranked(points: &[(f64, f64)], estimate: impl Fn((f64, f64)) -> usize, most: usize) -> Vec<(f64, f64)> {
+    let mut by: Vec<(usize, (f64, f64))> = points.iter().map(|&p| (estimate(p), p)).collect();
+    by.sort_by_key(|&(open, _)| std::cmp::Reverse(open));
+    by.into_iter().take(most).map(|(_, p)| p).collect()
+}
+
+/// Where a capped side's pour hole is looked for.
+pub struct PourSearch<'a> {
+    /// The ring points asked about first, nearest the part's middle first.
+    pub first: &'a [(f64, f64)],
+    /// Every ring point the hole fits at: where the second look goes.
+    pub fits: &'a [(f64, f64)],
+    pub radius: f64,
+    pub middle: (f64, f64),
+}
+
+/// Looks for the pour hole and gives the best point found with how many of its [`disc_samples`] are
+/// open, which may be too few ([`open_enough`]); `None` when no point tried is open at all.
+///
+/// The first points are probed and the [`MAX_SCORED`] nearest the middle that are open are scored.
+/// When none of those `allowed` passes, the [`MAX_RESCORED`] other points that should be the most
+/// open by `estimate` are scored too. `open` asks the host which of up to 250 points are in the
+/// silicone: it is called twice or three times when a point passes.
+pub fn find_pour<E>(
+    search: &PourSearch,
+    allowed: impl Fn((f64, f64)) -> bool,
+    estimate: impl Fn((f64, f64)) -> usize,
+    open: impl Fn(&[(f64, f64)]) -> Result<Vec<bool>, E>,
+) -> Result<Option<((f64, f64), usize)>, E> {
+    let samples = disc_samples(search.radius);
+    // The points open at their centre (the first sample), each with its open samples.
+    let score = |points: &[(f64, f64)]| -> Result<Vec<((f64, f64), usize)>, E> {
+        let probes: Vec<(f64, f64)> = points.iter().flat_map(|p| samples.iter().map(move |s| (p.0 + s.0, p.1 + s.1))).collect();
+        let inside = open(&probes)?;
+        let scored = points.iter().zip(inside.chunks(samples.len()));
+        Ok(scored.filter(|(_, discs)| discs[0]).map(|(&p, discs)| (p, discs.iter().filter(|&&x| x).count())).collect())
+    };
+    let probes = take_probes(search.first, |_| true);
+    let inside = open(&probes)?;
+    let (survivors, mut tried): (Vec<_>, Vec<_>) = probes.into_iter().zip(inside).partition(|&(_, ok)| ok);
+    let near: Vec<(f64, f64)> = survivors.into_iter().take(MAX_SCORED).map(|(p, _)| p).collect();
+    let mut best = None;
+    if !near.is_empty() {
+        let mut scored = score(&near)?;
+        scored.retain(|&(p, _)| allowed(p));
+        best = pick_best(&scored, search.middle);
+        if best.is_some_and(|(_, count)| open_enough(count, samples.len())) {
+            return Ok(best);
+        }
+    }
+    tried.extend(near.into_iter().map(|p| (p, true)));
+    let rest: Vec<(f64, f64)> = search.fits.iter().copied().filter(|&p| allowed(p) && !tried.iter().any(|t| t.0 == p)).collect();
+    let again = ranked(&rest, estimate, MAX_RESCORED);
+    if !again.is_empty() {
+        let mut scored = score(&again)?;
+        scored.extend(best);
+        best = pick_best(&scored, search.middle);
+    }
+    Ok(best)
+}
+
 /// Greedily takes up to `most` candidates in order, each at least `spacing` from `anchor` and
 /// from every candidate already taken.
 pub fn spaced(candidates: &[(f64, f64)], anchor: Option<(f64, f64)>, spacing: f64, most: usize) -> Vec<(f64, f64)> {
@@ -369,6 +434,57 @@ mod tests {
         assert!(!open_enough(6, 25));
         assert!(open_enough(7, 25));
         assert!(!open_enough(0, 0));
+    }
+
+    /// A search along the u axis on a silicone that is open where `inside` says, with the calls made.
+    fn searched(first: &[(f64, f64)], fits: &[(f64, f64)], allowed: impl Fn((f64, f64)) -> bool, inside: impl Fn((f64, f64)) -> bool) -> (Option<((f64, f64), usize)>, Vec<usize>) {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let open = |points: &[(f64, f64)]| -> Result<Vec<bool>, ()> {
+            calls.borrow_mut().push(points.len());
+            Ok(points.iter().map(|&p| inside(p)).collect())
+        };
+        let samples = disc_samples(5.0);
+        let estimate = |p: (f64, f64)| samples.iter().filter(|s| inside((p.0 + s.0, p.1 + s.1))).count();
+        let search = PourSearch { first, fits, radius: 5.0, middle: (0.0, 0.0) };
+        (find_pour(&search, allowed, estimate, open).unwrap(), calls.into_inner())
+    }
+
+    #[test]
+    fn a_pour_hole_the_first_points_have_no_room_for_goes_to_a_later_one() {
+        // Twelve points 10 mm apart: only specks are open round the first ten, the last two are open.
+        let points: Vec<(f64, f64)> = (0..12).map(|i| (i as f64 * 10.0, 0.0)).collect();
+        let speck = |p: (f64, f64)| (p.0 - (p.0 / 10.0).round() * 10.0).hypot(p.1) < 1.0;
+        let (found, calls) = searched(&points, &points, |_| true, |p| speck(p) || p.0 > 104.0);
+        assert_eq!(found, Some(((110.0, 0.0), 25)));
+        assert_eq!(calls, [12, 8 * 25, 4 * 25]);
+        // One of the first eight that passes is taken as it was, with no second look.
+        let (found, calls) = searched(&points, &points, |_| true, |p| speck(p) || (p.0 - 70.0).abs() < 2.0 || p.0 > 104.0);
+        assert_eq!(found.unwrap().0, (70.0, 0.0));
+        assert_eq!(calls, [12, 8 * 25]);
+        // Nowhere passes: the best found is given with its count, for the refusal.
+        let (found, calls) = searched(&points, &points, |_| true, speck);
+        assert_eq!(found, Some(((0.0, 0.0), 1)));
+        assert_eq!(calls.len(), 3);
+        assert_eq!(searched(&points, &points, |_| true, |_| false).0, None);
+    }
+
+    #[test]
+    fn the_second_look_reaches_points_the_first_probe_never_asked_about() {
+        let first: Vec<(f64, f64)> = (0..300).map(|i| (i as f64 * 10.0, 0.0)).collect();
+        let (found, calls) = searched(&first, &first, |_| true, |p| p.0 > 2984.0);
+        assert_eq!(found, Some(((2990.0, 0.0), 25)));
+        assert_eq!(calls, [MAX_PROBES, MAX_RESCORED * 25]);
+    }
+
+    #[test]
+    fn a_pour_hole_is_only_moved_when_its_point_is_not_allowed() {
+        let points: Vec<(f64, f64)> = (0..12).map(|i| (i as f64 * 10.0, 0.0)).collect();
+        let everywhere = |_| true;
+        assert_eq!(searched(&points, &points, |p| p.0 != 30.0, everywhere).0.unwrap().0, (0.0, 0.0));
+        let (found, calls) = searched(&points, &points, |p| p.0 != 0.0, everywhere);
+        assert_eq!((found.unwrap().0, calls.len()), ((10.0, 0.0), 2));
+        let (found, calls) = searched(&points, &points, |p| p.0 > 75.0, everywhere);
+        assert_eq!((found.unwrap().0, calls.len()), ((80.0, 0.0), 3));
     }
 
     #[test]

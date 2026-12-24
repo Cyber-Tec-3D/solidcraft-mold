@@ -2984,13 +2984,14 @@ fn boxes_and_shells(bodies: &[&str]) -> Result<Vec<BoxAndShells>, PluginError> {
 }
 
 /// Extra `inspect.classify_points` calls a floor-capped exposed pour side makes: two to probe the
-/// automatic spout's ring candidates and score the best bottom discs, one to probe automatic vent
-/// candidates (when there are any), and one to verify manual pour/vent points.
+/// automatic spout's ring candidates and score the best bottom discs, one more to score others when
+/// none of those passes, one to probe automatic vent candidates (when there are any), and one to
+/// verify manual pour/vent points.
 fn capped_port_calls(o: &Options) -> Calls {
     let manual = !o.pour_at.is_empty() || !o.vents_at.is_empty();
     let mut n = sure(usize::from(manual));
     if o.pour_at.is_empty() {
-        n += sure(2);
+        n += sure(2) + maybe(1);
     }
     if o.vents_at.is_empty() && o.vents > 0 {
         n += maybe(1);
@@ -3011,6 +3012,22 @@ fn hole_start(o: &Options, top: f64, supported: bool) -> f64 {
 /// the silicone ring beside the part.
 fn capped_hole_start(exposed_w: f64) -> f64 {
     exposed_w - 0.5
+}
+
+/// How many of a hole's bottom-disc `samples` round `at` should open into silicone at the height `w`,
+/// worked out from the part's mesh alone: those off the part and within `layer` of it. `part` and
+/// `columns` are the part in the pour direction's coordinates.
+fn estimated_open(part: &Mesh, columns: &Columns, at: (f64, f64), samples: &[(f64, f64)], w: f64, layer: f64) -> usize {
+    let reach = layer + samples.iter().map(|s| s.0.hypot(s.1)).fold(0.0, f64::max);
+    let middle = [at.0, at.1, w];
+    let close: Vec<[[f64; 3]; 3]> = part
+        .triangles
+        .iter()
+        .map(|t| t.map(|i| part.points[i]))
+        .filter(|t| (0..3).all(|i| t.iter().any(|p| p[i] >= middle[i] - reach) && t.iter().any(|p| p[i] <= middle[i] + reach)))
+        .collect();
+    let open = |(u, v): (f64, f64)| !columns.runs(u, v).iter().any(|&(from, to)| from <= w && w <= to) && all_within(&[[u, v, w]], &close, layer);
+    samples.iter().filter(|s| open((at.0 + s.0, at.1 + s.1))).count()
 }
 
 /// A preflight estimate of the host calls a run will make, before any edit: the `made` calls before
@@ -3699,40 +3716,20 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             // Automatic spout: probe ring centres on the silicone, then score the best bottom discs.
             let mut spout_at = manual_spout;
             if spout_spec.is_none() {
-                let candidates = ring::take_probes(&ring_all, |p| ring::inside_block(p, o.pour / 2.0, &block_port) && clear(p, o.pour));
-                if candidates.is_empty() {
+                let fits: Vec<(f64, f64)> = ring_all.iter().copied().filter(|&p| ring::inside_block(p, o.pour / 2.0, &block_port) && clear(p, o.pour)).collect();
+                if fits.is_empty() {
                     return Err(refuse(format!("no point on the silicone beside the part fits a {} mm pour hole clear of the walls", plan::round(o.pour))));
                 }
-                let inside = classify_inside(&candidates)?;
-                let survivors: Vec<(f64, f64)> = candidates.into_iter().zip(inside).filter_map(|(p, ok)| ok.then_some(p)).collect();
-                if survivors.is_empty() {
-                    return Err(refuse(format!("no point on the silicone beside the part is open for a {} mm pour hole", plan::round(o.pour))));
-                }
-                let scored_cands: Vec<(f64, f64)> = survivors.into_iter().take(ring::MAX_SCORED).collect();
                 let samples = ring::disc_samples(o.pour / 2.0);
-                let mut disc_probes = Vec::with_capacity(scored_cands.len() * samples.len());
-                for &(u, v) in &scored_cands {
-                    for &(du, dv) in &samples {
-                        disc_probes.push((u + du, v + dv));
-                    }
-                }
-                let open = classify_inside(&disc_probes)?;
-                let scored: Vec<((f64, f64), usize)> = scored_cands
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &p)| {
-                        let from = i * samples.len();
-                        let count = open[from..from + samples.len()].iter().filter(|&&x| x).count();
-                        (p, count)
-                    })
-                    .collect();
-                let Some((best, count)) = ring::pick_best(&scored, middle) else {
+                let search = ring::PourSearch { first: &fits, fits: &fits, radius: o.pour / 2.0, middle };
+                let estimate = |p: (f64, f64)| estimated_open(&part_port, &columns, p, &samples, w_probe, o.silicone);
+                let Some((best, count)) = ring::find_pour(&search, |_| true, estimate, classify_inside)? else {
                     return Err(refuse(format!("no point on the silicone beside the part is open for a {} mm pour hole", plan::round(o.pour))));
                 };
                 if !ring::open_enough(count, samples.len()) {
                     let share = count * 100 / samples.len();
                     return Err(refuse(format!(
-                        "the best point on the silicone beside the part leaves only {share}% of the {} mm pour hole opening into silicone (at least {}% is needed)",
+                        "the best point found on the silicone beside the part leaves only {share}% of the {} mm pour hole opening into silicone (at least {}% is needed)",
                         plan::round(o.pour),
                         ring::MIN_OPEN_PERCENT
                     )));
@@ -4779,6 +4776,7 @@ mod tests {
             ("big-block-support-four-faces-vents", 10, None, None),
             ("big-block-support-six-faces", 10, None, None),
             ("block-20-prism", 8, Some(0), Some(6)),
+            ("block-exposed-top-floor-pour-16", 8, Some(0), None),
             ("block-floor-12-offset-support-same", 9, None, None),
             ("block-floor-12-offset-support-thicker", 9, None, None),
             ("block-floor-12-offset-support-thinner", 9, None, None),
@@ -5542,15 +5540,33 @@ mod tests {
     #[test]
     fn a_capped_pour_side_reserves_its_extra_probe_calls() {
         let mut o = Options::read(&json!({"floor": true, "floor_face": "+Z", "pour_from": "+Z"})).unwrap();
-        assert_eq!(capped_port_calls(&o).most, 3);
+        // The pour hole's second look and the vents' probe may not be made.
+        assert_eq!(capped_port_calls(&o), sure(2) + maybe(2));
         o.vents = 0;
-        assert_eq!(capped_port_calls(&o).most, 2);
+        assert_eq!(capped_port_calls(&o), sure(2) + maybe(1));
         o.pour_at = vec![json!([15.0, -2.5, 13.0])];
         assert_eq!(capped_port_calls(&o).most, 1);
         o.vents = 2;
         assert_eq!(capped_port_calls(&o).most, 2);
         o.vents_at = vec![json!([5.0, -2.5, 13.0])];
         assert_eq!(capped_port_calls(&o).most, 1);
+    }
+
+    #[test]
+    fn a_hole_beside_the_part_is_estimated_by_what_is_off_the_part_and_within_the_layer() {
+        let part = Mesh::merged(&[crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [30.0, 20.0, 10.0])]);
+        let columns = Columns::new(&part);
+        let samples = ring::disc_samples(8.0);
+        let share = |at| 100 * estimated_open(&part, &columns, at, &samples, 9.75, 4.0) / samples.len();
+        // Over the part and away from it nothing is open.
+        assert_eq!((share((15.0, 10.0)), share((15.0, 40.0))), (0, 0));
+        // Beside a long side the strip of silicone takes a fifth of a 16 mm hole, so the points
+        // nearest the middle all fail; others round the ring have room for it.
+        let sv = Survey::new(&part, Bounds { min: [0.0; 3], max: [30.0, 20.0, 10.0] }, POUR_GRID);
+        let points = ring::ring_candidates(&sv, &sv.tops(), &columns, 10.0, 4.0);
+        assert!(points[..ring::MAX_SCORED].iter().all(|&p| share(p) == 20));
+        let best = ring::ranked(&points, |p| share(p), 1)[0];
+        assert_eq!((share(best), share((14.25, 21.4))), (28, 20));
     }
 
     #[test]
