@@ -94,7 +94,8 @@ The mesh can be in a component, turned or moved any way, and that component can 
   insert's edge; inside the part it goes through the part's own material, and across a hole as a
   shut-off. **Split vertical walls** along their middle, or at their bottom edge (a lid open
   underneath: the line goes round the rim, not across its side) or top edge. Or choose a flat
-  parting. Where the surface would run through a hole in the part's side and leave a loose
+  parting. Where the part reaches out only at a sharp edge at its very bottom or top (a side
+  sloping out to its base), the line runs 0.25 mm in from that edge, not on it. Where the surface would run through a hole in the part's side and leave a loose
   piece of mold in it, the run is refused and says where: a flat parting through the hole's
   middle, or at the widest, with side actions, makes it.
 - **Several cavities**: 2 to 8 copies of the part in two columns (an odd count leaves the last row half full), fed from one sprue in the
