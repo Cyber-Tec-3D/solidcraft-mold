@@ -138,6 +138,8 @@ pub struct Options {
     pub insert: Option<String>,
     /// A holder made once round the inserts (#43), with a press frame.
     pub holder: Option<holder::Sizes>,
+    /// The holder sized to fit the press chosen (#43), not round the inserts.
+    pub holder_fits_press: bool,
     /// Two plain blocks for a hand or bench press (#12) instead of inserts.
     pub two_blocks: Option<two_blocks::Choice>,
     /// A changeable core (#43, step 3): its sizes, the region's body and the variants.
@@ -236,6 +238,16 @@ impl Options {
         plain(p, Options {
             two_blocks: None,
             body: host::picked_bodies(p, "body")?,
+            holder_fits_press: flag(p, "holder", false) && match p.get("holder_size").and_then(Value::as_str).unwrap_or("inserts") {
+                "inserts" => false,
+                "press" => {
+                    if press::read(p)?.is_none() {
+                        return Err(invalid("press", "pick the press to fit the holder to, or size the holder round the inserts"));
+                    }
+                    true
+                }
+                other => return Err(invalid("holder_size", format!("`{other}` is not inserts or press"))),
+            },
             holder: if flag(p, "holder", false) {
                 if !flag(p, "press_frame", false) {
                     return Err(invalid("holder", "the holder is made round inserts of a fixed size: turn on Fit a press frame"));
@@ -949,6 +961,20 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Surface::Follow { outlines, slots, pockets, level } => split_follow(&mold, f, outlines, slots, pockets, *level, &blk)?,
     };
     let (cavity, core) = (split.cavity.clone(), split.core.clone());
+    // The holder's sizes: as given (or worked out round the inserts), or to fit the press (#43).
+    let holder_sizes: Option<holder::Sizes> = match (o.holder, &o.press_check) {
+        (Some(hs), Some(pr)) if o.holder_fits_press => {
+            let level = match &surface {
+                Surface::Flat(h) => *h,
+                Surface::Follow { level, .. } => *level,
+            };
+            if matches!(pr.source, press::Source::Estimate(_)) {
+                notes.push(format!("the holder is sized from an estimate of the {}'s largest mold: measure the press before cutting metal", pr.name));
+            }
+            Some(holder::fit_press(&blk, level, &hs, pr).map_err(|(field, e)| invalid(field, e))?)
+        }
+        (hs, _) => hs,
+    };
     let (upper, lower) = if o.two_blocks.is_some() { ("Top block", "Bottom block") } else { ("Cavity insert", "Core insert") };
     let cavity = host::rename(&cavity, upper)?;
     let core = host::rename(&core, lower)?;
@@ -1218,7 +1244,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 pins: &pin_at,
                 pin_d: o.ejector_diameter,
                 screw: cs.screw,
-                beside: o.holder.and_then(|hs| holder::plan(&blk, level, &hs).ok()).map_or(blk.max[0], |h| h.a.max[0]),
+                beside: holder_sizes.and_then(|hs| holder::plan(&blk, level, &hs).ok()).map_or(blk.max[0], |h| h.a.max[0]),
             };
             let (_, _, reply) = core_block::make(&ctx, variants, &mut notes)?;
             keep_out = union(&keep_out, &cp.counterbore);
@@ -1226,7 +1252,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             reply
         }
     };
-    let holder_reply = match o.holder {
+    let holder_reply = match holder_sizes {
         None => Value::Null,
         Some(hs) => {
             if !sliders.is_empty() {
@@ -1344,7 +1370,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut refused = None;
     let press_reply = o.press_check.as_ref().map_or(Value::Null, |pr| {
         let mut out = plates.as_ref().map_or(blk, |p| p.plan.plates.iter().fold(blk, |a, x| union(&a, &x.bounds)));
-        if let (Some(hs), Surface::Flat(level) | Surface::Follow { level, .. }) = (o.holder, &surface)
+        if let (Some(hs), Surface::Flat(level) | Surface::Follow { level, .. }) = (holder_sizes, &surface)
             && let Ok(h) = holder::plan(&blk, *level, &hs)
         {
             out = union(&union(&out, &h.a), &h.b);
