@@ -9,9 +9,9 @@
 //! `fit: auto` tries the steps in order: a one-piece tight pocket when the silicone drops straight
 //! into it; a one-piece silhouette cradle (straight walls from the largest outline) when that
 //! would lock; and a two-piece split shell when the silhouette would be too loose. The split
-//! plane is the most balanced flat plane square to X, Y or Z where every slice of the solid outer
-//! hull stays within the pocket clearance as each half slides off (off-centre when that is what
-//! lets a tapered or rounded shape release).
+//! plane is the most balanced flat plane square to X, Y or Z from which each half's pocket, as it
+//! will be built, misses all the silicone it slides past (off-centre when that is what lets a
+//! tapered or rounded shape release).
 //!
 //! The pocket grows on a fine clearance-tied grid and all grids mark cells that mesh edges pass
 //! through, so thin fins are kept and the side gap stays close to the asked clearance (the reply
@@ -38,6 +38,8 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 
 const CHECK_SLICES: usize = 24;
+/// How far each ring slab reaches into the next one so they join, mm.
+const SLAB_OVERLAP: f64 = 0.2;
 const SHELL_COLOUR: &str = "#6fa8dc";
 const SHELL_A_COLOUR: &str = "#5b8def";
 const SHELL_B_COLOUR: &str = "#e8a33d";
@@ -402,164 +404,128 @@ fn bounds_in_direction(world: Bounds, dir: Direction) -> Bounds {
     Bounds { min: lo, max: hi }
 }
 
-/// A finer filled-voxel model used to find a flat split plane that lets both shell halves pull
-/// away along a world axis with the pocket clearance. Slices perpendicular to the pour axis are
-/// filled (holes closed), so a hollow silicone is treated as the solid outer hull the pocket
-/// follows; slices along the other two axes are read from that same solid hull.
-struct ReleaseGrid {
-    bounds: Bounds,
-    cell: f64,
-    dw: f64,
-    nx: usize,
-    ny: usize,
-    nw: usize,
-    occ: Vec<bool>,
+/// The pocket as it will be built, one mask per ring slab on the pocket's own grid, with the
+/// silicone in the same slab next to it. It answers where a flat split lets both halves slide
+/// off: a half's pocket wall must miss all the silicone it passes on its way out, not only the
+/// silicone at the split plane (a waist above the plane would hold a wider head above it).
+struct Pocket {
+    grid: GrowGrid,
+    bands: Vec<(f64, f64)>,
+    loops: Vec<Vec<Vec<(f64, f64)>>>,
+    /// Per slab and cell: `OPEN` where the pocket is open, `NEAR` within one cell of silicone.
+    /// Only a split needs them, so they are left out (no fuel spent) for a one-piece shell.
+    cells: Vec<Vec<u8>>,
 }
 
-impl ReleaseGrid {
-    fn build(local: &Mesh, bounds: Bounds) -> ReleaseGrid {
-        let span = bounds.size(0).max(bounds.size(1)).max(1.0);
-        let height = bounds.size(2).max(1e-6);
-        let mut cell = (span / 240.0).clamp(0.22, 0.60);
-        let (nx, ny, nw);
-        loop {
-            let x = ((bounds.size(0).max(cell)) / cell).ceil() as usize;
-            let y = ((bounds.size(1).max(cell)) / cell).ceil() as usize;
-            let w = ((height / cell).ceil() as usize).clamp(24, 96);
-            if (x as f64 * y as f64 * w as f64) <= 6_000_000.0 || cell >= 3.0 {
-                nx = x;
-                ny = y;
-                nw = w;
-                break;
+const OPEN: u8 = 1;
+const NEAR: u8 = 2;
+
+impl Pocket {
+    fn build(mesh: &Mesh, bounds: Bounds, clearance: f64, count: usize, floor_top: f64, rim: f64, split: bool) -> Pocket {
+        let grid = GrowGrid::build(mesh, bounds, clearance, inner_cell(&bounds, clearance));
+        let bands = slab_bands(count, floor_top, rim);
+        let mut loops = Vec::with_capacity(bands.len());
+        let mut cells = Vec::with_capacity(bands.len());
+        for &(a, b) in &bands {
+            let grown = grid.grown(a, b);
+            loops.push(grid.trace(&grown));
+            if !split {
+                continue;
             }
-            cell *= 1.12;
+            // Each ring reaches SLAB_OVERLAP into the next one, so it passes that silicone too.
+            let near = grid.near_material(a, b + SLAB_OVERLAP);
+            let open = fill_holes(&grown, grid.nx, grid.ny);
+            cells.push(open.iter().zip(&near).map(|(&o, &n)| if o { OPEN } else { 0 } | if n { NEAR } else { 0 }).collect());
         }
-        let dw = height / nw as f64;
-        let w0 = bounds.min[2];
-        let (u0, v0) = (bounds.min[0], bounds.min[1]);
-        let runs = outline::material_runs(local, u0, v0, cell, nx, ny);
-        let mut occ = vec![false; nw * nx * ny];
-        for k in 0..nw {
-            let lo = w0 + k as f64 * dw;
-            let hi = lo + dw;
-            let mut raw = vec![false; nx * ny];
-            for (c, r) in runs.iter().enumerate() {
-                if r.iter().any(|&(a, b)| a <= hi && b >= lo) {
-                    raw[c] = true;
-                }
-            }
-            let filled = fill_holes(&raw, nx, ny);
-            let base = k * nx * ny;
-            for c in 0..nx * ny {
-                occ[base + c] = filled[c];
-            }
-        }
-        ReleaseGrid { bounds, cell, dw, nx, ny, nw, occ }
+        Pocket { grid, bands, loops, cells }
     }
 
-    /// The best flat split plane (local coordinate along the axis, balance = distance from the
-    /// middle as a fraction of the extent) along local axis 0 (u), 1 (v) or 2 (w). A plane works
-    /// when every occupied cell in the solid hull is within the clearance (plus 0.02 mm) of an
-    /// occupied cell of that plane's slice; the release grid is fine enough (about span/240)
-    /// that the check rejects planes with even a small rub (the raw-sweep corner's old +Y plane
-    /// was rejected and its clean Z plane chosen instead).
-    fn axis_plane(&self, local_axis: usize, o: &Options, bottom: f64, rim: f64) -> Option<(f64, f64)> {
-        let slice = self.nx * self.ny;
-        let (a, b, da, db, ds, n) = match local_axis {
-            0 => (self.ny, self.nw, self.cell, self.dw, self.cell, self.nx),
-            1 => (self.nx, self.nw, self.cell, self.dw, self.cell, self.ny),
-            _ => (self.nx, self.ny, self.cell, self.cell, self.dw, self.nw),
-        };
-        let cell_at = |p: usize, ia: usize, ib: usize| -> bool {
-            match local_axis {
-                0 => self.occ[ib * slice + p * self.ny + ia],
-                1 => self.occ[ib * slice + ia * self.ny + p],
-                _ => self.occ[p * slice + ia * self.ny + ib],
+    /// The range of split planes along a local axis from which both halves slide off without
+    /// touching the silicone (empty when the first value is not below the second). The trace may
+    /// cut a corner of the pocket by up to 0.75 of a cell, so silicone counts as one cell wider.
+    fn clear_range(&self, local_axis: usize) -> (f64, f64) {
+        if local_axis == 2 { self.clear_range_up() } else { self.clear_range_across(local_axis) }
+    }
+
+    /// Along the pour axis: the upper half passes everything above each of its rings, the lower
+    /// half everything below.
+    fn clear_range_up(&self) -> (f64, f64) {
+        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+        // Gathers the silicone passed so far; true when ring `k`'s wall is in its way.
+        let blocked = |passed: &mut [bool], k: usize| {
+            let mut hit = false;
+            for (p, &c) in passed.iter_mut().zip(&self.cells[k]) {
+                *p |= c & NEAR != 0;
+                hit |= *p && c & OPEN == 0;
             }
+            hit
         };
-        let mut union = vec![false; a * b];
-        for ia in 0..a {
-            for ib in 0..b {
-                let hit = match local_axis {
-                    0 => (0..self.nx).any(|i| self.occ[ib * slice + i * self.ny + ia]),
-                    1 => (0..self.ny).any(|j| self.occ[ib * slice + ia * self.ny + j]),
-                    _ => (0..self.nw).any(|k| self.occ[k * slice + ia * self.ny + ib]),
-                };
-                union[ia * b + ib] = hit;
+        let mut passed = vec![false; self.grid.nx * self.grid.ny];
+        for k in (0..self.bands.len()).rev() {
+            if blocked(&mut passed, k) {
+                lo = self.bands[k].1 + SLAB_OVERLAP;
+                break;
             }
         }
-        let tol = o.clearance + 0.2 * (da * da + db * db + ds * ds).sqrt() + 0.02;
-        let ra = (tol / da).ceil() as i64;
-        let rb = (tol / db).ceil() as i64;
-        let mut offsets: Vec<(i64, i64)> = Vec::new();
-        for di in -ra..=ra {
-            for dj in -rb..=rb {
-                let d = ((di as f64 * da).powi(2) + (dj as f64 * db).powi(2)).sqrt();
-                if d <= tol {
-                    offsets.push((di, dj));
+        passed.fill(false);
+        for k in 0..self.bands.len() {
+            if blocked(&mut passed, k) {
+                hi = self.bands[k].0;
+                break;
+            }
+        }
+        (lo, hi)
+    }
+
+    /// Across: in each ring and each row of cells along the pull, the wall nearest to the far end
+    /// of the silicone on either side bounds the plane.
+    fn clear_range_across(&self, local_axis: usize) -> (f64, f64) {
+        let g = &self.grid;
+        let (rows, n, start) = if local_axis == 0 { (g.ny, g.nx, g.u0) } else { (g.nx, g.ny, g.v0) };
+        let index = |row: usize, i: usize| if local_axis == 0 { i * g.ny + row } else { row * g.ny + i };
+        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+        for cells in &self.cells {
+            for row in 0..rows {
+                let near = |&i: &usize| cells[index(row, i)] & NEAR != 0;
+                let wall = |&i: &usize| cells[index(row, i)] & OPEN == 0;
+                let Some(first) = (0..n).find(near) else { continue };
+                let last = (first..n).rev().find(near).unwrap_or(first);
+                if let Some(i) = (first..n).find(wall) {
+                    hi = hi.min(start + i as f64 * g.cell);
+                }
+                if let Some(i) = (0..=last).rev().find(wall) {
+                    lo = lo.max(start + (i + 1) as f64 * g.cell);
                 }
             }
         }
-        let p_lo = ((n as f64 * 0.08).ceil() as usize).max(1);
-        let p_hi = ((n as f64 * 0.92).floor() as usize).min(n.saturating_sub(2));
-        if p_lo > p_hi {
-            return None;
-        }
+        (lo, hi)
+    }
+
+    /// The most balanced flat split plane along a local axis (its coordinate, and its distance
+    /// from the middle as a fraction of the extent) that lets both halves slide off, 8 to 92%
+    /// along, and for a horizontal plane with room for the key and bolt pads.
+    fn split_plane(&self, local_axis: usize, o: &Options, bounds: Bounds, bottom: f64, rim: f64) -> Option<(f64, f64)> {
+        let span = bounds.size(0).max(bounds.size(1)).max(1.0);
+        let cell = (span / 240.0).clamp(0.22, 0.60);
+        let size = bounds.size(local_axis).max(1e-6);
+        let (n, step) = if local_axis == 2 {
+            let n = ((size / cell).ceil() as usize).clamp(24, 96);
+            (n, size / n as f64)
+        } else {
+            ((size.max(cell) / cell).ceil() as usize, cell)
+        };
+        let (mut lo, mut hi) = self.clear_range(local_axis);
         let (_, _, pad_h) = pad_dims(o);
-        let needs_pads = o.keys || o.bolts;
-        // Try planes from the middle outward and stop at the first that works: that is the most
-        // balanced passing plane, with the same lower-coordinate tie-break as before, and avoids
-        // scanning every plane and every slice on large bodies.
-        let mut candidates: Vec<usize> = (p_lo..=p_hi).collect();
-        let balance_of = |p: usize| ((p as f64 + 0.5) / n as f64 - 0.5).abs();
-        candidates.sort_by(|&a, &b| balance_of(a).total_cmp(&balance_of(b)).then(a.cmp(&b)));
-        let mut allowed = vec![false; a * b];
-        for p in candidates {
-            let coord = match local_axis {
-                0 => self.bounds.min[0] + (p as f64 + 0.5) * self.cell,
-                1 => self.bounds.min[1] + (p as f64 + 0.5) * self.cell,
-                _ => self.bounds.min[2] + (p as f64 + 0.5) * self.dw,
-            };
-            if local_axis == 2
-                && needs_pads
-                && (coord - 0.5 * pad_h < bottom + 0.2 || coord + 0.5 * pad_h > rim - 0.2)
-            {
-                continue;
-            }
-            allowed.fill(false);
-            let mut any = false;
-            for ia in 0..a {
-                for ib in 0..b {
-                    if !cell_at(p, ia, ib) {
-                        continue;
-                    }
-                    any = true;
-                    for &(di, dj) in &offsets {
-                        let x = ia as i64 + di;
-                        let y = ib as i64 + dj;
-                        if x >= 0 && y >= 0 && (x as usize) < a && (y as usize) < b {
-                            allowed[x as usize * b + y as usize] = true;
-                        }
-                    }
-                }
-            }
-            if !any {
-                continue;
-            }
-            let mut ok = true;
-            'check: for ia in 0..a {
-                for ib in 0..b {
-                    if union[ia * b + ib] && !allowed[ia * b + ib] {
-                        ok = false;
-                        break 'check;
-                    }
-                }
-            }
-            if ok {
-                return Some((coord, balance_of(p)));
-            }
+        if local_axis == 2 && (o.keys || o.bolts) {
+            lo = lo.max(bottom + 0.2 + 0.5 * pad_h);
+            hi = hi.min(rim - 0.2 - 0.5 * pad_h);
         }
-        None
+        let first = ((n as f64 * 0.08).ceil() as usize).max(1);
+        let last = ((n as f64 * 0.92).floor() as usize).min(n.saturating_sub(2));
+        (first..=last)
+            .map(|p| (bounds.min[local_axis] + (p as f64 + 0.5) * step, ((p as f64 + 0.5) / n as f64 - 0.5).abs()))
+            .filter(|&(plane, _)| plane >= lo && plane <= hi)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)))
     }
 }
 
@@ -584,8 +550,7 @@ fn pad_dims(o: &Options) -> (f64, f64, f64) {
     (pad_half, pad_depth, pad_h)
 }
 
-fn choose_split(o: &Options, local_mesh: &Mesh, bounds: Bounds, dir: Direction, bottom: f64, rim: f64) -> Result<Option<SplitChoice>, PluginError> {
-    let grid = ReleaseGrid::build(local_mesh, bounds);
+fn choose_split(o: &Options, pocket: &Pocket, bounds: Bounds, dir: Direction, bottom: f64, rim: f64) -> Result<Option<SplitChoice>, PluginError> {
     let world_axis = |l: usize| if l == 2 { dir.axis } else if l == 0 { dir.u_axis() } else { dir.v_axis() };
     if let Some(ax) = o.split_pull {
         let local_axis = if ax == dir.axis {
@@ -595,7 +560,7 @@ fn choose_split(o: &Options, local_mesh: &Mesh, bounds: Bounds, dir: Direction, 
         } else {
             1
         };
-        return match grid.axis_plane(local_axis, o, bottom, rim) {
+        return match pocket.split_plane(local_axis, o, bounds, bottom, rim) {
             Some((plane, balance)) => Ok(Some(SplitChoice { local_axis, world_axis: ax, plane, balance })),
             None => Err(invalid(
                 "split_pull",
@@ -610,7 +575,7 @@ fn choose_split(o: &Options, local_mesh: &Mesh, bounds: Bounds, dir: Direction, 
     }
     let mut best: Option<SplitChoice> = None;
     for local_axis in 0..3 {
-        if let Some((plane, balance)) = grid.axis_plane(local_axis, o, bottom, rim) {
+        if let Some((plane, balance)) = pocket.split_plane(local_axis, o, bounds, bottom, rim) {
             let cand = SplitChoice { local_axis, world_axis: world_axis(local_axis), plane, balance };
             if best.is_none_or(|b| balance + 0.05 < b.balance) {
                 best = Some(cand);
@@ -793,7 +758,7 @@ fn pad_offsets(bounds: Bounds, o: &Options) -> (f64, f64) {
 }
 
 /// One footprint growth grid (runs marked by centre columns and mesh edges, so thin fins count)
-/// that can trace the grown outline at any height band.
+/// that can give the grown outline at any height band.
 struct GrowGrid {
     u0: f64,
     v0: f64,
@@ -821,7 +786,34 @@ impl GrowGrid {
         GrowGrid { u0, v0, cell, nx, ny, runs, near, reach }
     }
 
-    fn loops(&self, w_lo: f64, w_hi: f64) -> Vec<Vec<(f64, f64)>> {
+    fn trace(&self, occupied: &[bool]) -> Vec<Vec<(f64, f64)>> {
+        outline::trace(occupied, self.nx, self.ny, (self.u0, self.v0), self.cell)
+    }
+
+    /// The cells with material in a height band, and the cells all round them.
+    fn near_material(&self, w_lo: f64, w_hi: f64) -> Vec<bool> {
+        let mut near = vec![false; self.nx * self.ny];
+        for (c, runs) in self.runs.iter().enumerate() {
+            if !runs.iter().any(|&(lo, hi)| lo <= w_hi && hi >= w_lo) {
+                continue;
+            }
+            let (i, j) = (c / self.ny, c % self.ny);
+            for x in i.saturating_sub(1)..=(i + 1).min(self.nx - 1) {
+                for y in j.saturating_sub(1)..=(j + 1).min(self.ny - 1) {
+                    near[x * self.ny + y] = true;
+                }
+            }
+        }
+        near
+    }
+
+    /// The cells within the radius of the material in a height band.
+    fn grown(&self, w_lo: f64, w_hi: f64) -> Vec<bool> {
+        self.grown_by(&self.near, self.reach, w_lo, w_hi)
+    }
+
+    /// The cells within `reach` of the material in a height band, `near` being its offsets.
+    fn grown_by(&self, near: &[(i64, i64, f64)], reach: f64, w_lo: f64, w_hi: f64) -> Vec<bool> {
         let cells = self.nx * self.ny;
         // Material columns that can reach this slab band at all (within the largest vertical
         // reach). When they are a minority (a hollow or ring-like shape), stamp out from them;
@@ -831,7 +823,7 @@ impl GrowGrid {
             let r = &self.runs[c];
             if !r.is_empty()
                 && r.iter()
-                    .any(|&(lo, hi)| lo <= w_hi + self.reach && hi >= w_lo - self.reach)
+                    .any(|&(lo, hi)| lo <= w_hi + reach && hi >= w_lo - reach)
             {
                 cand.push(c as u32);
             }
@@ -843,7 +835,7 @@ impl GrowGrid {
                 let i = (c / self.ny) as i64;
                 let j = (c % self.ny) as i64;
                 let r = &self.runs[c];
-                for &(di, dj, h) in &self.near {
+                for &(di, dj, h) in near {
                     if r.iter().any(|&(lo, hi)| lo <= w_hi + h && hi >= w_lo - h) {
                         let x = i + di;
                         let y = j + dj;
@@ -856,7 +848,7 @@ impl GrowGrid {
         } else {
             for i in 0..self.nx as i64 {
                 for j in 0..self.ny as i64 {
-                    let hit = self.near.iter().any(|&(di, dj, h)| {
+                    let hit = near.iter().any(|&(di, dj, h)| {
                         let (x, y) = (i + di, j + dj);
                         x >= 0
                             && y >= 0
@@ -872,7 +864,7 @@ impl GrowGrid {
                 }
             }
         }
-        outline::trace(&occupied, self.nx, self.ny, (self.u0, self.v0), self.cell)
+        occupied
     }
 }
 
@@ -888,53 +880,85 @@ struct RingSlab {
     rings: Vec<(Vec<(f64, f64)>, Option<Vec<(f64, f64)>>)>,
 }
 
-/// Stacked ring slabs for the outline shell: per height band, the outer outline grown by
-/// `clearance + wall` and the inner pocket outline grown by `clearance`. The pocket uses a fine
-/// grid tied to the clearance; the outer wall uses the standard outline grid. Both mark mesh
-/// edges in cells so thin fins are never left out.
-fn ring_slabs(mesh: &Mesh, bounds: Bounds, clearance: f64, wall: f64, count: usize, floor_top: f64, rim: f64) -> Vec<RingSlab> {
-    let inner = GrowGrid::build(mesh, bounds, clearance, inner_cell(&bounds, clearance));
-    let outer = GrowGrid::build(mesh, bounds, clearance + wall, outer_cell(&bounds, clearance, wall));
+/// The height bands of `count` equal ring slabs from the pocket floor to the rim.
+fn slab_bands(count: usize, floor_top: f64, rim: f64) -> Vec<(f64, f64)> {
     let count = count.max(2);
     let dz = (rim - floor_top) / count as f64;
-    let mut slabs = Vec::with_capacity(count);
-    for k in 0..count {
-        let a = floor_top + k as f64 * dz;
-        let b = floor_top + (k + 1) as f64 * dz;
-        let outer_loops = outer.loops(a, b);
-        let inner_loops = inner.loops(a, b);
-        slabs.push(RingSlab { w0: a, w1: b, rings: pair_loops(outer_loops, inner_loops) });
-    }
-    slabs
+    (0..count).map(|k| (floor_top + k as f64 * dz, floor_top + (k + 1) as f64 * dz)).collect()
 }
 
-/// The extent of the assembly's material along `ext_axis` inside the rectangular window
-/// `[a.0, a.1]` on `a_axis` and `[b.0, b.1]` on `b_axis`, found on a fine edge-marked grid.
-fn material_extent(mesh: &Mesh, a_axis: usize, b_axis: usize, ext_axis: usize, a: (f64, f64), b: (f64, f64), cell: f64) -> Option<(f64, f64)> {
+/// Stacked ring slabs for the outline shell: per height band, the outer outline grown by
+/// `clearance + wall` and the pocket's outline grown by `clearance`. The pocket uses a fine
+/// grid tied to the clearance; the outer wall uses the standard outline grid. Both mark mesh
+/// edges in cells so thin fins are never left out.
+///
+/// On a tall rounded shape the pocket can step out between two rings by more than the wall, and
+/// the rings would not touch. So each ring also reaches half a wall past its neighbours' pockets,
+/// which changes nothing where they already meet by that much.
+fn ring_slabs(mesh: &Mesh, bounds: Bounds, clearance: f64, wall: f64, pocket: Pocket) -> Vec<RingSlab> {
+    let outer = GrowGrid::build(mesh, bounds, clearance + wall, outer_cell(&bounds, clearance, wall));
+    let Pocket { bands, loops, .. } = pocket;
+    let join_reach = clearance + 0.5 * wall + outline::LAYER_PAD_CELLS * outer.cell;
+    let join_near = outline::near_offsets(join_reach, outer.cell);
+    let joins: Vec<Vec<bool>> = bands.iter().map(|&(a, b)| outer.grown_by(&join_near, join_reach, a, b)).collect();
+    bands
+        .iter()
+        .zip(loops)
+        .enumerate()
+        .map(|(k, (&(w0, w1), inner))| {
+            let mut occupied = outer.grown(w0, w1);
+            for join in [k.checked_sub(1), Some(k + 1)].into_iter().flatten().filter_map(|n| joins.get(n)) {
+                for (o, &j) in occupied.iter_mut().zip(join) {
+                    *o |= j;
+                }
+            }
+            RingSlab { w0, w1, rings: pair_loops(outer.trace(&occupied), inner) }
+        })
+        .collect()
+}
+
+/// The extent of the assembly's surface along `ext_axis` inside the rectangular window
+/// `[a.0, a.1]` on `a_axis` and `[b.0, b.1]` on `b_axis`: every triangle is cut to the window, so
+/// a flat face seen edge-on counts only where it lies in the window, not at its full width.
+fn material_extent(mesh: &Mesh, a_axis: usize, b_axis: usize, ext_axis: usize, a: (f64, f64), b: (f64, f64)) -> Option<(f64, f64)> {
     if a.1 <= a.0 || b.1 <= b.0 {
         return None;
     }
-    let points: Vec<[f64; 3]> = mesh.points.iter().map(|p| [p[a_axis], p[b_axis], p[ext_axis]]).collect();
-    let pm = Mesh { points, triangles: mesh.triangles.clone(), shift: [0.0; 3] };
-    let mut c = cell;
-    let (na, nb) = loop {
-        let na = (((a.1 - a.0) / c).ceil() as usize).max(1);
-        let nb = (((b.1 - b.0) / c).ceil() as usize).max(1);
-        if (na as f64 * nb as f64) <= 120_000.0 || c >= 5.0 {
-            break (na, nb);
+    let mut extent: Option<(f64, f64)> = None;
+    for t in &mesh.triangles {
+        let mut poly: Vec<[f64; 3]> = t.iter().map(|&i| mesh.points[i]).collect();
+        for (axis, limit, sign) in [(a_axis, a.0, 1.0), (a_axis, a.1, -1.0), (b_axis, b.0, 1.0), (b_axis, b.1, -1.0)] {
+            if poly.iter().all(|p| (p[axis] - limit) * sign >= 0.0) {
+                continue;
+            }
+            poly = clip(&poly, axis, limit, sign);
+            if poly.is_empty() {
+                break;
+            }
         }
-        c *= 1.5;
-    };
-    let runs = outline::material_runs(&pm, a.0, b.0, c, na, nb);
-    let mut lo = f64::INFINITY;
-    let mut hi = f64::NEG_INFINITY;
-    for r in &runs {
-        for &(r0, r1) in r {
-            lo = lo.min(r0);
-            hi = hi.max(r1);
+        for p in &poly {
+            let e = p[ext_axis];
+            extent = Some(extent.map_or((e, e), |(lo, hi)| (lo.min(e), hi.max(e))));
         }
     }
-    lo.is_finite().then_some((lo, hi))
+    extent
+}
+
+/// The part of a convex polygon on one side of an axis-aligned plane.
+fn clip(poly: &[[f64; 3]], axis: usize, limit: f64, sign: f64) -> Vec<[f64; 3]> {
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    for (k, &p) in poly.iter().enumerate() {
+        let q = poly[(k + 1) % poly.len()];
+        let (dp, dq) = ((p[axis] - limit) * sign, (q[axis] - limit) * sign);
+        if dp >= 0.0 {
+            out.push(p);
+        }
+        if (dp >= 0.0) != (dq >= 0.0) {
+            let t = dp / (dp - dq);
+            out.push([0, 1, 2].map(|i| p[i] + (q[i] - p[i]) * t));
+        }
+    }
+    out
 }
 
 fn merge_created(target: &str, reply: &Value) -> Result<(), PluginError> {
@@ -1013,7 +1037,7 @@ fn build_outline_shell(dir: Direction, slabs: &[RingSlab], floor_loops: &[Vec<(f
             continue;
         }
         let z0 = if k == 0 { floor_top - 0.2 } else { s.w0 };
-        let extra = if k + 1 < slabs.len() { 0.2 } else { 0.0 };
+        let extra = if k + 1 < slabs.len() { SLAB_OVERLAP } else { 0.0 };
         let height = s.w1 + extra - z0;
         if height <= 0.01 {
             continue;
@@ -1070,7 +1094,6 @@ fn add_ribs(dir: Direction, shell: &str, bounds: Bounds, o: &Options, local_mesh
     let zt = (rim - 0.2).max(zb + 0.5);
     let half = RIB_THICKNESS / 2.0;
     let w_band = (bounds.min[2], bounds.max[2]);
-    let anchor_cell = 0.25;
     let mut n = 0usize;
     // Each rib sits on the real wall at its own tangential position, measured from the mesh
     // there, so a round or tapered shape gets ribs on its wall instead of floating on the box.
@@ -1085,7 +1108,6 @@ fn add_ribs(dir: Direction, shell: &str, bounds: Bounds, o: &Options, local_mesh
                 normal,
                 w_band,
                 (c - half, c + half),
-                anchor_cell,
             ) else {
                 continue;
             };
@@ -1195,7 +1217,6 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
             (t_hi + pad_in, t_hi + pad_out + pad_depth)
         }
     };
-    let anchor_cell = 0.25;
     if s_local < 2 {
         if height < 2.0 * pad_h + 2.0 {
             return Err(invalid("fit", format!("the shell is only {} mm tall, too short for the split keys and bolt ears (need at least {} mm): thicken the base or use fit: silhouette", plan::round(height), plan::round(2.0 * pad_h + 2.0))));
@@ -1207,19 +1228,19 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
         let mut bolt_w = [bottom, bottom + pad_h];
         // If the rim or base is narrower than the split plane at this height, slide the pad band
         // to a height where the assembly really crosses the plane window.
-        if let Some((zlo, zhi)) = material_extent(mesh, s_axis, t, 2, s_win, (bounds.min[t], bounds.max[t]), anchor_cell) {
-            if material_extent(mesh, s_axis, 2, t, s_win, (key_w[0], key_w[1]), anchor_cell).is_none() {
+        if let Some((zlo, zhi)) = material_extent(mesh, s_axis, t, 2, s_win, (bounds.min[t], bounds.max[t])) {
+            if material_extent(mesh, s_axis, 2, t, s_win, (key_w[0], key_w[1])).is_none() {
                 let top = (zhi + 0.3).min(rim - 0.5).max(bottom + pad_h);
                 let lo = (top - pad_h).max(bottom);
                 key_w = [lo, (lo + pad_h).min(rim - 0.5)];
             }
-            if material_extent(mesh, s_axis, 2, t, s_win, (bolt_w[0], bolt_w[1]), anchor_cell).is_none() {
+            if material_extent(mesh, s_axis, 2, t, s_win, (bolt_w[0], bolt_w[1])).is_none() {
                 let lo = (zlo - 0.3).max(bottom).min(rim - 0.5 - pad_h);
                 bolt_w = [lo, lo + pad_h];
             }
         }
         let zone_span = |w_band: [f64; 2], sign: f64| -> (f64, f64) {
-            let (t_lo, t_hi) = material_extent(mesh, s_axis, 2, t, s_win, (w_band[0], w_band[1]), anchor_cell)
+            let (t_lo, t_hi) = material_extent(mesh, s_axis, 2, t, s_win, (w_band[0], w_band[1]))
                 .unwrap_or((bounds.min[t], bounds.max[t]));
             edge_span(t_lo, t_hi, sign)
         };
@@ -1265,10 +1286,10 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
                 continue;
             }
             let r_axis = 1 - t;
-            let r_ext = material_extent(mesh, 2, t, r_axis, (w0, w1), (bounds.min[t], bounds.max[t]), anchor_cell);
+            let r_ext = material_extent(mesh, 2, t, r_axis, (w0, w1), (bounds.min[t], bounds.max[t]));
             let r_mid = r_ext.map(|(a, b)| (a + b) / 2.0).unwrap_or(bounds.mid(r_axis));
             let r_win = (r_mid - pad_half, r_mid + pad_half);
-            let (t_lo, t_hi) = material_extent(mesh, 2, r_axis, t, (w0, w1), r_win, anchor_cell)
+            let (t_lo, t_hi) = material_extent(mesh, 2, r_axis, t, (w0, w1), r_win)
                 .unwrap_or((bounds.min[t], bounds.max[t]));
             for sign in [-1.0_f64, 1.0_f64] {
                 let (t0, t1) = edge_span(t_lo, t_hi, sign);
@@ -1495,6 +1516,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let oc = outer_cell(&local_bounds, o.clearance, o.shell_wall);
     let ref_safety = (outline::LAYER_PAD_CELLS + 2.5) * oc;
     let mut chosen_split: Option<(SplitChoice, SplitPlan)> = None;
+    let pocket_to = |rim: f64, split: bool| Pocket::build(&local_mesh, local_bounds, o.clearance, o.outline_density.slabs(), floor_top, rim, split);
+    let mut split_pocket: Option<Pocket> = None;
     let (chosen, fit_used, rim): (&'static str, &'static str, f64) = match o.fit {
         Fit::Form => match tight_rim {
             Some(rim) => ("tight", "form", rim),
@@ -1511,7 +1534,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             ));
             ("silhouette", "silhouette", local_bounds.max[2])
         }
-        Fit::Split => match choose_split(o, &local_mesh, local_bounds, dir, bottom, local_bounds.max[2])? {
+        Fit::Split => match choose_split(o, split_pocket.insert(pocket_to(local_bounds.max[2], true)), local_bounds, dir, bottom, local_bounds.max[2])? {
             Some(choice) => {
                 let plan = plan_split(local_bounds, o, dir, choice.world_axis, choice.plane, bottom, local_bounds.max[2], &local_mesh)?;
                 let pct = split_fraction(local_bounds, choice);
@@ -1540,7 +1563,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 ));
                 ("silhouette", "silhouette", local_bounds.max[2])
             } else {
-                match choose_split(o, &local_mesh, local_bounds, dir, bottom, local_bounds.max[2])? {
+                match choose_split(o, split_pocket.insert(pocket_to(local_bounds.max[2], true)), local_bounds, dir, bottom, local_bounds.max[2])? {
                     Some(choice) => match plan_split(local_bounds, o, dir, choice.world_axis, choice.plane, bottom, local_bounds.max[2], &local_mesh) {
                         Ok(plan) => {
                             let pct = split_fraction(local_bounds, choice);
@@ -1617,7 +1640,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let pairs = pair_loops(outer, inner);
         BuildPlan::Silhouette { base, pairs, bottom, floor_top, rim }
     } else {
-        let slabs = ring_slabs(&local_mesh, local_bounds, o.clearance, o.shell_wall, o.outline_density.slabs(), floor_top, rim);
+        let pocket = split_pocket.take().unwrap_or_else(|| pocket_to(rim, false));
+        let slabs = ring_slabs(&local_mesh, local_bounds, o.clearance, o.shell_wall, pocket);
         let floor_loops = grown_shadow_loops(&local_mesh, local_bounds, o.clearance + o.shell_wall + o.foot_margin);
         BuildPlan::Outline { slabs, floor_loops, bottom, floor_top, rim }
     };
@@ -1818,7 +1842,7 @@ mod tests {
     fn ring_slabs_follow_a_box_and_leave_a_pocket() {
         let mesh = crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [30.0, 20.0, 10.0]);
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [30.0, 20.0, 10.0] };
-        let slabs = ring_slabs(&mesh, bounds, 0.3, 3.0, 6, -0.3, 10.0);
+        let slabs = ring_slabs(&mesh, bounds, 0.3, 3.0, Pocket::build(&mesh, bounds, 0.3, 6, -0.3, 10.0, false));
         assert_eq!(slabs.len(), 6);
         for s in &slabs {
             assert!(!s.rings.is_empty());
@@ -1855,7 +1879,7 @@ mod tests {
         let o = Options::read(&json!({})).unwrap();
         let mesh = crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [20.0, 16.0, 10.0]);
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [20.0, 16.0, 10.0] };
-        let choice = choose_split(&o, &mesh, bounds, Direction::TOP, -3.3, 10.0).unwrap().expect("box splits");
+        let choice = choose_split(&o, &Pocket::build(&mesh, bounds, 0.3, 20, -0.3, 10.0, true), bounds, Direction::TOP, -3.3, 10.0).unwrap().expect("box splits");
         assert_eq!(choice.world_axis, 0);
         assert_eq!(choice.local_axis, 0);
         assert!((choice.plane - 10.0).abs() < 0.5, "plane {}", choice.plane);
@@ -1888,7 +1912,7 @@ mod tests {
         let c = crate::mesh::tests::cuboid;
         let mesh = Mesh::merged(&[c([0.0, 0.0, 0.0], [20.0, 20.0, 10.0]), c([19.0, 5.3, 2.0], [40.0, 5.5, 8.0])]);
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [40.0, 20.0, 10.0] };
-        let slabs = ring_slabs(&mesh, bounds, 0.3, 3.0, 10, -0.3, 10.0);
+        let slabs = ring_slabs(&mesh, bounds, 0.3, 3.0, Pocket::build(&mesh, bounds, 0.3, 10, -0.3, 10.0, false));
         let mid = &slabs[5].rings[0];
         let inner_hi = mid.1.as_ref().expect("inner loop").iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
         assert!(inner_hi > 39.5, "pocket misses the fin: reaches only {inner_hi}");
@@ -1940,5 +1964,101 @@ mod tests {
         assert!(gap_max < 1.3, "gap bound {gap_max}");
         let small = Bounds { min: [0.0, 0.0, 0.0], max: [30.0, 20.0, 10.0] };
         assert!(inner_cell(&small, 0.3) < 0.3);
+    }
+
+    /// A closed solid turned about the vertical through the origin, from (radius, height) points.
+    fn turned(profile: &[(f64, f64)], sides: usize) -> Mesh {
+        let ring = |k: usize| k * sides;
+        let mut points = Vec::new();
+        for &(r, w) in profile {
+            for i in 0..sides {
+                let a = std::f64::consts::TAU * i as f64 / sides as f64;
+                points.push([r * a.cos(), r * a.sin(), w]);
+            }
+        }
+        let mut triangles = Vec::new();
+        for k in 0..profile.len() - 1 {
+            for i in 0..sides {
+                let j = (i + 1) % sides;
+                let (a, b, c, d) = (ring(k) + i, ring(k) + j, ring(k + 1) + j, ring(k + 1) + i);
+                triangles.push([a, b, c]);
+                triangles.push([a, c, d]);
+            }
+        }
+        for i in 1..sides - 1 {
+            triangles.push([0, i + 1, i]);
+            let top = ring(profile.len() - 1);
+            triangles.push([top, top + i, top + i + 1]);
+        }
+        Mesh { points, triangles, shift: [0.0; 3] }
+    }
+
+    fn box_of(m: &Mesh) -> Bounds {
+        let mut b = Bounds { min: [f64::INFINITY; 3], max: [f64::NEG_INFINITY; 3] };
+        for p in &m.points {
+            for i in 0..3 {
+                b.min[i] = b.min[i].min(p[i]);
+                b.max[i] = b.max[i].max(p[i]);
+            }
+        }
+        b
+    }
+
+    fn planes(mesh: &Mesh) -> [Option<(f64, f64)>; 3] {
+        let o = Options::read(&json!({})).unwrap();
+        let b = box_of(mesh);
+        let pocket = Pocket::build(mesh, b, o.clearance, o.outline_density.slabs(), b.min[2] - o.clearance, b.max[2], true);
+        [0, 1, 2].map(|axis| pocket.split_plane(axis, &o, b, b.min[2] - 3.3, b.max[2]))
+    }
+
+    #[test]
+    fn a_wall_is_measured_in_the_window_not_across_the_flat_faces() {
+        // A hexagon 140 mm across corners, with a flat step half way up: at y = 50 its slanted
+        // side is at x = 70 - 50 / sqrt(3), however wide its flat faces are.
+        let mesh = turned(&[(70.0, 0.0), (70.0, 20.0), (60.0, 20.0), (60.0, 40.0)], 6);
+        let wall = |y: f64| 70.0 - y / 3f64.sqrt();
+        let (lo, hi) = material_extent(&mesh, 2, 1, 0, (0.0, 40.0), (48.75, 51.25)).unwrap();
+        assert!((hi - wall(48.75)).abs() < 1e-9 && (lo + wall(48.75)).abs() < 1e-9, "{lo}..{hi}");
+        assert!(material_extent(&mesh, 2, 1, 0, (0.0, 40.0), (61.0, 62.0)).is_none());
+    }
+
+    #[test]
+    fn a_large_round_bottomed_pot_splits_down_the_middle() {
+        for d in [100.0, 140.0, 160.0] {
+            let r = d / 2.0;
+            let mut profile: Vec<(f64, f64)> = (1..=24).map(|k| (k as f64 / 24.0 * std::f64::consts::FRAC_PI_2).sin_cos()).map(|(s, c)| (r * s, r - r * c)).collect();
+            profile.push((r, 1.3 * r));
+            let [x, y, _] = planes(&turned(&profile, 72));
+            assert!(x.unwrap().1 < 0.01 && y.unwrap().1 < 0.01, "{d}: {x:?} {y:?}");
+        }
+    }
+
+    #[test]
+    fn a_waist_between_a_foot_and_a_head_never_splits_across() {
+        // The head cannot pass the waist and neither can the foot, wherever the plane is.
+        let [x, y, z] = planes(&turned(&[(14.0, 0.0), (14.0, 8.0), (5.0, 9.0), (5.0, 20.0), (9.0, 21.0), (9.0, 40.0)], 48));
+        assert!(x.is_some() && y.is_some());
+        assert_eq!(z, None);
+        // Widest in the middle: only a plane at the widest part frees both halves.
+        let [_, _, z] = planes(&turned(&[(10.0, 0.0), (20.0, 14.0), (20.0, 18.0), (10.0, 40.0)], 48));
+        let z = z.unwrap().0;
+        assert!((13.0..=20.0).contains(&z), "{z}");
+    }
+
+    #[test]
+    fn rings_of_a_tall_ball_meet_their_neighbours() {
+        // 130 mm across: the lowest rings' pockets step out by 10 mm, three times the wall.
+        let r = 65.0;
+        let profile: Vec<(f64, f64)> = (1..48).map(|k| (k as f64 / 48.0 * std::f64::consts::PI).sin_cos()).map(|(s, c)| (r * s, r - r * c)).collect();
+        let mesh = turned(&profile, 72);
+        let b = box_of(&mesh);
+        let slabs = ring_slabs(&mesh, b, 0.3, 3.0, Pocket::build(&mesh, b, 0.3, 20, b.min[2] - 0.3, b.max[2], false));
+        let reach = |ring: &[(f64, f64)]| ring.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        for pair in slabs.windows(2) {
+            for (ring, next) in [(&pair[0], &pair[1]), (&pair[1], &pair[0])] {
+                let (outer, pocket) = (reach(&ring.rings[0].0), reach(next.rings[0].1.as_ref().unwrap()));
+                assert!(outer > pocket + 1.0, "ring at {}: {outer} against the pocket at {}: {pocket}", ring.w0, next.w0);
+            }
+        }
     }
 }

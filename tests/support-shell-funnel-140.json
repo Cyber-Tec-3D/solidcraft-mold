@@ -1,0 +1,35 @@
+{
+  "entry": "support-shell",
+  "design": "support-shell-funnel-140.sc",
+  "params": {
+    "body": [
+      "Silicone"
+    ],
+    "ribs": "off"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "fit": "form",
+        "ribs": {
+          "count": 0,
+          "mode": "off"
+        },
+        "host_calls": 118,
+        "pieces": [
+          {
+            "name": "Support shell",
+            "volume_mm3": 475981.543,
+            "shells": 1
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 2682981.5430641654
+      }
+    }
+  }
+}

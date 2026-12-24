@@ -1,43 +1,47 @@
 {
   "entry": "support-shell",
-  "design": "support-shell-pawn.sc",
+  "design": "support-shell-pot-150.sc",
   "params": {
     "body": [
       "Silicone"
     ],
     "fit": "split",
-    "split_pull": "Z"
+    "split_pull": "X",
+    "ribs": "off"
   },
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Support shell A and Support shell B round Silicone: two form-fit halves split along Z, with 0.3 mm clearance and a 3 mm wall.",
         "fit": "split",
-        "split_pull": "Z",
-        "split_plane": {
-          "normal": [
-            0.0,
-            0.0,
-            1.0
-          ],
-          "origin": [
-            0.0,
-            0.0,
-            5.359
-          ]
+        "ribs": {
+          "count": 0,
+          "mode": "off"
         },
         "host_calls": 132,
+        "split_pull": "X",
+        "split_plane": {
+          "normal": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "origin": [
+            -0.3,
+            0.0,
+            49.471
+          ]
+        },
         "pieces": [
           {
             "name": "Support shell A",
-            "pull": "-Z",
-            "volume_mm3": 13972.234,
+            "pull": "-X",
+            "volume_mm3": 194182.572,
             "shells": 1
           },
           {
             "name": "Support shell B",
-            "pull": "+Z",
-            "volume_mm3": 17810.792,
+            "pull": "+X",
+            "volume_mm3": 192548.394,
             "shells": 1
           }
         ]
@@ -46,7 +50,7 @@
     "model": {
       "body_count": 3,
       "total": {
-        "volume_mm3": 54529.65303206465
+        "volume_mm3": 2006761.9021270429
       }
     }
   }

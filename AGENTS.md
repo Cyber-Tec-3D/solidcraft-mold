@@ -48,7 +48,8 @@ No host calls, unit tested natively:
   grid for the drop-in / looseness / stable-seat / split-axis checks, fine clearance-tied pocket
   grid, stacked ring slabs and silhouette prisms, anchored split pads, ribs, notches, keys and
   bolt ears; every shell piece checked to be one closed shell with `inspect.measure`; pure
-  helpers unit tested, host calls in `make`). External `tools/support_shell_check.py` runs
+  helpers unit tested, host calls in `make`; the split plane is checked on the pocket's own ring
+  masks, `Pocket`). External `tools/support_shell_check.py` runs
   `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs, not in the
   plugin, so they are not in `runtime.commands`.
 

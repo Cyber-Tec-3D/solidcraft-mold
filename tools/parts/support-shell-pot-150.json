@@ -1,0 +1,11 @@
+{"commands":[
+ {"command":"sketch.create","params":{"name":"A","plane":{"origin":[0,75.0,0],"x_dir":[1,0,0],"y_dir":[0,0,1]}}},
+ {"command":"sketch.line","params":{"points":[[-14.6318,1.4411],[-28.7013,5.709],[-41.6678,12.6398],[-53.033,21.967],[-62.3602,33.3322],[-69.291,46.2987],[-73.5589,60.3682],[-75.0,75.0],[-75.0,97.5],[75.0,97.5],[75.0,75.0],[73.5589,60.3682],[69.291,46.2987],[62.3602,33.3322],[53.033,21.967],[41.6678,12.6398],[28.7013,5.709],[14.6318,1.4411]],"closed":true}},
+ {"command":"sketch.finish","params":{}},
+ {"command":"solid.extrude","params":{"sketch":"A","distance":150.0,"body_name":"Silicone"}},
+ {"command":"sketch.create","params":{"name":"B","plane":{"origin":[-75.0,0,0],"x_dir":[0,1,0],"y_dir":[0,0,1]}}},
+ {"command":"sketch.line","params":{"points":[[-14.6318,1.4411],[-28.7013,5.709],[-41.6678,12.6398],[-53.033,21.967],[-62.3602,33.3322],[-69.291,46.2987],[-73.5589,60.3682],[-75.0,75.0],[-75.0,97.5],[75.0,97.5],[75.0,75.0],[73.5589,60.3682],[69.291,46.2987],[62.3602,33.3322],[53.033,21.967],[41.6678,12.6398],[28.7013,5.709],[14.6318,1.4411]],"closed":true}},
+ {"command":"sketch.finish","params":{}},
+ {"command":"solid.extrude","params":{"sketch":"B","distance":150.0,"body_name":"Other"}},
+ {"command":"solid.combine","params":{"target":"Silicone","tools":["Other"],"operation":"intersect"}}
+]}

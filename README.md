@@ -428,9 +428,8 @@ without force.
   top stays open. **Silhouette** is a one-piece straight-walled cradle from the largest outline
   across the height, for shapes that lock a tight pocket (it holds the widest part and leaves
   space around narrower parts). **Split** makes two form-fit halves that pull apart along X, Y
-  or Z: the plane is chosen at the most balanced flat position where every slice of the solid
-  outer shape stays within the clearance as each half slides off, so it can sit off-centre
-  where that is what lets a tapered or rounded shape release (for example near the wide base of
+  or Z: the plane is chosen at the most balanced flat position from which each half's pocket
+  misses all the silicone it slides past, so it can sit off-centre where that is what lets a tapered or rounded shape release (for example near the wide base of
   a wedge or sweep corner); the halves are joined with registration keys and bolt ears along the
   seam, and the reply gives the split plane. **Automatic** tries Tight, falls back to
   Silhouette, and escalates to Split when the silhouette would be too loose (its narrowest slice

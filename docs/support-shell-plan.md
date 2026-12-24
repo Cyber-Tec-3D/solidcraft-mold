@@ -78,7 +78,7 @@ loose slice). From that grid:
   `stable_seat: false` and notes that a rounded or narrow bottom can rock or sit tilted in
   straight walls. A flat block, pawn, cup and thin-fin body pass; the rounded ball and lying tube
   fixtures are flagged.
-- **Split release**: a finer filled-voxel solid hull (same outer shape, holes closed; about
+- **Split release** (replaced for #69, see "After the merge" below): a finer filled-voxel solid hull (same outer shape, holes closed; about
   span/240 across, clamped 0.22-0.60 mm) is cut into slices along each local axis; a flat split
   plane works when every occupied cell in every slice stays within the plane slice grown by the
   pocket clearance plus 0.02 mm and a fifth of the voxel diagonal (including the slice
@@ -170,7 +170,10 @@ Plugin cases (21 in `tests/support-shell-*.json` on fourteen cleaned silicone fi
 | `support-shell-pawn-auto` | auto escalates to split along X (silhouette only 13% full), halves and pulls |
 | `support-shell-pawn-silhouette` | explicit silhouette one-piece on a locking shape |
 | `support-shell-pawn-form-refused` | `form` refuses the lock before editing with the fix |
-| `support-shell-pawn-split-z` | horizontal split along Z near the base (20.3% along Z), halves and pulls |
+| `support-shell-pawn-split-z-refused` | the pawn's waist holds its head along Z, so that split is refused (it used to be made, and could not come apart) |
+| `support-shell-hexagon-100` | hexagonal block with default ribs: 12 ribs on the slanted walls, one shell |
+| `support-shell-pot-150-split` | large four-sided pot with a rounded bottom splits along X down the middle (round pots of 100 to 160 mm are a unit test; the host needs minutes for one) |
+| `support-shell-funnel-140` | tall four-sided funnel without ribs: every ring of the wall meets the next |
 | `support-shell-sweep-loft` | smoothed/lofted sweep-corner silicone splits along Z at 50% (regression: old check refused it) |
 | `support-shell-raw-sweep` | auto escalates on the stacked-outline raw sweep corner body to split along Z at 15.1% near the base (clean release; the old +Y plane was refused after the rub fix) |
 | `support-shell-tilted-split-refused` | a tilted box with no flat X/Y/Z plane within clearance is refused early |
@@ -297,6 +300,27 @@ The technical points on the plan and the thin-fin note were folded into the impl
    base is chosen instead; both halves slide off without touching the silicone. The Dust+Corner
    `Silicone` still splits along Z at 15.1% (checked clean), so the tighter check did not cost
    that body its split.
+
+## After the merge (#69)
+
+1. **Ribs and pads on any outline.** `material_extent` read the mesh on a grid, and a flat top,
+   bottom or step seen edge-on marked its cells with each triangle's full width, so on a hexagon,
+   octagon, trapezoid or turned square the rib stood at a far corner instead of at the wall. It
+   now cuts every triangle to the rib's (or pad's) window and takes the extent of what is left,
+   which is exact and needs no grid.
+2. **Split release on the real pocket.** The separate release grid compared each slice only with
+   the slice at the split plane, within a tolerance that could be smaller than one of its cells:
+   pots from 140 to 150 mm up were refused, and the pawn's Z split was made although its head
+   cannot pass its waist. `Pocket` now keeps the ring masks the pocket is built from, and a plane
+   works when each half's wall misses all the silicone it passes on its way out (with one cell to
+   spare for the outline's simplification). The release grid is gone. The raw sweep's Z plane
+   moved from 15.1% to the more balanced place the old check refused.
+3. **Rings that did not touch.** The 20 rings of a tall body are thick (6.5 mm on a 130 mm ball),
+   and on a shallow slope the pocket steps out between two rings by more than the wall, leaving
+   an open gap that only ribs or pads bridged. Each ring now also reaches half a wall past its
+   neighbours' pockets; where rings already meet by that much nothing changes.
+4. **Checker.** `tools/support_shell_check.py` slides both halves of every split case off along
+   their pull, 1 to 45 mm, and requires no contact with the silicone.
 
 ## Changes from the pre-implementation draft
 

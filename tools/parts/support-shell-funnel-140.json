@@ -1,0 +1,11 @@
+{"commands":[
+ {"command":"sketch.create","params":{"name":"A","plane":{"origin":[0,70,0],"x_dir":[1,0,0],"y_dir":[0,0,1]}}},
+ {"command":"sketch.line","params":{"points":[[-15,0],[15,0],[70,30],[70,130],[-70,130],[-70,30]],"closed":true}},
+ {"command":"sketch.finish","params":{}},
+ {"command":"solid.extrude","params":{"sketch":"A","distance":140,"body_name":"Silicone"}},
+ {"command":"sketch.create","params":{"name":"B","plane":{"origin":[-70,0,0],"x_dir":[0,1,0],"y_dir":[0,0,1]}}},
+ {"command":"sketch.line","params":{"points":[[-15,0],[15,0],[70,30],[70,130],[-70,130],[-70,30]],"closed":true}},
+ {"command":"sketch.finish","params":{}},
+ {"command":"solid.extrude","params":{"sketch":"B","distance":140,"body_name":"Other"}},
+ {"command":"solid.combine","params":{"target":"Silicone","tools":["Other"],"operation":"intersect"}}
+]}
