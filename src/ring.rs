@@ -18,6 +18,8 @@ pub const MAX_PROBES: usize = 250;
 pub const MAX_SCORED: usize = 8;
 /// The most ring points scored in the second look, when none of the first passes.
 pub const MAX_RESCORED: usize = 10;
+/// How many of those are the ones most open into silicone in all, whichever piece it is.
+const MOST_OPEN: usize = 2;
 /// The least share of a hole's bottom disc that must be open into silicone, in percent.
 pub const MIN_OPEN_PERCENT: usize = 25;
 /// How close to the exposed plane a column top must be to count as the exposed face.
@@ -264,9 +266,43 @@ pub fn open_enough(count: usize, total: usize) -> bool {
     total > 0 && count * 100 >= MIN_OPEN_PERCENT * total
 }
 
-/// Picks the best scored candidate: highest integer open count, then nearest the part's middle,
-/// then lexicographically by (u, v).
-pub fn pick_best(scored: &[((f64, f64), usize)], middle: (f64, f64)) -> Option<((f64, f64), usize)> {
+/// How many of a hole's [`disc_samples`] open into silicone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Opening {
+    /// Into the piece the hole is meant for; all of it when the silicone is in one piece.
+    pub wanted: usize,
+    /// Into silicone at all.
+    pub all: usize,
+}
+
+impl Opening {
+    /// Enough of the hole opens into the piece it is meant for ([`open_enough`]).
+    pub fn is_wanted(self) -> bool {
+        open_enough(self.wanted, DISC_SAMPLES)
+    }
+
+    /// Enough of the hole opens into silicone, whichever piece it is.
+    pub fn is_enough(self) -> bool {
+        open_enough(self.all, DISC_SAMPLES)
+    }
+
+    /// The order places are preferred in, the best highest: enough into the piece the hole is meant
+    /// for, then enough into silicone in all, each by how much opens into that piece; last the rest,
+    /// by how much is open at all.
+    fn rank(self) -> (u8, usize, usize) {
+        if self.is_wanted() {
+            (2, self.wanted, 0)
+        } else if self.is_enough() {
+            (1, self.wanted, self.all)
+        } else {
+            (0, self.all, self.wanted)
+        }
+    }
+}
+
+/// Picks the best scored candidate: the highest score, then nearest the part's middle, then
+/// lexicographically by (u, v).
+pub fn pick_best<K: Ord + Copy>(scored: &[((f64, f64), K)], middle: (f64, f64)) -> Option<((f64, f64), K)> {
     scored.iter().copied().min_by(|a, b| {
         b.1.cmp(&a.1)
             .then(dist_key(a.0, middle).total_cmp(&dist_key(b.0, middle)))
@@ -275,12 +311,12 @@ pub fn pick_best(scored: &[((f64, f64), usize)], middle: (f64, f64)) -> Option<(
     })
 }
 
-/// The best `most` of the points not scored yet, by `estimate` (how many of the hole's samples should
-/// open into silicone): the highest first, and among equals the order they came in.
-pub fn ranked(points: &[(f64, f64)], estimate: impl Fn((f64, f64)) -> usize, most: usize) -> Vec<(f64, f64)> {
-    let mut by: Vec<(usize, (f64, f64))> = points.iter().map(|&p| (estimate(p), p)).collect();
-    by.sort_by_key(|&(open, _)| std::cmp::Reverse(open));
-    by.into_iter().take(most).map(|(_, p)| p).collect()
+/// The best `most` of the scored `points` by `rank`: the highest first, and among equals the order
+/// they came in.
+pub fn ranked<S: Copy, K: Ord>(points: &[((f64, f64), S)], rank: impl Fn(S) -> K, most: usize) -> Vec<(f64, f64)> {
+    let mut by: Vec<&((f64, f64), S)> = points.iter().collect();
+    by.sort_by_key(|&&(_, score)| std::cmp::Reverse(rank(score)));
+    by.into_iter().take(most).map(|&(p, _)| p).collect()
 }
 
 /// Where a capped side's pour hole is looked for.
@@ -293,26 +329,39 @@ pub struct PourSearch<'a> {
     pub middle: (f64, f64),
 }
 
-/// Looks for the pour hole and gives the best point found with how many of its [`disc_samples`] are
-/// open, which may be too few ([`open_enough`]); `None` when no point tried is open at all.
+/// Looks for the pour hole and gives the best point found with how it opens, which may be too little
+/// ([`Opening::is_enough`]); `None` when no point tried is open at all.
 ///
 /// The first points are probed and the [`MAX_SCORED`] nearest the middle that are open are scored.
-/// When none of those `allowed` passes, the [`MAX_RESCORED`] other points that should be the most
-/// open by `estimate` are scored too. `open` asks the host which of up to 250 points are in the
-/// silicone: it is called twice or three times when a point passes.
+/// When none of those `allowed` opens enough into the piece it is meant for, the [`MAX_RESCORED`]
+/// other points that should be the best by `estimate` are scored too, the last of them those that
+/// should be the most open in all, so that a hole with room somewhere is found. `open` asks the host which of
+/// up to 250 points are in the silicone, and `wanted` says which are in that piece: `open` is called
+/// twice or three times when a point passes.
 pub fn find_pour<E>(
     search: &PourSearch,
     allowed: impl Fn((f64, f64)) -> bool,
-    estimate: impl Fn((f64, f64)) -> usize,
+    estimate: impl Fn((f64, f64)) -> Opening,
     open: impl Fn(&[(f64, f64)]) -> Result<Vec<bool>, E>,
-) -> Result<Option<((f64, f64), usize)>, E> {
+    wanted: impl Fn((f64, f64)) -> bool,
+) -> Result<Option<((f64, f64), Opening)>, E> {
     let samples = disc_samples(search.radius);
     // The points open at their centre (the first sample), each with its open samples.
-    let score = |points: &[(f64, f64)]| -> Result<Vec<((f64, f64), usize)>, E> {
+    let score = |points: &[(f64, f64)]| -> Result<Vec<((f64, f64), Opening)>, E> {
         let probes: Vec<(f64, f64)> = points.iter().flat_map(|p| samples.iter().map(move |s| (p.0 + s.0, p.1 + s.1))).collect();
         let inside = open(&probes)?;
-        let scored = points.iter().zip(inside.chunks(samples.len()));
-        Ok(scored.filter(|(_, discs)| discs[0]).map(|(&p, discs)| (p, discs.iter().filter(|&&x| x).count())).collect())
+        let scored = points.iter().zip(probes.chunks(samples.len()).zip(inside.chunks(samples.len())));
+        Ok(scored
+            .filter(|(_, (_, inside))| inside[0])
+            .map(|(&p, (disc, inside))| {
+                let open: Vec<(f64, f64)> = disc.iter().zip(inside).filter_map(|(&q, &x)| x.then_some(q)).collect();
+                (p, Opening { wanted: open.iter().filter(|&&q| wanted(q)).count(), all: open.len() })
+            })
+            .collect())
+    };
+    let best_of = |scored: &[((f64, f64), Opening)]| {
+        let by: Vec<_> = scored.iter().map(|&(p, open)| (p, (open.rank(), open))).collect();
+        pick_best(&by, search.middle).map(|(p, (_, open))| (p, open))
     };
     let probes = take_probes(search.first, |_| true);
     let inside = open(&probes)?;
@@ -322,18 +371,21 @@ pub fn find_pour<E>(
     if !near.is_empty() {
         let mut scored = score(&near)?;
         scored.retain(|&(p, _)| allowed(p));
-        best = pick_best(&scored, search.middle);
-        if best.is_some_and(|(_, count)| open_enough(count, samples.len())) {
+        best = best_of(&scored);
+        if best.is_some_and(|(_, open)| open.is_wanted()) {
             return Ok(best);
         }
     }
     tried.extend(near.into_iter().map(|p| (p, true)));
     let rest: Vec<(f64, f64)> = search.fits.iter().copied().filter(|&p| allowed(p) && !tried.iter().any(|t| t.0 == p)).collect();
-    let again = ranked(&rest, estimate, MAX_RESCORED);
+    let rest: Vec<((f64, f64), Opening)> = rest.into_iter().map(|p| (p, estimate(p))).collect();
+    let mut again = ranked(&rest, Opening::rank, MAX_RESCORED - MOST_OPEN);
+    let left: Vec<((f64, f64), Opening)> = rest.into_iter().filter(|(p, _)| !again.contains(p)).collect();
+    again.extend(ranked(&left, |open| open.all, MOST_OPEN));
     if !again.is_empty() {
         let mut scored = score(&again)?;
         scored.extend(best);
-        best = pick_best(&scored, search.middle);
+        best = best_of(&scored);
     }
     Ok(best)
 }
@@ -467,6 +519,22 @@ impl Regions {
         out
     }
 
+    /// The region a capped side's automatic pour hole is meant for: the one round the part, however
+    /// much silicone is inside it. Only where nothing tells which that is, the region of the largest
+    /// piece a hole can reach, given the volume and region of each where known.
+    pub fn main(&self, placed: Option<&[(f64, usize)]>) -> Option<usize> {
+        let mut outer = (0..self.count()).filter(|&k| self.encloses[k] > 0.0);
+        if let (Some(k), None) = (outer.next(), outer.next()) {
+            return Some(k);
+        }
+        placed?.iter().filter(|&&(_, k)| self.at_face[k]).max_by(|a, b| a.0.total_cmp(&b.0)).map(|&(_, k)| k)
+    }
+
+    /// Whether a region is a closed hollow of the part, which no hole reaches.
+    pub fn closed(&self, region: usize) -> bool {
+        !self.at_face[region] && self.encloses[region] <= 0.0
+    }
+
     pub fn count(&self) -> usize {
         self.boxes.len()
     }
@@ -505,6 +573,13 @@ impl Regions {
         }
         out.into_iter().collect()
     }
+}
+
+/// How far from the part there can be silicone under a hole: at its middle, and beside that.
+#[derive(Clone, Copy)]
+pub struct Reach {
+    pub middle: f64,
+    pub beside: f64,
 }
 
 /// Finds the region a point is in: the part's triangles sorted into square cells across (u, v).
@@ -604,16 +679,21 @@ impl<'a> RegionMap<'a> {
     }
 
     /// Which regions a hole of `radius` at `at` opens into, asked at each of `heights`: the one its
-    /// middle is in, and any that takes the least share of it ([`open_enough`]). `silicone` says
-    /// whether there can be silicone at a point at all.
-    pub fn opened(&self, at: (f64, f64), radius: f64, heights: &[f64], reach: f64, silicone: impl Fn([f64; 3]) -> bool) -> Vec<bool> {
+    /// middle is in, the one that takes the most of it, and any that takes the least share of it
+    /// ([`open_enough`]). `silicone` says whether there can be silicone at a point at all.
+    pub fn opened(&self, at: (f64, f64), radius: f64, heights: &[f64], reach: Reach, silicone: impl Fn([f64; 3]) -> bool) -> Vec<bool> {
         let samples = disc_samples(radius);
         let mut out = vec![false; self.regions.count()];
         for &w in heights {
-            let found: Vec<Option<usize>> =
-                samples.iter().map(|s| [at.0 + s.0, at.1 + s.1, w]).map(|p| if silicone(p) { self.at(p, reach) } else { None }).collect();
+            let region = |s: (f64, f64), reach: f64| Some([at.0 + s.0, at.1 + s.1, w]).filter(|&p| silicone(p)).and_then(|p| self.at(p, reach));
+            let mut count = vec![0; out.len()];
+            for k in samples.iter().filter_map(|&s| region(s, reach.beside)) {
+                count[k] += 1;
+            }
+            let most = count.iter().copied().max().unwrap_or(0).max(1);
+            let middle = region((0.0, 0.0), reach.middle);
             for (k, open) in out.iter_mut().enumerate() {
-                *open |= found[0] == Some(k) || open_enough(found.iter().filter(|&&f| f == Some(k)).count(), found.len());
+                *open |= middle == Some(k) || count[k] == most || open_enough(count[k], samples.len());
             }
         }
         out
@@ -758,7 +838,7 @@ mod tests {
         assert_eq!(pick_best(&scored, middle), Some(((15.0, 22.5), 13)));
         let tied = [((1.0, 0.0), 10), ((-1.0, 0.0), 10)];
         assert_eq!(pick_best(&tied, (0.0, 0.0)), Some(((-1.0, 0.0), 10)));
-        assert!(pick_best(&[], middle).is_none());
+        assert!(pick_best::<usize>(&[], middle).is_none());
         assert!(!open_enough(6, 25));
         assert!(open_enough(7, 25));
         assert!(!open_enough(0, 0));
@@ -779,7 +859,8 @@ mod tests {
         let sv = Survey::new(&part, bounds, 20);
         let points = ring_candidates(&sv, &sv.tops(), &columns, 10.0, 4.0);
         assert!(points[..MAX_SCORED].iter().all(|&p| share(p) == 20));
-        let best = ranked(&points, share, 1)[0];
+        let scored: Vec<_> = points.iter().map(|&p| (p, share(p))).collect();
+        let best = ranked(&scored, |x| x, 1)[0];
         assert_eq!((share(best), share((14.25, 21.4))), (28, 20));
     }
 
@@ -813,9 +894,57 @@ mod tests {
             Ok(points.iter().map(|&p| inside(p)).collect())
         };
         let samples = disc_samples(5.0);
-        let estimate = |p: (f64, f64)| samples.iter().filter(|s| inside((p.0 + s.0, p.1 + s.1))).count();
+        let estimate = |p: (f64, f64)| {
+            let all = samples.iter().filter(|s| inside((p.0 + s.0, p.1 + s.1))).count();
+            Opening { wanted: all, all }
+        };
         let search = PourSearch { first, fits, radius: 5.0, middle: (0.0, 0.0) };
-        (find_pour(&search, allowed, estimate, open).unwrap(), calls.into_inner())
+        let found = find_pour(&search, allowed, estimate, open, |_| true).unwrap();
+        (found.map(|(p, open)| (p, open.all)), calls.into_inner())
+    }
+
+    #[test]
+    fn a_pour_hole_goes_where_enough_opens_into_the_piece_it_is_meant_for() {
+        // Along u: each place with how many of its samples are in the piece meant and in the other.
+        // The samples are the disc's; the first is its middle.
+        let search = |first: &[(usize, usize)], more: &[(usize, usize)], wrong: usize| {
+            let all: Vec<(usize, usize)> = first.iter().chain(more).copied().collect();
+            let at: Vec<(f64, f64)> = (0..all.len()).map(|i| (100.0 * i as f64, 0.0)).collect();
+            let samples = disc_samples(5.0);
+            let which = |p: (f64, f64)| {
+                let i = (p.0 / 100.0).round();
+                let k = samples.iter().position(|s| (i * 100.0 + s.0 - p.0).hypot(s.1 - p.1) < 1e-6).unwrap();
+                (all[i as usize], k)
+            };
+            let calls = std::cell::Cell::new(0);
+            let open = |points: &[(f64, f64)]| -> Result<Vec<bool>, ()> {
+                calls.set(calls.get() + 1);
+                Ok(points.iter().map(|&p| which(p)).map(|((a, b), k)| k < a + b).collect())
+            };
+            // The first `wrong` of the further places look better to the estimate than they are.
+            let estimate = |p: (f64, f64)| {
+                let i = (p.0 / 100.0).round() as usize;
+                if (first.len()..first.len() + wrong).contains(&i) { Opening { wanted: 7, all: 7 } } else { Opening { wanted: all[i].0, all: all[i].0 + all[i].1 } }
+            };
+            let look = PourSearch { first: &at[..first.len()], fits: &at, radius: 5.0, middle: (0.0, 0.0) };
+            let found = find_pour(&look, |_| true, estimate, open, |p| {
+                let ((a, _), k) = which(p);
+                k < a
+            });
+            let (p, open) = found.unwrap().unwrap();
+            ((p.0 / 100.0).round() as usize, open.is_enough(), calls.get())
+        };
+        // Enough into the piece meant comes before more silicone in all.
+        assert_eq!(search(&[(6, 19), (7, 0)], &[], 0), (1, true, 2));
+        assert_eq!(search(&[(6, 19)], &[(8, 0)], 0), (1, true, 3));
+        // With no such place, any that opens enough in all, the most into the piece meant first.
+        assert_eq!(search(&[(6, 0), (5, 10)], &[(3, 22), (6, 1)], 0), (3, true, 3));
+        assert_eq!(search(&[(5, 10), (5, 0)], &[], 0), (0, true, 2));
+        assert_eq!(search(&[(6, 0)], &[(0, 9)], 0), (1, true, 3));
+        // Also when the estimate is wrong about all the places it likes best.
+        assert_eq!(search(&[(6, 0)], &[&[(2, 0); 12][..], &[(0, 25)]].concat(), 12), (13, true, 3));
+        // Only when no place opens enough in all is there none; the most open is given.
+        assert_eq!(search(&[(4, 0), (3, 3)], &[(5, 0)], 0), (1, false, 3));
     }
 
     #[test]
@@ -951,6 +1080,17 @@ mod tests {
         // A wide thin-walled tray can hold more silicone than there is round it.
         let tray = Regions::new(&pocketed([1.0; 2], [39.0; 2], 11.0), Some((2, 1.0)));
         assert_eq!(tray.of_volumes(&[9_000.0, 14_000.0]), None);
+        // The holes are for the piece round the part, also when more silicone is inside it, and when
+        // it isn't known which piece is where.
+        let round = (0..2).find(|&k| tray.encloses[k] > 0.0).unwrap();
+        assert_eq!(tray.main(Some(&[(9_000.0, round), (14_000.0, 1 - round)])), Some(round));
+        assert_eq!(tray.main(None), Some(round));
+        // Only when nothing tells which is round the part is it the largest that a hole can reach.
+        let unsure = Regions { of: Vec::new(), boxes: tray.boxes, encloses: vec![1.0; 2], at_face: vec![true; 2] };
+        assert_eq!(unsure.main(Some(&[(9_000.0, 0), (14_000.0, 1)])), Some(1));
+        assert_eq!(unsure.main(None), None);
+        let unsure = Regions { at_face: vec![true, false], ..unsure };
+        assert_eq!(unsure.main(Some(&[(9_000.0, 0), (14_000.0, 1)])), Some(0));
     }
 
     #[test]
@@ -965,6 +1105,8 @@ mod tests {
         let hollow = Mesh::merged(&[cuboid([0.0; 3], [12.0; 3]), inside]);
         assert_eq!(Regions::new(&hollow, None).at_face, [false, false]);
         assert_eq!(Regions::new(&hollow, Some((2, 1.0))).at_face, [true, false]);
+        let closed = |exposed| [0, 1].map(|k| Regions::new(&hollow, exposed).closed(k));
+        assert_eq!((closed(None), closed(Some((2, 1.0)))), ([false, true], [false, true]));
         assert_eq!(Regions::new(&hollow, None).of_volumes(&[27.0, 5_000.0]), Some(vec![1, 0]));
     }
 
@@ -977,7 +1119,7 @@ mod tests {
         let off_part = |p: [f64; 3]| columns.runs(p[0], p[1]).iter().all(|r| p[2] > r.1);
         let (outside, pocket) = (map.at([20.0, -3.0, 11.75], 5.0).unwrap(), map.at([14.0, 14.0, 11.75], 20.0).unwrap());
         let open = |u: f64, radius: f64| {
-            let got = map.opened((u, 14.0), radius, &[11.75], f64::INFINITY, off_part);
+            let got = map.opened((u, 14.0), radius, &[11.75], Reach { middle: f64::INFINITY, beside: f64::INFINITY }, off_part);
             (got[outside], got[pocket])
         };
         assert_eq!(open(-2.5, 1.5), (true, false));
@@ -985,6 +1127,15 @@ mod tests {
         // Only a sliver of the hole beside the wall reaches the pocket behind it; a wide one takes both.
         assert_eq!(open(-2.5, 5.0), (true, false));
         assert_eq!(open(1.0, 5.0), (true, true));
+        // Silicone that is only a skin on the walls: the middle is in the pocket's, and more of the
+        // hole, though under the least share, is outside.
+        let skin = |p: [f64; 3]| off_part(p) && (p[0] < 0.0 || (p[0] - 2.5).hypot(p[1] - 14.0) < 1.0);
+        let got = map.opened((2.5, 14.0), 5.0, &[11.75], Reach { middle: f64::INFINITY, beside: f64::INFINITY }, skin);
+        assert_eq!((got[outside], got[pocket]), (true, true));
+        // The middle counts however far the part is; what is past the layer there is mold.
+        let got = map.opened((14.0, 14.0), 5.0, &[11.75], Reach { middle: f64::INFINITY, beside: 3.0 }, off_part);
+        assert_eq!((got[outside], got[pocket]), (false, true));
+        assert_eq!(map.opened((14.0, 14.0), 5.0, &[11.75], Reach { middle: 3.0, beside: 3.0 }, off_part), [false, false]);
     }
 
     #[test]

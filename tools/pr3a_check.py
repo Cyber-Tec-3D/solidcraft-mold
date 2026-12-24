@@ -82,6 +82,8 @@ ANALYTIC_PART_VOLUMES: dict[str, float] = {
     "Cube": 5.0 * 5.0 * 5.0,
     "Drilled block": 40.0 * 40.0 * 12.0 - math.pi * 2.0 * 2.0 * 12.0,
     "Pocket block": 40.0 * 40.0 * 12.0 - math.pi * 6.0 * 6.0 * 6.0,
+    "Thin tray": 100.0 * 100.0 * 30.0 - 97.0 * 97.0 * 28.5,
+    "Post tray": 100.0 * 100.0 * 14.0 - 97.0 * 97.0 * 10.0 + math.pi * 4.0 * 4.0 * 8.0,
     "Disc": math.pi * 15.0 * 15.0 * 10.0,
     "Stepped": 60.0 * 40.0 * 10.0 + 10.0 * 10.0 * 6.0,
     "Split": 60.0 * 40.0 * 10.0 + 10.0 * 36.0 * 6.0,
@@ -112,8 +114,11 @@ class CaseSpec:
     face_adjacent_uvs: tuple[tuple[float, float], ...] = ()
     allow_tight_unchecked: bool = False
     expect_split_silicone: bool = False
-    # A round hollow (u, v, radius) in the exposed face that the pour hole and vents must keep out of.
-    hollow: tuple[float, float, float] | None = None
+    # A hollow in the exposed face, round (u, v, radius) or square (u0, v0, u1, v1), that the pour
+    # hole and vents must keep out of.
+    hollow: tuple[float, ...] | None = None
+    # The same, but the vents alone: the pour hole is over the hollow's rim.
+    hollow_vents: tuple[float, ...] | None = None
     expect_keys_count: int | None = None
     require_key_index: int | None = None
     missing_key_index: int | None = None
@@ -209,11 +214,16 @@ CASES: tuple[CaseSpec, ...] = (
     ),
     CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
     CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-pour", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
-    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-inside", "sm12", "Cup", expected_vents=1, expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-inside", "sm12", "Cup", expected_vents=2, expect_split_silicone=True),
     CaseSpec("silicone-mold-block-blind-pocket-exposed-top-floor", "sm12", "Pocket block", expected_vents=2, expect_split_silicone=True, hollow=(20.0, 20.0, 6.0)),
+    CaseSpec("silicone-mold-thin-tray-exposed-top-floor-prism", "sm12", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
+    CaseSpec("silicone-mold-thin-tray-exposed-top-floor-pour-20", "sm12", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow_vents=(1.5, 1.5, 98.5, 98.5)),
+    CaseSpec("silicone-mold-thin-tray-exposed-top-floor-picked-astride", "sm12", "Thin tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
+    CaseSpec("silicone-mold-thin-tray-with-post-exposed-top-floor", "sm12", "Post tray", expected_vents=2, expect_split_silicone=True, hollow=(1.5, 1.5, 98.5, 98.5)),
     # SM-14: hollow cup disconnected silicone
     CaseSpec("silicone-mold-cup-exposed-floor", "sm14", "Cup", expect_split_silicone=True),
     CaseSpec("silicone-mold-cup-exposed-floor-outline", "sm14", "Cup", expect_split_silicone=True),
+    CaseSpec("silicone-mold-cup-exposed-floor-open-top", "sm14", "Cup", expect_split_silicone=True),
     # SM-15: key-aware support offset
     CaseSpec(
         "silicone-mold-support-offset-keys-build",
@@ -1214,8 +1224,9 @@ def check_sm12(
                 res.failures.append(
                     f"vent[{i}] ({vu:.3f}, {vv:.3f}) probe plane: Silicone={v_sil[i]}, {spec.part}={v_part[i]}"
                 )
-            if spec.hollow is not None:
-                res.failures.extend(check_outside_hollow(spec.hollow, [(0.0, 0.0)], (vu, vv), [v_sil[i] == "inside"], f"vent[{i}]"))
+            hollow = spec.hollow or spec.hollow_vents
+            if hollow is not None:
+                res.failures.extend(check_outside_hollow(hollow, [(0.0, 0.0)], (vu, vv), [v_sil[i] == "inside"], f"vent[{i}]"))
             if v_top[i] != "outside" or v_bot[i] != "outside":
                 res.failures.append(
                     f"vent[{i}] ({vu:.3f}, {vv:.3f}) mid-floor blocked: top={v_top[i]}, bottom={v_bot[i]}"
@@ -1224,14 +1235,17 @@ def check_sm12(
 
 
 def check_outside_hollow(
-    hollow: tuple[float, float, float],
+    hollow: tuple[float, ...],
     offsets: list[tuple[float, float]],
     at: tuple[float, float],
     in_silicone: list[bool],
     what: str,
 ) -> list[str]:
     """A hole's middle, and enough of its samples that are in silicone, must be outside the hollow."""
-    outside = [math.hypot(at[0] + du - hollow[0], at[1] + dv - hollow[1]) > hollow[2] for du, dv in offsets]
+    if len(hollow) == 3:
+        outside = [math.hypot(at[0] + du - hollow[0], at[1] + dv - hollow[1]) > hollow[2] for du, dv in offsets]
+    else:
+        outside = [not (hollow[0] <= at[0] + du <= hollow[2] and hollow[1] <= at[1] + dv <= hollow[3]) for du, dv in offsets]
     if not outside[0]:
         return [f"{what} at ({at[0]:.3f}, {at[1]:.3f}) is in the part's hollow {hollow}"]
     count = sum(1 for out, ok in zip(outside, in_silicone) if out and ok)

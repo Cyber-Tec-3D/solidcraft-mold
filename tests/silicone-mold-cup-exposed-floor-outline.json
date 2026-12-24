@@ -21,7 +21,7 @@
           "fused": true
         },
         "notes": [
-          "the silicone was cut into 2 separate pieces (26.3 ml split off): the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core; the 26.3 ml piece has no pour hole and no vent: set Pour from to Bottom (-Z), then pick points over it for Pour spout at and Vents at, or, to fill every piece, set Exposed face to Bottom (-Z) and turn Base / floor over the exposed face off"
+          "the silicone was cut into 2 separate pieces (26.3 ml split off): the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core; the 26.3 ml piece has no pour hole and no vent: to fill every piece, set Exposed face to Bottom (-Z), turn Base / floor over the exposed face off and set Pour from to Bottom (-Z)"
         ]
       }
     },
