@@ -1152,18 +1152,6 @@ fn split_reply(reply: &Value) -> bool {
     reply["created_bodies"].as_array().is_some_and(|a| !a.is_empty()) || reply["note"].as_str().is_some_and(|n| n.contains("split"))
 }
 
-/// The total volume, mm³, of the `created` pieces as a combine's split note gives them
-/// ("`Silicone (1)` (15,512 mm³)"). `None` when the note does not list every one of them.
-fn noted_volume(reply: &Value, created: &[String]) -> Option<f64> {
-    let note = reply["note"].as_str()?;
-    created.iter().try_fold(0.0, |sum, name| {
-        let (_, after) = note.split_once(&format!("`{name}` ("))?;
-        let (number, _) = after.split_once(')')?;
-        let volume: f64 = number.strip_suffix(" mm³")?.replace(',', "").parse().ok()?;
-        Some(sum + volume)
-    })
-}
-
 /// The informational note for a silicone layer cut into separate pieces. `pieces` is the total
 /// number of pieces and `split_ml` the volume of the pieces cut off, when known (a host that only
 /// gives a split note leaves them unknown).
@@ -1193,59 +1181,61 @@ fn normal_silicone_shells(exposed: bool) -> u64 {
     if exposed { 1 } else { 2 }
 }
 
-/// The silicone-creation cuts tracked before `merge_created` joins the pieces back into one body:
-/// records whether the host split the silicone and how much was cut off.
-struct SiliconeSplit {
-    split: bool,
-    /// Extra pieces listed in `created_bodies`; the layer was cut into `1 + created` pieces.
-    created: usize,
-    /// A split signalled only by the host `note` (no `created_bodies`, so the count is unknown).
-    note_only: bool,
-    /// Total volume of the created pieces, mm³, when every split piece could be measured.
-    volume_mm3: f64,
-    volume_complete: bool,
+/// The volume, mm³, of each of the `names` as a combine's split note gives them ("`Silicone (1)`
+/// (15,512 mm³)"). `None` when the note does not list every one of them.
+fn noted_volumes(reply: &Value, names: &[&str]) -> Option<Vec<f64>> {
+    let note = reply["note"].as_str()?;
+    names
+        .iter()
+        .map(|name| {
+            let (_, after) = note.split_once(&format!("`{name}` ("))?;
+            let (number, _) = after.split_once(')')?;
+            number.strip_suffix(" mm³")?.replace(',', "").parse().ok()
+        })
+        .collect()
 }
 
-impl Default for SiliconeSplit {
-    fn default() -> Self {
-        Self { split: false, created: 0, note_only: false, volume_mm3: 0.0, volume_complete: true }
-    }
+/// One separate piece of the silicone: its volume, and where it is beside the part when known.
+#[derive(Clone, Debug, PartialEq)]
+struct SiliconePiece {
+    mm3: f64,
+    region: Option<usize>,
+}
+
+/// The silicone-creation cuts tracked before `merge_created` joins the pieces back into one body:
+/// whether the host split the silicone, and into what.
+#[derive(Default)]
+struct SiliconeSplit {
+    split: bool,
+    /// The pieces the last cut that split it left; none when they are not known (a split signalled
+    /// only by the host's `note`, or a piece that was not measured).
+    pieces: Vec<SiliconePiece>,
 }
 
 impl SiliconeSplit {
-    /// Runs one silicone-creation cut, records what it split off before merging, and then merges
-    /// the pieces back into `target` exactly as `combine_merge` does. The pieces' volumes come from
-    /// the reply's note; only when it does not list them all does one `inspect.measure` call
-    /// measure them.
-    fn cut(&mut self, target: &str, args: Value) -> Result<(), PluginError> {
+    /// Runs one silicone-creation cut, records the pieces when it split the silicone, and then
+    /// merges them back into `target` exactly as `combine_merge` does. The reply's note gives the
+    /// pieces' volumes, which mostly tell which of the `regions` each is in; only when they don't
+    /// does one `inspect.measure` call measure them.
+    fn cut(&mut self, target: &str, args: Value, regions: &ring::Regions) -> Result<(), PluginError> {
         let reply = run("solid.combine", args)?;
         if split_reply(&reply) {
             self.split = true;
+            self.pieces.clear();
             let created = created_bodies(&reply);
-            if created.is_empty() {
-                self.note_only = true;
-            } else {
-                self.created += created.len();
-                let sum = match noted_volume(&reply, &created) {
-                    Some(v) => Some(v),
+            if !created.is_empty() {
+                let names: Vec<&str> = std::iter::once(target).chain(created.iter().map(String::as_str)).collect();
+                let noted = noted_volumes(&reply, &names).and_then(|mm3| {
+                    let of = regions.of_volumes(&mm3.iter().copied().filter(|&v| v >= layout::DEBRIS_MM3).collect::<Vec<_>>())?;
+                    Some(placed_pieces(&mm3, Some(of)))
+                });
+                self.pieces = match noted {
+                    Some(pieces) => pieces,
                     None => {
-                        let refs: Vec<&str> = created.iter().map(String::as_str).collect();
-                        let m = run("inspect.measure", json!({"bodies": refs, "summary": true}))?;
-                        created.iter().try_fold(0.0_f64, |acc, name| {
-                            m["bodies"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|b| b["name"] == name.as_str())
-                                .and_then(|b| b["volume_mm3"].as_f64())
-                                .map(|v| acc + v)
-                        })
+                        let m = run("inspect.measure", json!({"bodies": names, "summary": true}))?;
+                        measured_pieces(&m, &names, regions).unwrap_or_default()
                     }
                 };
-                match sum {
-                    Some(v) if self.volume_complete => self.volume_mm3 += v,
-                    _ => self.volume_complete = false,
-                }
             }
         }
         merge_created(target, &reply)
@@ -1256,9 +1246,134 @@ impl SiliconeSplit {
         if !self.split {
             return None;
         }
-        let pieces = (self.created > 0 && !self.note_only).then_some(self.created + 1);
-        let ml = (self.created > 0 && self.volume_complete).then_some(self.volume_mm3 / 1000.0);
-        Some(silicone_split_note(pieces, ml))
+        let volumes = || self.pieces.iter().map(|p| p.mm3);
+        let known = !self.pieces.is_empty();
+        let off = volumes().sum::<f64>() - volumes().fold(0.0, f64::max);
+        Some(silicone_split_note(known.then_some(self.pieces.len()), known.then_some(off / 1000.0)))
+    }
+
+    /// The pieces that are more than a speck.
+    fn sizeable(&self) -> impl Iterator<Item = &SiliconePiece> {
+        self.pieces.iter().filter(|p| p.mm3 >= layout::DEBRIS_MM3)
+    }
+
+    /// The volume and region of each sizeable piece, when there are several and it is known where
+    /// they all are.
+    fn placed(&self) -> Option<Vec<(f64, usize)>> {
+        if self.sizeable().count() < 2 { None } else { self.sizeable().map(|p| Some((p.mm3, p.region?))).collect() }
+    }
+}
+
+/// The pieces of the given volumes, those that are more than a speck in the regions `of`, in order.
+fn placed_pieces(mm3: &[f64], of: Option<Vec<usize>>) -> Vec<SiliconePiece> {
+    let mut of = of.unwrap_or_default().into_iter();
+    mm3.iter().map(|&mm3| SiliconePiece { mm3, region: if mm3 >= layout::DEBRIS_MM3 { of.next() } else { None } }).collect()
+}
+
+/// The pieces with the `names` from an `inspect.measure` reply, placed by their boxes; `None` when
+/// one is missing.
+fn measured_pieces(reply: &Value, names: &[&str], regions: &ring::Regions) -> Option<Vec<SiliconePiece>> {
+    let (mut mm3, mut boxes) = (Vec::new(), Vec::new());
+    for name in names {
+        let b = reply["bodies"].as_array()?.iter().find(|b| b["name"] == *name)?;
+        mm3.push(b["volume_mm3"].as_f64()?);
+        if mm3.last() >= Some(&layout::DEBRIS_MM3) {
+            boxes.push((host::triple(&b["bbox"]["min"])?, host::triple(&b["bbox"]["max"])?));
+        }
+    }
+    Some(placed_pieces(&mm3, regions.of_pieces(&boxes)))
+}
+
+/// Which of the `pieces`, each a volume and whether it reaches the exposed face, the automatic pour
+/// hole and vents of a capped side open into: the largest a hole can reach, so none in a closed hollow.
+fn largest_piece(pieces: &[(f64, bool)]) -> Option<usize> {
+    (0..pieces.len()).filter(|&i| pieces[i].1).max_by(|&a, &b| pieces[a].0.total_cmp(&pieces[b].0))
+}
+
+/// Which holes a separate piece of silicone has.
+#[derive(Clone, Copy, Debug)]
+struct PieceHoles {
+    mm3: f64,
+    pour: bool,
+    vent: bool,
+    /// Whether it reaches the exposed face; one that doesn't is in a closed hollow of the part, or
+    /// goes all round it.
+    at_face: bool,
+}
+
+/// How a mold is poured, for what to do about a piece of silicone without a pour hole or a vent.
+struct PouredFrom {
+    /// The exposed side as the dialog names it ("Bottom (-Z)").
+    exposed: Option<&'static str>,
+    /// Whether a floor closes that side.
+    floor: bool,
+    /// Whether the pour side is that side.
+    capped: bool,
+}
+
+/// What the note about separate pieces of silicone adds when some have no pour hole or no vent:
+/// which, and what to do. `None` when every piece has both.
+fn unfilled_pieces_note(pieces: &[PieceHoles], from: &PouredFrom) -> Option<String> {
+    let lacking: Vec<&PieceHoles> = pieces.iter().filter(|p| !(p.pour && p.vent)).collect();
+    let mut said: Vec<String> = Vec::new();
+    for (pour, vent, what) in [(false, true, "no pour hole"), (true, false, "no vent"), (false, false, "no pour hole and no vent")] {
+        let mut mm3: Vec<f64> = lacking.iter().filter(|p| (p.pour, p.vent) == (pour, vent)).map(|p| p.mm3).collect();
+        mm3.sort_by(|a, b| b.total_cmp(a));
+        let sizes: Vec<String> = mm3.iter().map(|v| if *v < 50.0 { "under 0.1 ml".to_string() } else { format!("{:.1} ml", v / 1000.0) }).collect();
+        let sizes: Vec<&str> = sizes.iter().map(String::as_str).collect();
+        match sizes.len() {
+            0 => {}
+            1 => said.push(format!("the {} piece has {what}", sizes[0])),
+            n if sizes.iter().all(|s| s == &sizes[0]) => said.push(format!("the {n} pieces of {} each have {what}", sizes[0])),
+            _ => said.push(format!("the {} pieces have {what}", listed(&sizes))),
+        }
+    }
+    if said.is_empty() {
+        return None;
+    }
+    let mut text = said.join("; ");
+    let reachable: Vec<&&PieceHoles> = lacking.iter().filter(|p| p.at_face).collect();
+    if let (Some(side), false) = (from.exposed, reachable.is_empty()) {
+        text.push_str(": ");
+        if from.floor {
+            let fields: Vec<&str> =
+                [("Pour spout at", reachable.iter().any(|p| !p.pour)), ("Vents at", reachable.iter().any(|p| !p.vent))].into_iter().filter_map(|(name, on)| on.then_some(name)).collect();
+            if !from.capped {
+                text.push_str(&format!("set Pour from to {side}, then "));
+            }
+            text.push_str(&format!(
+                "pick points over {} for {}, or, to fill every piece, set Exposed face to {side} and turn Base / floor over the exposed face off",
+                if reachable.len() == 1 { "it" } else { "them" },
+                listed(&fields)
+            ));
+        } else {
+            text.push_str(&format!("set Pour from to {side}, where every piece is open"));
+        }
+    }
+    Some(text)
+}
+
+/// What the note about separate pieces of silicone adds when it isn't known which piece the holes
+/// open into.
+const UNKNOWN_PIECES: &str = "check that each piece has a pour hole and a vent, as a piece without them cannot be filled";
+
+/// A hole cut in the mold for pouring or for air, along the pour direction from `start` outward.
+struct DrilledHole {
+    at: (f64, f64),
+    start: f64,
+    radius: f64,
+    pour: bool,
+}
+
+/// The dialog's name of a side of the part.
+fn side_label((axis, sign): (usize, f64)) -> &'static str {
+    match (axis, sign < 0.0) {
+        (0, true) => "Left (-X)",
+        (0, false) => "Right (+X)",
+        (1, true) => "Front (-Y)",
+        (1, false) => "Back (+Y)",
+        (_, true) => "Bottom (-Z)",
+        (_, false) => "Top (+Z)",
     }
 }
 
@@ -1500,8 +1615,8 @@ fn clear_of_words(blocks: [bool; 3]) -> String {
 }
 
 /// The note of a capped side that got `made` of the `asked` vents: whether the other holes are too
-/// near (`near`) and what else is in the way of the places left.
-fn capped_vents_note(made: usize, asked: usize, near: bool, blocks: [bool; 3]) -> String {
+/// near (`near`) and what else is in the way of the places left on the silicone they go to (`beside`).
+fn capped_vents_note(made: usize, asked: usize, near: bool, blocks: [bool; 3], beside: &str) -> String {
     let clear = clear_of_words(blocks);
     let what = match (near, clear.is_empty()) {
         (true, true) => "places far enough apart".to_string(),
@@ -1509,7 +1624,7 @@ fn capped_vents_note(made: usize, asked: usize, near: bool, blocks: [bool; 3]) -
         (false, true) => "open places".to_string(),
         (false, false) => format!("places{clear}"),
     };
-    format!("{made} of {asked} vents: no more {what} were found on the silicone beside the part")
+    format!("{made} of {asked} vents: no more {what} were found on {beside}")
 }
 
 fn support_layer(o: &Options) -> f64 {
@@ -2020,7 +2135,7 @@ fn point_segment_distance(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
     dot(d, d).sqrt()
 }
 
-fn triangle_distance(p: [f64; 3], &[a, b, c]: &[[f64; 3]; 3]) -> f64 {
+pub(crate) fn triangle_distance(p: [f64; 3], &[a, b, c]: &[[f64; 3]; 3]) -> f64 {
     let sides = [(a, b), (b, c), (c, a)];
     let edge = |(from, to): ([f64; 3], [f64; 3])| [0, 1, 2].map(|i| to[i] - from[i]);
     if let Some(n) = unit(cross(edge((a, b)), edge((a, c))))
@@ -3487,7 +3602,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let silicone;
     let mut notes: Vec<String> = Vec::new();
     let mut silicone_split = SiliconeSplit::default();
-    let mut silicone_split_reported = false;
+    let regions = ring::Regions::new(&mesh, o.exposed);
+    // Where the note about separate pieces of silicone is, to add which of them have no holes.
+    let mut split_note: Option<usize> = None;
     let mut outline_smoothed = false;
     let mut outline_wider = false;
     let mut prism_points = 0usize;
@@ -3520,8 +3637,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         // The silicone: what the cavity holds beside the part.
         step(0.5, "Working out the silicone")?;
         silicone = host::block(sil_min, sil_max, "Silicone")?;
-        silicone_split.cut(&silicone, json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}))?;
-        silicone_split.cut(&silicone, json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+        silicone_split.cut(&silicone, json!({"target": silicone, "tools": [mold], "operation": "cut", "keep_tools": true}), &regions)?;
+        silicone_split.cut(&silicone, json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}), &regions)?;
     } else {
         let budget = layer_budget(o, &cuts, made_before);
         let grown = if thickness_changes {
@@ -3580,14 +3697,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         if o.exposed.is_some() {
             // The grown part reaches past the exposed face: keep what is inside the block.
             let clip = host::block(sil_min, sil_max, "Silicone clip")?;
-            silicone_split.cut(&grown, json!({"target": grown, "tools": [clip], "operation": "intersect"}))?;
+            silicone_split.cut(&grown, json!({"target": grown, "tools": [clip], "operation": "intersect"}), &regions)?;
         }
-        silicone_split.cut(&grown, json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+        silicone_split.cut(&grown, json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}), &regions)?;
         silicone = host::rename(&grown, "Silicone")?;
     }
     if let Some(note) = silicone_split.note() {
+        split_note = Some(notes.len());
         notes.push(note);
-        silicone_split_reported = true;
     }
     // A fused floor over the exposed face: a plain slab under the silicone's exposed surface, joined
     // to the mold (the parting cuts it along with the mold, so a parting at the face splits it off
@@ -3667,6 +3784,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     }
     let key_rects: Vec<([f64; 2], [f64; 2])> = key_boxes.iter().map(|k| k.0).collect();
+
+    // The separate pieces of silicone, when the part cuts the layer apart, and the region of the
+    // largest, which the automatic holes of a capped side open into. On any other side they are over
+    // the part's high points, so always in the piece round the part.
+    let pieces = silicone_split.placed();
+    let region_map = pieces.is_some().then(|| ring::RegionMap::new(&part_port, &regions));
+    let main_piece = pieces.as_ref().zip(region_map.as_ref()).and_then(|(p, map)| {
+        let open: Vec<(f64, bool)> = p.iter().map(|&(mm3, k)| (mm3, regions.at_face[k])).collect();
+        largest_piece(&open).map(|i| (map, p[i].1))
+    });
+    let mut drilled: Vec<DrilledHole> = Vec::new();
 
     // Pouring: from `pour_from` (world +Z by default). The side is open when the top is open or the
     // pour side is the exposed face (with no floor capping it); then there is no pour hole or
@@ -3771,7 +3899,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     ring::LayerMap::new(&columns, &Columns::new(&moved), &Bounds { min: lo, max: hi }, w_probe, o.silicone)
                 })
             };
-            let ring_all = ring::ring_candidates(&sv, &tops, &columns, exposed_w, o.silicone);
+            // Whether a point beside the part is in the piece the automatic holes go to.
+            let in_main = |(u, v): (f64, f64)| main_piece.is_none_or(|(map, main)| map.at([u, v, w_probe], f64::INFINITY) == Some(main));
+            let beside = if main_piece.is_some() { "the largest piece of the silicone beside the part" } else { "the silicone beside the part" };
+            let mut ring_all = ring::ring_candidates(&sv, &tops, &columns, exposed_w, o.silicone);
+            // The nearest to the middle are beside a pocket, or against the outside of a thin rim:
+            // go round the main piece's own rim instead.
+            if let Some((map, main)) = main_piece.filter(|_| !ring_all.iter().all(|&p| in_main(p))) {
+                ring_all = map.rim_candidates(main, exposed_w, o.silicone);
+                ring_all.retain(|&p| in_main(p));
+            }
             let classify_inside = |points: &[(f64, f64)]| -> Result<Vec<bool>, PluginError> {
                 let mut out = vec![false; points.len()];
                 if !points.is_empty() {
@@ -3783,6 +3920,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     }
                 }
                 Ok(out)
+            };
+            let classify_main = |points: &[(f64, f64)]| -> Result<Vec<bool>, PluginError> {
+                let inside = classify_inside(points)?;
+                Ok(points.iter().zip(inside).map(|(&p, ok)| ok && in_main(p)).collect())
             };
             // The holes start just under the exposed face, so they only have to miss the keys that
             // reach up there. Places clear of every key are still taken first, so a mold that has
@@ -3802,7 +3943,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             };
             // How open a hole of the diameter `d` should be, of its bottom-disc samples.
             let samples = ring::disc_samples(o.pour / 2.0);
-            let estimate = |p: (f64, f64)| layer_map().open_count(p, &samples);
+            let estimate = |p: (f64, f64)| layer_map().open_count(p, &samples, in_main);
             let refuse = |why: String, blocks: [bool; 3]| -> PluginError {
                 let mut ways = vec!["pour from another side", "pick a point on the silicone beside the part for Pour spout at"];
                 if blocks[0] {
@@ -3877,32 +4018,32 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 if fits.is_empty() {
                     let blocks = ring::in_the_way(&ring_all.iter().map(|&p| blocked(p, o.pour)).collect::<Vec<_>>());
                     return Err(refuse(
-                        format!("no point on the silicone beside the part fits a {} mm pour hole{}", plan::round(o.pour), clear_of_words(blocks)),
+                        format!("no point on {beside} fits a {} mm pour hole{}", plan::round(o.pour), clear_of_words(blocks)),
                         blocks,
                     ));
                 }
                 if !fits.iter().any(|&p| off_vents(p)) {
-                    return Err(vents_in_the_way("no point on the silicone beside the part that fits the pour hole"));
+                    return Err(vents_in_the_way(&format!("no point on {beside} that fits the pour hole")));
                 }
                 let first = if clear_of_keys > 0 { &fits[..clear_of_keys] } else { &fits[..] };
                 let search = ring::PourSearch { first, fits: &fits, radius: o.pour / 2.0, middle };
-                let found = ring::find_pour(&search, off_vents, estimate, classify_inside)?;
+                let found = ring::find_pour(&search, off_vents, estimate, classify_main)?;
                 let Some((best, _)) = found.filter(|&(_, count)| ring::open_enough(count, samples.len())) else {
                     let roomy_at = |p: (f64, f64)| ring::open_enough(estimate(p), samples.len());
                     if fits.iter().any(|&p| !off_vents(p) && roomy_at(p)) {
-                        return Err(vents_in_the_way("no point where enough of the pour hole opens into the silicone beside the part"));
+                        return Err(vents_in_the_way(&format!("no point where enough of the pour hole opens into {beside}")));
                     }
                     // What keeps the hole from the places that would be open enough for it.
                     let blocks = ring::in_the_way(&ring_all.iter().filter(|&&p| roomy_at(p)).map(|&p| blocked(p, o.pour)).collect::<Vec<_>>());
                     let clear = clear_of_words(blocks);
                     let why = match found {
                         Some((_, count)) => format!(
-                            "the best point found on the silicone beside the part{clear} leaves only {}% of the {} mm pour hole opening into silicone (at least {}% is needed)",
+                            "the best point found on {beside}{clear} leaves only {}% of the {} mm pour hole opening into silicone (at least {}% is needed)",
                             count * 100 / samples.len(),
                             plan::round(o.pour),
                             ring::MIN_OPEN_PERCENT
                         ),
-                        None => format!("no point found on the silicone beside the part{clear} is open for a {} mm pour hole", plan::round(o.pour)),
+                        None => format!("no point found on {beside}{clear} is open for a {} mm pour hole", plan::round(o.pour)),
                     };
                     return Err(refuse(why, blocks));
                 };
@@ -3914,7 +4055,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             // from each other, clear of inserts/keys.
             if manual_vents.is_empty() && o.vents > 0 {
                 let candidates = ring::take_probes(&places(o.vent_diameter).0, |_| true);
-                let inside = classify_inside(&candidates)?;
+                let inside = classify_main(&candidates)?;
                 let survivors: Vec<(f64, f64)> = candidates.into_iter().zip(inside).filter_map(|(p, ok)| ok.then_some(p)).collect();
                 for (u, v) in ring::spaced(&survivors, spout_at, spacing, o.vents) {
                     vent_specs.push((u, v, start_w, block_top_w));
@@ -3923,11 +4064,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
             if let Some((u, v, start, top)) = spout_spec {
                 ports::cut_port(&[&mold], dir, (u, v), start, top, o.pour, true)?;
+                drilled.push(DrilledHole { at: (u, v), start, radius: o.pour / 2.0, pour: true });
                 spout = json!({"at": dir.world(u, v, block_top_w).map(plan::round), "diameter": o.pour});
             }
             let vent_at: Vec<(f64, f64)> = vent_specs.iter().map(|&(u, v, _, _)| (u, v)).collect();
             for (u, v, start, top) in vent_specs {
                 ports::cut_port(&[&mold], dir, (u, v), start, top, o.vent_diameter, false)?;
+                drilled.push(DrilledHole { at: (u, v), start, radius: o.vent_diameter / 2.0, pour: false });
                 vents += 1;
             }
             if manual_vents.is_empty() && vents < o.vents {
@@ -3942,7 +4085,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     })
                     .collect();
                 let [near, blocks @ ..] = ring::in_the_way(&left);
-                notes.push(capped_vents_note(vents, o.vents, near, blocks));
+                notes.push(capped_vents_note(vents, o.vents, near, blocks, beside));
             }
         } else {
         // Automatic spout: over the allowed columns, centred when the middle is free too.
@@ -4021,6 +4164,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         };
         if let Some((u, v, start, top)) = spout_spec {
             ports::cut_port(&[&mold], dir, (u, v), start, top, o.pour, true)?;
+            drilled.push(DrilledHole { at: (u, v), start, radius: o.pour / 2.0, pour: true });
             spout = json!({"at": dir.world(u, v, block_top_w).map(plan::round), "diameter": o.pour});
         }
 
@@ -4052,6 +4196,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
         for (u, v, start, top) in vent_specs {
             ports::cut_port(&[&mold], dir, (u, v), start, top, o.vent_diameter, false)?;
+            drilled.push(DrilledHole { at: (u, v), start, radius: o.vent_diameter / 2.0, pour: false });
             vents += 1;
         }
         if manual_vents.is_empty() && vents < o.vents {
@@ -4061,6 +4206,54 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 format!("{vents} of {} vents: the part has no more high points far enough apart and clear of the inserts", o.vents)
             });
         }
+        }
+    }
+
+    // Which piece of silicone each hole opens into, and which are left without.
+    if let Some(note) = split_note.map(|at| &mut notes[at]) {
+        if let (Some(pieces), Some(region_map)) = (&pieces, &region_map) {
+            let columns = Columns::new(&part_port);
+            // Silicone can only be inside the block, and above or below all of the part that a hole
+            // meets: past the part's first face the hole is out of the mold.
+            let silicone_at = |p: [f64; 3]| {
+                let at = dir.world(p[0], p[1], p[2]);
+                let runs = columns.runs(p[0], p[1]);
+                (0..3).all(|i| (sil_min[i]..=sil_max[i]).contains(&at[i]))
+                    && (runs.first().is_none_or(|r| p[2] < r.0) || runs.last().is_none_or(|r| p[2] > r.1))
+            };
+            // A capped hole's middle is in the silicone for sure, however far from the part.
+            let reach = if capped { f64::INFINITY } else { extent_uv.max(o.silicone) + o.support_offset.max(0.0) };
+            let top_w = part_port_bounds.max[2];
+            let opened = |pour: bool| -> Vec<bool> {
+                let mut open = vec![false; regions.count()];
+                if exposed_on_pour {
+                    open.clone_from(&regions.at_face);
+                } else if o.open_top {
+                    // The opening is over the part's highest point.
+                    let top = part_port.points.iter().copied().max_by(|a, b| a[2].total_cmp(&b[2]));
+                    if let Some(k) = top.and_then(|p| region_map.at([p[0], p[1], p[2] + 0.01], f64::INFINITY)) {
+                        open[k] = true;
+                    }
+                }
+                for hole in drilled.iter().filter(|h| h.pour == pour) {
+                    let from = hole.start + 0.05;
+                    let steps = ((top_w + extent(dir.axis) - from) / (o.silicone / 4.0)).ceil().max(0.0) as usize;
+                    let heights: Vec<f64> = (0..=steps).map(|k| from + k as f64 * o.silicone / 4.0).collect();
+                    for (all, one) in open.iter_mut().zip(region_map.opened(hole.at, hole.radius, &heights, reach, silicone_at)) {
+                        *all |= one;
+                    }
+                }
+                open
+            };
+            let (pours, vented) = (opened(true), opened(false));
+            let holes: Vec<PieceHoles> =
+                pieces.iter().map(|&(mm3, k)| PieceHoles { mm3, pour: pours[k], vent: vented[k], at_face: regions.at_face[k] }).collect();
+            let from = PouredFrom { exposed: o.exposed.map(side_label), floor: o.floor.is_some(), capped };
+            if let Some(more) = unfilled_pieces_note(&holes, &from) {
+                note.push_str(&format!("; {more}"));
+            }
+        } else if silicone_split.sizeable().count() != 1 {
+            note.push_str(&format!("; {UNKNOWN_PIECES}"));
         }
     }
 
@@ -4319,9 +4512,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // backstop when the host reply stayed silent (a split layer has more shells than a whole one).
     if let Some(shells) = silicone_shells
         && shells > normal_silicone_shells(o.exposed.is_some())
-        && !silicone_split_reported
+        && split_note.is_none()
     {
-        notes.push(silicone_split_note(None, None));
+        notes.push(format!("{}; {UNKNOWN_PIECES}", silicone_split_note(None, None)));
     }
 
     step(0.75, "Splitting the mold")?;
@@ -4966,6 +5159,7 @@ mod tests {
             ("big-block-support-four-faces-vents", 10, None, None),
             ("big-block-support-six-faces", 10, None, None),
             ("block-20-prism", 8, Some(0), Some(6)),
+            ("block-blind-pocket-exposed-top-floor", 8, Some(0), None),
             ("block-exposed-top-floor-pour-16", 8, Some(0), None),
             ("block-exposed-top-floor-manual-pour-16", 8, Some(0), None),
             ("block-exposed-top-floor-thicker-side-pour-24", 10, None, None),
@@ -4994,6 +5188,7 @@ mod tests {
             ("comb-outline", 8, Some(0), Some(102)),
             ("cone-curved-support", 10, Some(0), None),
             ("cone-prism", 8, None, Some(6)),
+            ("cup-exposed-floor-pour-minus-z", 8, None, None),
             ("cylinder-floor-12-curved-support-thicker", 9, None, None),
             ("cylinder-floor-3-curved-support", 9, None, None),
             ("cylinder-open-top-curved-support-thinner", 9, None, None),
@@ -5762,7 +5957,7 @@ mod tests {
         let columns = Columns::new(&part);
         let map = ring::LayerMap::new(&columns, &Columns::new(&moved), &Bounds { min: lo, max: hi }, 9.75, 3.0);
         let samples = ring::disc_samples(12.0);
-        at.iter().map(|&p| 100 * map.open_count(p, &samples) / samples.len()).collect()
+        at.iter().map(|&p| 100 * map.open_count(p, &samples, |_| true) / samples.len()).collect()
     }
 
     #[test]
@@ -5794,7 +5989,7 @@ mod tests {
 
     #[test]
     fn the_capped_side_names_what_is_in_the_way_of_its_holes() {
-        let note = |near, blocks| capped_vents_note(1, 2, near, blocks);
+        let note = |near, blocks| capped_vents_note(1, 2, near, blocks, "the silicone beside the part");
         let end = "were found on the silicone beside the part";
         assert_eq!(note(true, [false; 3]), format!("1 of 2 vents: no more places far enough apart {end}"));
         assert_eq!(note(false, [false, true, false]), format!("1 of 2 vents: no more places clear of the keys {end}"));
@@ -5865,15 +6060,107 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_piece_of_silicone_is_the_one_with_the_most_volume() {
+        assert_eq!(largest_piece(&[(15_468.0, true), (30_211.0, true)]), Some(1));
+        assert_eq!(largest_piece(&[(21_900.0, true), (700.0, true), (20_000.0, true)]), Some(0));
+        // No hole reaches a closed hollow.
+        assert_eq!(largest_piece(&[(9_000.0, false), (7_000.0, true)]), Some(1));
+        assert_eq!(largest_piece(&[]), None);
+    }
+
+    /// A 12 mm cube with a 3 mm closed hollow: two regions, the outside first.
+    fn hollow_cube() -> Mesh {
+        let mut inside = crate::mesh::tests::cuboid([5.0; 3], [8.0; 3]);
+        inside.triangles.iter_mut().for_each(|t| t.reverse());
+        Mesh::merged(&[crate::mesh::tests::cuboid([0.0; 3], [12.0; 3]), inside])
+    }
+
+    #[test]
     fn split_piece_volumes_are_read_from_the_combine_note() {
-        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let reply = json!({"note": "`A` was split into 3 bodies: `A` (30,730 mm³), `A (1)` (1,020,041 mm³) and `A (2)` (13 mm³)."});
-        assert_eq!(noted_volume(&reply, &names(&["A (1)", "A (2)"])), Some(1_020_054.0));
+        assert_eq!(noted_volumes(&reply, &["A", "A (1)", "A (2)"]), Some(vec![30_730.0, 1_020_041.0, 13.0]));
         // A piece the note leaves out, another unit or no note: the caller measures instead.
-        assert_eq!(noted_volume(&reply, &names(&["A (1)", "A (3)"])), None);
-        assert_eq!(noted_volume(&json!({"note": "`A (1)` (2 in³)"}), &names(&["A (1)"])), None);
-        assert_eq!(noted_volume(&json!({"note": "`A` was split into 2 bodies"}), &names(&["A (1)"])), None);
-        assert_eq!(noted_volume(&json!({}), &names(&["A (1)"])), None);
+        assert_eq!(noted_volumes(&reply, &["A (1)", "A (3)"]), None);
+        assert_eq!(noted_volumes(&json!({"note": "`A (1)` (2 in³)"}), &["A (1)"]), None);
+        assert_eq!(noted_volumes(&json!({"note": "`A` was split into 2 bodies"}), &["A (1)"]), None);
+        assert_eq!(noted_volumes(&json!({}), &["A (1)"]), None);
+    }
+
+    #[test]
+    fn the_pieces_of_a_split_are_placed_by_their_boxes_or_not_known() {
+        let regions = ring::Regions::new(&hollow_cube(), None);
+        let body = |name: &str, mm3: f64, lo: f64, hi: f64| json!({"name": name, "volume_mm3": mm3, "bbox": {"min": [lo, lo, lo], "max": [hi, hi, hi]}});
+        let reply = json!({"bodies": [body("S (1)", 5_000.0, -5.0, 17.0), body("S", 27.0, 5.0, 8.0), body("S (2)", 0.02, 0.0, 0.1)]});
+        let names = ["S", "S (1)", "S (2)"];
+        let pieces = measured_pieces(&reply, &names, &regions).unwrap();
+        assert_eq!(pieces.iter().map(|p| (p.mm3, p.region)).collect::<Vec<_>>(), [(27.0, Some(1)), (5_000.0, Some(0)), (0.02, None)]);
+        // Whatever name the largest has, the others are what was split off; a speck is no piece to fill.
+        let split = SiliconeSplit { split: true, pieces };
+        assert_eq!(split.note(), Some(silicone_split_note(Some(3), Some(0.02702))));
+        assert_eq!(split.placed(), Some(vec![(27.0, 1), (5_000.0, 0)]));
+        assert!(measured_pieces(&reply, &["S", "S (3)"], &regions).is_none());
+        // More pieces than places they could be: how many and how much, but not where.
+        let three = json!({"bodies": [body("S (1)", 5_000.0, -5.0, 17.0), body("S", 27.0, 5.0, 8.0), body("S (2)", 9.0, 0.0, 3.0)]});
+        let split = SiliconeSplit { split: true, pieces: measured_pieces(&three, &names, &regions).unwrap() };
+        assert_eq!(split.note(), Some(silicone_split_note(Some(3), Some(0.036))));
+        assert_eq!(split.placed(), None);
+        let unknown = SiliconeSplit { split: true, pieces: Vec::new() };
+        assert_eq!(unknown.note(), Some(silicone_split_note(None, None)));
+        assert_eq!(unknown.placed(), None);
+        assert_eq!(SiliconeSplit::default().note(), None);
+        // One piece and a speck: nothing to choose from, and nothing left unfilled.
+        let speck = SiliconeSplit { split: true, pieces: placed_pieces(&[5_000.0, 0.02], Some(vec![0])) };
+        assert_eq!((speck.sizeable().count(), speck.placed()), (1, None));
+    }
+
+    #[test]
+    fn the_note_names_each_piece_without_a_pour_hole_or_a_vent_and_the_way_to_fill_it() {
+        let piece = |ml: f64, pour, vent| PieceHoles { mm3: ml * 1000.0, pour, vent, at_face: true };
+        let capped = PouredFrom { exposed: Some("Bottom (-Z)"), floor: true, capped: true };
+        let note = |pieces: &[PieceHoles], from: &PouredFrom| unfilled_pieces_note(pieces, from);
+        assert_eq!(note(&[piece(30.2, true, true), piece(15.5, true, true)], &capped), None);
+        assert_eq!(
+            note(&[piece(30.2, true, true), piece(15.468, false, false)], &capped).unwrap(),
+            "the 15.5 ml piece has no pour hole and no vent: pick points over it for Pour spout at and Vents at, or, to fill every piece, set Exposed face to Bottom (-Z) and turn Base / floor over the exposed face off"
+        );
+        // Picked holes can leave the large piece without one, too.
+        assert_eq!(
+            note(&[piece(30.2, false, true), piece(15.5, true, false)], &capped).unwrap(),
+            "the 30.2 ml piece has no pour hole; the 15.5 ml piece has no vent: pick points over them for Pour spout at and Vents at, or, to fill every piece, set Exposed face to Bottom (-Z) and turn Base / floor over the exposed face off"
+        );
+        assert!(note(&[piece(30.2, true, true), piece(15.5, true, false)], &capped).unwrap().starts_with("the 15.5 ml piece has no vent: pick points over it for Vents at, or"));
+        assert!(
+            note(&[piece(0.04, false, false), piece(21.9, true, true), piece(0.7, false, false), piece(0.7, false, false)], &capped)
+                .unwrap()
+                .starts_with("the 0.7 ml, 0.7 ml and under 0.1 ml pieces have no pour hole and no vent: pick points over them for")
+        );
+        assert!(note(&[piece(46.5, true, true), piece(0.3, false, false), piece(0.3, false, false)], &capped).unwrap().starts_with("the 2 pieces of 0.3 ml each have no pour hole and no vent: "));
+        // Poured from another side than the exposed one.
+        let across = PouredFrom { exposed: Some("Bottom (-Z)"), floor: true, capped: false };
+        assert_eq!(
+            note(&[piece(30.2, true, true), piece(15.5, false, false)], &across).unwrap(),
+            "the 15.5 ml piece has no pour hole and no vent: set Pour from to Bottom (-Z), then pick points over it for Pour spout at and Vents at, or, to fill every piece, set Exposed face to Bottom (-Z) and turn Base / floor over the exposed face off"
+        );
+        let open = PouredFrom { exposed: Some("Bottom (-Z)"), floor: false, capped: false };
+        assert_eq!(
+            note(&[piece(30.2, true, true), piece(15.5, false, false)], &open).unwrap(),
+            "the 15.5 ml piece has no pour hole and no vent: set Pour from to Bottom (-Z), where every piece is open"
+        );
+        // No hole reaches a closed hollow, so none is advised.
+        let hollow = PieceHoles { at_face: false, ..piece(2.0, false, false) };
+        assert_eq!(note(&[piece(30.2, true, true), hollow], &capped).unwrap(), "the 2.0 ml piece has no pour hole and no vent");
+    }
+
+    #[test]
+    fn a_side_is_named_as_in_the_dialog() {
+        let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let text = manifest.to_string();
+        for side in [(0, -1.0), (0, 1.0), (1, -1.0), (1, 1.0), (2, -1.0), (2, 1.0)] {
+            assert!(text.contains(&format!("\"{}\"", side_label(side))), "{}", side_label(side));
+        }
+        for field in ["Pour from", "Pour spout at (optional)", "Vents at (optional)", "Exposed face", "Base / floor over the exposed face"] {
+            assert!(text.contains(&format!("\"{field}\"")), "{field}");
+        }
     }
 
     #[test]

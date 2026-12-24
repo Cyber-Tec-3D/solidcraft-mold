@@ -3,11 +3,14 @@
 //! When a floor caps the side the pour comes from, the part's face is exposed there and the
 //! silicone touches that side only in a ring beside the part. These helpers find candidate points
 //! on that ring from the part mesh and the survey grid, and score/choose them deterministically.
+//! They also tell which separate piece of silicone a point is in, where the part cuts the layer apart.
 //! Pure Rust, no host calls: tested natively.
 
-use crate::mesh::Columns;
+use crate::mesh::{Columns, Mesh};
 use crate::plan::{Bounds, Grid};
+use crate::silicone_mold::triangle_distance;
 use crate::survey::Survey;
+use std::collections::HashMap;
 use std::f64::consts::FRAC_1_SQRT_2;
 
 /// The most points one `inspect.classify_points` call is given (the host allows 256).
@@ -236,9 +239,10 @@ impl<'a> LayerMap<'a> {
         near && !self.columns.runs(u, v).iter().any(|&(lo, hi)| lo <= self.w && self.w <= hi)
     }
 
-    /// How many of a hole's bottom-disc `samples` round `at` should open into silicone.
-    pub fn open_count(&self, at: (f64, f64), samples: &[(f64, f64)]) -> usize {
-        samples.iter().filter(|s| self.open((at.0 + s.0, at.1 + s.1))).count()
+    /// How many of a hole's bottom-disc `samples` round `at` should open into the silicone that
+    /// `counts`.
+    pub fn open_count(&self, at: (f64, f64), samples: &[(f64, f64)], counts: impl Fn((f64, f64)) -> bool) -> usize {
+        samples.iter().map(|s| (at.0 + s.0, at.1 + s.1)).filter(|&p| self.open(p) && counts(p)).count()
     }
 }
 
@@ -362,11 +366,238 @@ pub fn spaced(candidates: &[(f64, f64)], anchor: Option<(f64, f64)>, spacing: f6
     out
 }
 
+/// Where silicone round the part can be without being one piece with the rest: the regions outside
+/// the part that the part, with the plane of its exposed face, keeps apart (inside a cup standing on
+/// its rim and round it; a closed hollow). The part is one connected solid, so each region touches
+/// one connected patch of its skin, and a point is in the region whose patch is nearest to it.
+pub struct Regions {
+    /// The region each triangle of the part's mesh faces; `None` for those on the exposed face.
+    of: Vec<Option<usize>>,
+    /// The world box of each region's patch.
+    boxes: Vec<([f64; 3], [f64; 3])>,
+    /// What each patch encloses with the exposed face's plane, mm³: more than 0 for the region round
+    /// the part, and less for one in a hollow, which holds that much.
+    encloses: Vec<f64>,
+    /// Whether each region reaches the exposed face. One that doesn't is closed in all round, or is
+    /// the only one.
+    pub at_face: Vec<bool>,
+}
+
+impl Regions {
+    /// The regions round the part's `mesh` with the face on the side `exposed` (axis, sign) exposed.
+    pub fn new(mesh: &Mesh, exposed: Option<(usize, f64)>) -> Self {
+        fn root(up: &mut [usize], mut i: usize) -> usize {
+            while up[i] != i {
+                up[i] = up[up[i]];
+                i = up[i];
+            }
+            i
+        }
+        let (lo, hi) = mesh.bounds();
+        // Off the exposed face, and so with silicone against it.
+        let covered = |p: [f64; 3]| exposed.is_none_or(|(a, s)| if s < 0.0 { p[a] > lo[a] + CROSSING_TOL } else { p[a] < hi[a] - CROSSING_TOL });
+        // Points at the same place are one (adding 0.0 makes -0.0 the same as 0.0).
+        let mut first = HashMap::new();
+        let mut up: Vec<usize> = mesh.points.iter().enumerate().map(|(i, p)| *first.entry(p.map(|x| (x + 0.0).to_bits())).or_insert(i)).collect();
+        // The covered part of a triangle is in one piece, and two that share an edge meet below the
+        // face only where one of its ends is.
+        let below = |t: &[usize; 3]| -> Vec<usize> { t.iter().copied().filter(|&i| covered(mesh.points[i])).collect() };
+        for t in &mesh.triangles {
+            for pair in below(t).windows(2) {
+                let (a, b) = (root(&mut up, pair[0]), root(&mut up, pair[1]));
+                up[b] = a;
+            }
+        }
+        let mut number = HashMap::new();
+        let mut out = Regions { of: Vec::with_capacity(mesh.triangles.len()), boxes: Vec::new(), encloses: Vec::new(), at_face: Vec::new() };
+        // Volumes measured from a point on the exposed face's plane, so the open side adds nothing.
+        let from = exposed.map_or(lo, |(_, s)| if s < 0.0 { lo } else { hi });
+        let facing = mesh.signed_volume().signum();
+        for t in &mesh.triangles {
+            let off = below(t);
+            let Some(&any) = off.first() else {
+                out.of.push(None);
+                continue;
+            };
+            let k = *number.entry(root(&mut up, any)).or_insert(out.boxes.len());
+            if k == out.boxes.len() {
+                out.boxes.push(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]));
+                out.encloses.push(0.0);
+                out.at_face.push(false);
+            }
+            out.at_face[k] |= off.len() < 3;
+            let ps = t.map(|i| mesh.points[i]);
+            let [a, b, c] = ps.map(|p| [0, 1, 2].map(|i| p[i] - from[i]));
+            let square = [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]];
+            out.encloses[k] += facing * (a[0] * square[0] + a[1] * square[1] + a[2] * square[2]) / 6.0;
+            for p in ps {
+                for i in 0..3 {
+                    out.boxes[k].0[i] = out.boxes[k].0[i].min(p[i]);
+                    out.boxes[k].1[i] = out.boxes[k].1[i].max(p[i]);
+                }
+            }
+            out.of.push(Some(k));
+        }
+        out
+    }
+
+    pub fn count(&self) -> usize {
+        self.boxes.len()
+    }
+
+    /// The region of each piece of silicone, from the pieces' `volumes` alone: a piece in a hollow is
+    /// no bigger than the hollow, so a piece bigger than all of them is the one round the part. `None`
+    /// when that does not tell which is which.
+    pub fn of_volumes(&self, volumes: &[f64]) -> Option<Vec<usize>> {
+        // The mesh of a curved hollow is a little smaller than the hollow.
+        const SAG: f64 = 1.05;
+        let (outer, hollows): (Vec<usize>, Vec<usize>) = (0..self.count()).partition(|&k| self.encloses[k] > 0.0);
+        let largest = (0..volumes.len()).max_by(|&a, &b| volumes[a].total_cmp(&volumes[b]))?;
+        // Which of several hollows a piece is in only matters where a hole can reach them.
+        let alike = hollows.len() < 2 || hollows.iter().all(|&k| !self.at_face[k]);
+        let sure = volumes.len() == self.count() && outer.len() == 1 && alike && hollows.iter().all(|&k| -self.encloses[k] * SAG < volumes[largest]);
+        let mut rest = hollows.into_iter();
+        sure.then(|| (0..volumes.len()).map(|i| if i == largest { Some(outer[0]) } else { rest.next() }).collect())?
+    }
+
+    /// The region of each piece of silicone, given the pieces' world boxes: a piece in a hollow fills
+    /// its patch's box, and one round the part reaches past it. `None` when there are not as many
+    /// pieces as regions.
+    pub fn of_pieces(&self, pieces: &[([f64; 3], [f64; 3])]) -> Option<Vec<usize>> {
+        if pieces.len() != self.count() {
+            return None;
+        }
+        let apart = |a: &([f64; 3], [f64; 3]), b: &([f64; 3], [f64; 3])| (0..3).map(|i| (a.0[i] - b.0[i]).abs() + (a.1[i] - b.1[i]).abs()).sum::<f64>();
+        let mut pairs: Vec<(f64, usize, usize)> =
+            pieces.iter().enumerate().flat_map(|(p, a)| self.boxes.iter().enumerate().map(move |(r, b)| (apart(a, b), p, r))).collect();
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = vec![None; pieces.len()];
+        for (_, p, r) in pairs {
+            if out[p].is_none() && !out.contains(&Some(r)) {
+                out[p] = Some(r);
+            }
+        }
+        out.into_iter().collect()
+    }
+}
+
+/// Finds the region a point is in: the part's triangles sorted into square cells across (u, v).
+pub struct RegionMap<'a> {
+    mesh: &'a Mesh,
+    regions: &'a Regions,
+    /// 1 when the triangles face out of the part, -1 when the pour direction's coordinates mirror them.
+    facing: f64,
+    cell: f64,
+    cells: HashMap<(i64, i64), Vec<usize>>,
+}
+
+impl<'a> RegionMap<'a> {
+    /// `mesh` is the mesh the `regions` were read from, in the pour direction's coordinates.
+    pub fn new(mesh: &'a Mesh, regions: &'a Regions) -> Self {
+        let (lo, hi) = mesh.bounds();
+        let cell = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 64.0).max(1.0);
+        let mut out = RegionMap { mesh, regions, facing: mesh.signed_volume().signum(), cell, cells: HashMap::new() };
+        for (k, t) in mesh.triangles.iter().enumerate().filter(|&(k, _)| regions.of[k].is_some()) {
+            let ps = t.map(|i| mesh.points[i]);
+            let [u, v] = [0, 1].map(|j| {
+                let at = ps.map(|p| out.index(p[j]));
+                at[0].min(at[1]).min(at[2])..=at[0].max(at[1]).max(at[2])
+            });
+            for i in u {
+                for j in v.clone() {
+                    out.cells.entry((i, j)).or_default().push(k);
+                }
+            }
+        }
+        out
+    }
+
+    fn index(&self, x: f64) -> i64 {
+        (x / self.cell).floor() as i64
+    }
+
+    /// The region the point `p` beside the part is in, if the part is within `reach` of it.
+    pub fn at(&self, p: [f64; 3], reach: f64) -> Option<usize> {
+        let (i, j) = (self.index(p[0]), self.index(p[1]));
+        let (lo, hi) = self.mesh.bounds();
+        let far = [(i, 0), (j, 1)].iter().map(|&(at, k)| (at - self.index(lo[k])).abs().max((at - self.index(hi[k])).abs())).max().unwrap_or(0);
+        let mut best = (reach, None);
+        for ring in 0..=far {
+            // Everything in this ring of cells and beyond is at least this far away.
+            if (ring - 1) as f64 * self.cell > best.0 {
+                break;
+            }
+            for di in -ring..=ring {
+                let step = if di.abs() == ring { 1 } else { (2 * ring).max(1) };
+                for dj in (-ring..=ring).step_by(step as usize) {
+                    for &k in self.cells.get(&(i + di, j + dj)).into_iter().flatten() {
+                        let d = triangle_distance(p, &self.mesh.triangles[k].map(|i| self.mesh.points[i]));
+                        if d <= best.0 {
+                            best = (d, self.regions.of[k]);
+                        }
+                    }
+                }
+            }
+        }
+        best.1
+    }
+
+    /// Places along the rim of the part's exposed face, at the height `exposed_w`, on the side of
+    /// `region`: however thin the rim is, and only on that side. Ordered as [`ring_candidates`].
+    pub fn rim_candidates(&self, region: usize, exposed_w: f64, layer: f64) -> Vec<(f64, f64)> {
+        let plane = exposed_w - CROSSING_TOL;
+        let mut raw = Vec::new();
+        for (t, _) in self.mesh.triangles.iter().zip(&self.regions.of).filter(|&(_, &of)| of == Some(region)) {
+            let ps = t.map(|i| self.mesh.points[i]);
+            let ends: Vec<(f64, f64)> = [(0, 1), (1, 2), (2, 0)]
+                .into_iter()
+                .filter(|&(a, b)| (ps[a][2] < plane) != (ps[b][2] < plane))
+                .map(|(a, b)| {
+                    let s = (plane - ps[a][2]) / (ps[b][2] - ps[a][2]);
+                    (ps[a][0] + (ps[b][0] - ps[a][0]) * s, ps[a][1] + (ps[b][1] - ps[a][1]) * s)
+                })
+                .collect();
+            let [a, b] = ends[..] else { continue };
+            // Out of the part, square to the rim.
+            let [e, f] = [1, 2].map(|k| [0, 1, 2].map(|i| ps[k][i] - ps[0][i]));
+            let (nu, nv) = (self.facing * (e[1] * f[2] - e[2] * f[1]), self.facing * (e[2] * f[0] - e[0] * f[2]));
+            let len = nu.hypot(nv);
+            if len < 1e-12 {
+                continue;
+            }
+            let count = (dist2(a, b).sqrt() / layer).ceil().max(1.0) as usize;
+            for k in 0..count {
+                let s = (k as f64 + 0.5) / count as f64;
+                for frac in RING_OFFSETS {
+                    raw.push((a.0 + (b.0 - a.0) * s + nu / len * frac * layer, a.1 + (b.1 - a.1) * s + nv / len * frac * layer));
+                }
+            }
+        }
+        let (lo, hi) = self.mesh.bounds();
+        order_dedupe(raw, ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0))
+    }
+
+    /// Which regions a hole of `radius` at `at` opens into, asked at each of `heights`: the one its
+    /// middle is in, and any that takes the least share of it ([`open_enough`]). `silicone` says
+    /// whether there can be silicone at a point at all.
+    pub fn opened(&self, at: (f64, f64), radius: f64, heights: &[f64], reach: f64, silicone: impl Fn([f64; 3]) -> bool) -> Vec<bool> {
+        let samples = disc_samples(radius);
+        let mut out = vec![false; self.regions.count()];
+        for &w in heights {
+            let found: Vec<Option<usize>> =
+                samples.iter().map(|s| [at.0 + s.0, at.1 + s.1, w]).map(|p| if silicone(p) { self.at(p, reach) } else { None }).collect();
+            for (k, open) in out.iter_mut().enumerate() {
+                *open |= found[0] == Some(k) || open_enough(found.iter().filter(|&&f| f == Some(k)).count(), found.len());
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mesh::tests::cuboid;
-    use crate::mesh::Mesh;
 
     fn polygon_mesh(radius: f64, height: f64, sides: usize) -> Mesh {
         let mut points = Vec::new();
@@ -514,7 +745,7 @@ mod tests {
         let columns = Columns::new(&part);
         let samples = disc_samples(8.0);
         let map = LayerMap::new(&columns, &columns, &bounds, 9.75, 4.0);
-        let share = |at| 100 * map.open_count(at, &samples) / samples.len();
+        let share = |at| 100 * map.open_count(at, &samples, |_| true) / samples.len();
         // Over the part and away from it nothing is open.
         assert_eq!((share((15.0, 10.0)), share((15.0, 40.0))), (0, 0));
         // Beside a long side the strip of silicone takes a fifth of a 16 mm hole, so the points
@@ -643,5 +874,106 @@ mod tests {
         let probes = take_probes(&raw, |_| true);
         assert_eq!(probes.len(), MAX_PROBES);
         assert_eq!(probes, raw[..MAX_PROBES]);
+    }
+
+    /// A 40 x 40 x 12 block, its corner at the origin, with a pocket of the given corners and depth
+    /// in its top.
+    fn pocketed(from: [f64; 2], to: [f64; 2], depth: f64) -> Mesh {
+        let ring = |lo: [f64; 2], hi: [f64; 2], z: f64| [[lo[0], lo[1], z], [hi[0], lo[1], z], [hi[0], hi[1], z], [lo[0], hi[1], z]];
+        let points = [ring([0.0; 2], [40.0; 2], 0.0), ring([0.0; 2], [40.0; 2], 12.0), ring(from, to, 12.0), ring(from, to, 12.0 - depth)].concat();
+        let mut triangles = vec![[0, 2, 1], [0, 3, 2], [12, 13, 14], [12, 14, 15]];
+        for k in 0..4 {
+            let n = (k + 1) % 4;
+            for [a, b, c, d] in [[k, n, 4 + n, 4 + k], [4 + k, 4 + n, 8 + n, 8 + k], [8 + k, 8 + n, 12 + n, 12 + k]] {
+                triangles.extend([[a, b, c], [a, c, d]]);
+            }
+        }
+        Mesh { points, triangles, shift: [0.0; 3] }
+    }
+
+    #[test]
+    fn a_pocket_in_the_exposed_face_is_a_region_of_its_own() {
+        let mesh = pocketed([14.0; 2], [26.0; 2], 6.0);
+        let regions = Regions::new(&mesh, Some((2, 1.0)));
+        assert_eq!((regions.count(), &regions.at_face[..]), (2, &[true, true][..]));
+        let map = RegionMap::new(&mesh, &regions);
+        let (outside, pocket) = (map.at([20.0, -3.0, 11.75], 5.0).unwrap(), map.at([20.0, 20.0, 11.75], 10.0).unwrap());
+        assert_ne!(outside, pocket);
+        // The part is nearest: a point a hair inside the pocket's wall is in the pocket.
+        assert_eq!(map.at([14.1, 20.0, 11.75], 5.0), Some(pocket));
+        assert_eq!(map.at([-4.9, -4.9, 6.0], 7.0), Some(outside));
+        assert_eq!(map.at([20.0, 45.1, 6.0], 5.0), None);
+        // The pieces' boxes in either order: the pocket's plug, and the layer round the block.
+        let (plug, layer) = (([14.0, 14.0, 6.0], [26.0, 26.0, 11.99]), ([-5.0; 3], [45.0, 45.0, 11.99]));
+        assert_eq!(regions.of_pieces(&[plug, layer]), Some(vec![pocket, outside]));
+        assert_eq!(regions.of_pieces(&[layer, plug]), Some(vec![outside, pocket]));
+        assert_eq!(regions.of_pieces(&[layer]), None);
+        // The pocket holds 864 mm³, so a bigger piece is round the block.
+        assert!((regions.encloses[pocket] + 864.0).abs() < 1e-6, "{}", regions.encloses[pocket]);
+        assert!((regions.encloses[outside] - 19_200.0).abs() < 1e-6, "{}", regions.encloses[outside]);
+        assert_eq!(regions.of_volumes(&[700.0, 21_900.0]), Some(vec![pocket, outside]));
+        assert_eq!(regions.of_volumes(&[21_900.0, 864.0]), Some(vec![outside, pocket]));
+        assert_eq!(regions.of_volumes(&[21_900.0]), None);
+        // A wide thin-walled tray can hold more silicone than there is round it.
+        let tray = Regions::new(&pocketed([1.0; 2], [39.0; 2], 11.0), Some((2, 1.0)));
+        assert_eq!(tray.of_volumes(&[9_000.0, 14_000.0]), None);
+    }
+
+    #[test]
+    fn the_silicone_is_in_one_region_unless_the_exposed_face_cuts_it() {
+        let mesh = pocketed([14.0; 2], [26.0; 2], 6.0);
+        for exposed in [None, Some((2, -1.0)), Some((0, 1.0))] {
+            assert_eq!(Regions::new(&mesh, exposed).count(), 1, "{exposed:?}");
+        }
+        // A closed hollow is apart whatever is exposed, and reaches no face.
+        let mut inside = cuboid([5.0; 3], [8.0; 3]);
+        inside.triangles.iter_mut().for_each(|t| t.reverse());
+        let hollow = Mesh::merged(&[cuboid([0.0; 3], [12.0; 3]), inside]);
+        assert_eq!(Regions::new(&hollow, None).at_face, [false, false]);
+        assert_eq!(Regions::new(&hollow, Some((2, 1.0))).at_face, [true, false]);
+        assert_eq!(Regions::new(&hollow, None).of_volumes(&[27.0, 5_000.0]), Some(vec![1, 0]));
+    }
+
+    #[test]
+    fn a_hole_opens_into_the_region_of_its_middle_and_any_it_takes_enough_of() {
+        let mesh = pocketed([2.0; 2], [26.0; 2], 6.0);
+        let regions = Regions::new(&mesh, Some((2, 1.0)));
+        let map = RegionMap::new(&mesh, &regions);
+        let columns = Columns::new(&mesh);
+        let off_part = |p: [f64; 3]| columns.runs(p[0], p[1]).iter().all(|r| p[2] > r.1);
+        let (outside, pocket) = (map.at([20.0, -3.0, 11.75], 5.0).unwrap(), map.at([14.0, 14.0, 11.75], 20.0).unwrap());
+        let open = |u: f64, radius: f64| {
+            let got = map.opened((u, 14.0), radius, &[11.75], f64::INFINITY, off_part);
+            (got[outside], got[pocket])
+        };
+        assert_eq!(open(-2.5, 1.5), (true, false));
+        assert_eq!(open(5.0, 1.5), (false, true));
+        // Only a sliver of the hole beside the wall reaches the pocket behind it; a wide one takes both.
+        assert_eq!(open(-2.5, 5.0), (true, false));
+        assert_eq!(open(1.0, 5.0), (true, true));
+    }
+
+    #[test]
+    fn a_rim_the_survey_misses_still_has_places_on_the_side_asked_for() {
+        // A 0.5 mm rim round the pocket.
+        let mesh = pocketed([0.5; 2], [39.5; 2], 6.0);
+        let regions = Regions::new(&mesh, Some((2, 1.0)));
+        let map = RegionMap::new(&mesh, &regions);
+        let outside = map.at([20.0, -3.0, 11.75], 5.0).unwrap();
+        let places = map.rim_candidates(outside, 12.0, 5.0);
+        assert!(places.len() >= 4 * 8 * RING_OFFSETS.len(), "{}", places.len());
+        for &(u, v) in &places {
+            let off = (-u).max(u - 40.0).max(-v).max(v - 40.0);
+            assert!((1.74..3.26).contains(&off), "{u} {v}");
+            assert_eq!(map.at([u, v, 11.75], 5.0), Some(outside));
+        }
+        for (u, v) in map.rim_candidates(1 - outside, 12.0, 5.0) {
+            assert_eq!(map.at([u, v, 11.75], 5.0), Some(1 - outside), "{u} {v}");
+        }
+        // Seen from a side whose coordinates mirror the part, the triangles face the other way.
+        let mirrored = Mesh { points: mesh.points.iter().map(|p| [-p[0], p[1], p[2]]).collect(), triangles: mesh.triangles.clone(), shift: [0.0; 3] };
+        let there = RegionMap::new(&mirrored, &regions).rim_candidates(outside, 12.0, 5.0);
+        assert_eq!(there.len(), places.len());
+        assert!(there.iter().all(|&(u, v)| places.iter().any(|p| dist2(*p, (-u, v)) < 1e-9)));
     }
 }

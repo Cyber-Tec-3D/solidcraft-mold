@@ -174,7 +174,8 @@ class ParsingTests(unittest.TestCase):
         cup_note = (
             "the silicone was cut into 2 separate pieces (15.5 ml split off): "
             "the mold as made cannot be poured or released as one piece; "
-            "open the enclosed space to the outside or add a core"
+            "open the enclosed space to the outside or add a core; "
+            "the 15.5 ml piece has no pour hole and no vent: set Pour from to Bottom (-Z), where every piece is open"
         )
         self.assertTrue(chk.has_split_silicone_note([cup_note]))
         self.assertEqual(chk.parse_split_note_values([cup_note]), (2, 15.5))
@@ -387,6 +388,16 @@ class MeshAndGeometryTests(unittest.TestCase):
         single_comps = chk.mesh_components(single_pts, single_tris)
         failures = chk.check_silicone_lumps(single_comps, expected_split=True)
         self.assertTrue(failures)
+
+    def test_holes_must_open_outside_the_hollow(self) -> None:
+        hollow, disc = (0.0, 0.0, 17.0), chk.disc_offsets(5.0)
+        beside = [math.hypot(4.8 + u, 21.2 + v) > 20.0 for u, v in disc]
+        self.assertEqual(chk.check_outside_hollow(hollow, disc, (4.8, 21.2), beside, "pour hole"), [])
+        inside = [math.hypot(13.7 + u, 1.0 + v) < 17.0 for u, v in disc]
+        self.assertIn("is in the part's hollow", chk.check_outside_hollow(hollow, disc, (13.7, 1.0), inside, "pour hole")[0])
+        # Over the rim, with only the hollow's side in silicone.
+        rim = [math.hypot(17.5 + u, v) < 17.0 for u, v in disc]
+        self.assertIn("opens only 0/25", chk.check_outside_hollow(hollow, disc, (17.5, 0.0), rim, "pour hole")[0])
 
     def test_floor_slice_with_a_broken_loop_is_taken_again_further_out(self) -> None:
         pts, tris = _make_prism_hole_mesh((-15, -15), (45, 35), 10.0, 13.0, holes=[(3.75, 21.4, 8.0), (17.25, 21.4, 1.5)], sides=16)

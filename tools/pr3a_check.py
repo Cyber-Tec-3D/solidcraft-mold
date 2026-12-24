@@ -81,6 +81,7 @@ ANALYTIC_PART_VOLUMES: dict[str, float] = {
     "Small block": 10.0 * 10.0 * 10.0,
     "Cube": 5.0 * 5.0 * 5.0,
     "Drilled block": 40.0 * 40.0 * 12.0 - math.pi * 2.0 * 2.0 * 12.0,
+    "Pocket block": 40.0 * 40.0 * 12.0 - math.pi * 6.0 * 6.0 * 6.0,
     "Disc": math.pi * 15.0 * 15.0 * 10.0,
     "Stepped": 60.0 * 40.0 * 10.0 + 10.0 * 10.0 * 6.0,
     "Split": 60.0 * 40.0 * 10.0 + 10.0 * 36.0 * 6.0,
@@ -111,6 +112,8 @@ class CaseSpec:
     face_adjacent_uvs: tuple[tuple[float, float], ...] = ()
     allow_tight_unchecked: bool = False
     expect_split_silicone: bool = False
+    # A round hollow (u, v, radius) in the exposed face that the pour hole and vents must keep out of.
+    hollow: tuple[float, float, float] | None = None
     expect_keys_count: int | None = None
     require_key_index: int | None = None
     missing_key_index: int | None = None
@@ -204,6 +207,10 @@ CASES: tuple[CaseSpec, ...] = (
         collar_probes=((23.0, 20.0, 15.0), (37.0, 20.0, 15.0)),
         check_stepped_pour=True,
     ),
+    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
+    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-pour", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
+    CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-inside", "sm12", "Cup", expected_vents=1, expect_split_silicone=True),
+    CaseSpec("silicone-mold-block-blind-pocket-exposed-top-floor", "sm12", "Pocket block", expected_vents=2, expect_split_silicone=True, hollow=(20.0, 20.0, 6.0)),
     # SM-14: hollow cup disconnected silicone
     CaseSpec("silicone-mold-cup-exposed-floor", "sm14", "Cup", expect_split_silicone=True),
     CaseSpec("silicone-mold-cup-exposed-floor-outline", "sm14", "Cup", expect_split_silicone=True),
@@ -1142,6 +1149,8 @@ def check_sm12(
             res.failures.append(f"expected a pour hole under {MIN_OPEN_PERCENT}% open and a note of its {share}%: {reply.get('notes')!r}")
     elif not open_enough(inside_count, len(disc_pts)):
         res.failures.append(f"bottom-disc open share {inside_count}/{len(disc_pts)} below {MIN_OPEN_PERCENT}%")
+    if spec.hollow is not None:
+        res.failures.extend(check_outside_hollow(spec.hollow, disc_offsets(radius), (u, v), [c == "inside" for c in cls_sil], "pour hole"))
     # An automatic pour hole's funnel, twice its width at the mold's face, leaves every vent open.
     vent_radius = 0.5 * float(params.get("vent_diameter", 3.0))
     if not params.get("pour_at"):
@@ -1205,11 +1214,30 @@ def check_sm12(
                 res.failures.append(
                     f"vent[{i}] ({vu:.3f}, {vv:.3f}) probe plane: Silicone={v_sil[i]}, {spec.part}={v_part[i]}"
                 )
+            if spec.hollow is not None:
+                res.failures.extend(check_outside_hollow(spec.hollow, [(0.0, 0.0)], (vu, vv), [v_sil[i] == "inside"], f"vent[{i}]"))
             if v_top[i] != "outside" or v_bot[i] != "outside":
                 res.failures.append(
                     f"vent[{i}] ({vu:.3f}, {vv:.3f}) mid-floor blocked: top={v_top[i]}, bottom={v_bot[i]}"
                 )
         res.notes.append(f"vents verified ({len(vent_uvs)} via {source_label})")
+
+
+def check_outside_hollow(
+    hollow: tuple[float, float, float],
+    offsets: list[tuple[float, float]],
+    at: tuple[float, float],
+    in_silicone: list[bool],
+    what: str,
+) -> list[str]:
+    """A hole's middle, and enough of its samples that are in silicone, must be outside the hollow."""
+    outside = [math.hypot(at[0] + du - hollow[0], at[1] + dv - hollow[1]) > hollow[2] for du, dv in offsets]
+    if not outside[0]:
+        return [f"{what} at ({at[0]:.3f}, {at[1]:.3f}) is in the part's hollow {hollow}"]
+    count = sum(1 for out, ok in zip(outside, in_silicone) if out and ok)
+    if not open_enough(count, len(offsets)):
+        return [f"{what} opens only {count}/{len(offsets)} into the silicone outside the hollow"]
+    return []
 
 
 def check_sm18(
@@ -1506,6 +1534,8 @@ def check_build_case(
 
     if spec.group == "sm12":
         check_sm12(spec, cli, design, fixture, reply, bodies, work_dir, res)
+        if spec.expect_split_silicone:
+            check_sm14(spec, cli, design, reply, bodies, work_dir, res)
     elif spec.group == "sm18":
         check_sm18(spec, cli, design, bodies, work_dir, res)
     elif spec.group == "sm14":
