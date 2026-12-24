@@ -21,7 +21,7 @@
           },
           {
             "name": "Support shell B",
-            "volume_mm3": 87175.521,
+            "volume_mm3": 87207.888,
             "shells": 1,
             "pull": "+Z"
           }

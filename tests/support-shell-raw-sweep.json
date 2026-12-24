@@ -28,13 +28,13 @@
           {
             "name": "Support shell A",
             "pull": "-Z",
-            "volume_mm3": 25061.725,
+            "volume_mm3": 25071.268,
             "shells": 1
           },
           {
             "name": "Support shell B",
             "pull": "+Z",
-            "volume_mm3": 30852.98,
+            "volume_mm3": 30861.191,
             "shells": 1
           }
         ]
@@ -43,7 +43,7 @@
     "model": {
       "body_count": 3,
       "total": {
-        "volume_mm3": 97515.68584450019
+        "volume_mm3": 97533.44
       }
     }
   }
