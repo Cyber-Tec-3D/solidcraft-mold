@@ -153,7 +153,7 @@ auto thresholds, box split at the centre, off-centre split pads / plane-at-the-e
 fin kept in pocket and silhouette, narrow foot has no stable silhouette seat, split pads anchor
 to the shape at their height, large bodies keep a finer pocket grid within the gap-note limit,
 the extent in a window against walls worked out by hand (a hexagon, a flat step), round-bottomed
-pots split at every size, a waist and lips that lock, rings that join round a ball, and a hole
+pots split at every size, a waist and lips that lock, rings that join round a ball, a hole
 for each of two prongs, and none for a post in a tray.
 
 Plugin cases (24 in `tests/support-shell-*.json` on seventeen cleaned silicone fixtures):
@@ -172,7 +172,7 @@ Plugin cases (24 in `tests/support-shell-*.json` on seventeen cleaned silicone f
 | `support-shell-pawn-form-refused` | `form` refuses the lock before editing with the fix |
 | `support-shell-pawn-split-z-refused` | `split_pull: Z` is refused: the head can't pass the waist, whatever the plane |
 | `support-shell-sweep-loft` | smoothed/lofted sweep-corner silicone splits along Z at 50% (regression: old check refused it) |
-| `support-shell-raw-sweep` | auto escalates on the stacked-outline raw sweep corner body to split along Z at 15.1% near the base (clean release; the old +Y plane was refused after the rub fix) |
+| `support-shell-raw-sweep` | auto escalates on the stacked-outline raw sweep corner body to split along Z at 19.3% near the base (clean release; the old +Y plane was refused after the rub fix) |
 | `support-shell-tilted-split-refused` | a tilted box with no flat X/Y/Z plane within clearance is refused early |
 | `support-shell-cup-silhouette` | cup/hollow part; `stable_seat: true` |
 | `support-shell-tube-silhouette` | tube with doors fixture (standalone silicone); rounded side gives `stable_seat: false` and the rock/tilt note |
@@ -191,7 +191,8 @@ shell (`kernel.shells == 1`), full `inspect.interference {}` clean (only the fix
 pre-existing silicone/insert peg overlap is allowed), `inspect.clearance` pairs with each shell
 piece have no overlap and at least 0.3 mm gap, floor on the expected base plane, split halves do
 not overlap, points above the closed top are outside the shell, and ribbed cases stay one shell
-per piece after the floor is cut away. All 19 checked cases pass.
+per piece after the floor is cut away; the halves of every split case also slide off past the
+silicone without touching it. 21 cases are checked.
 A separate run cut the floor off the saved designs and measured the remaining wall-to-silicone
 gap with `inspect.clearance`: 0.43-0.73 mm on all 15 original checked cases at 0.3 mm requested
 (the reply's conservative `pocket_gap_max_mm` bound is 1.038 mm for their 0.25 mm grid).
@@ -206,6 +207,9 @@ bodies across the layer methods of `silicone-mold` and the hand-built body in `D
 - **stepped outline**: block, block outline (258 faces), cone, wedge, sweep corner, raw sweep corner, lid
 - **smoothed / loft**: block, cone, wedge, sweep corner, two legs, raw sweep corner
 - **hand-built from `Dust+Corner.sc`**: `Silicone` (1101 faces), `Body6 (1)` (thin 3.8 ml body)
+
+(These runs predate the third review pass, whose split check can pick a plane nearer the middle:
+the raw sweep corner now splits at 19.3%, not 15.1%.)
 
 Results after the review fixes (edge-marked release and pocket grids): every `fit: split` request
 succeeded except `Body6 (1)`, which has no flat X/Y/Z plane within the 0.3 mm clearance (it
