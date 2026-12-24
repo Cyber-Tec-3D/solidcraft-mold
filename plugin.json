@@ -1899,6 +1899,30 @@
                 "eq": true
               }
             },
+            "peg_density": {
+              "type": "string",
+              "title": "Peg density",
+              "description": "How close together the pegs stand, centre to centre, and the most one insert gets. A run makes at most 40 pegs. The result says how many each insert got and how far apart.",
+              "default": "standard",
+              "oneOf": [
+                {
+                  "const": "sparse",
+                  "title": "Sparse (4.5 peg diameters, up to 6)"
+                },
+                {
+                  "const": "standard",
+                  "title": "Standard (3 peg diameters, up to 12)"
+                },
+                {
+                  "const": "dense",
+                  "title": "Dense (2.5 peg diameters, up to 24)"
+                }
+              ],
+              "x-solidcraft-enabled-when": {
+                "field": "pegs",
+                "eq": true
+              }
+            },
             "peg_anchor": {
               "type": "string",
               "title": "Peg root",

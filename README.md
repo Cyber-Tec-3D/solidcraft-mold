@@ -398,10 +398,17 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   reaches it. **Peg root** is **clamped** (inside the insert, kept short of a plate's back face) or
   **stake** (plate style: through the plate, across the pocket gap and 1.5 mm into a matching
   clearance hole in the mold body behind it, holding the plate in position before the pour). Optional
-  **Finger notch** cuts a round bite in the edge of a flat-face plate to help lift it out. At most 12
-  pegs per insert and 40 a run. Pegs on curved faces need a cylinder, cone, sphere or torus face;
-  other curved faces can be backed with pegs off. The stacked-outline method supports flat supported
-  faces only.
+  **Finger notch** cuts a round bite in the edge of a flat-face plate to help lift it out. Pegs on
+  curved faces need a cylinder, cone, sphere or torus face; other curved faces can be backed with
+  pegs off. The stacked-outline method supports flat supported faces only.
+- **Peg density**: how close together the pegs stand, centre to centre, and the most one insert
+  gets: **sparse** (4.5 peg diameters, up to 6), **standard** (the default: 3 diameters, up to 12) or
+  **dense** (2.5 diameters, up to 24). A peg's diameter is 2/3 of its length, 1.2 to 6 mm. On a face
+  with room for more, sparse and dense space their pegs wider until they fit, so sparse on a big
+  square plate is one peg in each corner. A run makes at most 40 pegs, and each takes 2 to 5 of the
+  256 host calls a run may make, so a dense run that needs too many is refused before anything is
+  made. The reply gives each insert's pegs (`pegs`), the distance between its closest two
+  (`peg_spacing_mm`), and a note when a limit held the number down.
 - **Inserts**: where the mold would lock and no door can slide out sideways, a **loose insert** comes
   out through the parting plane after the other half is off (found automatically, up to **most pieces**),
   and you can pick faces of the part to add an insert over (**Faces to free with an insert**) and the
