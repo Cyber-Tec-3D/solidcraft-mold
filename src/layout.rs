@@ -402,6 +402,36 @@ pub fn whole_width(column: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, axi
     out
 }
 
+/// The region `b` as high as its opening really is. A slide's tip reaches `grown` past the region up and
+/// down; between two of the grid's columns a round hole can go further than that (a small hole in a long
+/// part), and the mold in its crown would stay locked in the part. `gaps` gives the mold locked at
+/// (u, v), as heights. More than `most` past the tip is not the same opening's, and less than
+/// [`DEBRIS_MM3`] missed over and under it is left as it is.
+pub fn whole_height(gaps: &dyn Fn(f64, f64) -> Vec<(f64, f64)>, b: &Bounds, grown: f64, most: f64) -> Bounds {
+    const N: usize = 40;
+    let (du, dv) = (b.size(0) / N as f64, b.size(1) / N as f64);
+    // How far past the tip the opening goes, under it and over it, and the mold missed there, mm³.
+    let mut missed = [(0.0f64, 0.0f64); 2];
+    for i in 0..N * N {
+        let (u, v) = (b.min[0] + du * ((i / N) as f64 + 0.5), b.min[1] + dv * ((i % N) as f64 + 0.5));
+        for (w0, w1) in gaps(u, v).into_iter().filter(|g| g.0 < b.max[2] && g.1 > b.min[2]) {
+            for (x, past) in missed.iter_mut().zip([b.min[2] - grown - w0, w1 - b.max[2] - grown]) {
+                if past > 0.0 && past <= most {
+                    *x = (x.0.max(past), x.1 + past * du * dv);
+                }
+            }
+        }
+    }
+    let mut out = *b;
+    if missed[0].1 + missed[1].1 > DEBRIS_MM3 {
+        // (A little more: the mesh's facets cut a round hole's crown off.)
+        let [under, over] = missed.map(|(reach, _)| if reach > 0.0 { reach + 0.05 } else { 0.0 });
+        out.min[2] -= under;
+        out.max[2] += over;
+    }
+    out
+}
+
 /// A side action's tip in the wall its opening goes through: places along the way's axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tip {
@@ -736,6 +766,24 @@ mod tests {
         assert_eq!((wide.min, wide.max[1], wide.max[2]), (b(11.1).min, 21.0, 31.0));
         // Wide enough already: the same.
         assert_eq!(whole_width(&column, &b(12.5), 1, cell), b(12.5));
+    }
+
+    #[test]
+    fn the_crown_of_a_round_hole_between_two_columns_is_part_of_it() {
+        // A hole 5 mm across along v, its middle at u 0 and 4 high, 3 mm deep.
+        let gaps = |u: f64, v: f64| {
+            let half = (6.25 - u * u).max(0.0).sqrt();
+            if half == 0.0 || v < 8.0 { vec![(0.0, 0.0)] } else { vec![(4.0 - half, 4.0 + half)] }
+        };
+        // The grid's columns 1.56 to either side saw it from 2.05 to 5.95.
+        let b = |low: f64, high: f64| Bounds { min: [-3.1, 8.0, low], max: [3.1, 11.0, high] };
+        let high = whole_height(&gaps, &b(2.05, 5.95), 0.1, 3.1);
+        assert!((high.min[2] - 0.1 - 1.45).abs() < 0.02 && (high.max[2] + 0.1 - 6.55).abs() < 0.02, "{high:?}");
+        assert_eq!((high.min[0], high.max[1]), (-3.1, 11.0));
+        // High enough with what the tip is grown by: the same.
+        assert_eq!(whole_height(&gaps, &b(2.05, 5.95), 0.6, 3.1), b(2.05, 5.95));
+        // What goes on much further is no crown.
+        assert_eq!(whole_height(&|_, _| vec![(-9.0, 20.0)], &b(2.05, 5.95), 0.1, 3.1), b(2.05, 5.95));
     }
 
     #[test]

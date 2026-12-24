@@ -2114,7 +2114,25 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
         let reach_w = tip_grown(survey.grid.bounds.size(2));
         for (rank, t) in regions.iter().enumerate() {
             // As wide as its opening is, for a slide along u and one along v.
-            let wide = [0, 1].map(|a| layout::whole_width(&|u, v| columns[p].runs(u, v), &t.bounds, a, cell));
+            // And as high, if that much higher or lower still comes out the same ways.
+            let tops: Vec<bool> = [true, false].into_iter().filter(|&top| t.members.iter().any(|&j| here[j].0.top == top)).collect();
+            let level = |u: f64, v: f64| slots.iter().find(|s| s.part == p).map_or(0.0, |s| {
+                let (mu, mv) = s.to_mold(u, v);
+                m.surface.at(mu, mv) - s.dw
+            });
+            let gaps = |u: f64, v: f64| {
+                let (runs, h) = (columns[p].runs(u, v), level(u, v));
+                tops.iter().map(|&top| Survey::gap(&runs, h, top)).collect::<Vec<_>>()
+            };
+            let wide = [0, 1].map(|a| {
+                let wide = layout::whole_width(&|u, v| columns[p].runs(u, v), &t.bounds, a, cell);
+                let high = layout::whole_height(&gaps, &wide, tip_grown(survey.grid.bounds.size(2)), cell.0.max(cell.1));
+                if high == wide {
+                    return wide;
+                }
+                let still = ways_out(&part.local, &part.pb, &high, tol);
+                if ways_out(&part.local, &part.pb, &wide, tol).iter().all(|w| still.contains(w)) { high } else { wide }
+            });
             // The ways the part itself lets this region out (on the part, not turned).
             let mut free = ways_out(&part.local, &part.pb, &t.bounds, tol);
             free.retain(|w| wide[w.axis] == t.bounds || ways_out(&part.local, &part.pb, &wide[w.axis], tol).contains(w));
@@ -2668,6 +2686,13 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, locks_top: Option<bool>,
                 points.push(f.world(p[0], p[1], p[2]));
             }
         }
+    }
+    // (Not behind its heel: that wedge stays in the cavity insert, and can be all of it there is.)
+    if let Some(heel) = plan.moves.heel {
+        points.retain(|&p| {
+            let q = f.local(p);
+            q[2] <= heel.from || (q[a] - heel.at) * sign < -(q[2] - heel.from) * heel.lean
+        });
     }
     let inside = |body: &str| -> Result<bool, PluginError> {
         let reply = run("inspect.classify_points", json!({"body": body, "points": points}))?;
