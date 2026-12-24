@@ -243,6 +243,73 @@ class ClassifyReplyTests(unittest.TestCase):
                 chk.verify_tight_unchecked_pair(spec, "cli", Path("x.sc"), {"Support insert 1": box}, Path("."), res)
 
 
+class UncheckedPairTests(unittest.TestCase):
+    """The lofted layer round a low boss, whose insert and silicone the host may leave unchecked."""
+
+    NAME = "silicone-mold-low-boss-loft-support"
+    PAIR = {"a": "Silicone", "b": "Support insert 1", "reason": "the operation failed"}
+
+    def check(self, unchecked: list[dict], film: float = 0.0, count: int = 0) -> tuple[chk.CaseResult, list[str]]:
+        """The case on a design whose host reply has these `unchecked` pairs. In the band round the
+        boss the silicone reaches `film` mm into the insert. Also gives the tags of the probes run."""
+        spec = next(c for c in chk.CASES if c.name == self.NAME)
+        tags: list[str] = []
+
+        def classify(body: str, p: list[float]) -> str:
+            x, y, z = p
+            boss = 20.0 <= x <= 40.0 and 14.0 <= y <= 26.0
+            band = 15.7 <= x <= 44.3 and 9.7 <= y <= 30.3
+            front = 15.0 if band else 14.0
+            if body == "Silicone":
+                return "inside" if 10.0 + boss < z < front + (film if band and not boss else 0.0) else "outside"
+            if body == "Support insert 1":
+                return "inside" if front < z < 15.5 and not boss else "outside"
+            return "outside"
+
+        def reply(command: dict) -> dict:
+            params = command["params"]
+            if command["command"] == "inspect.classify_points":
+                return {"results": [{"class": classify(params["body"], p)} for p in params["points"]]}
+            if command["command"] == "inspect.interference":
+                return {"count": count, "interferences": [], "budget_exceeded": False, "truncated": False, "unchecked": unchecked}
+            box = {"min": [0.0, 0.0, 14.0], "max": [60.0, 40.0, 15.5]}
+            return {"bodies": [{"name": "Support insert 1", "volume_mm3": 2900.0, "closed": True, "bbox": box}]}
+
+        def run(cli, commands, design, work_dir, tag):
+            tags.append(tag)
+            return [reply(c) for c in commands]
+
+        res = chk.CaseResult(spec.name, spec.group)
+        tests = TOOLS_DIR.parent / "tests"
+        with (
+            mock.patch.object(chk, "run_cli_commands", run),
+            mock.patch.object(chk, "check_common"),
+            mock.patch.object(chk, "check_sm18"),
+        ):
+            chk.check_build_case(spec, "cli", Path(__file__), tests, chk.Outcome("passed"), {}, Path("."), res)
+        return res, tags
+
+    def test_a_pair_the_host_left_unchecked_is_sampled(self) -> None:
+        res, tags = self.check([self.PAIR])
+        self.assertEqual(res.failures, [])
+        self.assertIn(f"{self.NAME}_sep", tags)
+        self.assertTrue(any("verified separated" in n for n in res.notes), res.notes)
+
+    def test_a_thin_overlap_in_the_band_round_the_boss_is_found(self) -> None:
+        res, _ = self.check([self.PAIR], film=0.06)
+        self.assertTrue(any("face-adjacent above" in f and ",15.05)" in f for f in res.failures), res.failures)
+
+    def test_a_pair_the_host_checked_is_the_hosts_to_answer(self) -> None:
+        res, tags = self.check([])
+        self.assertEqual((res.failures, [t for t in tags if t.endswith("_sep")]), ([], []))
+        res, tags = self.check([], count=1)
+        self.assertTrue(any("count=1" in f for f in res.failures), res.failures)
+
+    def test_no_other_pair_may_be_left_unchecked(self) -> None:
+        res, _ = self.check([self.PAIR, {"a": "Mold top", "b": "Silicone"}])
+        self.assertTrue(any("Mold top <-> Silicone" in f for f in res.failures), res.failures)
+
+
 class InterferenceTests(unittest.TestCase):
     def test_clean_interference_passes(self) -> None:
         reply = {"count": 0, "budget_exceeded": False, "truncated": False, "unchecked": []}

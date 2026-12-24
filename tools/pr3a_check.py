@@ -95,6 +95,7 @@ ANALYTIC_PART_VOLUMES: dict[str, float] = {
     "Split": 60.0 * 40.0 * 10.0 + 10.0 * 36.0 * 6.0,
     "Cup": math.pi * (20.0 * 20.0 * 30.0 - 17.0 * 17.0 * 29.0),
     "Wide cup": math.pi * (90.0 * 90.0 * 150.0 - 87.0 * 87.0 * 147.0),
+    "Domes": 100.0 * 80.0 * 10.0 + 20 * math.pi * 2.0 / 3.0 * 4.5**3,
     "Low boss": 60.0 * 40.0 * 10.0 + 20.0 * 12.0 * 1.0,
 }
 
@@ -120,6 +121,9 @@ class CaseSpec:
     cap_probe: tuple[float, float, float] | None = None
     collar_probes: tuple[tuple[float, float, float], ...] = ()
     face_adjacent_uvs: tuple[tuple[float, float], ...] = ()
+    # Points (x, y, z) of the insert's contact with the silicone where that is not support_plane_z:
+    # round a boss the silicone stands higher and the insert is thinner.
+    stepped_contacts: tuple[tuple[float, float, float], ...] = ()
     allow_tight_unchecked: bool = False
     expect_split_silicone: bool = False
     # A hollow in the exposed face, round (u, v, radius) or square (u0, v0, u1, v1), that the pour
@@ -231,6 +235,13 @@ CASES: tuple[CaseSpec, ...] = (
         nominal_face_area=2160.0,
         cap_probe=(30.0, 20.0, 14.5),
         collar_probes=((17.0, 20.0, 14.5), (43.0, 20.0, 14.5), (30.0, 11.0, 14.5), (30.0, 29.0, 14.5)),
+        face_adjacent_uvs=((5.0, 5.0), (5.0, 35.0), (55.0, 5.0), (55.0, 35.0), (15.0, 20.0), (45.0, 20.0), (30.0, 9.0), (30.0, 31.0)),
+        # The insert is 0.5 mm thick in the band round the boss.
+        stepped_contacts=(
+            (16.5, 20.0, 15.0), (18.0, 16.0, 15.0), (19.5, 24.0, 15.0), (40.5, 16.0, 15.0), (42.0, 24.0, 15.0), (43.5, 20.0, 15.0),
+            (24.0, 10.5, 15.0), (30.0, 12.0, 15.0), (36.0, 13.5, 15.0), (24.0, 26.5, 15.0), (30.0, 28.0, 15.0), (36.0, 29.5, 15.0),
+        ),
+        allow_tight_unchecked=True,
     ),
     CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
     CaseSpec("silicone-mold-cup-exposed-floor-pour-minus-z-picked-pour", "sm12", "Cup", expected_vents=2, expect_split_silicone=True, hollow=(0.0, 0.0, 17.0)),
@@ -310,6 +321,7 @@ CASES: tuple[CaseSpec, ...] = (
         expected_peg_silicone_layer=8.0,
         expected_peg_count=4,
     ),
+    CaseSpec("silicone-mold-twenty-domes-outline-support-thicker", "sanity", "Domes", is_sanity=True),
     CaseSpec("silicone-mold-support-offset-thin-wall-refused", "sanity", "Block", is_refusal=True, is_sanity=True),
     CaseSpec("silicone-mold-host-calls-support-refused", "sanity", "Stepped", is_refusal=True, is_sanity=True),
 )
@@ -1448,16 +1460,18 @@ def verify_tight_unchecked_pair(
             f"silicone={sil_overlap}/{ins_interior}, part={part_overlap}/{ins_interior}"
         )
 
-    if spec.face_adjacent_uvs:
-        above = [(u, v, spec.support_plane_z + 0.05) for u, v in spec.face_adjacent_uvs]
-        below = [(u, v, spec.support_plane_z - 0.05) for u, v in spec.face_adjacent_uvs]
+    # Random points can miss an overlap as thin as a film: look just above and below the contact.
+    contacts = [(u, v, spec.support_plane_z) for u, v in spec.face_adjacent_uvs] + list(spec.stepped_contacts)
+    if contacts:
+        above = [(u, v, z + 0.05) for u, v, z in contacts]
+        below = [(u, v, z - 0.05) for u, v, z in contacts]
         a_ins, a_sil = classify_batched(cli, design, [("Support insert 1", above), ("Silicone", above)], work_dir, f"{spec.name}_adj_a")
         b_ins, b_sil = classify_batched(cli, design, [("Support insert 1", below), ("Silicone", below)], work_dir, f"{spec.name}_adj_b")
-        for i, (u, v) in enumerate(spec.face_adjacent_uvs):
+        for i, (u, v, z) in enumerate(contacts):
             if a_ins[i] != "inside" or a_sil[i] != "outside":
-                res.failures.append(f"face-adjacent above ({u},{v},{spec.support_plane_z + 0.05}): ins={a_ins[i]}, sil={a_sil[i]}")
+                res.failures.append(f"face-adjacent above ({u},{v},{z + 0.05}): ins={a_ins[i]}, sil={a_sil[i]}")
             if b_ins[i] != "outside" or b_sil[i] != "inside":
-                res.failures.append(f"face-adjacent below ({u},{v},{spec.support_plane_z - 0.05}): ins={b_ins[i]}, sil={b_sil[i]}")
+                res.failures.append(f"face-adjacent below ({u},{v},{z - 0.05}): ins={b_ins[i]}, sil={b_sil[i]}")
     res.notes.append(
         f"KNOWN-UNCHECKED Silicone <-> Support insert 1 verified separated "
         f"({ins_interior} interior samples, 0 overlaps)"
@@ -1691,7 +1705,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--designs-dir", default=None, help="Reuse pre-saved plugin test --out designs instead of re-running plugin test")
     parser.add_argument("--work-dir", default=None, help="Keep staged package and probe scripts in this directory")
     parser.add_argument("--case", action="append", default=[], help="Check only specific case stem (repeatable)")
-    parser.add_argument("--skip-sanity", action="store_true", help="Skip the 5 extra sanity pin cases")
+    parser.add_argument("--skip-sanity", action="store_true", help="Skip the extra sanity pin cases")
     parser.add_argument("--json", action="store_true", help="Emit JSON summary to stdout")
     args = parser.parse_args(argv)
 
