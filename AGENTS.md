@@ -105,7 +105,8 @@ python3 tools/check_pipe_spool_set.py                  # the sand casting set: v
 ```
 
 `scripts/test.sh` runs `solidcraft-cli plugin test --require-cases` on every case in `tests/`,
-in batches (the CLI takes at most 256 cases from one package). It runs them inside SolidCraft's real plugin sandbox, on the test
+in batches (the CLI takes at most 256 cases from one package); `scripts/test.sh CLI 200 K/4` runs
+only batch K of 4, as CI does in four jobs side by side. It runs them inside SolidCraft's real plugin sandbox, on the test
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open. `tools/slide_check.py` opens a kept injection mold in steps
