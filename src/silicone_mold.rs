@@ -1504,12 +1504,12 @@ fn clear_of_words(blocks: [bool; 3]) -> String {
 fn capped_vents_note(made: usize, asked: usize, near: bool, blocks: [bool; 3]) -> String {
     let clear = clear_of_words(blocks);
     let what = match (near, clear.is_empty()) {
-        (true, true) => " far enough apart".to_string(),
-        (true, false) => format!(" far enough apart and{clear}"),
-        (false, true) => " open to it".to_string(),
-        (false, false) => clear,
+        (true, true) => "places far enough apart".to_string(),
+        (true, false) => format!("places far enough apart and{clear}"),
+        (false, true) => "open places".to_string(),
+        (false, false) => format!("places{clear}"),
     };
-    format!("{made} of {asked} vents: no more places{what} were found on the silicone beside the part")
+    format!("{made} of {asked} vents: no more {what} were found on the silicone beside the part")
 }
 
 fn support_layer(o: &Options) -> f64 {
@@ -5799,7 +5799,7 @@ mod tests {
         assert_eq!(note(true, [false; 3]), format!("1 of 2 vents: no more places far enough apart {end}"));
         assert_eq!(note(false, [false, true, false]), format!("1 of 2 vents: no more places clear of the keys {end}"));
         assert_eq!(note(true, [true, true, true]), format!("1 of 2 vents: no more places far enough apart and clear of the walls, the keys and the inserts {end}"));
-        assert_eq!(note(false, [false; 3]), format!("1 of 2 vents: no more places open to it {end}"));
+        assert_eq!(note(false, [false; 3]), format!("1 of 2 vents: no more open places {end}"));
         assert_eq!(clear_of_words([true, false, true]), " clear of the walls and the inserts");
         assert_eq!(clear_of_words([false; 3]), "");
     }
