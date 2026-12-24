@@ -18,6 +18,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "a lower Peg density or no pegs"
+    "message": "choose a lower Peg density or turn Retention pegs off"
   }
 }

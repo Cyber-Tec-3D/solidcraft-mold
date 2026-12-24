@@ -19,6 +19,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "pick standard slab density, choose Stacked outlines without smoothing, or use the exact offset; or pick fewer supported faces, a lower Peg density or no pegs"
+    "message": "choose Stacked outlines without smoothing, use the exact offset, pick fewer supported faces, choose a lower Peg density or turn Retention pegs off"
   }
 }
