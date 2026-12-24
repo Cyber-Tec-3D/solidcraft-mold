@@ -163,6 +163,8 @@ pub struct Options {
     pub holder: Option<holder::Sizes>,
     /// The holder sized to fit the press chosen (#43), not round the inserts.
     pub holder_fits_press: bool,
+    /// The insert is a plastic part molded before (overmolding), not a metal one.
+    pub overmold: bool,
     /// Two plain blocks for a hand or bench press (#12) instead of inserts.
     pub two_blocks: Option<two_blocks::Choice>,
     /// A changeable core (#43, step 3): its sizes, the region's body and the variants.
@@ -319,6 +321,11 @@ impl Options {
                 ))
             } else {
                 None
+            },
+            overmold: match p.get("insert_material").and_then(Value::as_str).unwrap_or("metal") {
+                "metal" => false,
+                "plastic" => true,
+                other => return Err(invalid("insert_material", format!("`{other}` is not metal or plastic"))),
             },
             insert: match host::picked_bodies(p, "insert")?.as_slice() {
                 [] => None,
@@ -605,7 +612,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.0, if family { "Reading the parts" } else { "Reading the part" })?;
     let (prepared, insert) = match &o.insert {
         Some(ins) => {
-            let (p, i) = insert::molded_with(&names[0], ins, f, o.shrink)?;
+            let (p, i) = insert::molded_with(&names[0], ins, f, o.shrink, o.overmold)?;
             (vec![p], Some(i))
         }
         None => (casting::prepare(&names, o.shrink)?, None),
