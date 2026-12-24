@@ -2279,22 +2279,38 @@ fn check_backing(o: &Options, mold: &str, probe: &BackingProbe, earlier: &[Strin
     for body in earlier.iter().filter(|_| !points.is_empty()) {
         taken.push(points_inside(body, &points).unwrap_or(0));
     }
-    let most = taken.iter().copied().enumerate().max_by_key(|&(k, n)| (n, std::cmp::Reverse(k))).filter(|&(_, n)| n > 0);
-    let cause = match most {
-        Some((k, _)) if enough(inside + taken.iter().sum::<usize>()) => NoBacking::Insert(k + 1),
-        _ if probe.rises => NoBacking::Silicone,
-        _ => NoBacking::Opening,
+    let cause = match takers(inside, &taken, enough) {
+        Some(faces) => NoBacking::Inserts(faces),
+        None if probe.rises => NoBacking::Silicone,
+        None => NoBacking::Opening,
     };
     Err(no_backing_error(o, earlier.len() + 1, cause, conformal))
 }
 
+/// The supported faces, by number, whose inserts left too little mold behind the next one: `taken`
+/// has how many of its points each took, in the order cut, and `inside` are still in the mold. One
+/// alone when what it took would have been `enough`, else as many as it needs, the biggest first.
+/// `None` when they did not take enough between them.
+fn takers(inside: usize, taken: &[usize], enough: impl Fn(usize) -> bool) -> Option<Vec<usize>> {
+    let mut by_size: Vec<usize> = (0..taken.len()).filter(|&k| taken[k] > 0).collect();
+    by_size.sort_by_key(|&k| std::cmp::Reverse(taken[k]));
+    let mut left = inside;
+    let needed = by_size.iter().position(|&k| {
+        left += taken[k];
+        enough(left)
+    })?;
+    let mut faces: Vec<usize> = by_size[..=needed].iter().map(|k| k + 1).collect();
+    faces.sort_unstable();
+    Some(faces)
+}
+
 /// What leaves too little mold behind a supported face.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum NoBacking {
     /// The silicone round what rises from the face.
     Silicone,
-    /// The insert behind the supported face of this number, cut before.
-    Insert(usize),
+    /// The inserts behind the supported faces of these numbers, cut before (`takers`).
+    Inserts(Vec<usize>),
     /// A hole or an open side, as far as is known.
     Opening,
 }
@@ -2308,9 +2324,21 @@ fn no_backing_error(o: &Options, number: usize, cause: NoBacking, conformal: boo
             let block = if conformal || o.support_style == SupportStyle::Block { "" } else { block_way(o) };
             format!("too little mold behind it for a backing insert: the silicone round what rises from the face fills the space behind it. Turn Backing insert off, {block}or pick another face")
         }
-        NoBacking::Insert(first) => format!(
-            "too little mold behind it for a backing insert: the insert behind supported face {first} takes the space behind it. Pick this face before that one in Faces needing solid support, leave one of the two out, or turn Backing insert off"
-        ),
+        NoBacking::Inserts(faces) => {
+            let last = faces.len() - 1;
+            let (whose, that, those) = if last == 0 {
+                (format!("insert behind supported face {} takes", faces[0]), "that one", "that one")
+            } else {
+                let but_last: Vec<String> = faces[..last].iter().map(usize::to_string).collect();
+                (format!("inserts behind supported faces {} and {} take", but_last.join(", "), faces[last]), "those", "them")
+            };
+            // Without the insert cut just before this one, this one finds the mold as it was. Without
+            // an earlier one, those cut in between could take the same mold.
+            let out = if faces == [number - 1] { "one of the two" } else { "this face" };
+            format!(
+                "too little mold behind it for a backing insert: the {whose} the space behind it. Leave {out} out of Faces needing solid support, or turn Backing insert off. Picking this face before {that} can also work, if enough mold is then left behind {those}"
+            )
+        }
         NoBacking::Opening => "no mold behind it for a backing insert: a hole, an open side or another insert takes the space behind it. Turn Backing insert off, or pick another face".into(),
     };
     invalid("support_faces", format!("supported face {number} has {why}"))
@@ -4746,6 +4774,7 @@ mod tests {
             ("block-prism-defaults", 8, Some(0), Some(6)),
             ("block-prism", 8, Some(0), Some(6)),
             ("block-side-pour-open", 8, Some(0), Some(102)),
+            ("channel-one-wall-support", 9, None, None),
             ("comb-outline", 8, Some(0), Some(102)),
             ("cone-curved-support", 10, Some(0), None),
             ("cone-prism", 8, None, Some(6)),
@@ -4796,10 +4825,11 @@ mod tests {
                 box_estimate(size, &case["params"], &faces, layer.is_none(), made)
             } else {
                 // The supported faces of the other parts are curved, or backed as if they were, but
-                // for the flat step and slant: a loop each, and only the step, picked last, is probed.
+                // for the flat step and slant and the channel's wall: a loop each, and only the last
+                // face picked is probed.
                 let mut geom = SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], outline: Vec::new(), flatten: Vec::new() };
                 let mut probed = if o.support_insert && o.support_offset >= 0.0 { faces.len() } else { 0 };
-                if case["design"] == "step-beside-a-slant.sc" {
+                if case["design"] == "step-beside-a-slant.sc" || case["design"] == "channel-23-wide.sc" {
                     geom.fp = Some(FacePlane { c: [0.0; 3], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] });
                     geom.outline = vec![vec![(-5.0, -30.0), (5.0, -30.0), (5.0, 30.0), (-5.0, 30.0)]];
                     geom.flatten = if layer.is_some() { geom.outline.clone() } else { Vec::new() };
@@ -4994,10 +5024,45 @@ mod tests {
         assert_eq!(offers(plate.clone(), NoBacking::Opening, false), (false, false));
         assert_eq!(offers(plate.clone(), NoBacking::Silicone, true), (false, false));
         assert_eq!(offers(json!({}), NoBacking::Silicone, false), (false, false));
-        // Another insert's fault: it is named, the silicone is not blamed, and the order is the way out.
-        let insert = text(plate, NoBacking::Insert(1), false);
-        assert!(insert.contains("the insert behind supported face 1") && insert.contains("Pick this face before that one"), "{insert}");
-        assert!(!insert.contains("rises") && !insert.contains("Monolithic block"), "{insert}");
+        // Another insert's fault: it is named, and the silicone is not blamed. What always works comes
+        // first; the other order only may, as that face can want the same mold.
+        let insert = |number: usize, faces: &[usize]| {
+            let error = no_backing_error(&Options::read(&plate).unwrap(), number, NoBacking::Inserts(faces.to_vec()), false);
+            let text = format!("{error:?}");
+            assert!(!text.contains("rises") && !text.contains("Monolithic block"), "{text}");
+            let (cause, ways) = text.split_once("backing insert: the ").unwrap().1.split_once(". Leave ").unwrap();
+            let (leave, order) = ways.split_once(" out of Faces needing solid support, or turn Backing insert off. Picking this face before ").unwrap();
+            (cause.to_string(), leave.to_string(), order.split('"').next().unwrap().to_string())
+        };
+        let one = "that one can also work, if enough mold is then left behind that one";
+        let more = "those can also work, if enough mold is then left behind them";
+        let says = |cause: &str, leave: &str, order: &str| (cause.to_string(), leave.to_string(), order.to_string());
+        assert_eq!(insert(2, &[1]), says("insert behind supported face 1 takes the space behind it", "one of the two", one));
+        assert_eq!(insert(3, &[2]), says("insert behind supported face 2 takes the space behind it", "one of the two", one));
+        // With face 1 left out, face 2's insert could take what it took.
+        assert_eq!(insert(3, &[1]), says("insert behind supported face 1 takes the space behind it", "this face", one));
+        assert_eq!(insert(3, &[1, 2]), says("inserts behind supported faces 1 and 2 take the space behind it", "this face", more));
+        assert_eq!(insert(5, &[1, 2, 4]), says("inserts behind supported faces 1, 2 and 4 take the space behind it", "this face", more));
+    }
+
+    #[test]
+    fn the_inserts_named_are_those_that_took_enough_mold() {
+        // Three faces picked, something rising from the third, 240 points through a 1.5 mm plate: it
+        // needs 36 of them in the mold.
+        let enough = |inside: usize| backed(inside, 240, 1.5, 10.0, true);
+        assert_eq!(takers(10, &[5, 30], enough), Some(vec![2]));
+        assert_eq!(takers(10, &[30, 5], enough), Some(vec![1]));
+        assert_eq!(takers(10, &[27, 26], enough), Some(vec![1]));
+        // Neither gives enough back alone, so both are named.
+        assert_eq!(takers(10, &[15, 20], enough), Some(vec![1, 2]));
+        assert_eq!(takers(0, &[20, 3, 20], enough), Some(vec![1, 3]));
+        // Not enough between them: the silicone's fault.
+        assert_eq!(takers(10, &[10, 15], enough), None);
+        assert_eq!(takers(10, &[], enough), None);
+        // With nothing rising, an insert that took any of it is enough to name; one that took none is not.
+        let any = |inside: usize| backed(inside, 240, 1.5, 10.0, false);
+        assert_eq!(takers(0, &[0, 1], any), Some(vec![2]));
+        assert_eq!(takers(0, &[0, 0], any), None);
     }
 
     #[test]

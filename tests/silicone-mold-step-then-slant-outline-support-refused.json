@@ -25,6 +25,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "supported face 2 has too little mold behind it for a backing insert: the insert behind supported face 1 takes the space behind it. Pick this face before that one in Faces needing solid support, leave one of the two out, or turn Backing insert off"
+    "message": "supported face 2 has too little mold behind it for a backing insert: the insert behind supported face 1 takes the space behind it. Leave one of the two out of Faces needing solid support, or turn Backing insert off. Picking this face before that one can also work, if enough mold is then left behind that one"
   }
 }
