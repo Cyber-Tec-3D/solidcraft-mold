@@ -671,18 +671,25 @@ fn pick_indices(items: &[Value], list: &[Value], field: &str) -> Result<Vec<usiz
     Ok(out)
 }
 
+/// [`combine_merge`] on the mother mold, setting `lumps` when the cut left it in separate lumps,
+/// which stay in its one body.
+fn mold_combine(mold: &str, lumps: &mut bool, args: Value) -> Result<(), PluginError> {
+    *lumps |= split_reply(&combine_merge(mold, args)?);
+    Ok(())
+}
+
 /// The offset cut of the mother mold when the silicone over some faces is to be thicker or thinner
 /// than the layer: the cut is made with a copy of the part whose picked faces are moved by the
 /// offset (in for less, out for more), so the whole copy's offset by the layer leaves exactly the
 /// asked thickness over them.
-fn cut_with_support(o: &Options, mold: &str, part: &str, list: &[Value], picked: &[usize]) -> Result<(), PluginError> {
+fn cut_with_support(o: &Options, mold: &str, lumps: &mut bool, part: &str, list: &[Value], picked: &[usize]) -> Result<(), PluginError> {
     if picked.len() >= list.len() {
         return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
     }
     let points = support_face_points(list, picked)?;
     let tool = host::copy(part, "Support tool")?;
     run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_offset}))?;
-    combine_merge(mold, json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+    mold_combine(mold, lumps, json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
     run("solid.remove", json!({"bodies": [tool]}))?;
     Ok(())
 }
@@ -1143,9 +1150,13 @@ fn silicone_split_note(pieces: Option<usize>, split_ml: Option<f64>) -> String {
     format!("the silicone was cut {detail}: the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core")
 }
 
-/// The informational note for a mold half that is one body with more than one closed shell: it
-/// encloses a closed hollow the part cannot be pulled out of.
-fn mold_hollow_note(half: &str) -> String {
+/// The informational note for a mold half that is one body with more than one closed shell. A shell
+/// more is a closed hollow the part cannot be pulled out of, unless the run joined separate `lumps`
+/// into the mold: then it may as well be a loose one, and nothing measured tells which.
+fn mold_shells_note(half: &str, lumps: bool) -> String {
+    if lumps {
+        return format!("the {half} half of the mold is in more than one piece, or may hold a closed hollow: look at it before printing, as a loose piece will not stay in place and a closed hollow stops the part being released");
+    }
     format!("the {half} half of the mold has a closed hollow inside it (more than one closed shell): the part cannot be released from the mold as made; open the hollow to the outside or add a core")
 }
 
@@ -1472,21 +1483,21 @@ fn footprint(mesh: &Mesh, face: &Value, centre: [f64; 3], axis: usize) -> ([f64;
 /// A piece of the mother mold taken out as its own body with `tool` (a box or an oriented slab):
 /// what lies in the tool, with the mold cut by the tool grown by `gap`, so the piece slides in
 /// its pocket. The piece's (working) name; the tool is used up by the cut.
-fn cut_piece_with(mold: &str, tool: &str, gap: f64, name: &str) -> Result<String, PluginError> {
+fn cut_piece_with(mold: &str, lumps: &mut bool, tool: &str, gap: f64, name: &str) -> Result<String, PluginError> {
     let piece = host::copy(mold, name)?;
     // A tool that cuts the piece into separate lumps (a pour hole through a narrow support block,
     // say) comes back with those lumps as extra bodies: join them back so the insert stays one
     // body the run names, colours and reports, as a support insert must be.
     combine_merge(&piece, json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
-    combine_merge(mold, json!({"target": mold, "tools": [tool], "operation": "cut", "offset": gap}))?;
+    mold_combine(mold, lumps, json!({"target": mold, "tools": [tool], "operation": "cut", "offset": gap}))?;
     Ok(piece)
 }
 
 /// A piece of the mother mold taken out as its own body: what lies in the box, with the mold cut
 /// by the box grown by `gap`, so the piece slides in its pocket. The piece's (working) name.
-fn cut_piece(mold: &str, lo: [f64; 3], hi: [f64; 3], gap: f64, name: &str) -> Result<String, PluginError> {
+fn cut_piece(mold: &str, lumps: &mut bool, lo: [f64; 3], hi: [f64; 3], gap: f64, name: &str) -> Result<String, PluginError> {
     let boxed = host::block(lo, hi, "Piece box")?;
-    cut_piece_with(mold, &boxed, gap, name)
+    cut_piece_with(mold, lumps, &boxed, gap, name)
 }
 
 /// A world box as a box in the frame's coordinates.
@@ -3385,6 +3396,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     }
     let mold = host::block(wmin, wmax, "Mold")?;
+    // Set once a cut leaves the mold in separate lumps: its shells then no longer count hollows.
+    let mut mold_lumps = false;
     let silicone;
     let mut notes: Vec<String> = Vec::new();
     let mut silicone_split = SiliconeSplit::default();
@@ -3398,9 +3411,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut conformal_tools: Vec<Option<String>> = vec![None; support_geom.len()];
     if by_offset {
         if thickness_changes && !conformal {
-            cut_with_support(o, &mold, part, &list, &support_idx)?;
+            cut_with_support(o, &mold, &mut mold_lumps, part, &list, &support_idx)?;
         } else {
-            combine_merge(&mold, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
+            mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
             if conformal && thickness_changes && o.support_offset > 0.05 {
                 // Thicker silicone over picked faces: cut each face's cap out to the support layer.
                 for k in 0..support_idx.len() {
@@ -3410,7 +3423,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     support_temps.push(rest);
                     support_temps.push(surface.clone());
                     let cap = thicken_face(&surface, support_layer(o), "Support cap")?;
-                    combine_merge(&mold, json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
+                    mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
                     if o.support_insert {
                         let tool = thicken_face(&surface, support_layer(o) + o.support_depth, "Support insert tool")?;
                         conformal_tools[k] = Some(tool);
@@ -3471,11 +3484,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         } else {
             false
         };
-        combine_merge(&mold, json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
+        mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
         if flattened {
             // Trimming the layer to the contact plane can shave part of the part volume from the
             // grown body; cut that from the mold again so the cavity still clears the whole part.
-            combine_merge(&mold, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+            mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true}))?;
         }
         step(0.5, "Working out the silicone")?;
         if o.exposed.is_some() {
@@ -3505,7 +3518,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             fhi[fa] = max[fa] + o.floor_thickness;
         }
         let slab = host::block(flo, fhi, "Floor")?;
-        combine_merge(&mold, json!({"target": mold, "tools": [slab], "operation": "join"}))?;
+        mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [slab], "operation": "join"}))?;
         for i in 0..3 {
             wmin[i] = wmin[i].min(flo[i]);
             wmax[i] = wmax[i].max(fhi[i]);
@@ -3593,7 +3606,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let v1 = max[v_idx] + extent(v_idx);
         let (lo, hi) = port_box(dir, u0, u1, v0, v1, fill_w, block_top_w + 1.0);
         let opening = host::block(lo, hi, "Opening")?;
-        combine_merge(&mold, json!({"target": mold, "tools": [opening], "operation": "cut"}))?;
+        mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [opening], "operation": "cut"}))?;
     }
     let pour_world = ports::resolve_picks(&o.pour_at, "pour_at")?;
     let vent_world = ports::resolve_picks(&o.vents_at, "vents_at")?;
@@ -3907,7 +3920,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             support_temps.push(surface.clone());
             let piece = conformal_fill(&silicone, &surface, layer, reach)?;
             subtract_support(&silicone, &piece)?;
-            combine_merge(&mold, json!({"target": mold, "tools": [piece], "operation": "join"}))?;
+            mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [piece], "operation": "join"}))?;
         }
     }
     let backing: Vec<usize> = if o.support_insert { support_idx.clone() } else { Vec::new() };
@@ -3969,7 +3982,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     let tool = conformal_tools[pos].clone().ok_or_else(|| PluginError::Trap("lost the support insert tool".into()))?;
                     let piece = host::copy(&mold, kind)?;
                     combine_merge(&piece, json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
-                    combine_merge(&mold, json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
+                    mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
                     conformal_tools[pos] = None;
                     piece
                 } else {
@@ -3980,7 +3993,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     let tool = thicken_face(&surface, o.silicone + o.support_depth, kind)?;
                     let piece = host::copy(&mold, kind)?;
                     combine_merge(&piece, json!({"target": piece, "tools": [tool], "operation": "intersect", "keep_tools": true}))?;
-                    combine_merge(&mold, json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
+                    mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [tool], "operation": "cut"}))?;
                     piece
                 };
                 let thinner_piece = thickness_changes && o.support_offset < -0.05;
@@ -4066,7 +4079,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 outline_prism(f, fp, &footprint, start, h, "Support slab")?.swap_remove(0)
             };
             let (lo, hi) = slab_bounds_span(fp, fb_lo[0], fb_hi[0], fb_lo[1], fb_hi[1], start, h);
-            let piece = cut_piece_with(&mold, &slab, o.door_gap, kind)?;
+            let piece = cut_piece_with(&mold, &mut mold_lumps, &slab, o.door_gap, kind)?;
             if plate_style && o.finger_notch {
                 cut_finger_notch(&piece, fp, &footprint, fb_lo, fb_hi, thickness - 1.0, thickness + o.support_depth + 1.0)?;
             }
@@ -4096,7 +4109,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             (piece, lo, hi, pegs)
         } else {
             let (lo, hi) = placed_insert_box(&mesh, face, centre, a, s, thickness, extent_uv, o.door_gap, wmin, wmax);
-            let piece = cut_piece(&mold, lo, hi, o.door_gap, kind)?;
+            let piece = cut_piece(&mold, &mut mold_lumps, lo, hi, o.door_gap, kind)?;
             (piece, lo, hi, 0)
         };
         let piece = host::rename(&piece, &format!("{kind} {}", k + 1))?;
@@ -4196,10 +4209,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             notes.push(format!("the parting left {extra_i} detached mold piece{} beside the halves", if extra_i == 1 { "" } else { "s" }));
         }
         if top_shells.is_some_and(|n| n > 1) {
-            notes.push(mold_hollow_note("top"));
+            notes.push(mold_shells_note("top", mold_lumps));
         }
         if bottom_shells.is_some_and(|n| n > 1) {
-            notes.push(mold_hollow_note("bottom"));
+            notes.push(mold_shells_note("bottom", mold_lumps));
         }
         (top, bottom)
     };
@@ -4241,7 +4254,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 let (p, q) = (f.world(lo[0], lo[1], lo[2]), f.world(hi[0], hi[1], hi[2]));
                 let (wl, wh) = ([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])));
                 let half = if t.top { &top } else { bottom.as_ref().unwrap_or(&top) };
-                let piece = cut_piece(half, wl, wh, o.door_gap, "Loose insert")?;
+                let piece = cut_piece(half, &mut mold_lumps, wl, wh, o.door_gap, "Loose insert")?;
                 let piece = host::rename(&piece, &format!("Insert {}", door_list.len() + 1))?;
                 host::colour(&piece, INSERT_COLOUR)?;
                 door_list.push(json!({
@@ -5594,10 +5607,16 @@ mod tests {
     #[test]
     fn a_closed_mold_half_and_extra_silicone_shells_have_their_own_wording() {
         assert_eq!(
-            mold_hollow_note("top"),
+            mold_shells_note("top", false),
             "the top half of the mold has a closed hollow inside it (more than one closed shell): the part cannot be released from the mold as made; open the hollow to the outside or add a core"
         );
-        assert!(mold_hollow_note("bottom").contains("the bottom half of the mold"));
+        assert!(mold_shells_note("bottom", false).contains("the bottom half of the mold"));
+        // Where the run joined separate lumps into the mold, the shells may be those lumps.
+        assert_eq!(
+            mold_shells_note("top", true),
+            "the top half of the mold is in more than one piece, or may hold a closed hollow: look at it before printing, as a loose piece will not stay in place and a closed hollow stops the part being released"
+        );
+        assert!(mold_shells_note("bottom", true).contains("the bottom half of the mold"));
         // A silicone layer is open with a face exposed (1 shell) and encloses the part cavity otherwise (2).
         assert_eq!(normal_silicone_shells(true), 1);
         assert_eq!(normal_silicone_shells(false), 2);

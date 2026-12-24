@@ -20,6 +20,9 @@
     "reply": {
       "result": {
         "shell_method": "outline",
+        "notes": [
+          "the top half of the mold is in more than one piece, or may hold a closed hollow: look at it before printing, as a loose piece will not stay in place and a closed hollow stops the part being released"
+        ],
         "inserts": [
           {
             "body": "Support insert 1",
