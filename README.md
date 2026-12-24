@@ -94,7 +94,8 @@ The mesh can be in a component, turned or moved any way, and that component can 
   insert's edge; inside the part it goes through the part's own material, and across a hole as a
   shut-off. **Split vertical walls** along their middle, or at their bottom edge (a lid open
   underneath: the line goes round the rim, not across its side) or top edge. Or choose a flat
-  parting. Where the surface would run through a hole in the part's side and leave a loose
+  parting. Where the part reaches out only at a sharp edge at its very bottom or top (a side
+  sloping out to its base), the line runs 0.25 mm in from that edge, not on it. Where the surface would run through a hole in the part's side and leave a loose
   piece of mold in it, the run is refused and says where: a flat parting through the hole's
   middle, or at the widest, with side actions, makes it.
 - **Several cavities**: 2 to 8 copies of the part in two columns (an odd count leaves the last row half full), fed from one sprue in the
@@ -163,7 +164,9 @@ The mesh can be in a component, turned or moved any way, and that component can 
   inserts (3D-printed, say) change from part to part. The inserts stand a little proud at the
   parting so the press clamps on them; the pockets have corner reliefs for the cutter that mills
   them, and room round each insert for a printed one's tolerance if you give it. The plates' size
-  is worked out, or yours (your press's mold size). The sprue and the press's seats are in the A
+  is worked out round the inserts, or yours, or **fits the press** chosen under Press: a platen
+  press's mold size, or a vise press's largest mold (the side along the clamp the plates stack
+  up along), refused with the size needed when the inserts don't fit in it. The sprue and the press's seats are in the A
   plate; bolts, ejector pins and cooling lines go on through; guide pins join the plates, one off
   the pattern; each insert is held by two screws from the back, and pry slots part the plates.
   What you print the inserts in is up to you. Not yet with side actions.
