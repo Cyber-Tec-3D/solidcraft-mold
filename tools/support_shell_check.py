@@ -66,6 +66,12 @@ CASES = {
     "support-shell-tower": ("support-shell-tower.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-arch": ("support-shell-arch.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-pin-auto": ("support-shell-pin.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-pins-auto": ("support-shell-pins.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-table-split-z": ("support-shell-table.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-mast-split-z": ("support-shell-mast.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-ridge-split-x": ("support-shell-ridge.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-feet-silhouette": ("support-shell-feet.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-prism": ("support-shell-prism.sc", ["Support shell"], ["Silicone"], (2, -1), []),
 }
 # Cases with ribs whose attachment above the floor is checked by cutting the floor off.
 RIBBED = {
@@ -179,6 +185,8 @@ def check_case(stem: str, out_dir: Path, root: Path, run: bool):
         a, b = src_b[name], res_b[name]
         if abs(a["volume_mm3"] - b["volume_mm3"]) > 1e-6 or a["bbox"] != b["bbox"]:
             failures.append(f"{stem}: input `{name}` changed")
+    if loose := sorted(set(res_b) - set(src_b) - set(shells)):
+        failures.append(f"{stem}: loose bodies left in the design: {', '.join(loose)}")
     for name in shells:
         if name not in res_b or res_b[name].get("closed") is not True or res_b[name]["volume_mm3"] <= 0:
             failures.append(f"{stem}: shell `{name}` missing, open or empty")
