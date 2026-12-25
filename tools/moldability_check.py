@@ -5,12 +5,14 @@
 MoldCraft without Moldability. This installs both in a scratch folder, with settings of its own, and
 runs: missing, not approved, older, ready but no folder, a wrong folder, approved with the issue's
 three parts, the same check in the build tools (and that the molds are the same with and without
-it), Moldability taken away again, and a folder that no longer works.
+it), molds whose parting, insert or filled hollow frees what Moldability sees held on the bare part
+(and one that really holds), Moldability taken away again, and a folder that no longer works. Each
+reply's count of host calls is compared with SolidCraft's own.
 
     python3 tools/moldability_check.py MOLDABILITY.zip OLDER.zip [solidcraft-cli]
 
-after scripts/build.sh. MOLDABILITY.zip needs the entry `check-part`; OLDER.zip is a release without
-it, such as 0.3.7. Nothing outside the scratch folder is read or changed.
+after scripts/build.sh. MOLDABILITY.zip needs the entry `check-part` (0.3.8 or newer); OLDER.zip is a release
+without it, such as 0.3.7. Nothing outside the scratch folder is read or changed.
 """
 import json
 import os
@@ -65,6 +67,18 @@ class Lab:
         """Approved with its memory alone: the check needs no command group and no folder."""
         return self.install(path, {"command_groups": [], "folders": [], "memory_mib": 512})
 
+    def kept(self, **change):
+        """What MoldCraft keeps in its user settings, changed first if asked to."""
+        path = os.path.join(self.env["SOLIDCRAFT_SETTINGS_DIR"], "plugin-user-data", "solidcraft-mold.json")
+        with open(path) as f:
+            text = f.read()
+        for old, new in change.values():
+            text = text.replace(old, new)
+        if change:
+            with open(path, "w") as f:
+                f.write(text)
+        return text
+
     @property
     def folder(self):
         return os.path.join(self.plugins, "moldability")
@@ -76,8 +90,52 @@ class Lab:
         rc, out, err = self.exec("plugin.run", args, os.path.join(ROOT, "tests", design + ".sc"), save)
         if rc or not out:
             return err
-        out["result"]["_calls"] = out["usage"]["host_calls"]
-        return out["result"]
+        r = out["result"]
+        r["_calls"] = out["usage"]["host_calls"]
+        # SolidCraft also counts reading and writing the settings, at most twice in a run.
+        if "moldability" in r and not 0 <= r["_calls"] - r.get("host_calls", r["_calls"]) <= 2:
+            expect(f"{entry} on {design} counts its host calls as SolidCraft does", False, [r["host_calls"], r["_calls"]])
+        return r
+
+
+class Session:
+    """Runs one after another in one session, as in the app: `plugin.last_failure` lasts as long as it."""
+
+    def __init__(self, lab, design):
+        self.lab, self.n = lab, 0
+        a = [lab.cli, "--plugins-dir", lab.plugins, "--keep-plugin-approvals", "mcp", "--headless"]
+        a += ["--in", os.path.join(ROOT, "tests", design + ".sc")]
+        self.p = subprocess.Popen(a, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=lab.env)
+        info = {"name": "moldability-check", "version": "1"}
+        self.ask("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": info})
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.p.kill()
+        self.p.wait()
+
+    def send(self, message):
+        self.p.stdin.write(json.dumps(message) + "\n")
+        self.p.stdin.flush()
+
+    def ask(self, method, params):
+        self.n += 1
+        self.send({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params})
+        while True:
+            r = json.loads(self.p.stdout.readline())
+            if r.get("id") == self.n:
+                return r["result"]
+
+    def run(self, entry, **params):
+        """As Lab.run, on what the runs before left in the design."""
+        path = os.path.join(self.lab.plugins, "solidcraft-mold")
+        args = {"path": path, "approval": self.lab.hash, "entry": entry, "params": {"body": ["Body1"], **params}, "named": True}
+        r = self.ask("tools/call", {"name": "call_command", "arguments": {"id": "plugin.run", "params": args}})
+        text = r["content"][0]["text"]
+        return text if r.get("isError") else json.loads(text)["result"]
 
 
 def zipped(folder, out):
@@ -164,12 +222,76 @@ def main():
             if ok:
                 print(f"        host calls {before['_calls']} -> {r['_calls']};", " | ".join(r["notes"][:2]))
                 expect("  the bodies are the same as without the check", bodies(cli, save) == made, [bodies(cli, save), made])
+        r = a.run("injection-mold", window)
+        ok = isinstance(r, dict) and bool(r["side_actions"]) and r["undercuts"] == [] and severities(r["moldability"])[0] == "costly"
+        expect("a window that a side action frees costs money, and is no failure", ok, r)
+        r = a.run("injection-mold", window, side_actions=False)
+        ok = isinstance(r, dict) and bool(r["undercuts"]) and severities(r["moldability"])[0] == "will_fail"
+        expect("  without side actions it is one", ok, r)
         r = a.run("casting-mold", box, check_first=False)
         expect("the check turned off in a tool", isinstance(r, dict) and "moldability" not in r, r)
+
+        # Moldability finds an undercut on the bare part with a flat parting; these molds have none
+        # (each half was moved off its part in steps and shared nothing with it).
+        free = [
+            ("injection-mold", "knob-on-nut", {"body": ["Knob"], "insert": ["Nut"]}, "the insert fills"),
+            ("injection-mold", "handle-with-a-grip", {"body": ["Grip"], "insert": ["Handle"], "insert_material": "plastic"}, "the insert fills"),
+            ("shell-mold", "float-hollow", {"keys": False, "bolts": False}, "hollow is filled"),
+            ("casting-mold", "pawn", {"pull": "X"}, "disagree"),
+            ("shell-mold", "pawn", {"pull": "X"}, "disagree"),
+            ("injection-mold", "pawn", {"pull": "X", "parting": "widest"}, "disagree"),
+            ("injection-mold", "tube", {}, "follows the outline"),
+        ]
+        for entry, design, params, why in free:
+            r = a.run(entry, design, **params)
+            found = r["moldability"]["findings"] if isinstance(r, dict) and "moldability" in r else None
+            under = [f for f in found or [] if f["rule"] in ("MOLD-UNDERCUT", "MOLD-STRIP")]
+            ok = bool(under) and all(f["severity"] == "note" and why in f["fix"] for f in under)
+            expect(f"{entry} on {design}, which opens: Moldability's undercut is a note that says why", ok, r)
+            expect("  its notes name no failure", ok and not any(n.startswith("Will fail") and "release" in n for n in r["notes"]), r)
+        # Parted at the mark's underside, the top half has 0.6 mm of mold under the whole part.
+        r = a.run("shell-mold", "taper-raised-mark", part_wall=0.5, parting="height", parting_height=0)
+        ok = isinstance(r, dict) and r["undercuts"] == [] and severities(r["moldability"])[0] == "will_fail"
+        expect("a mold that does hold, too shallow for its own survey: still a failure", ok, r)
+        # A 1200 mm rod whose own survey finds the undercut: the note never says otherwise.
+        r = a.run("shell-mold", "rod-1200-turned", part_wall=0.5, parting="height", parting_height=345)
+        ok = isinstance(r, dict) and bool(r["undercuts"]) and severities(r["moldability"])[0] == "will_fail"
+        expect("a mold that reports an undercut itself: Moldability's stays a failure", ok, r)
+        r = a.run("check-part", "pawn", pull="X")
+        expect("the button too: no failure for a part that opens", isinstance(r, dict) and r["checked"] and "will_fail" not in severities(r), r)
 
         r = a.run("injection-mold", box, parting="middle", shrink=2, pull="Y")
         ok = isinstance(r, dict) and r["moldability"]["pull"] == "+Y" and r["moldability"]["parting"] == [{"part": "Body1", "at": 0.0}]
         expect("the pull and the parting are the mold's, as a coordinate of the part", ok, r["moldability"] if isinstance(r, dict) else r)
+
+        # A folder that does not work ends the run that tries it. The next one in the session knows.
+        gone = a.folder.replace("plugins", "gone")
+        asked = lambda r: status(r["moldability"]) if isinstance(r, dict) and "moldability" in r else status(r)
+        with Session(a, box) as s:
+            r = s.run("check-part", moldability_folder=gone)
+            expect("a wrong folder typed in the button ends that run", isinstance(r, str) and "plugin.run" in r, r)
+            r = s.run("casting-mold")
+            expect("  and the next mold still uses the good one", asked(r) == "ready", r)
+            s.run("check-part", moldability_folder=gone)
+            r = s.run("check-part")
+            expect("  and so does the button", isinstance(r, dict) and r["checked"] is True, r)
+        for first in ("check-part", "casting-mold"):
+            for between in (None, "sand-frames", "silicone-mold"):
+                a.run("check-part", box, moldability_folder=a.folder)
+                a.kept(folder=(a.folder, gone))
+                with Session(a, box) as s:
+                    r = s.run(first)
+                    expect(f"the kept folder has moved: {first} ends with an error", isinstance(r, str) and "plugin.run" in r, r)
+                    if between:
+                        r = s.run(between)
+                        expect(f"  then {between} works", isinstance(r, dict), r)
+                    r = s.run(first)
+                    wanted = "folder_needed" if first == "check-part" else None if between else "last_check_failed"
+                    expect(f"  then {first} works", isinstance(r, dict) and asked(r) == wanted, r)
+                r = a.run("casting-mold", box)
+                expect("  and so do molds in a later session", isinstance(r, dict) and "moldability" not in r, r)
+        r = a.run("check-part", box, moldability_folder=a.folder)
+        expect("the folder given again works", isinstance(r, dict) and r["checked"] is True, r)
 
         a.exec("plugin.revoke", {"id": "moldability"})
         r = a.run("casting-mold", box)

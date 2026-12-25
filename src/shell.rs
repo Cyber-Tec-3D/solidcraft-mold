@@ -14,7 +14,7 @@
 //! that hole as a solid. `solid.shell` and `solid.offset_face` refuse many rounded parts.
 
 use crate::casting::{self, flag, num, positive};
-use crate::check::{self, Asked, Check, Kind};
+use crate::check::{self, Asked, Check, Kind, Own};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
 use crate::host::{self, run, step};
@@ -22,7 +22,7 @@ use crate::invalid;
 use crate::mesh::{Columns, Mesh};
 use crate::plan::{self, Bounds, Frame, MIN_MATERIAL, Parting, Side};
 use crate::shell_charge::{self, MIN_WALL, Refusal, TOLERANCE, Thicker};
-use crate::survey::Survey;
+use crate::survey::{self, Survey};
 use serde_json::{Value, json};
 use std::f64::consts::PI;
 
@@ -385,7 +385,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     let undercuts = survey.undercuts(|_, _| parting);
     let at = check::on_part(parting, bounds.min[2], bounds.max[2], 0.0);
-    let mut first = Check::new(o.check_first, Asked { parts: vec![(part.clone(), at)], frame: f, kind: Kind::Poured, follows: false, draft: Some(o.draft) });
+    let mut first = Check::new(o.check_first, Asked { parts: vec![(part.clone(), at)], frame: f, kind: Kind::Poured, own: if hollow { Own::HollowFilled } else { Own::AsAsked }, draft: Some(o.draft) }, |_| {
+        survey::look(&local, &bounds, |_, _| parting, survey::FLAT)
+    });
     first.run(0.25, 100)?;
 
     step(0.3, "Growing the part by the wall")?;

@@ -26,7 +26,7 @@
 
 use crate::base;
 use crate::casting::{self, flag, num, positive};
-use crate::check::{self, Asked, Check, Kind};
+use crate::check::{self, Asked, Check, Kind, Own};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
 use crate::core_block;
@@ -806,7 +806,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     // Moldability is asked about each part once, with a flat plane: the mold's own, or the widest
     // section for one that follows the outline.
-    let asked = prepared
+    let asked: Vec<(String, f64)> = prepared
         .iter()
         .enumerate()
         .map(|(p, x)| {
@@ -818,7 +818,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         })
         .collect();
     let slides = o.side_actions || o.lifters.is_some();
-    let mut first = Check::new(o.check_first, Asked { parts: asked, frame: f, kind: Kind::Injection { slides }, follows: o.flat.is_none(), draft: Some(o.draft) });
+    let own = match () {
+        _ if insert.is_some() => Own::WithInsert,
+        _ if o.flat.is_none() => Own::FollowsOutline,
+        _ => Own::AsAsked,
+    };
+    // The parting each part really gets; its mesh here has the insert in it.
+    let (lines, flat): (Vec<Outline>, Vec<f64>) = (outlines.clone(), (0..np).map(|p| slots.iter().position(|s| s.part == p).map_or(0.0, |k| heights[k])).collect());
+    let look = |p: usize| match lines.get(p) {
+        Some(line) => survey::look(&parts[p].local, &parts[p].pb, |u, v| line.height_at(u, v), survey::FOLLOWING),
+        None => survey::look(&parts[p].local, &parts[p].pb, |_, _| flat[p], survey::FLAT),
+    };
+    let mut first = Check::new(o.check_first, Asked { parts: asked, frame: f, kind: Kind::Injection { slides }, own, draft: Some(o.draft) }, look);
     // Before the mold if the estimate leaves the calls for it, else at the end with what is left: it
     // takes none from the parting's rays or the side actions, so the mold is the same without it.
     let sliders = if slider_budget > 0 { slider_budget * per_slide + 3 } else { 0 };
@@ -2186,7 +2197,7 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                     continue;
                 }
                 // (The feet so far may have used up what was set aside for the last ones.)
-                let left = HOST_CALLS.saturating_sub(host::calls() + m.after);
+                let left = HOST_CALLS.saturating_sub(host::spent() + m.after);
                 if made >= budget || footed && left < SLIDE_CALLS {
                     notes.push(format!("no side action for the undercut near {near:?}: a run has no steps left for more"));
                     continue;

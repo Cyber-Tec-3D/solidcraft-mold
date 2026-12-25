@@ -9,9 +9,19 @@
 //! a call that worked. docs/moldability.md has the smallest example of each case.
 //!
 //! The build tools make the same check ([`Check`]) once the button has worked. Before that they ask
-//! for nothing: `plugin.list` itself ends the run of a user who did not allow the permission. If a
-//! check does end a run (the folder moved, or the permission was taken back), the next run sees it in
-//! `plugin.last_failure`, which needs no permission, and forgets the folder.
+//! for nothing: `plugin.list` itself ends the run of a user who did not allow the permission. A check
+//! can still end a run: the folder moved, or the permission was taken back. SolidCraft then drops what
+//! the run wrote to the settings, so the run itself can't note it. The only trace is
+//! `plugin.last_failure`, which needs no permission, lasts as long as the session, and is gone after a
+//! run that works. So every tool of MoldCraft looks at it ([`Check::run`], [`after`]) and forgets the
+//! folder that failed.
+//!
+//! Moldability is asked about the bare part with a flat parting, which is not always the mold that is
+//! made: an insert or a filled hollow closes what looks open, and a parting that follows the outline
+//! frees what a flat one holds. So before an undercut is told as a failure, MoldCraft looks closely at
+//! the cavity and the parting it really uses ([`survey::look`]), and at the undercuts and side actions
+//! in the mold's own reply ([`Undercuts`]). Where nothing holds, the finding is still told, as a note
+//! that says why.
 //!
 //! Reading the replies and the wording are pure, and unit tested.
 
@@ -21,8 +31,9 @@ use crate::craft::plugin::user_storage;
 use crate::host::{self, run, step};
 use crate::invalid;
 use crate::plan::{self, Bounds, Frame, Parting};
-use crate::survey::Survey;
+use crate::survey::{self, Look, Survey};
 use serde_json::{Value, json};
+use std::cell::{Cell, OnceCell};
 
 const ID: &str = "moldability";
 const ENTRY: &str = "check-part";
@@ -37,8 +48,8 @@ const FREE_MEMORY: u64 = 128;
 const IN_NOTES: usize = 5;
 const GRID: usize = 32;
 const HOST_CALLS: usize = 256;
-/// Host calls of a check beside the one for each part: the preview, the last failure, the step, the
-/// three questions about Moldability, and one to spare. SolidCraft does not count reading the settings.
+/// Host calls of a check beside the one for each part: reading the settings, the last failure, the
+/// preview, the step, and the three questions about Moldability.
 const CALLS: usize = 7;
 
 /// This package's plugin.json, as a number. The tools check by themselves only with the package the
@@ -181,45 +192,130 @@ fn folder(typed: &str) -> Result<String, String> {
     }
 }
 
-/// What a check that worked leaves for the next one.
-struct Remembered {
-    folder: String,
-    material: String,
-    /// By this very package of MoldCraft.
-    here: bool,
+/// What MoldCraft keeps in its own user settings between runs.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Kept {
+    /// Moldability's folder and the plastic, from the last check that worked.
+    folder: Option<String>,
+    material: Option<String>,
+    /// The MoldCraft package that check was made by.
+    package: String,
 }
 
-fn remembered() -> Result<Option<Remembered>, PluginError> {
-    let Some(text) = user_storage::get(KEY)? else {
-        return Ok(None);
+impl Kept {
+    fn read(v: &Value) -> Kept {
+        Kept {
+            folder: v["folder"].as_str().and_then(|f| folder(f).ok()),
+            material: v["material"].as_str().filter(|m| MATERIALS.contains(m)).map(str::to_string),
+            package: v["package"].as_str().unwrap_or_default().into(),
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({"folder": self.folder, "material": self.material, "package": self.package})
+    }
+
+    /// What the tools check with: only what this very package has kept.
+    fn ready(&self) -> Option<(String, String)> {
+        self.folder.clone().zip(self.material.clone()).filter(|_| self.package == PACKAGE.to_string())
+    }
+
+    /// Settings that can't be read are none.
+    fn load() -> Kept {
+        host::count_setting();
+        let text = user_storage::get(KEY).ok().flatten().unwrap_or_default();
+        Kept::read(&serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    /// Settings that can't be written must not end a mold's run.
+    fn save(&self) {
+        host::count_setting();
+        let _ = user_storage::set(KEY, &self.json().to_string());
+    }
+}
+
+/// Whether MoldCraft's last run was ended by asking Moldability in the kept `folder`, in a reply of
+/// `plugin.last_failure`. A message that names another folder is about one typed in the button. One that
+/// names none, from the button, may be: only the `button` itself then takes it for the kept one.
+fn ended_by(last: &Value, folder: &str, button: bool) -> bool {
+    let last = &last["failure"];
+    let message = last["message"].as_str().unwrap_or_default();
+    if !["plugin.list", "plugin.tools", "plugin.grants", "plugin.run"].iter().any(|c| message.contains(&format!("command {c}"))) {
+        return false;
+    }
+    message.contains(folder) || (!message.contains("plugin.json") && (button || last["entry"] != ENTRY))
+}
+
+thread_local! {
+    /// Whether this run has looked at the last failure.
+    static LOOKED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Starts a run.
+pub fn start_run() {
+    LOOKED.with(|l| l.set(false));
+}
+
+/// Looks at the last failure, and forgets the kept folder if asking there was what failed.
+fn forget_if_failed(kept: &mut Kept, button: bool) -> Result<bool, PluginError> {
+    LOOKED.with(|l| l.set(true));
+    let Some(folder) = &kept.folder else {
+        return Ok(false);
     };
-    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    Ok(recalled(&v))
+    let failed = ended_by(&run("plugin.last_failure", json!({}))?, folder, button);
+    if failed {
+        kept.folder = None;
+        kept.save();
+    }
+    Ok(failed)
 }
 
-fn recalled(v: &Value) -> Option<Remembered> {
-    let material = v["material"].as_str().filter(|m| MATERIALS.contains(m))?;
-    Some(Remembered { folder: folder(v["folder"].as_str()?).ok()?, material: material.to_string(), here: v["package"] == PACKAGE.to_string() })
-}
-
-fn remember(folder: &str, material: &str) -> Result<(), PluginError> {
-    user_storage::set(KEY, &json!({"folder": folder, "material": material, "package": PACKAGE.to_string()}).to_string())
-}
-
-fn forget() -> Result<(), PluginError> {
-    user_storage::remove(KEY).map(|_| ())
-}
-
-/// Whether MoldCraft's last run was ended by asking about or calling Moldability, in a reply of
-/// `plugin.last_failure`.
-fn ended_by_the_check(last: &Value) -> bool {
-    let message = last["failure"]["message"].as_str().unwrap_or_default();
-    ["plugin.list", "plugin.tools", "plugin.grants", "plugin.run"].iter().any(|c| message.contains(&format!("command {c}")))
+/// After a tool that has not looked at the last failure itself: a run that works clears it, so this is
+/// the last chance to see that a check failed before. Only with host calls to spare.
+pub fn after() -> Result<(), PluginError> {
+    if !LOOKED.with(Cell::get) && host::spent() + 3 <= HOST_CALLS {
+        forget_if_failed(&mut Kept::load(), false)?;
+    }
+    Ok(())
 }
 
 /// Whether this run is a dialog's preview, where plugins can't be called.
 fn previewing() -> Result<bool, PluginError> {
     Ok(run("plugin.preview", json!({}))?["preview"] == true)
+}
+
+/// How the mold differs from the bare part and the flat parting that Moldability is asked about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Own {
+    AsAsked,
+    /// The mold closes on the part with its insert.
+    WithInsert,
+    /// The part's closed hollow is filled in the mold.
+    HollowFilled,
+    /// The mold's parting follows the outline.
+    FollowsOutline,
+}
+
+impl Own {
+    /// Said before the findings.
+    fn context(self) -> Option<&'static str> {
+        match self {
+            Own::AsAsked => None,
+            Own::WithInsert => Some("Moldability looked at the part without its insert: a finding where the insert sits does not count"),
+            Own::HollowFilled => Some("Moldability looked at the part with its closed hollow, which this mold fills: a finding inside the hollow does not count"),
+            Own::FollowsOutline => Some("Moldability checked with a flat parting at the part's widest section; the mold's parting follows the outline"),
+        }
+    }
+
+    /// Why Moldability finds an undercut that this mold does not have.
+    fn why_free(self) -> &'static str {
+        match self {
+            Own::AsAsked => "the two plugins disagree here",
+            Own::WithInsert => "the insert fills what looks open on the bare part",
+            Own::HollowFilled => "the closed hollow is filled",
+            Own::FollowsOutline => "the parting follows the outline, and Moldability was asked with a flat one",
+        }
+    }
 }
 
 /// What is asked about: each part with the height of its flat parting plane along the pull, a
@@ -229,8 +325,7 @@ pub struct Asked {
     pub parts: Vec<(String, f64)>,
     pub frame: Frame,
     pub kind: Kind,
-    /// The mold's parting follows the outline, so the flat one asked about is not the mold's.
-    pub follows: bool,
+    pub own: Own,
     /// The tool's own Least draft, degrees.
     pub draft: Option<f64>,
 }
@@ -249,6 +344,8 @@ const SEVERITIES: [(&str, &str); 4] = [("unsafe", "Unsafe"), ("will_fail", "Will
 struct Finding {
     /// Its place in [`SEVERITIES`].
     rank: usize,
+    /// Moldability's own word for how bad it is.
+    said: String,
     rule: String,
     part: String,
     what: String,
@@ -274,7 +371,7 @@ impl Finding {
     }
 
     fn json(&self) -> Value {
-        json!({"severity": SEVERITIES[self.rank].0, "part": self.part, "what": self.what, "near": self.near, "fix": self.fix, "rule": self.rule})
+        json!({"severity": SEVERITIES[self.rank].0, "part": self.part, "what": self.what, "near": self.near, "fix": self.fix, "rule": self.rule, "moldability_severity": self.said})
     }
 }
 
@@ -289,14 +386,63 @@ fn advice(fix: &str) -> &str {
     }
 }
 
-fn finding(v: &Value, part: &str, kind: Kind) -> Option<Finding> {
+/// What MoldCraft knows of the undercuts of the mold it made, or would make.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Undercuts {
+    /// Something holds a half.
+    Held,
+    /// Its side actions free all that it found.
+    Freed,
+    /// Nothing wider than this (mm) holds a half.
+    None { sees: f64 },
+}
+
+impl Undercuts {
+    /// From the mold's own reply, else from a close look.
+    fn of(reply: &Value, look: impl Fn() -> Look) -> Self {
+        let some = |k: &str| reply[k].as_array().is_some_and(|a| !a.is_empty());
+        if some("undercuts") {
+            Undercuts::Held
+        } else if some("side_actions") {
+            Undercuts::Freed
+        } else {
+            look().into()
+        }
+    }
+}
+
+impl From<Look> for Undercuts {
+    fn from(l: Look) -> Self {
+        if l.holds { Undercuts::Held } else { Undercuts::None { sees: l.sees } }
+    }
+}
+
+/// One finding of Moldability's. `own` says what MoldCraft knows of the mold's undercuts; it is asked
+/// only about an undercut.
+fn finding(v: &Value, part: &str, asked: &Asked, own: impl Fn() -> Undercuts) -> Option<Finding> {
+    let kind = asked.kind;
     let rule = v["rule_id"].as_str().unwrap_or_default();
     if !kind.matters(rule) {
         return None;
     }
     let mut rank = SEVERITIES.iter().position(|s| v["severity"] == s.0).unwrap_or(SEVERITIES.len() - 1);
     let mut fix = v["fix"].as_str().map(advice).filter(|f| !f.is_empty()).map(str::to_string);
-    if rule == "MOLD-UNDERCUT" {
+    let note = SEVERITIES.len() - 1;
+    let undercut = matches!(rule, "MOLD-UNDERCUT" | "MOLD-STRIP");
+    let costly = note - 1;
+    let own = if undercut && rank < note && kind != Kind::Silicone { own() } else { Undercuts::Held };
+    if own == Undercuts::Freed && rank < costly {
+        rank = costly;
+        fix = Some("Side actions cost money. Those of this mold free every undercut that MoldCraft found; see whether this place is one of them".into());
+    } else if let Undercuts::None { sees } = own {
+        fix = Some(format!(
+            "Moldability calls this \"{}\", but MoldCraft looked at this mold's own cavity and parting and found nothing wider than {} mm that holds it: {}. Look at the place yourself before you change the part",
+            SEVERITIES[rank].1.to_lowercase(),
+            plan::round((sees * 10.0).ceil() / 10.0),
+            asked.own.why_free()
+        ));
+        rank = note;
+    } else if rule == "MOLD-UNDERCUT" {
         let more = match kind {
             Kind::Injection { slides: true } => "Or leave it to a side action or lifter: MoldCraft makes one where it can",
             Kind::Injection { slides: false } => "Or turn on Side actions, which free it where they can",
@@ -304,13 +450,14 @@ fn finding(v: &Value, part: &str, kind: Kind) -> Option<Finding> {
             Kind::Silicone => "The silicone bends past it, but the rigid mold round it may lock there: keep Removable doors on",
         };
         if kind == Kind::Silicone {
-            (rank, fix) = (SEVERITIES.len() - 1, Some(more.into()));
+            (rank, fix) = (note, Some(more.into()));
         } else {
             let first = fix.map(|f| format!("{}. ", f.trim_end_matches('.'))).unwrap_or_default();
             fix = Some(format!("{first}{more}"));
         }
     }
     Some(Finding {
+        said: v["severity"].as_str().unwrap_or(SEVERITIES[rank].0).into(),
         rank,
         rule: rule.into(),
         part: part.into(),
@@ -342,10 +489,10 @@ impl Found {
         Found { status, why: vec![why], version: None, checked: Vec::new(), findings: Vec::new(), left_out: 0, draft: None, material: String::new() }
     }
 
-    /// Puts together the answers for each part.
-    fn read(asked: &Asked, version: &str, material: &str, answers: &[Value]) -> Self {
+    /// Puts together the answers for each part. `own` as in [`finding`], by the part's place in `asked`.
+    fn read(asked: &Asked, version: &str, material: &str, answers: &[Value], own: &dyn Fn(usize) -> Undercuts) -> Self {
         let mut f = Found { status: "ready", why: Vec::new(), version: Some(version.into()), material: material.into(), ..Found::nothing("ready", String::new()) };
-        for ((part, _), a) in asked.parts.iter().zip(answers) {
+        for (k, ((part, _), a)) in asked.parts.iter().zip(answers).enumerate() {
             if a["schema"] != SCHEMA {
                 f.why.push(format!("Moldability {version} answers in a way this MoldCraft does not know: update MoldCraft"));
             } else if a["checked"] != true {
@@ -353,7 +500,10 @@ impl Found {
                 f.why.push(format!("Moldability did not check `{part}`: {error}"));
             } else {
                 f.checked.push(part.clone());
-                f.findings.extend(a["findings"].as_array().into_iter().flatten().filter_map(|v| finding(v, part, asked.kind)));
+                // Looked at once a part, and only if Moldability finds an undercut on it.
+                let looked = OnceCell::new();
+                let own = || *looked.get_or_init(|| own(k));
+                f.findings.extend(a["findings"].as_array().into_iter().flatten().filter_map(|v| finding(v, part, asked, own)));
                 f.left_out += a["findings_left_out"].as_u64().unwrap_or(0);
                 let used = &a["draft_used"];
                 f.draft = f.draft.or(used["outside_deg"].as_f64().zip(used["inside_deg"].as_f64()));
@@ -407,18 +557,17 @@ impl Found {
             let own = asked.draft.map(|d| format!("; this tool's own Least draft is {}°", plan::round(d))).unwrap_or_default();
             out.push(format!("Draft Moldability asked for: {outside}° outside, {inside}° inside{own}"));
         }
-        if asked.follows {
-            out.push("Moldability checked with a flat parting at the part's widest section; the mold's parting follows the outline".into());
-        }
         if self.left_out > 0 {
             out.push(format!("{} more findings, less serious, are not listed: open Moldability on the Inspect tab to see them", self.left_out));
         }
         out
     }
 
-    /// The lines for a mold's notes: a summary, the worst findings, and the numbers.
+    /// The lines for a mold's notes: a summary, how the mold differs from what was asked about, the
+    /// worst findings, and the numbers.
     fn notes(&self, asked: &Asked) -> Vec<String> {
         let mut out = vec![self.summary(asked)];
+        out.extend(asked.own.context().filter(|_| !self.findings.is_empty()).map(str::to_string));
         out.extend(self.findings.iter().take(IN_NOTES).map(|f| f.line(asked.parts.len() > 1)));
         if self.findings.len() > IN_NOTES {
             out.push(format!("{} more findings: Check the part first lists them all", self.findings.len() - IN_NOTES));
@@ -446,11 +595,11 @@ impl Found {
     }
 }
 
-/// Calls Moldability for each part, one host call each. Only for a [`Status::Ready`].
-fn ask(asked: &Asked, version: &str, approval: &str, folder: &str, chosen: &str) -> Result<Found, PluginError> {
-    let material = asked.kind.material(chosen);
+/// Calls Moldability for each part, one host call each, and gives its answers. Only for a
+/// [`Status::Ready`].
+fn ask(asked: &Asked, approval: &str, folder: &str, material: &str) -> Result<Vec<Value>, PluginError> {
     let pull = format!("+{}", asked.frame.axis_name().to_lowercase());
-    let answers = asked
+    asked
         .parts
         .iter()
         .map(|(part, h)| {
@@ -458,22 +607,29 @@ fn ask(asked: &Asked, version: &str, approval: &str, folder: &str, chosen: &str)
             let mut reply = run("plugin.run", json!({"path": folder, "approval": approval, "entry": ENTRY, "params": params, "named": true}))?;
             Ok(reply["result"].take())
         })
-        .collect::<Result<Vec<_>, PluginError>>()?;
-    Ok(Found::read(asked, version, material, &answers))
+        .collect()
 }
 
 /// The check in a build tool. It uses only host calls the mold leaves over, so the mold is the same
 /// with and without it.
-pub struct Check {
+pub struct Check<'a> {
     asked: Asked,
+    /// A close look at whether anything holds the halves on the mold's own cavity of each part.
+    look: Box<dyn Fn(usize) -> Look + 'a>,
     on: bool,
     done: bool,
-    found: Option<Found>,
+    came: Option<Came>,
 }
 
-impl Check {
-    pub fn new(on: bool, asked: Asked) -> Self {
-        Check { asked, on, done: false, found: None }
+/// What came of a tool's check: its answers wait for the mold's own reply ([`Check::tell`]).
+enum Came {
+    Nothing(Found),
+    Answers { version: String, material: String, answers: Vec<Value> },
+}
+
+impl<'a> Check<'a> {
+    pub fn new(on: bool, asked: Asked, look: impl Fn(usize) -> Look + 'a) -> Self {
+        Check { asked, look: Box::new(look), on, done: false, came: None }
     }
 
     /// The host calls the check takes at most.
@@ -484,26 +640,29 @@ impl Check {
     /// Checks, once, if this run has the host calls for it beside the `left` that the mold still
     /// needs; a later try may have. `at` is how far the run is.
     pub fn run(&mut self, at: f32, left: usize) -> Result<(), PluginError> {
-        if !self.on || self.done || host::calls() + self.calls() + left > HOST_CALLS {
+        if !self.on || self.done || host::spent() + self.calls() + left > HOST_CALLS {
             return Ok(());
         }
         self.done = true;
-        let Some(r) = remembered()?.filter(|r| r.here) else {
+        let mut kept = Kept::load();
+        let Some((folder, material)) = kept.ready() else {
             return Ok(());
         };
+        if forget_if_failed(&mut kept, false)? {
+            let why = "The part was not checked first: asking Moldability stopped the last run, so its folder is forgotten. Use Check the part first again, with Moldability's folder";
+            self.came = Some(Came::Nothing(Found::nothing("last_check_failed", why.into())));
+            return Ok(());
+        }
         if previewing()? {
             return Ok(());
         }
-        if ended_by_the_check(&run("plugin.last_failure", json!({}))?) {
-            forget()?;
-            let why = "The part was not checked first: asking Moldability stopped the last run. Use Check the part first again, with Moldability's folder";
-            self.found = Some(Found::nothing("last_check_failed", why.into()));
-            return Ok(());
-        }
         step(at, "Checking the part with Moldability")?;
-        self.found = Some(match status()? {
-            Status::Ready(version, approval) => ask(&self.asked, &version, &approval, &r.folder, &r.material)?,
-            other => Found::nothing(other.name(), format!("The part was not checked first. {}", other.why())),
+        self.came = Some(match status()? {
+            Status::Ready(version, approval) => {
+                let material = self.asked.kind.material(&material).to_string();
+                Came::Answers { answers: ask(&self.asked, &approval, &folder, &material)?, version, material }
+            }
+            other => Came::Nothing(Found::nothing(other.name(), format!("The part was not checked first. {}", other.why()))),
         });
         Ok(())
     }
@@ -512,15 +671,23 @@ impl Check {
     /// first in its `notes`, and all of them in `moldability`.
     pub fn last(&mut self, at: f32, left: usize) -> Result<(), PluginError> {
         self.run(at, left)?;
-        if self.on && !self.done && host::calls() + left <= HOST_CALLS && remembered()?.is_some_and(|r| r.here) {
-            self.found = Some(Found::nothing("no_steps_left", "The part was not checked first: this mold takes all the steps a run may make. Use Check the part first".into()));
+        // Reading the settings is a call too.
+        if self.on && !self.done && host::spent() + 1 + left <= HOST_CALLS && Kept::load().ready().is_some() {
+            let why = "The part was not checked first: this mold takes all the steps a run may make. Use Check the part first";
+            self.came = Some(Came::Nothing(Found::nothing("no_steps_left", why.into())));
         }
         Ok(())
     }
 
     pub fn tell(&self, reply: &mut Value) {
-        let Some(found) = &self.found else {
-            return;
+        let read;
+        let found = match &self.came {
+            None => return,
+            Some(Came::Nothing(found)) => found,
+            Some(Came::Answers { version, material, answers }) => {
+                read = Found::read(&self.asked, version, material, answers, &|k| Undercuts::of(reply, || (self.look)(k)));
+                &read
+            }
         };
         if let Some(notes) = reply["notes"].as_array_mut() {
             notes.splice(0..0, found.notes(&self.asked).into_iter().map(Value::from));
@@ -565,15 +732,18 @@ impl Options {
     }
 }
 
-/// The part's name and the height of the parting plane, found the way the casting mold does.
-fn plane(o: &Options) -> Result<(String, f64), PluginError> {
+/// The part's name and the height of the parting plane, found the way the casting mold does, and
+/// whether anything holds a half there.
+fn plane(o: &Options) -> Result<((String, f64), Undercuts), PluginError> {
     let part = host::parts(&o.body, false)?.remove(0);
     let (min, max, _) = host::solid_box(&part)?;
     let (a, b) = (o.frame.local(min), o.frame.local(max));
     let bounds = Bounds { min: [0, 1, 2].map(|i| a[i].min(b[i])), max: [0, 1, 2].map(|i| a[i].max(b[i])) };
     let local = host::part_mesh(&part, min, max)?.local(o.frame);
-    let h = flat_height(o.parting, &o.parting_face, o.frame, &Survey::new(&local, bounds, GRID))?;
-    Ok((part, on_part(h, bounds.min[2], bounds.max[2], 0.0)))
+    let survey = Survey::new(&local, bounds, GRID);
+    let h = flat_height(o.parting, &o.parting_face, o.frame, &survey)?;
+    let own = if survey.undercuts(|_, _| h).is_empty() { survey::look(&local, &bounds, |_, _| h, survey::FLAT).into() } else { Undercuts::Held };
+    Ok(((part, on_part(h, bounds.min[2], bounds.max[2], 0.0)), own))
 }
 
 /// The button. Whatever keeps the part from being checked is a normal reply that says what to do.
@@ -589,36 +759,48 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Status::Ready(version, approval) => (version, approval),
         other => return Ok(not_checked(other.name(), other.why())),
     };
+    let mut kept = Kept::load();
     let at = if o.folder.is_empty() {
-        match remembered()? {
-            Some(r) => r.folder,
+        let stopped = forget_if_failed(&mut kept, true)?;
+        match &kept.folder {
+            Some(folder) => folder.clone(),
             None => {
-                return Ok(not_checked(
-                    "folder_needed",
-                    format!("Moldability {version} is ready. SolidCraft does not tell MoldCraft where it is installed, so give Moldability's folder once in this dialog. {FOLDERS}"),
-                ));
+                let why = if stopped {
+                    "The last check with the folder kept from before stopped its run, so that folder is forgotten: give Moldability's folder again in this dialog"
+                } else {
+                    "SolidCraft does not tell MoldCraft where it is installed, so give Moldability's folder once in this dialog"
+                };
+                return Ok(not_checked("folder_needed", format!("Moldability {version} is ready. {why}. {FOLDERS}")));
             }
         }
     } else {
+        // Typed: it is tried whatever failed before, and kept if it works.
+        LOOKED.with(|l| l.set(true));
         match folder(&o.folder) {
             Ok(at) => at,
             Err(why) => return Ok(not_checked("wrong_folder", format!("Moldability's folder: {why}"))),
         }
     };
     step(0.2, "Finding the parting plane")?;
-    let part = match plane(o) {
-        Ok(part) => part,
+    let (part, own) = match plane(o) {
+        Ok(found) => found,
         Err(PluginError::Unsupported(why)) => return Ok(not_checked("part", why)),
         Err(PluginError::InvalidInput(f)) => return Ok(not_checked("part", f.reason)),
         Err(e) => return Err(e),
     };
-    let asked = Asked { parts: vec![part], frame: o.frame, kind: o.kind, follows: false, draft: None };
+    let asked = Asked { parts: vec![part], frame: o.frame, kind: o.kind, own: Own::AsAsked, draft: None };
     step(0.4, "Checking the part with Moldability")?;
-    let found = ask(&asked, &version, &approval, &at, &o.material)?;
+    let material = o.kind.material(&o.material);
+    let answers = ask(&asked, &approval, &at, material)?;
+    let found = Found::read(&asked, &version, material, &answers, &|_| own);
     // The call worked, so the folder is right.
-    remember(&at, &o.material)?;
+    Kept { folder: Some(at), material: Some(o.material.clone()), package: PACKAGE.to_string() }.save();
     step(1.0, "Done")?;
     let mut notes: Vec<String> = found.findings.iter().map(|f| f.line(false)).collect();
+    let plastic = matches!(o.kind, Kind::Injection { .. });
+    if plastic && found.findings.iter().any(|f| f.rule == "MOLD-UNDERCUT" && f.rank < SEVERITIES.len() - 1) {
+        notes.push("This was asked with a flat parting. The injection mold's parting follows the outline unless you choose a flat one, and that can free an undercut found here".into());
+    }
     notes.extend(found.numbers(&asked));
     let mut reply = found.json(&asked);
     reply["checked"] = json!(!found.checked.is_empty());
@@ -637,6 +819,8 @@ mod tests {
     use super::*;
 
     const HASH: &str = "f7ea";
+    const HELD: Undercuts = Undercuts::Held;
+    const FREE: Undercuts = Undercuts::None { sees: 0.52 };
 
     fn list(version: &str, disabled: bool) -> Value {
         json!({"plugins": [
@@ -646,7 +830,7 @@ mod tests {
     }
 
     fn asked(kind: Kind) -> Asked {
-        Asked { parts: vec![("Box".into(), 0.0)], frame: Frame::new(2), kind, follows: false, draft: Some(1.0) }
+        Asked { parts: vec![("Box".into(), 0.0)], frame: Frame::new(2), kind, own: Own::AsAsked, draft: Some(1.0) }
     }
 
     /// Moldability's answer on the box with a window, shortened.
@@ -717,35 +901,119 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_tools_wait_for_the_button_after_an_update() {
-        let v = json!({"folder": "/a/plugins/moldability", "material": "abs", "package": PACKAGE.to_string()});
-        assert!(recalled(&v).is_some_and(|r| r.folder == "/a/plugins/moldability" && r.material == "abs" && r.here));
-        // Another package remembered it: the button still knows the folder.
-        let mut other = v.clone();
-        other["package"] = json!("1");
-        assert!(recalled(&other).is_some_and(|r| r.folder == "/a/plugins/moldability" && !r.here));
-        for (k, bad) in [("material", json!("wood")), ("folder", json!("here")), ("folder", Value::Null)] {
-            let mut v = v.clone();
-            v[k] = bad;
-            assert!(recalled(&v).is_none(), "{k}");
-        }
-        assert!(recalled(&Value::Null).is_none());
+    const HERE: &str = "/a/plugins/moldability";
+
+    fn kept() -> Kept {
+        Kept { folder: Some(HERE.into()), material: Some("abs".into()), package: PACKAGE.to_string() }
     }
 
     #[test]
-    fn a_run_that_the_check_ended_is_told_from_another() {
-        let last = |m: &str| json!({"failure": {"entry": "casting-mold", "at_ms": 1, "message": m}});
-        assert!(ended_by_the_check(&last("MoldCraft: command plugin.run failed: No such file or directory")));
-        assert!(ended_by_the_check(&last("MoldCraft: command plugin.list is not granted")));
-        assert!(!ended_by_the_check(&last("MoldCraft: command solid.combine failed")));
-        assert!(!ended_by_the_check(&json!({"failure": null})));
+    fn the_tools_wait_for_the_button_after_an_update() {
+        assert_eq!(Kept::read(&kept().json()), kept());
+        assert_eq!(kept().ready(), Some((HERE.into(), "abs".into())));
+        // Another package kept it: the button still knows the folder.
+        let other = Kept { package: "1".into(), ..kept() };
+        assert!(other.ready().is_none() && other.folder.is_some());
+        for (k, bad) in [("material", json!("wood")), ("folder", json!("here")), ("folder", Value::Null)] {
+            let mut v = kept().json();
+            v[k] = bad;
+            assert!(Kept::read(&v).ready().is_none(), "{k}");
+        }
+        assert_eq!(Kept::read(&Value::Null), Kept::default());
+    }
+
+    #[test]
+    fn a_check_that_ended_its_run_loses_the_kept_folder_and_no_other() {
+        let last = |entry: &str, m: &str| json!({"failure": {"entry": entry, "at_ms": 1, "message": m}});
+        let at = |folder: &str| format!("MoldCraft: command plugin.run failed: plugin: {folder}/plugin.json: No such file or directory");
+        for button in [false, true] {
+            for entry in ["casting-mold", ENTRY] {
+                assert!(ended_by(&last(entry, &at(HERE)), HERE, button));
+                // A wrong folder typed in the button: the good one stays.
+                assert!(!ended_by(&last(entry, &at("/b/plugins/moldability")), HERE, button));
+                assert!(!ended_by(&last(entry, "MoldCraft: command solid.combine failed"), HERE, button));
+            }
+            assert!(!ended_by(&json!({"failure": null}), HERE, button));
+            assert!(ended_by(&last("casting-mold", "MoldCraft: command plugin.list is not granted"), HERE, button));
+        }
+        // From the button and naming no folder: it may have been a typed one.
+        let unnamed = last(ENTRY, "MoldCraft: command plugin.run failed: No such file or directory");
+        assert!(!ended_by(&unnamed, HERE, false) && ended_by(&unnamed, HERE, true));
+    }
+
+    #[test]
+    fn an_undercut_this_mold_does_not_have_is_a_note_that_says_why() {
+        let slides = Kind::Injection { slides: true };
+        for (own, why, context) in [
+            (Own::AsAsked, "the two plugins disagree", false),
+            (Own::WithInsert, "the insert fills", true),
+            (Own::HollowFilled, "hollow is filled", true),
+            (Own::FollowsOutline, "follows the outline", true),
+        ] {
+            let a = Asked { own, ..asked(slides) };
+            let f = Found::read(&a, "0.3.8", "pp", &[window()], &|_| FREE);
+            assert_eq!(f.counts(), "1 costly, 2 note");
+            let notes = f.notes(&a);
+            // How the mold differs comes before the findings.
+            assert_eq!(notes[1].starts_with("Moldability "), context, "{}", notes[1]);
+            let line = notes.iter().find(|n| n.contains("cannot release")).unwrap();
+            assert!(line.starts_with("Note: ") && line.contains("calls this \"will fail\"") && line.contains("wider than 0.6 mm") && line.contains(why), "{line}");
+            assert!(!line.contains("Open the feature"), "{line}");
+            let undercut = f.findings.iter().find(|x| x.rule == "MOLD-UNDERCUT").unwrap().json();
+            assert_eq!((undercut["severity"].as_str(), undercut["moldability_severity"].as_str()), (Some("note"), Some("will_fail")));
+            // Something does hold: it stays a failure, whatever the mold.
+            let f = Found::read(&a, "0.3.8", "pp", &[window()], &|_| HELD);
+            assert_eq!(f.counts(), "1 will fail, 1 costly, 1 note");
+        }
+    }
+
+    #[test]
+    fn the_mold_s_own_reply_comes_before_a_close_look() {
+        let free = || Look { holds: false, sees: 0.5 };
+        let held = || Look { holds: true, sees: 0.5 };
+        let cut = json!([{"near": [0, 0, 0]}]);
+        assert_eq!(Undercuts::of(&json!({"undercuts": cut, "side_actions": []}), free), Undercuts::Held);
+        assert_eq!(Undercuts::of(&json!({"undercuts": cut, "side_actions": cut}), free), Undercuts::Held);
+        assert_eq!(Undercuts::of(&json!({"undercuts": [], "side_actions": cut}), held), Undercuts::Freed);
+        // A shallow one that the mold's own survey passes over.
+        assert_eq!(Undercuts::of(&json!({"undercuts": [], "side_actions": []}), held), Undercuts::Held);
+        assert_eq!(Undercuts::of(&json!({"undercuts": []}), free), Undercuts::None { sees: 0.5 });
+    }
+
+    #[test]
+    fn an_undercut_that_side_actions_free_costs_money_and_does_not_fail() {
+        let a = asked(Kind::Injection { slides: true });
+        let f = Found::read(&a, "0.3.8", "pp", &[window()], &|_| Undercuts::Freed);
+        assert_eq!(f.counts(), "2 costly, 1 note");
+        let line = f.findings.iter().find(|x| x.rule == "MOLD-UNDERCUT").unwrap().line(false);
+        assert!(line.starts_with("Costly: ") && line.contains("Side actions cost money") && !line.contains("Open the feature"), "{line}");
+    }
+
+    #[test]
+    fn each_part_is_looked_at_by_itself_and_only_for_an_undercut() {
+        let a = Asked { parts: vec![("Lid".into(), 0.0), ("Knob".into(), 2.0)], ..asked(Kind::Poured) };
+        let f = Found::read(&a, "0.3.8", "ps", &[window(), window()], &|k| if k == 1 { HELD } else { FREE });
+        let failing: Vec<&str> = f.findings.iter().filter(|x| x.rank == 1).map(|x| x.part.as_str()).collect();
+        assert_eq!(failing, ["Knob"]);
+        let looks = std::cell::Cell::new(0);
+        let look = |_| {
+            looks.set(looks.get() + 1);
+            FREE
+        };
+        let costly = json!({"schema": 1, "checked": true, "findings": [{"rule_id": "MOLD-DRAFT", "severity": "costly", "what": "x"}]});
+        let f = Found::read(&a, "0.3.8", "ps", &[costly.clone(), costly], &look);
+        assert_eq!((f.counts().as_str(), looks.get()), ("2 costly", 0));
+        // An undercut that the plastic strips off is one too, and two on a part are one look.
+        let strip = json!({"schema": 1, "checked": true, "findings": [
+            {"rule_id": "MOLD-STRIP", "severity": "costly", "what": "x"}, {"rule_id": "MOLD-UNDERCUT", "severity": "will_fail", "what": "y"}]});
+        let f = Found::read(&asked(Kind::Injection { slides: false }), "0.3.8", "pp", &[strip], &look);
+        assert_eq!((f.counts().as_str(), looks.get()), ("2 note", 1));
     }
 
     #[test]
     fn the_worst_finding_comes_first_in_plain_words() {
         let a = asked(Kind::Injection { slides: true });
-        let f = Found::read(&a, "0.3.8", "pp", &[window()]);
+        let f = Found::read(&a, "0.3.8", "pp", &[window()], &|_| HELD);
         assert_eq!(f.counts(), "1 will fail, 1 costly, 1 note");
         let notes = f.notes(&a);
         assert_eq!(notes[0], "Moldability 0.3.8 checked `Box` molded in PP, opening along Z: 1 will fail, 1 costly, 1 note.");
@@ -760,12 +1028,12 @@ mod tests {
     #[test]
     fn a_poured_or_silicone_mold_leaves_out_what_only_plastic_needs() {
         let a = asked(Kind::Poured);
-        let f = Found::read(&a, "0.3.8", "ps", &[window()]);
+        let f = Found::read(&a, "0.3.8", "ps", &[window()], &|_| HELD);
         assert_eq!(f.counts(), "1 will fail, 1 costly");
         assert!(f.findings[0].line(false).ends_with("Or cast a flexible material, which bends out"));
         // Silicone bends past an undercut, so it is no failure there.
         let a = asked(Kind::Silicone);
-        let f = Found::read(&a, "0.3.8", "ps", &[window()]);
+        let f = Found::read(&a, "0.3.8", "ps", &[window()], &|_| HELD);
         assert_eq!(f.counts(), "1 note");
         assert!(f.findings[0].line(false).contains("silicone bends past it"));
         assert!(f.numbers(&a).is_empty());
@@ -775,16 +1043,16 @@ mod tests {
     fn a_part_that_was_not_checked_is_not_called_good() {
         let a = Asked { parts: vec![("Lid".into(), 0.0), ("Knob".into(), 2.0)], ..asked(Kind::Injection { slides: true }) };
         let no = json!({"schema": 1, "checked": false, "error": "The design has no body `Knob`.", "what_to_do": "x"});
-        let f = Found::read(&a, "0.3.8", "pp", &[window(), no.clone()]);
+        let f = Found::read(&a, "0.3.8", "pp", &[window(), no.clone()], &|_| HELD);
         let notes = f.notes(&a);
         assert!(notes[0].contains("checked `Lid` molded") && !notes[0].contains("Knob"), "{}", notes[0]);
         assert!(notes[1].starts_with("Will fail on `Lid`: "));
         assert!(notes.iter().any(|n| n == "Moldability did not check `Knob`: The design has no body `Knob`."));
         // Neither of them: no count, and no draft.
-        let f = Found::read(&a, "0.3.8", "pp", &[no.clone(), no]);
+        let f = Found::read(&a, "0.3.8", "pp", &[no.clone(), no], &|_| HELD);
         assert!(f.notes(&a).iter().all(|n| !n.contains("nothing found") && !n.contains("Draft")));
         // A reply from a later Moldability is not guessed at.
-        let f = Found::read(&a, "9.0.0", "pp", &[json!({"schema": 2}), json!({"schema": 2})]);
+        let f = Found::read(&a, "9.0.0", "pp", &[json!({"schema": 2}), json!({"schema": 2})], &|_| HELD);
         assert_eq!(f.notes(&a).len(), 1);
         assert!(f.summary(&a).contains("update MoldCraft"));
     }
@@ -793,7 +1061,7 @@ mod tests {
     fn long_lists_are_cut_in_the_notes_only() {
         let many: Vec<Value> = (0..9).map(|k| json!({"rule_id": "MOLD-RIB", "severity": "costly", "what": format!("rib {k}")})).collect();
         let a = asked(Kind::Injection { slides: false });
-        let f = Found::read(&a, "0.3.8", "pp", &[json!({"schema": 1, "checked": true, "findings": many, "findings_left_out": 3})]);
+        let f = Found::read(&a, "0.3.8", "pp", &[json!({"schema": 1, "checked": true, "findings": many, "findings_left_out": 3})], &|_| HELD);
         let notes = f.notes(&a);
         assert_eq!(notes.iter().filter(|n| n.starts_with("Costly")).count(), IN_NOTES);
         assert!(notes.iter().any(|n| n.starts_with("4 more findings: ")) && notes.iter().any(|n| n.starts_with("3 more findings, less serious")));

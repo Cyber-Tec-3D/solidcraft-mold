@@ -14,7 +14,7 @@
 //!    and neither half may have a cavity closed inside it: a spout or a vent would hide one;
 //! 6. registration keys: bumps on the bottom half, matching sockets in the top.
 
-use crate::check::{self, Asked, Check, Kind};
+use crate::check::{self, Asked, Check, Kind, Own};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
 use crate::host::{self, run, step};
@@ -22,7 +22,7 @@ use crate::invalid;
 use crate::mesh::{Columns, Mesh};
 use crate::mesh_part::{self, MeshPart};
 use crate::plan::{self, Bounds, Frame, Parting, Side};
-use crate::survey::Survey;
+use crate::survey::{self, Survey};
 use serde_json::{Value, json};
 
 const GRID: usize = 32;
@@ -433,7 +433,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // The parts themselves, with the plane where it is on each: a cavity is grown about its middle.
     let on = |p: &Prepared| check::on_part(parting, f.local(p.min)[2], f.local(p.max)[2], o.shrink);
     let asked = prepared.iter().map(|p| (p.part.clone(), on(p))).collect();
-    let mut first = Check::new(o.check_first, Asked { parts: asked, frame: f, kind: Kind::Poured, follows: false, draft: Some(o.draft) });
+    let mut first = Check::new(o.check_first, Asked { parts: asked, frame: f, kind: Kind::Poured, own: Own::AsAsked, draft: Some(o.draft) }, |k| {
+        // Among all the cavities: what looks open on one part may be another's cavity.
+        let own = local_bounds(std::slice::from_ref(&prepared[k]), f);
+        survey::look(&local, &own, |_, _| parting, survey::FLAT)
+    });
     // At most what is still to come: a runner or spout and the vents of each part, and the rest.
     first.run(0.3, prepared.len() * (4 + o.vents) + 70)?;
 

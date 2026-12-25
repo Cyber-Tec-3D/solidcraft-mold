@@ -11,17 +11,20 @@ use std::cell::Cell;
 thread_local! {
     /// Host commands called so far this run, against the 256 a run may make.
     static CALLS: Cell<usize> = const { Cell::new(0) };
-    /// Those of them that asked where a part's component stands (none for a part at the top).
+    /// Times this run read or wrote the plugin's own settings, which SolidCraft counts as well.
+    static SETTINGS: Cell<usize> = const { Cell::new(0) };
+    /// Those of [`CALLS`] that asked where a part's component stands (none for a part at the top).
     static PLACING: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Starts the count of a run.
 pub fn start_run() {
     CALLS.with(|c| c.set(0));
+    SETTINGS.with(|c| c.set(0));
     PLACING.with(|c| c.set(0));
 }
 
-/// How many host commands this run has made.
+/// How many host commands and progress steps this run has made.
 pub fn calls() -> usize {
     CALLS.with(Cell::get)
 }
@@ -30,6 +33,16 @@ pub fn calls() -> usize {
 /// to add for parts in components.
 pub fn placing_calls() -> usize {
     PLACING.with(Cell::get)
+}
+
+/// Counts reading or writing the plugin's own settings.
+pub fn count_setting() {
+    SETTINGS.with(|c| c.set(c.get() + 1));
+}
+
+/// All that SolidCraft counts against the 256 a run may make: [`calls`], and the settings.
+pub fn spent() -> usize {
+    calls() + SETTINGS.with(Cell::get)
 }
 
 pub fn run(command: &str, args: Value) -> Result<Value, PluginError> {

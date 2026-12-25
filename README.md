@@ -45,7 +45,10 @@ button only says where to get it.
 - **The first time**, install Moldability and allow its memory request, then give **Moldability's folder** in the button's dialog:
   SolidCraft does not tell MoldCraft where plugins are installed. Run it with the folder empty to see the usual
   places. The tools check too from then on. After an update of MoldCraft, use the button once more; it still knows the folder.
-- It needs a Moldability newer than 0.3.7. An older one, or one that is turned off or not approved, gets one line that says what to do.
+- **Undercuts**: Moldability sees the bare part and a flat parting. Where your mold differs (an insert, a filled hollow, a
+  parting that follows the outline) or its side actions free it, the finding is told as a note or as costly, with the reason.
+- **If a run ends with "command plugin.run failed"**, Moldability's folder has moved: give it again in the button's dialog.
+- It needs Moldability 0.3.8 or newer. An older one, or one that is turned off or not approved, gets one line that says what to do.
 - It reads the part's shape from SolidCraft's mesh, so it can miss what Moldability's own full check finds,
   and it refuses parts in moved components and very detailed ones. No finding is not a promise.
 

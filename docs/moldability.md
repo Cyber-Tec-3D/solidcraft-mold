@@ -19,7 +19,7 @@ runs the cases again.
 | `approval`, the hash of Moldability's package | `plugin.tools {"name": "moldability.check-part"}`, read anew each time |
 | `path`, Moldability's own folder, whole | the user, once: no command tells a plugin where plugins are installed ([solidcraft#29840](https://github.com/tangency-labs/solidcraft/issues/29840)), and `plugin.inspect` is refused inside a plugin |
 | Moldability's memory approved (512 MiB) | the user, when installing Moldability; read from `plugin.grants` |
-| An entry that writes no file | `check-part`, new in Moldability ([CamCraftLabs#1228](https://github.com/mkinney/CamCraftLabs/issues/1228)) |
+| An entry that writes no file | `check-part`, in Moldability from 0.3.8 on ([CamCraftLabs#1228](https://github.com/mkinney/CamCraftLabs/issues/1228)) |
 
 Moldability's older `check` can't be called: it exports a STEP file, and SolidCraft runs `plugin.run`
 with no folders at all, whatever the user approved for either plugin.
@@ -54,9 +54,17 @@ when that is there and from this same package (an update has its permissions app
 button, or did not allow the permission, gets the same runs as before.
 
 **Two ways the check can still end a run**, both until SolidCraft tells a plugin the folder: a typed folder that
-ends in `moldability` but is not there, and a kept folder that has moved since. After the second, the
-next run in the same session sees it in `plugin.last_failure`, makes the mold, and forgets the folder.
-Turning off **Check the part first** in the tool avoids it too.
+ends in `moldability` but is not there, and a kept folder that has moved since.
+
+- The next run of any MoldCraft tool in the same session sees the failure in `plugin.last_failure`. If it was the
+  kept folder, that run works and forgets the folder for good. If it was another one typed in the button, the good one stays.
+- SolidCraft drops what a failed run wrote to the settings, and `plugin.last_failure` lasts only as long as the
+  session. So if nothing of MoldCraft runs after the error, the next session has the same error once more.
+- Giving the right folder in the button, or turning off **Check the part first** in the tool, ends it at once.
+- Not tried: whether a dialog's preview in the app clears `plugin.last_failure` before the next run can read it.
+
+SolidCraft counts each reading and writing of the settings as a host call; `host_calls` in a reply leaves those
+out (one or two a run).
 
 ## The same numbers on both sides
 
@@ -64,13 +72,34 @@ Turning off **Check the part first** in the tool avoids it too.
 |---|---|
 | Opens along X, Y or Z | `pull` `+x`, `+y`, `+z` |
 | Parting height, from the part's base | `parting`, a coordinate of the design: base + height, taken back from the grown cavity to the part |
-| Parting that follows the outline | a flat plane at the part's widest section; the notes say so |
+| Parting that follows the outline | a flat plane at the part's widest section; the notes say so before the findings |
 | Shrink % | not passed: Moldability takes it from the plastic chosen |
 | Least draft, one number | not passed: the reply's `draft_used` has the angles Moldability asked for, outside and inside, and the notes give them beside MoldCraft's own |
 
 A casting, shell or silicone mold is not filled under pressure, so there only draft and undercuts are told (asked
 with polystyrene, which strips off the least undercut); for a silicone mold only undercuts, as a note, because the silicone
 bends past them.
+
+## An undercut that this mold does not have
+
+Moldability sees the bare part and a flat parting. The mold can differ, so before its undercut is told as a
+failure, MoldCraft looks at the mold it made:
+
+| The mold | How the undercut is told |
+|---|---|
+| reports undercuts itself (`undercuts` in the reply) | as Moldability says |
+| has side actions, and none is left | costly |
+| has none, and a close look at its own cavity (hollow filled, insert in it) and its own parting finds nothing that holds | a note that says why, with how narrow a hook the look could miss |
+| has none, but the close look finds something | as Moldability says |
+
+The close look (`survey::look`) has 200 columns along the part's longer side. Against a flat parting it takes
+anything 0.05 mm deep and two columns wide; against one that follows the outline, 0.3 mm deep and five columns
+wide, because that surface is read between its rays. `moldability_severity` keeps Moldability's own word.
+
+Tried on the casting, injection and shell cases in `tests/` with Moldability 0.3.8: 13 molds get such a note. In 11
+each half was moved off in steps up to 45 mm and shared nothing with the part and insert (for `tube`, at most 0.5 mm³); the
+other two are `tube` with two cavities, which can't be measured that way. Two molds that do hold keep the failure:
+`shell-taper-raised-mark-parted-at-the-mark` (1666 mm³ shared) and `shell-rod-1200-through-its-middle` (5990 mm³).
 
 ## What the reply holds
 
@@ -81,7 +110,7 @@ bends past them.
 | `status` | `ready`, `missing`, `off`, `older`, `not_approved`; for the button also `folder_needed`, `wrong_folder`, `part`; for a tool also `no_steps_left`, `last_check_failed` |
 | `version` | Moldability's |
 | `checked`, `not_checked` | the parts checked (for the button: true or false), and why others were not |
-| `findings` | worst first: `severity` (`unsafe`, `will_fail`, `costly`, `note`), `part`, `what`, `near` (mm), `fix`, `rule` |
+| `findings` | worst first: `severity` (`unsafe`, `will_fail`, `costly`, `note`), `part`, `what`, `near` (mm), `fix`, `rule`, `moldability_severity` |
 | `findings_left_out` | how many Moldability left out of a very long list |
 | `material`, `pull`, `parting` | what was asked |
 | `draft_used` | `outside_deg` and `inside_deg` |
