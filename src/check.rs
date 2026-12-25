@@ -18,10 +18,10 @@
 //!
 //! Moldability is asked about the bare part with a flat parting, which is not always the mold that is
 //! made: an insert or a filled hollow closes what looks open, and a parting that follows the outline
-//! frees what a flat one holds. So before an undercut is told as a failure, MoldCraft looks closely at
-//! the cavity and the parting it really uses ([`survey::look`]), and at the undercuts and side actions
-//! in the mold's own reply ([`Undercuts`]). Where nothing holds, the finding is still told, as a note
-//! that says why.
+//! frees what a flat one holds. So MoldCraft looks closely, at each place where Moldability finds an
+//! undercut, at the cavity and the parting it really uses ([`crate::look`]) and at what its side actions
+//! take out ([`Undercuts`]). Only where that shows the place to be free is the finding told as less than
+//! Moldability says, with the reason. What the look can't tell stays a failure.
 //!
 //! Reading the replies and the wording are pure, and unit tested.
 
@@ -30,10 +30,12 @@ use crate::craft::plugin::types::PluginError;
 use crate::craft::plugin::user_storage;
 use crate::host::{self, run, step};
 use crate::invalid;
+use crate::look::{self, Closeness, Gap, Look, Place};
+use crate::mesh::Mesh;
 use crate::plan::{self, Bounds, Frame, Parting};
-use crate::survey::{self, Look, Survey};
+use crate::survey::Survey;
 use serde_json::{Value, json};
-use std::cell::{Cell, OnceCell};
+use std::cell::Cell;
 
 const ID: &str = "moldability";
 const ENTRY: &str = "check-part";
@@ -337,6 +339,15 @@ pub fn on_part(h: f64, low: f64, high: f64, shrink: f64) -> f64 {
     ((middle + (h - middle) / (1.0 + shrink / 100.0)) * 1e6).round() / 1e6
 }
 
+/// The other way: a place of the design (None if Moldability gave none) on the cavity in the box `grown`,
+/// which is the part grown by `shrink` % about its middle, in the frame.
+pub fn on_cavity(at: Option<[f64; 3]>, frame: Frame, grown: &Bounds, shrink: f64) -> Option<[f64; 3]> {
+    at.map(|p| {
+        let p = frame.local(p);
+        [0, 1, 2].map(|i| grown.mid(i) + (p[i] - grown.mid(i)) * (1.0 + shrink / 100.0))
+    })
+}
+
 /// What Moldability's `severity` means, worst first.
 const SEVERITIES: [(&str, &str); 4] = [("unsafe", "Unsafe"), ("will_fail", "Will fail"), ("costly", "Costly"), ("note", "Note")];
 
@@ -351,6 +362,8 @@ struct Finding {
     what: String,
     near: Option<[f64; 3]>,
     fix: Option<String>,
+    /// Told as less than Moldability says.
+    lowered: bool,
 }
 
 impl Finding {
@@ -386,59 +399,84 @@ fn advice(fix: &str) -> &str {
     }
 }
 
-/// What MoldCraft knows of the undercuts of the mold it made, or would make.
+/// The widest hook (mm) that a look may miss and still speak against Moldability: smaller ones are
+/// hardly made to hold anything.
+const SURE: f64 = 0.35;
+
+/// What MoldCraft sees where Moldability finds an undercut, on the mold it made or would make.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Undercuts {
-    /// Something holds a half.
+pub enum Undercuts {
+    /// Something holds a half there.
     Held,
-    /// Its side actions free all that it found.
+    /// A side action takes out all that would.
     Freed,
-    /// Nothing wider than this (mm) holds a half.
+    /// Nothing there wider than this (mm) holds a half.
     None { sees: f64 },
+    /// It sees nothing, but would miss a hook up to this wide (mm), more than [`SURE`].
+    TooCoarse { sees: f64 },
+    /// A strip this wide (mm) that may be only the rounding of a parting between its rays, or may not.
+    Unsure { wide: f64 },
 }
 
 impl Undercuts {
-    /// From the mold's own reply, else from a close look.
-    fn of(reply: &Value, look: impl Fn() -> Look) -> Self {
-        let some = |k: &str| reply[k].as_array().is_some_and(|a| !a.is_empty());
-        if some("undercuts") {
-            Undercuts::Held
-        } else if some("side_actions") {
-            Undercuts::Freed
-        } else {
-            look().into()
-        }
+    /// What `look` saw at each finding, against the mold's own parting; `flat` looks again, against the
+    /// flat one Moldability was asked with.
+    pub fn seen(look: &Look, flat: impl Fn() -> Look) -> Vec<Self> {
+        let flat = look.places.contains(&Place::Unsure).then(flat);
+        let none = |sees: f64| if sees <= SURE { Undercuts::None { sees } } else { Undercuts::TooCoarse { sees } };
+        look.places
+            .iter()
+            .enumerate()
+            .map(|(i, place)| match (place, &flat) {
+                (Place::Held, _) => Undercuts::Held,
+                (Place::Freed, _) => Undercuts::Freed,
+                (Place::Free, _) => none(look.sees),
+                (Place::Unsure, Some(flat)) if look.sees <= SURE && look.only_rounding(flat, i) => Undercuts::None { sees: look.wide[i].max(look.sees) },
+                (Place::Unsure, _) => Undercuts::Unsure { wide: look.wide[i] },
+            })
+            .collect()
+    }
+
+    /// With what the mold's own reply says. One that reports undercuts itself speaks against no finding,
+    /// but for those a side action is seen to free.
+    fn beside(self, reply: &Value) -> Self {
+        let reports = reply["undercuts"].as_array().is_some_and(|a| !a.is_empty());
+        if reports && self != Undercuts::Freed { Undercuts::Held } else { self }
     }
 }
 
-impl From<Look> for Undercuts {
-    fn from(l: Look) -> Self {
-        if l.holds { Undercuts::Held } else { Undercuts::None { sees: l.sees } }
-    }
+/// Whether `v` is an undercut of Moldability's to look at in the mold, and where it is.
+fn undercut(v: &Value, kind: Kind) -> Option<Option<[f64; 3]>> {
+    let rule = v["rule_id"].as_str().unwrap_or_default();
+    let looked = kind != Kind::Silicone && kind.matters(rule) && matches!(rule, "MOLD-UNDERCUT" | "MOLD-STRIP") && v["severity"] != "note";
+    looked.then(|| host::triple(&v["at"]))
 }
 
-/// One finding of Moldability's. `own` says what MoldCraft knows of the mold's undercuts; it is asked
-/// only about an undercut.
-fn finding(v: &Value, part: &str, asked: &Asked, own: impl Fn() -> Undercuts) -> Option<Finding> {
+/// A width for the user, rounded up.
+fn tenths(mm: f64) -> f64 {
+    plan::round((mm * 10.0 - 1e-6).ceil() / 10.0)
+}
+
+/// One finding of Moldability's. `own` says what MoldCraft sees there, for an [`undercut`].
+fn finding(v: &Value, part: &str, asked: &Asked, own: Undercuts) -> Option<Finding> {
     let kind = asked.kind;
     let rule = v["rule_id"].as_str().unwrap_or_default();
     if !kind.matters(rule) {
         return None;
     }
     let mut rank = SEVERITIES.iter().position(|s| v["severity"] == s.0).unwrap_or(SEVERITIES.len() - 1);
+    let was = rank;
     let mut fix = v["fix"].as_str().map(advice).filter(|f| !f.is_empty()).map(str::to_string);
     let note = SEVERITIES.len() - 1;
-    let undercut = matches!(rule, "MOLD-UNDERCUT" | "MOLD-STRIP");
     let costly = note - 1;
-    let own = if undercut && rank < note && kind != Kind::Silicone { own() } else { Undercuts::Held };
     if own == Undercuts::Freed && rank < costly {
         rank = costly;
-        fix = Some("Side actions cost money. Those of this mold free every undercut that MoldCraft found; see whether this place is one of them".into());
+        fix = Some("A side action of this mold frees this place, and side actions cost money".into());
     } else if let Undercuts::None { sees } = own {
         fix = Some(format!(
-            "Moldability calls this \"{}\", but MoldCraft looked at this mold's own cavity and parting and found nothing wider than {} mm that holds it: {}. Look at the place yourself before you change the part",
+            "Moldability calls this \"{}\", but MoldCraft looked at this place in the mold's own cavity and parting and found nothing wider than {} mm that holds: {}. Look at the place yourself before you change the part",
             SEVERITIES[rank].1.to_lowercase(),
-            plan::round((sees * 10.0).ceil() / 10.0),
+            tenths(sees),
             asked.own.why_free()
         ));
         rank = note;
@@ -453,10 +491,16 @@ fn finding(v: &Value, part: &str, asked: &Asked, own: impl Fn() -> Undercuts) ->
             (rank, fix) = (note, Some(more.into()));
         } else {
             let first = fix.map(|f| format!("{}. ", f.trim_end_matches('.'))).unwrap_or_default();
-            fix = Some(format!("{first}{more}"));
+            let unseen = match own {
+                Undercuts::TooCoarse { sees } => format!(". MoldCraft itself sees nothing that holds there, but on this part it could miss a hook up to {} mm wide", tenths(sees)),
+                Undercuts::Unsure { wide } => format!(". MoldCraft itself can't tell: what it sees there is {} mm wide, at a parting it knows only roughly", tenths(wide)),
+                _ => String::new(),
+            };
+            fix = Some(format!("{first}{more}{unseen}"));
         }
     }
     Some(Finding {
+        lowered: rank > was,
         said: v["severity"].as_str().unwrap_or(SEVERITIES[rank].0).into(),
         rank,
         rule: rule.into(),
@@ -489,8 +533,9 @@ impl Found {
         Found { status, why: vec![why], version: None, checked: Vec::new(), findings: Vec::new(), left_out: 0, draft: None, material: String::new() }
     }
 
-    /// Puts together the answers for each part. `own` as in [`finding`], by the part's place in `asked`.
-    fn read(asked: &Asked, version: &str, material: &str, answers: &[Value], own: &dyn Fn(usize) -> Undercuts) -> Self {
+    /// Puts together the answers for each part. `own` says what MoldCraft sees at each of the undercuts found
+    /// on a part, by the part's place in `asked`; it is asked once a part, and only if there are any.
+    fn read(asked: &Asked, version: &str, material: &str, answers: &[Value], own: &dyn Fn(usize, &[Option<[f64; 3]>]) -> Vec<Undercuts>) -> Self {
         let mut f = Found { status: "ready", why: Vec::new(), version: Some(version.into()), material: material.into(), ..Found::nothing("ready", String::new()) };
         for (k, ((part, _), a)) in asked.parts.iter().zip(answers).enumerate() {
             if a["schema"] != SCHEMA {
@@ -500,10 +545,13 @@ impl Found {
                 f.why.push(format!("Moldability did not check `{part}`: {error}"));
             } else {
                 f.checked.push(part.clone());
-                // Looked at once a part, and only if Moldability finds an undercut on it.
-                let looked = OnceCell::new();
-                let own = || *looked.get_or_init(|| own(k));
-                f.findings.extend(a["findings"].as_array().into_iter().flatten().filter_map(|v| finding(v, part, asked, own)));
+                let all = a["findings"].as_array().map(Vec::as_slice).unwrap_or_default();
+                let at: Vec<Option<[f64; 3]>> = all.iter().filter_map(|v| undercut(v, asked.kind)).collect();
+                let mut seen = if at.is_empty() { Vec::new() } else { own(k, &at) }.into_iter();
+                f.findings.extend(all.iter().filter_map(|v| {
+                    let own = undercut(v, asked.kind).and_then(|_| seen.next()).unwrap_or(Undercuts::Held);
+                    finding(v, part, asked, own)
+                }));
                 f.left_out += a["findings_left_out"].as_u64().unwrap_or(0);
                 let used = &a["draft_used"];
                 f.draft = f.draft.or(used["outside_deg"].as_f64().zip(used["inside_deg"].as_f64()));
@@ -568,9 +616,11 @@ impl Found {
     fn notes(&self, asked: &Asked) -> Vec<String> {
         let mut out = vec![self.summary(asked)];
         out.extend(asked.own.context().filter(|_| !self.findings.is_empty()).map(str::to_string));
-        out.extend(self.findings.iter().take(IN_NOTES).map(|f| f.line(asked.parts.len() > 1)));
-        if self.findings.len() > IN_NOTES {
-            out.push(format!("{} more findings: Check the part first lists them all", self.findings.len() - IN_NOTES));
+        // Beside the worst, any that is told as less than Moldability says: never left out unseen.
+        let listed: Vec<&Finding> = self.findings.iter().enumerate().filter(|(i, f)| *i < IN_NOTES || f.lowered).map(|(_, f)| f).collect();
+        out.extend(listed.iter().map(|f| f.line(asked.parts.len() > 1)));
+        if self.findings.len() > listed.len() {
+            out.push(format!("{} more findings: Check the part first lists them all", self.findings.len() - listed.len()));
         }
         if !self.checked.is_empty() {
             out.extend(self.why.iter().cloned());
@@ -610,12 +660,18 @@ fn ask(asked: &Asked, approval: &str, folder: &str, material: &str) -> Result<Ve
         .collect()
 }
 
+/// Whether the mold's side actions take out what it traps in a column (u, v) of a part, between two
+/// heights, all on the cavity as the part lies.
+pub type Taken<'a> = dyn Fn(usize, f64, f64, Gap) -> bool + 'a;
+
+/// A close look at the mold's own cavity of each part, at the places given (in the design).
+type Looks<'a> = dyn Fn(usize, &[Option<[f64; 3]>], &Taken) -> Vec<Undercuts> + 'a;
+
 /// The check in a build tool. It uses only host calls the mold leaves over, so the mold is the same
 /// with and without it.
 pub struct Check<'a> {
     asked: Asked,
-    /// A close look at whether anything holds the halves on the mold's own cavity of each part.
-    look: Box<dyn Fn(usize) -> Look + 'a>,
+    look: Box<Looks<'a>>,
     on: bool,
     done: bool,
     came: Option<Came>,
@@ -628,7 +684,7 @@ enum Came {
 }
 
 impl<'a> Check<'a> {
-    pub fn new(on: bool, asked: Asked, look: impl Fn(usize) -> Look + 'a) -> Self {
+    pub fn new(on: bool, asked: Asked, look: impl Fn(usize, &[Option<[f64; 3]>], &Taken) -> Vec<Undercuts> + 'a) -> Self {
         Check { asked, look: Box::new(look), on, done: false, came: None }
     }
 
@@ -679,13 +735,14 @@ impl<'a> Check<'a> {
         Ok(())
     }
 
-    pub fn tell(&self, reply: &mut Value) {
+    /// For a mold whose side actions take out what `taken` says.
+    pub fn tell(&self, reply: &mut Value, taken: &Taken) {
         let read;
         let found = match &self.came {
             None => return,
             Some(Came::Nothing(found)) => found,
             Some(Came::Answers { version, material, answers }) => {
-                read = Found::read(&self.asked, version, material, answers, &|k| Undercuts::of(reply, || (self.look)(k)));
+                read = Found::read(&self.asked, version, material, answers, &|k, at| (self.look)(k, at, taken).into_iter().map(|u| u.beside(reply)).collect());
                 &read
             }
         };
@@ -732,9 +789,27 @@ impl Options {
     }
 }
 
-/// The part's name and the height of the parting plane, found the way the casting mold does, and
-/// whether anything holds a half there.
-fn plane(o: &Options) -> Result<((String, f64), Undercuts), PluginError> {
+/// A mold tool with no side actions.
+pub fn none_taken(_: usize, _: f64, _: f64, _: Gap) -> bool {
+    false
+}
+
+/// A close look, one of so many `looks` in the run, at places of the design on the cavity `local` in the box
+/// `within`, the part grown by `shrink` %, split by the plane at `h`.
+pub fn look_flat(local: &Mesh, within: &Bounds, h: f64, (frame, shrink): (Frame, f64), looks: usize, at: &[Option<[f64; 3]>], taken: &dyn Fn(f64, f64, Gap) -> bool) -> Look {
+    let at: Vec<_> = at.iter().map(|&p| on_cavity(p, frame, within, shrink)).collect();
+    look::look(local, within, |_, _| (h, h, h), Closeness::flat(h, host::meshed_within()).one_of(looks), &at, taken, &|_, _| None)
+}
+
+/// What a tool with a flat parting and no side actions sees there.
+pub fn seen_flat(local: &Mesh, within: &Bounds, h: f64, grown: (Frame, f64), looks: usize, at: &[Option<[f64; 3]>]) -> Vec<Undercuts> {
+    let look = look_flat(local, within, h, grown, looks, at, &|_, _, _| false);
+    Undercuts::seen(&look, || look.clone())
+}
+
+/// The part's name and the height of the parting plane, found the way the casting mold does; and its
+/// mesh and box in the frame, and the plane there.
+fn plane(o: &Options) -> Result<((String, f64), Mesh, Bounds, f64), PluginError> {
     let part = host::parts(&o.body, false)?.remove(0);
     let (min, max, _) = host::solid_box(&part)?;
     let (a, b) = (o.frame.local(min), o.frame.local(max));
@@ -742,8 +817,7 @@ fn plane(o: &Options) -> Result<((String, f64), Undercuts), PluginError> {
     let local = host::part_mesh(&part, min, max)?.local(o.frame);
     let survey = Survey::new(&local, bounds, GRID);
     let h = flat_height(o.parting, &o.parting_face, o.frame, &survey)?;
-    let own = if survey.undercuts(|_, _| h).is_empty() { survey::look(&local, &bounds, |_, _| h, survey::FLAT).into() } else { Undercuts::Held };
-    Ok(((part, on_part(h, bounds.min[2], bounds.max[2], 0.0)), own))
+    Ok(((part, on_part(h, bounds.min[2], bounds.max[2], 0.0)), local, bounds, h))
 }
 
 /// The button. Whatever keeps the part from being checked is a normal reply that says what to do.
@@ -782,7 +856,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     };
     step(0.2, "Finding the parting plane")?;
-    let (part, own) = match plane(o) {
+    let (part, local, bounds, h) = match plane(o) {
         Ok(found) => found,
         Err(PluginError::Unsupported(why)) => return Ok(not_checked("part", why)),
         Err(PluginError::InvalidInput(f)) => return Ok(not_checked("part", f.reason)),
@@ -792,7 +866,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.4, "Checking the part with Moldability")?;
     let material = o.kind.material(&o.material);
     let answers = ask(&asked, &approval, &at, material)?;
-    let found = Found::read(&asked, &version, material, &answers, &|_| own);
+    let found = Found::read(&asked, &version, material, &answers, &|_, at| seen_flat(&local, &bounds, h, (o.frame, 0.0), 1, at));
     // The call worked, so the folder is right.
     Kept { folder: Some(at), material: Some(o.material.clone()), package: PACKAGE.to_string() }.save();
     step(1.0, "Done")?;
@@ -820,7 +894,12 @@ mod tests {
 
     const HASH: &str = "f7ea";
     const HELD: Undercuts = Undercuts::Held;
-    const FREE: Undercuts = Undercuts::None { sees: 0.52 };
+    const FREE: Undercuts = Undercuts::None { sees: 0.15 };
+
+    /// The same at every place.
+    fn all(own: Undercuts) -> impl Fn(usize, &[Option<[f64; 3]>]) -> Vec<Undercuts> {
+        move |_, at| vec![own; at.len()]
+    }
 
     fn list(version: &str, disabled: bool) -> Value {
         json!({"plugins": [
@@ -951,54 +1030,110 @@ mod tests {
             (Own::FollowsOutline, "follows the outline", true),
         ] {
             let a = Asked { own, ..asked(slides) };
-            let f = Found::read(&a, "0.3.8", "pp", &[window()], &|_| FREE);
+            let f = Found::read(&a, "0.3.8", "pp", &[window()], &all(FREE));
             assert_eq!(f.counts(), "1 costly, 2 note");
             let notes = f.notes(&a);
             // How the mold differs comes before the findings.
             assert_eq!(notes[1].starts_with("Moldability "), context, "{}", notes[1]);
             let line = notes.iter().find(|n| n.contains("cannot release")).unwrap();
-            assert!(line.starts_with("Note: ") && line.contains("calls this \"will fail\"") && line.contains("wider than 0.6 mm") && line.contains(why), "{line}");
+            assert!(line.starts_with("Note: ") && line.contains("calls this \"will fail\"") && line.contains("wider than 0.2 mm") && line.contains(why), "{line}");
             assert!(!line.contains("Open the feature"), "{line}");
             let undercut = f.findings.iter().find(|x| x.rule == "MOLD-UNDERCUT").unwrap().json();
             assert_eq!((undercut["severity"].as_str(), undercut["moldability_severity"].as_str()), (Some("note"), Some("will_fail")));
-            // Something does hold: it stays a failure, whatever the mold.
-            let f = Found::read(&a, "0.3.8", "pp", &[window()], &|_| HELD);
-            assert_eq!(f.counts(), "1 will fail, 1 costly, 1 note");
+            // Something does hold, or the look can't tell: it stays a failure, whatever the mold.
+            for (own, says) in [(HELD, None), (Undercuts::TooCoarse { sees: 0.61 }, Some("could miss a hook up to 0.7 mm wide")), (Undercuts::Unsure { wide: 1.0 }, Some("is 1 mm wide"))] {
+                let f = Found::read(&a, "0.3.8", "pp", &[window()], &all(own));
+                assert_eq!(f.counts(), "1 will fail, 1 costly, 1 note");
+                let line = f.findings[0].line(false);
+                assert!(line.contains("Open the feature") && line.contains("MoldCraft itself") == says.is_some() && line.contains(says.unwrap_or_default()), "{line}");
+            }
         }
     }
 
     #[test]
-    fn the_mold_s_own_reply_comes_before_a_close_look() {
-        let free = || Look { holds: false, sees: 0.5 };
-        let held = || Look { holds: true, sees: 0.5 };
-        let cut = json!([{"near": [0, 0, 0]}]);
-        assert_eq!(Undercuts::of(&json!({"undercuts": cut, "side_actions": []}), free), Undercuts::Held);
-        assert_eq!(Undercuts::of(&json!({"undercuts": cut, "side_actions": cut}), free), Undercuts::Held);
-        assert_eq!(Undercuts::of(&json!({"undercuts": [], "side_actions": cut}), held), Undercuts::Freed);
-        // A shallow one that the mold's own survey passes over.
-        assert_eq!(Undercuts::of(&json!({"undercuts": [], "side_actions": []}), held), Undercuts::Held);
-        assert_eq!(Undercuts::of(&json!({"undercuts": []}), free), Undercuts::None { sees: 0.5 });
+    fn a_look_that_could_miss_a_small_hook_does_not_speak_against_moldability() {
+        use Place::*;
+        let look = |place: Place, wide: f64, sees: f64| Look { places: vec![place], wide: vec![wide], sees };
+        let seen = |own: Look, flat: Look| Undercuts::seen(&own, || flat.clone())[0];
+        let flat = || look(Held, 5.0, 0.15);
+        assert_eq!(seen(look(Free, 0.0, 0.15), flat()), Undercuts::None { sees: 0.15 });
+        assert_eq!(seen(look(Free, 0.0, 0.6), flat()), Undercuts::TooCoarse { sees: 0.6 });
+        assert_eq!(seen(look(Held, 0.5, 0.15), flat()), Undercuts::Held);
+        assert_eq!(seen(look(Freed, 0.0, 0.6), flat()), Undercuts::Freed);
+        // A narrow strip of what a flat parting holds is its rounding; one as wide is a hook.
+        assert_eq!(seen(look(Unsure, 0.5, 0.15), flat()), Undercuts::None { sees: 0.5 });
+        assert_eq!(seen(look(Unsure, 0.9, 0.15), look(Held, 1.0, 0.15)), Undercuts::Unsure { wide: 0.9 });
+        assert_eq!(seen(look(Unsure, 1.2, 0.15), flat()), Undercuts::Unsure { wide: 1.2 });
+        assert_eq!(seen(look(Unsure, 0.5, 0.15), look(Free, 0.0, 0.15)), Undercuts::Unsure { wide: 0.5 });
+        // One flat look for all, and only if it is needed.
+        let l = Look { places: vec![Unsure, Free, Unsure], wide: vec![0.5, 0.0, 0.5], sees: 0.15 };
+        let looks = Cell::new(0);
+        let flat = || {
+            looks.set(looks.get() + 1);
+            Look { places: vec![Held; 3], wide: vec![5.0; 3], sees: 0.15 }
+        };
+        assert_eq!((Undercuts::seen(&l, flat).len(), looks.get()), (3, 1));
+    }
+
+    #[test]
+    fn a_mold_that_reports_undercuts_itself_speaks_against_none_but_a_freed_one() {
+        let cut = json!({"undercuts": [{"near": [0, 0, 0]}]});
+        assert_eq!(FREE.beside(&cut), HELD);
+        assert_eq!(Undercuts::Freed.beside(&cut), Undercuts::Freed);
+        assert_eq!(FREE.beside(&json!({"undercuts": []})), FREE);
+    }
+
+    #[test]
+    fn a_side_action_for_one_undercut_does_not_play_down_another() {
+        // The window has a slide, the bead inside the other wall has none.
+        let mut v = window();
+        let bead = json!({"rule_id": "MOLD-UNDERCUT", "severity": "will_fail", "what": "Face that the pull cannot release: faces F20", "at": [0.0, -17.6, 2.5], "fix": "x"});
+        v["findings"].as_array_mut().unwrap().push(bead);
+        let a = asked(Kind::Injection { slides: true });
+        let look = |_: usize, at: &[Option<[f64; 3]>]| at.iter().map(|p| if p.unwrap()[1] > 0.0 { Undercuts::Freed } else { HELD }).collect();
+        let f = Found::read(&a, "0.3.8", "pp", &[v], &look);
+        assert_eq!(f.counts(), "1 will fail, 2 costly, 1 note");
+        assert!(f.findings[0].what.contains("F20"));
+    }
+
+    #[test]
+    fn a_finding_told_as_less_is_never_left_out_of_the_notes() {
+        let mut v = window();
+        let ribs = (0..8).map(|k| json!({"rule_id": "MOLD-RIB", "severity": "costly", "what": format!("rib {k}")}));
+        v["findings"].as_array_mut().unwrap().extend(ribs);
+        let a = asked(Kind::Injection { slides: true });
+        let notes = Found::read(&a, "0.3.8", "pp", &[v], &all(FREE)).notes(&a);
+        assert!(notes.iter().any(|n| n.contains("calls this \"will fail\"")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.starts_with("5 more findings: ")), "{notes:?}");
+    }
+
+    #[test]
+    fn a_place_of_the_design_is_found_on_the_grown_cavity() {
+        // A part from 0 to 100 grown by 2 % about its middle.
+        let grown = Bounds { min: [-1.0; 3], max: [101.0; 3] };
+        assert_eq!(on_cavity(Some([100.0, 50.0, 0.0]), Frame::new(2), &grown, 2.0), Some([101.0, 50.0, -1.0]));
+        assert_eq!(on_cavity(None, Frame::new(2), &grown, 2.0), None);
     }
 
     #[test]
     fn an_undercut_that_side_actions_free_costs_money_and_does_not_fail() {
         let a = asked(Kind::Injection { slides: true });
-        let f = Found::read(&a, "0.3.8", "pp", &[window()], &|_| Undercuts::Freed);
+        let f = Found::read(&a, "0.3.8", "pp", &[window()], &all(Undercuts::Freed));
         assert_eq!(f.counts(), "2 costly, 1 note");
         let line = f.findings.iter().find(|x| x.rule == "MOLD-UNDERCUT").unwrap().line(false);
-        assert!(line.starts_with("Costly: ") && line.contains("Side actions cost money") && !line.contains("Open the feature"), "{line}");
+        assert!(line.starts_with("Costly: ") && line.contains("side actions cost money") && !line.contains("Open the feature"), "{line}");
     }
 
     #[test]
     fn each_part_is_looked_at_by_itself_and_only_for_an_undercut() {
         let a = Asked { parts: vec![("Lid".into(), 0.0), ("Knob".into(), 2.0)], ..asked(Kind::Poured) };
-        let f = Found::read(&a, "0.3.8", "ps", &[window(), window()], &|k| if k == 1 { HELD } else { FREE });
+        let f = Found::read(&a, "0.3.8", "ps", &[window(), window()], &|k, at| vec![if k == 1 { HELD } else { FREE }; at.len()]);
         let failing: Vec<&str> = f.findings.iter().filter(|x| x.rank == 1).map(|x| x.part.as_str()).collect();
         assert_eq!(failing, ["Knob"]);
         let looks = std::cell::Cell::new(0);
-        let look = |_| {
+        let look = |_: usize, at: &[Option<[f64; 3]>]| {
             looks.set(looks.get() + 1);
-            FREE
+            vec![FREE; at.len()]
         };
         let costly = json!({"schema": 1, "checked": true, "findings": [{"rule_id": "MOLD-DRAFT", "severity": "costly", "what": "x"}]});
         let f = Found::read(&a, "0.3.8", "ps", &[costly.clone(), costly], &look);
@@ -1013,7 +1148,7 @@ mod tests {
     #[test]
     fn the_worst_finding_comes_first_in_plain_words() {
         let a = asked(Kind::Injection { slides: true });
-        let f = Found::read(&a, "0.3.8", "pp", &[window()], &|_| HELD);
+        let f = Found::read(&a, "0.3.8", "pp", &[window()], &all(HELD));
         assert_eq!(f.counts(), "1 will fail, 1 costly, 1 note");
         let notes = f.notes(&a);
         assert_eq!(notes[0], "Moldability 0.3.8 checked `Box` molded in PP, opening along Z: 1 will fail, 1 costly, 1 note.");
@@ -1028,12 +1163,12 @@ mod tests {
     #[test]
     fn a_poured_or_silicone_mold_leaves_out_what_only_plastic_needs() {
         let a = asked(Kind::Poured);
-        let f = Found::read(&a, "0.3.8", "ps", &[window()], &|_| HELD);
+        let f = Found::read(&a, "0.3.8", "ps", &[window()], &all(HELD));
         assert_eq!(f.counts(), "1 will fail, 1 costly");
         assert!(f.findings[0].line(false).ends_with("Or cast a flexible material, which bends out"));
         // Silicone bends past an undercut, so it is no failure there.
         let a = asked(Kind::Silicone);
-        let f = Found::read(&a, "0.3.8", "ps", &[window()], &|_| HELD);
+        let f = Found::read(&a, "0.3.8", "ps", &[window()], &all(HELD));
         assert_eq!(f.counts(), "1 note");
         assert!(f.findings[0].line(false).contains("silicone bends past it"));
         assert!(f.numbers(&a).is_empty());
@@ -1043,16 +1178,16 @@ mod tests {
     fn a_part_that_was_not_checked_is_not_called_good() {
         let a = Asked { parts: vec![("Lid".into(), 0.0), ("Knob".into(), 2.0)], ..asked(Kind::Injection { slides: true }) };
         let no = json!({"schema": 1, "checked": false, "error": "The design has no body `Knob`.", "what_to_do": "x"});
-        let f = Found::read(&a, "0.3.8", "pp", &[window(), no.clone()], &|_| HELD);
+        let f = Found::read(&a, "0.3.8", "pp", &[window(), no.clone()], &all(HELD));
         let notes = f.notes(&a);
         assert!(notes[0].contains("checked `Lid` molded") && !notes[0].contains("Knob"), "{}", notes[0]);
         assert!(notes[1].starts_with("Will fail on `Lid`: "));
         assert!(notes.iter().any(|n| n == "Moldability did not check `Knob`: The design has no body `Knob`."));
         // Neither of them: no count, and no draft.
-        let f = Found::read(&a, "0.3.8", "pp", &[no.clone(), no], &|_| HELD);
+        let f = Found::read(&a, "0.3.8", "pp", &[no.clone(), no], &all(HELD));
         assert!(f.notes(&a).iter().all(|n| !n.contains("nothing found") && !n.contains("Draft")));
         // A reply from a later Moldability is not guessed at.
-        let f = Found::read(&a, "9.0.0", "pp", &[json!({"schema": 2}), json!({"schema": 2})], &|_| HELD);
+        let f = Found::read(&a, "9.0.0", "pp", &[json!({"schema": 2}), json!({"schema": 2})], &all(HELD));
         assert_eq!(f.notes(&a).len(), 1);
         assert!(f.summary(&a).contains("update MoldCraft"));
     }
@@ -1061,7 +1196,7 @@ mod tests {
     fn long_lists_are_cut_in_the_notes_only() {
         let many: Vec<Value> = (0..9).map(|k| json!({"rule_id": "MOLD-RIB", "severity": "costly", "what": format!("rib {k}")})).collect();
         let a = asked(Kind::Injection { slides: false });
-        let f = Found::read(&a, "0.3.8", "pp", &[json!({"schema": 1, "checked": true, "findings": many, "findings_left_out": 3})], &|_| HELD);
+        let f = Found::read(&a, "0.3.8", "pp", &[json!({"schema": 1, "checked": true, "findings": many, "findings_left_out": 3})], &all(HELD));
         let notes = f.notes(&a);
         assert_eq!(notes.iter().filter(|n| n.starts_with("Costly")).count(), IN_NOTES);
         assert!(notes.iter().any(|n| n.starts_with("4 more findings: ")) && notes.iter().any(|n| n.starts_with("3 more findings, less serious")));

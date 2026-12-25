@@ -6,7 +6,8 @@ MoldCraft without Moldability. This installs both in a scratch folder, with sett
 runs: missing, not approved, older, ready but no folder, a wrong folder, approved with the issue's
 three parts, the same check in the build tools (and that the molds are the same with and without
 it), molds whose parting, insert or filled hollow frees what Moldability sees held on the bare part
-(and one that really holds), Moldability taken away again, and a folder that no longer works. Each
+(and those that really hold, down to a 0.5 mm bead: their halves are opened in steps
+and what they share with the part is measured), Moldability taken away again, and a folder that no longer works. Each
 reply's count of host calls is compared with SolidCraft's own.
 
     python3 tools/moldability_check.py MOLDABILITY.zip OLDER.zip [solidcraft-cli]
@@ -158,6 +159,38 @@ def bodies(cli, design):
     return [(b["name"], round(b["volume_mm3"], 3)) for b in out["bodies"]]
 
 
+def shared(cli, design, pull="Z"):
+    """The most (mm3) that a half of the mold saved in `design` shares with the rest but the other half and
+    the side actions, while it is moved off along the pull in steps up to 45 mm."""
+    halves = {"Mold top": 1, "Shell top": 1, "Cavity insert": 1, "Mold bottom": -1, "Shell bottom": -1, "Core insert": -1}
+    names = [name for name, _ in bodies(cli, design)]
+    rest = [n for n in names if n not in halves and not n.startswith(("Side action", "Lifter"))]
+    most = 0
+    for half in (n for n in names if n in halves):
+        for step in (0.1, 0.3, 0.7, 1.5, 3, 6, 9, 12, 20, 30, 45):
+            by = [halves[half] * step if axis == pull else 0 for axis in "XYZ"]
+            script = [
+                {"command": "solid.move", "params": {"bodies": [half], "translate": by}},
+                {"command": "inspect.interference", "params": {"bodies": [half], "against": rest}},
+            ]
+            path = design + ".json"
+            with open(path, "w") as f:
+                json.dump({"commands": script}, f)
+            r = subprocess.run([cli, "run", path, "--in", design, "--results"], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            out = json.loads(r.stdout)
+            out = (out if isinstance(out, list) else out["results"])[-1]
+            out = out.get("result", out)
+            assert not out.get("unchecked"), out
+            most = max(most, sum(i.get("volume_mm3", 0) for i in out["interferences"]))
+    return most
+
+
+def undercuts(reply):
+    found = reply["moldability"]["findings"] if isinstance(reply, dict) and "moldability" in reply else reply.get("findings", []) if isinstance(reply, dict) else []
+    return [f for f in found if f["rule"] in ("MOLD-UNDERCUT", "MOLD-STRIP")]
+
+
 def main():
     new, old = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     cli = sys.argv[3] if len(sys.argv) > 3 else "solidcraft-cli"
@@ -244,11 +277,55 @@ def main():
         ]
         for entry, design, params, why in free:
             r = a.run(entry, design, **params)
-            found = r["moldability"]["findings"] if isinstance(r, dict) and "moldability" in r else None
-            under = [f for f in found or [] if f["rule"] in ("MOLD-UNDERCUT", "MOLD-STRIP")]
+            under = undercuts(r)
             ok = bool(under) and all(f["severity"] == "note" and why in f["fix"] for f in under)
             expect(f"{entry} on {design}, which opens: Moldability's undercut is a note that says why", ok, r)
             expect("  its notes name no failure", ok and not any(n.startswith("Will fail") and "release" in n for n in r["notes"]), r)
+        # Hooks smaller than MoldCraft's own survey can see: it reports no undercut, and the bottom half
+        # shares the whole bead or clip with the part as it opens.
+        held = [
+            ("injection-mold", "lid-bead-0-8", 36),
+            ("injection-mold", "lid-bead-0-5", 22.5),
+            ("casting-mold", "lid-bead-0-5", 22.5),
+            ("casting-mold", "lid-160-bead-1", 120),
+            ("casting-mold", "box-200-clip", 20),
+            ("casting-mold", "box-300-clip", 60),
+            # (Moldability itself says that PP can be stripped off this one: costly.)
+            ("injection-mold", "box-200-clip", 20),
+        ]
+        for entry, design, volume in held:
+            save = os.path.join(top, f"held-{entry}-{design}.sc")
+            r = a.run(entry, design, save, shrink=0)
+            found = undercuts(r)
+            strips = (entry, design) == ("injection-mold", "box-200-clip")
+            says = "costly" if strips else "will_fail"
+            expect(f"{entry} on {design}, which holds: {says}, as Moldability says", isinstance(r, dict) and r["undercuts"] == [] and bool(found) and all(f["severity"] == f["moldability_severity"] == says for f in found), r)
+            most = shared(cli, save)
+            expect(f"  measured: {most:.2f} mm3 shared", abs(most - volume) < 0.1, volume)
+        for design in ("lid-bead-0-5", "lid-160-bead-1", "box-300-clip"):
+            r = a.run("check-part", design)
+            expect(f"the button on {design}: a failure", severities(r)[:1] == ["will_fail"], r)
+        # Against a parting that follows the outline the inserts themselves are asked: which has the mold
+        # round the clip? The core (parted over it), the cavity (under it), and that one laid out.
+        for more in ({}, {"walls": "bottom"}, {"walls": "bottom", "lay_out": True}):
+            save = os.path.join(top, "asked.sc")
+            r = a.run("injection-mold", "box-300-clip", save, shrink=0, **more)
+            found = undercuts(r)
+            expect(f"injection-mold on box-300-clip {more or ''}: never less than Moldability says", bool(found) and all(f["severity"] == f["moldability_severity"] != "note" for f in found), r)
+            if not more.get("lay_out"):
+                most = shared(cli, save)
+                expect(f"  measured: {most:.2f} mm3 shared (the parting dips round the clip)", most > 10, most)
+        # And where the look can't tell, but no insert has mold there: the slides' price is all.
+        for case in ("sensor-housing-injection-mold-with-a-slide", "box-three-side-windows-a-slide-each", "leaning-box-side-slot-slide-comes-out"):
+            with open(os.path.join(ROOT, "tests", case + ".json")) as f:
+                c = json.load(f)
+            r = a.run("injection-mold", c["design"][:-3], **c.get("params", {}))
+            found = undercuts(r)
+            expect(f"{case}: it costs money, and is no failure", bool(found) and all(f["severity"] == "costly" for f in found) and r["undercuts"] == [], r)
+        # A slide frees the hole in one wall; the bead inside the other has none.
+        r = a.run("injection-mold", "box-side-hole-and-bead", shrink=0)
+        found = sorted((round(f["near"][1]) > 0, f["severity"]) for f in undercuts(r))
+        expect("a side action for a hole does not play down the bead beside it", isinstance(r, dict) and len(r["side_actions"]) == 1 and found == [(False, "will_fail"), (True, "costly")], r)
         # Parted at the mark's underside, the top half has 0.6 mm of mold under the whole part.
         r = a.run("shell-mold", "taper-raised-mark", part_wall=0.5, parting="height", parting_height=0)
         ok = isinstance(r, dict) and r["undercuts"] == [] and severities(r["moldability"])[0] == "will_fail"

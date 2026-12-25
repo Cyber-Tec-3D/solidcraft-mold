@@ -13,6 +13,9 @@ No host calls, unit tested natively:
 - `src/mesh.rs`: the part's triangles (`model.mesh`): vertical columns through it, how far it
   reaches each way, draft.
 - `src/survey.rs`: a grid of columns through the part: widest section, tops, bottoms, undercuts.
+- `src/look.rs`: a close look, in columns 0.05 mm apart, at the undercuts another plugin found: what holds a half
+  there against the mold's own parting, and the width it could miss. Its work is bounded (`WORK`): the check must
+  never use up a run's fuel or memory.
 - `src/parting.rs`: the parting surface that follows the outline (rays, sections, heights;
   rim steps smoothed so facet noise doesn't fold the loft; heights between rays curved like the
   loft).
@@ -68,7 +71,7 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
   shell molds: asks the Moldability plugin through `plugin.run` (docs/moldability.md says what that
   needs). Reading its replies and the wording are pure and unit tested. In a tool it uses only host
   calls the mold leaves over, so it never changes the mold; keep that so. An undercut Moldability finds on the bare
-  part is held against the mold's own reply and a close look (`survey::look`) before it is called a failure.
+  part is held against the mold's own reply and a close look (`look::look`) before it is called a failure.
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,

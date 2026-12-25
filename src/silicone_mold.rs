@@ -34,7 +34,7 @@ use crate::mesh::{Columns, Mesh};
 use crate::outline;
 use crate::plan::{self, Bounds, Frame, Parting};
 use crate::ports::{self, Direction, End};
-use crate::survey::{Look, Survey};
+use crate::survey::Survey;
 use serde_json::{Value, json};
 
 const GRID: usize = 32;
@@ -3505,7 +3505,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // mold must come out the same with and without the check.
     let at = check::on_part(parting, bounds.min[2], bounds.max[2], 0.0);
     // No look: a silicone mold tells every undercut as a note anyway.
-    let mut first = Check::new(o.check_first, Asked { parts: vec![(part.clone(), at)], frame: f, kind: Kind::Silicone, own: Own::AsAsked, draft: None }, |_| Look { holds: true, sees: 0.0 });
+    let mut first = Check::new(o.check_first, Asked { parts: vec![(part.clone(), at)], frame: f, kind: Kind::Silicone, own: Own::AsAsked, draft: None }, |_, _, _| Vec::new());
     first.last(0.98, 3)?;
     step(1.0, "Done")?;
     host::reveal(&made)?;
@@ -3561,7 +3561,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "notes": notes,
         "host_calls": host::calls(),
     });
-    first.tell(&mut reply);
+    first.tell(&mut reply, &check::none_taken);
     Ok(reply)
 }
 

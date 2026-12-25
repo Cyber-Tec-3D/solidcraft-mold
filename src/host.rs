@@ -15,6 +15,8 @@ thread_local! {
     static SETTINGS: Cell<usize> = const { Cell::new(0) };
     /// Those of [`CALLS`] that asked where a part's component stands (none for a part at the top).
     static PLACING: Cell<usize> = const { Cell::new(0) };
+    /// The coarsest mesh [`part_mesh`] asked for in this run, mm.
+    static SAG: Cell<f64> = const { Cell::new(0.0) };
 }
 
 /// Starts the count of a run.
@@ -22,6 +24,12 @@ pub fn start_run() {
     CALLS.with(|c| c.set(0));
     SETTINGS.with(|c| c.set(0));
     PLACING.with(|c| c.set(0));
+    SAG.with(|c| c.set(0.0));
+}
+
+/// How far this run's meshes can be off their parts' curved faces, mm.
+pub fn meshed_within() -> f64 {
+    SAG.with(Cell::get)
 }
 
 /// How many host commands and progress steps this run has made.
@@ -247,6 +255,7 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
         251..=800 => 0.3,
         _ => COARSEST,
     }) * coarser(size);
+    SAG.with(|c| c.set(c.get().max(tolerance)));
     let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;
     let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;
     match m["component"].as_u64() {

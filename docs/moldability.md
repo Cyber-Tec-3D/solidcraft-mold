@@ -83,23 +83,52 @@ bends past them.
 ## An undercut that this mold does not have
 
 Moldability sees the bare part and a flat parting. The mold can differ, so before its undercut is told as a
-failure, MoldCraft looks at the mold it made:
+failure, MoldCraft looks closely (`src/look.rs`) at that place, in the mold's own cavity (hollow filled, insert in
+it) and against its own parting. Each finding is judged by itself:
 
-| The mold | How the undercut is told |
+| At the finding's place | How it is told |
 |---|---|
-| reports undercuts itself (`undercuts` in the reply) | as Moldability says |
-| has side actions, and none is left | costly |
-| has none, and a close look at its own cavity (hollow filled, insert in it) and its own parting finds nothing that holds | a note that says why, with how narrow a hook the look could miss |
-| has none, but the close look finds something | as Moldability says |
+| something holds a half | as Moldability says |
+| something would, but a side action takes all of it out | costly |
+| nothing holds, and the look would see a hook 0.35 mm wide | a note that says why, with the width it could miss |
+| nothing is seen, but the look could miss a hook wider than 0.35 mm | as Moldability says, with that width |
+| a strip that may be only the rounding of a parting between its rays | as Moldability says, with the strip's width; a note if it is at most 1 mm wide and a flat parting holds at least twice as wide there |
 
-The close look (`survey::look`) has 200 columns along the part's longer side. Against a flat parting it takes
-anything 0.05 mm deep and two columns wide; against one that follows the outline, 0.3 mm deep and five columns
-wide, because that surface is read between its rays. `moldability_severity` keeps Moldability's own word.
+Where the mold's own reply has `undercuts`, only what a side action takes out is told as less than Moldability says.
+What was lowered is always among the notes, never only in `findings`. `moldability_severity` keeps Moldability's own word.
 
-Tried on the casting, injection and shell cases in `tests/` with Moldability 0.3.8: 13 molds get such a note. In 11
-each half was moved off in steps up to 45 mm and shared nothing with the part and insert (for `tube`, at most 0.5 mm³); the
-other two are `tube` with two cavities, which can't be measured that way. Two molds that do hold keep the failure:
-`shell-taper-raised-mark-parted-at-the-mark` (1666 mm³ shared) and `shell-rod-1200-through-its-middle` (5990 mm³).
+**What the look can miss, in mm.** It looks only at faces that point the wrong way, in columns 0.05 mm apart whatever
+the part's size, so it sees a hook from about 0.15 mm wide. Two things make that coarser: the part's mesh (as far as it
+may be off a curved face), and large faces that point the wrong way, whose columns move apart so that the run stays
+inside its fuel and memory. Mold less deep than 0.05 mm along the pull (0.3 mm against a parting that follows the outline)
+counts as rounding.
+
+**A parting that follows the outline** is known only on its rays. Mold shut in between two layers of the part (over a
+snap bead, in a hole) is held whatever the parting's height. For anything else the injection mold asks its own inserts, as
+they are cut, whether they have mold there (`inspect.classify_points`, at most 8 calls a part, only from those left over).
+
+Measured with Moldability 0.3.8 by moving each half off in steps up to 45 mm. Moldability says "will fail" for each, and so
+does the mold; its own coarser survey (`undercuts`) sees none of them:
+
+| Part | Tool | Shared with the part |
+|---|---|---|
+| lid 60 x 40, bead 0.8 mm inside | injection | 36 mm³ |
+| lid 60 x 40, bead 0.5 mm inside | injection, casting | 22.5 mm³ |
+| lid 160 x 100, bead 1 mm inside | casting | 120 mm³ |
+| box 200 x 120, clip 1 mm outside | casting | 20 mm³ |
+| box 300 x 180, clip 2 mm outside | casting | 60 mm³ |
+| box with a side hole and a bead in the wall across | injection | the bead fails, the hole (a slide takes it) is costly |
+
+The casting, injection and shell cases in `tests/`, opened the same way:
+
+- 13 molds have an undercut told as a note. In 10 the halves share nothing with the part and insert, in `tube` at most
+  0.5 mm³. The other two are `tube` with two cavities, which can't be measured that way.
+- Where a side action frees it (costly), molds with one cavity and no mold base share at most 4 mm³. Where that was
+  looked at, it is a film 0.02 to 0.04 mm thick beside the slides' tips.
+- `shell-taper-raised-mark-parted-at-the-mark` (1666 mm³) and `shell-rod-1200-through-its-middle` (5461 mm³) stay failures.
+- One failure is stricter than the mold: `tube-flat-parting-side-actions`, four slides on a tilted tube, shares only 0.6 mm³.
+
+With the check on, no run took more than 16.6 of the 20 billion fuel (that mold takes 16.5 without it) or 29 of the 64 MiB.
 
 ## What the reply holds
 
