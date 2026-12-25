@@ -44,12 +44,23 @@ No host calls, unit tested natively:
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification, and the projected-prism outlines for the pour box, with `close_gaps`
   and `outer_only`).
+- `src/keepout.rs`: where the layer over a flat supported face may be made flat: the face's
+  footprint less the silicone's reach round what rises from it.
+- `src/ring.rs`: the holes of an exposed pour side that a floor caps: candidate points on the silicone
+  beside the part (from the survey grid, or along the part's own rim), how much of a hole should open
+  into silicone there (`LayerMap`), and the choice of the pour hole (`find_pour`); and the separate
+  pieces the part cuts the silicone into (`Regions`, `RegionMap`): which one a point or a hole is in.
 - `src/pourbox.rs`: the pour box's shape choices and right-handed face-down frame (which side is
   down, which way is up, and local/world box mapping), and `prism_tail_calls` (the prism's
   host-call budget helper).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
-  `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals).
+  `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals; whether a
+  backing insert has mold behind it, which keys are placed, what the notes about separate pieces of
+  silicone say, and the run's host calls). `tools/pr3a_check.py` probes the designs that a set of its
+  cases saves (holes open into silicone, insert thickness, keys, interference), which the cases' own
+  numbers can't show: run it with `--pkg dist/solidcraft-mold` when you change these, and keep its case
+  list in step with the fixtures.
 - `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
 - `src/binder.rs`: the sand core's binder, the amounts to weigh and its job sheet.
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
@@ -92,9 +103,15 @@ edges are a hair apart, specks: `layout::DEBRIS_MM3`).
 A run may make at most 256 host calls, and a progress step (`host::step`) counts as one too:
 the curved split takes 3 per ray (up to 36, shared by a family's parts), and `injection::make`
 budgets the rays from what else the run needs (keep its estimate honest when you add steps: the
-sweep of combinations in the tests runs close to 256). The stacked-outline layer checks its slab
-count and density against the budget too (`outline_tail_reserve` in `silicone_mold.rs`). A failed command ends the
-run: don't call one to see if it works, and choose anything that can be refused (a mesh's
+sweep of combinations in the tests runs close to 256). The silicone mold counts what it will call
+in `silicone_mold.rs` (`estimate_run_calls`, `outline_tail_reserve` and the counts they add up): the
+calls certain to be made, and the most there can be (but for two rare things that `estimate_run_calls`
+names and leaves to the limit below). When you add a call to `make`, add it there: to
+both counts, or only to the most if the run may skip it. A run is refused up front only when the certain
+calls pass 256; the stepped outlines pick their slabs to leave room for the most the rest can take; and
+`host::limit_calls` ends a run that turns out not to fit with the plugin's own message. A case that pins
+`host_calls` needs a row in the unit test that holds every pinned count between the two.
+A failed command ends the run: don't call one to see if it works, and choose anything that can be refused (a mesh's
 fineness) up front.
 
 ## Set up
