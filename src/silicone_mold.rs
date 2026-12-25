@@ -19,14 +19,16 @@
 //! grown from the part's mesh instead: stacked outlines (20 or 32 slabs, optionally lofted smooth
 //! or chosen as Smooth / loft) or the simplified prism (`shell_method: prism`), one extruded shadow
 //! of the part grown by the layer thickness. Automatic uses the exact offset on parts it should
-//! take, and the stacked outlines on mesh faces, tight hollow curves and heavy B-reps (more than
-//! `AUTO_OFFSET_MAX_FACES` faces); the prism is only built when picked.
+//! take, and the stacked outlines on meshes, tight hollow curves, the shapes `offset_guard` knows
+//! and heavy B-reps (more than `AUTO_OFFSET_MAX_FACES` faces); the prism is only built when picked.
 
 use crate::casting::{self, flag, num, positive};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
 use crate::host::{self, run, step};
 use crate::injection::free_ways;
+use crate::mesh_part;
+use crate::offset_guard;
 use crate::invalid;
 use crate::keepout;
 use crate::layout::{self, Way};
@@ -84,6 +86,8 @@ const KEY_BOUND_EXTRA: f64 = 0.1;
 /// refuse; Automatic sends them to the stacked outlines instead. Pick Exact offset or Simplified
 /// prism to override.
 const AUTO_OFFSET_MAX_FACES: usize = 100;
+/// How many times the silicone of the stacked outlines the prism may take before the reply says so.
+const PRISM_MUCH: f64 = 1.5;
 
 /// How the silicone layer is built.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,7 +99,7 @@ pub enum Method {
     /// A stack of thin slabs grown from the part's mesh: any part, but in steps.
     Outline,
     /// Stacked outlines lofted smooth (the Smooth / loft choice): sections sampled round the part's
-    /// middle, or round each loop's centroid or perimeter for concave loops, in guarded runs.
+    /// middle, one middle inside all loops, or each loop's centroid or perimeter, in guarded runs.
     Loft,
     /// One extruded prism: the part's shadow across the pull, grown by the layer thickness. The
     /// cheapest layer in host calls, with more silicone where the part narrows.
@@ -203,6 +207,8 @@ const SLABS: usize = 20;
 
 #[derive(Clone, Debug)]
 pub struct Options {
+    /// The part is a mesh: [`make`] sets it, so messages leave out the exact offset.
+    on_mesh: bool,
     pub method: Method,
     /// Slabs in the stacked-outline layer: standard or high density.
     pub outline_density: OutlineDensity,
@@ -521,6 +527,7 @@ impl Options {
             frame: casting::frame(p)?,
             parting,
             parting_face,
+            on_mesh: false,
             open_top,
             lid: open_top && flag(p, "lid", false),
             pour: positive(p, "pour_diameter", 10.0)?,
@@ -630,10 +637,11 @@ fn all_within(points: &[[f64; 3]], triangles: &[[[f64; 3]; 3]], reach: f64) -> b
 /// Whether SolidCraft's offset will take the part at this layer. A refused command ends the run, so
 /// `Auto` has to look first: a part with faces that are neither planes nor the usual curves (made
 /// from a mesh, say) is sent to the outline method, and so is one with a hollow curve (a hole, an
-/// inside fillet) tighter than the layer, where the offset folds, and a heavy B-rep with more than
-/// `AUTO_OFFSET_MAX_FACES` faces, where the kernel's round offset grinds or refuses. The prism is
-/// never chosen automatically: they are only built when picked.
-fn offset_will_work(o: &Options, part: &str) -> Result<bool, PluginError> {
+/// inside fillet) tighter than the layer, where the offset folds, one with a shape
+/// [`offset_guard::refused`] knows, and a heavy B-rep with more than `AUTO_OFFSET_MAX_FACES` faces,
+/// where the kernel's round offset grinds or refuses. The prism is never chosen automatically: it
+/// is only built when picked.
+fn offset_will_work(o: &Options, part: &str, mesh: &Mesh) -> Result<bool, PluginError> {
     match o.method {
         Method::Offset => return Ok(true),
         Method::Outline | Method::Loft | Method::Prism => return Ok(false),
@@ -641,7 +649,7 @@ fn offset_will_work(o: &Options, part: &str) -> Result<bool, PluginError> {
     }
     let faces = run("model.faces", json!({"body": part}))?;
     let list = faces["faces"].as_array().cloned().unwrap_or_default();
-    if list.iter().any(|f| f["surface_type"] == "other") || list.len() > AUTO_OFFSET_MAX_FACES {
+    if list.iter().any(|f| f["surface_type"] == "other") || list.len() > AUTO_OFFSET_MAX_FACES || offset_guard::refused(&list, mesh, o.silicone) {
         return Ok(false);
     }
     let mut probes: Vec<Value> = Vec::new();
@@ -653,7 +661,8 @@ fn offset_will_work(o: &Options, part: &str) -> Result<bool, PluginError> {
         } else {
             continue;
         };
-        if radius >= o.silicone {
+        // A slot with round ends exactly as tight as the layer is refused too.
+        if radius > o.silicone + 1e-3 {
             continue;
         }
         let (Some(p), Some(c)) = (host::triple(&f["point"]), centre) else { continue };
@@ -2886,6 +2895,10 @@ fn offset_layer_calls(o: &Options, cuts: &RunCuts) -> Calls {
         // Per face: copy, unstitch, thicken, cut (with a join), and the insert's tool.
         n += (sure(4 + usize::from(o.support_insert)) + maybe(1)) * cuts.support_geom.len();
     }
+    if o.method == Method::Auto && !changing {
+        // The mold is measured, to tell a wrong offset, when there is a call to spare.
+        n += maybe(1);
+    }
     // Step, box, then the mold and the part cut from it, each with a measure and a join if it splits.
     n + sure(2) + (sure(1) + maybe(2)) * 2
 }
@@ -2941,6 +2954,8 @@ fn outline_tail_reserve(o: &Options, cuts: &RunCuts) -> Calls {
     // removing them, the last step, and selecting and framing what was made.
     tail += sure(2) + sure_if(halves, 1);
     tail += sure(usize::from(o.hide_part)) + sure_if(halves, usize::from(o.lay_out));
+    // A mesh's solid copy is removed.
+    tail += sure(usize::from(o.on_mesh));
     tail + sure(1) + maybe(1) + sure(1) + sure(2)
 }
 
@@ -2952,6 +2967,9 @@ fn layer_budget(o: &Options, cuts: &RunCuts, made: usize) -> Calls {
     let rest = sure(made) + before_layer_calls(o, cuts) + outline_tail_reserve(o, cuts);
     Calls { least: host::MAX_CALLS.saturating_sub(rest.most), most: host::MAX_CALLS.saturating_sub(rest.least) }
 }
+
+/// The points of a smooth layer's sections, unless only denser ones follow the outline.
+const RING_POINTS: usize = 96;
 
 /// Split smooth sections into runs for multi-section lofts. A run spans at most `max_span` section
 /// gaps (3: four sections per loft); a jump above 6 cells isolates that one gap as its own
@@ -2974,6 +2992,9 @@ fn smooth_runs(sections: &[(f64, Vec<(f64, f64)>)], cell: f64, max_span: usize) 
         }
     }
     let big = 6.0 * cell;
+    // SolidCraft refuses many lofts through several rings of more points than this (7 of 18 with
+    // 384 points in runs of three gaps, none of 20 gap by gap, and none of 160 with 96 points).
+    let max_span = if sections[0].1.len() > RING_POINTS { 1 } else { max_span };
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut s = 0usize;
     while s < n - 1 {
@@ -2995,10 +3016,58 @@ fn smooth_runs(sections: &[(f64, Vec<(f64, f64)>)], cell: f64, max_span: usize) 
     (runs, biggest, at + 1, jumps)
 }
 
-/// The host calls the guarded multi-section loft takes: four per section, one per run, one join
+/// The host calls the guarded multi-section lofts take: four per section, one per run, one join
 /// when there are several runs, and the history clean-up.
-fn smooth_runs_cost(sections: usize, runs: usize) -> usize {
+fn smooth_cost(tracks: &[outline::Track], cell: f64) -> usize {
+    let sections: usize = tracks.iter().map(Vec::len).sum();
+    let runs: usize = tracks.iter().map(|t| smooth_runs(t, cell, 3).0.len()).sum();
+    lofts_cost(sections, runs)
+}
+
+/// The host calls of `runs` lofts through `sections` in all ([`smooth_cost`]).
+fn lofts_cost(sections: usize, runs: usize) -> usize {
     4 * sections + runs + usize::from(runs > 1) + 1
+}
+
+/// The advice to use the exact offset, left out for a mesh, which it seldom takes.
+fn or_offset(o: &Options, advice: &'static str) -> &'static str {
+    if o.on_mesh { "" } else { advice }
+}
+
+/// An outline layer worked out: see [`outline_layer`].
+type Layout = (Vec<outline::Slab>, Option<Vec<outline::Track>>, bool);
+
+/// The slabs of an outline layer; the tracks to loft when a smooth one is asked for and its
+/// outlines can be lofted; and whether the steps had to use the wider trace ([`stepped_slabs`]).
+/// Refuses `Method::Loft` when they can't.
+fn outline_layer(o: &Options, mesh: &Mesh, bounds: &Bounds, calls_left: usize) -> Result<Layout, PluginError> {
+    let count = o.outline_density.slabs();
+    if !o.outline_smooth && o.method != Method::Loft {
+        let (slabs, wider) = stepped_slabs(o, mesh, bounds, count, calls_left);
+        return Ok((slabs, None, wider));
+    }
+    let layers = outline::loft_layers(mesh, bounds, o.silicone, count);
+    // Each loop of each slab takes a section of its own: with too many for a run, sampling them all
+    // could use up the plugin's fuel before the refusal.
+    let least = 4 * layers.slabs.iter().map(|s| s.loops.len()).sum::<usize>();
+    if least > host::MAX_CALLS {
+        if o.method == Method::Loft {
+            return Err(PluginError::Unsupported(format!(
+                "the smooth / loft layer needs at least {least} host calls here, more than the 256 a run may make, as the part has many separate branches side by side: {}thicken the layer so they merge, or choose Simplified prism{}",
+                if o.outline_density.slabs() > SLABS { "use standard density, " } else { "" },
+                or_offset(o, ", or Exact offset")
+            )));
+        }
+        return Ok((layers.slabs, None, false));
+    }
+    let tracks = outline::smooth_tracks(&layers, bounds, RING_POINTS, outline::cell(bounds, o.silicone));
+    if tracks.is_none() && o.method == Method::Loft {
+        return Err(PluginError::Unsupported(format!(
+            "the smooth / loft layer lofts each outline from slab to slab, and here that can't be done within the layer tolerance (a slab's outline is too slender or notched to sample without cutting into the layer, or an outline changes too sharply between slabs): pick Stacked outlines for a stepped layer, or Simplified prism{}",
+            or_offset(o, " or Exact offset")
+        )));
+    }
+    Ok((layers.slabs, tracks, false))
 }
 
 /// The host calls a stepped outline layout takes: four per loop (step, sketch, line, finish,
@@ -3030,76 +3099,77 @@ fn stepped_slabs(o: &Options, mesh: &Mesh, bounds: &Bounds, count: usize, calls_
 /// The grown part as a body, by the outline method. Gives the body and whether it was lofted
 /// smooth. Smooth: guarded multi-section lofts between the slab sections (short runs of up to four
 /// sections, a ring jump over six cells isolated), resampled round the part's middle for convex
-/// loops or round each loop's own centroid, or equal arc length round its perimeter, for concave
-/// loops; each ring is aligned to the ring below and checked against its raw slab loop (chords
+/// loops, else round one middle inside them all, each loop's own centroid, or equal arc length
+/// round its perimeter; each ring is aligned to the ring below and checked against its raw slab loop (chords
 /// and vertices cutting over `CHORD_CELLS` into the raw loop, or a paired jump over 20 cells,
 /// reject that sampling), then lightly smoothed when the checks still hold; otherwise the steps
 /// are kept. `Method::Loft` refuses
 /// before reaching here when the slabs cannot be lofted within that tolerance, and again here as a
 /// backstop (including the shifted support copy). Stepped: each slab extruded and joined, at
 /// standard or high density. Refuses when it needs more host calls than the rest of the run can
-/// leave it (`layer_budget`).
-fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget: Calls) -> Result<(String, bool, bool), PluginError> {
+/// leave it (`layer_budget`). `ready` is the layout when the estimate already made it.
+fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget: Calls, ready: Option<Layout>) -> Result<(String, bool, bool), PluginError> {
     if !outline::resolution_ok(bounds, o.silicone) {
         return Err(PluginError::Unsupported(format!(
-            "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer, or set Silicone layer built by to Exact offset",
+            "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer{}",
             plan::round(o.silicone),
-            plan::round(outline::cell(bounds, o.silicone))
+            plan::round(outline::cell(bounds, o.silicone)),
+            or_offset(o, ", or set Silicone layer built by to Exact offset")
         )));
     }
     let count = o.outline_density.slabs();
     let want_smooth = o.outline_smooth || o.method == Method::Loft;
     let cell = outline::cell(bounds, o.silicone);
-    let (slabs, wider) = if want_smooth {
-        (outline::slabs(local, bounds, o.silicone, count), false)
-    } else {
-        stepped_slabs(o, local, bounds, count, budget.least)
+    let (slabs, tracks, wider) = match ready {
+        Some(layout) => layout,
+        None => outline_layer(o, local, bounds, budget.least)?,
     };
-    let sections = if want_smooth { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
-    if want_smooth && sections.is_none() && o.method == Method::Loft {
-        return Err(PluginError::Unsupported(
-            "the smooth / loft layer lofts every slab's outline as one loop, and here the slab outlines cannot be lofted within the layer tolerance (a slab has several loops at that height, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): pick Stacked outlines for a stepped layer, Simplified prism, or Exact offset".into(),
-        ));
-    }
-    if let Some(sections) = sections {
+    if let Some(tracks) = tracks {
         // Guarded multi-section lofts: a run spans at most three section gaps (four sections); a
         // ring jump above 6 cells isolates that gap as its own two-section run. Each run is one
-        // loft, then the runs are joined.
-        let n = sections.len();
-        let (runs, _, _, _) = smooth_runs(&sections, cell, 3);
-        let cost = smooth_runs_cost(n, runs.len());
+        // loft, then the runs of all tracks are joined.
+        let cost = smooth_cost(&tracks, cell);
         if cost > budget.most {
             let ways = if o.method == Method::Loft {
-                "pick standard density, choose Stacked outlines without smoothing, or use the exact offset"
+                "pick standard density, or choose Stacked outlines without smoothing"
             } else {
-                "use standard density, turn smoothing off, choose Simplified prism, or use the exact offset"
+                "use standard density, turn smoothing off, or choose Simplified prism"
             };
             return Err(PluginError::Unsupported(format!(
-                "the smooth {} outline layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}",
-                o.outline_density.label()
+                "the smooth {} outline layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}{}",
+                o.outline_density.label(),
+                or_offset(o, ", or use the exact offset")
             )));
         }
-        let mut ids: Vec<Value> = Vec::with_capacity(n);
-        for (k, (w, ring)) in sections.iter().enumerate() {
-            step(0.3 + 0.2 * k as f32 / n as f32, "Growing the silicone layer")?;
-            let reply = run("sketch.create", json!({
-                "plane": {"origin": f.world(0.0, 0.0, *w), "x_dir": f.world(1.0, 0.0, 0.0), "y_dir": f.world(0.0, 1.0, 0.0)},
-                "name": format!("Layer section {}", k + 1)
-            }))?;
-            let id = reply["sketch"].clone();
-            let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
-            run("sketch.line", json!({"points": points, "closed": true}))?;
-            run("sketch.finish", json!({}))?;
-            ids.push(json!({"sketch": id}));
-        }
-        let mut bands: Vec<String> = Vec::with_capacity(runs.len());
-        for &(a, b) in &runs {
-            let made = run("solid.loft", json!({"sections": &ids[a..=b], "body_name": "Layer"}))?;
-            bands.push(host::created(&made, "solid.loft")?);
+        let n: usize = tracks.iter().map(Vec::len).sum();
+        let mut drawn = 0;
+        let mut bands: Vec<String> = Vec::new();
+        for track in &tracks {
+            let mut ids: Vec<Value> = Vec::with_capacity(track.len());
+            for (w, ring) in track {
+                step(0.3 + 0.2 * drawn as f32 / n as f32, "Growing the silicone layer")?;
+                drawn += 1;
+                let reply = run("sketch.create", json!({
+                    "plane": {"origin": f.world(0.0, 0.0, *w), "x_dir": f.world(1.0, 0.0, 0.0), "y_dir": f.world(0.0, 1.0, 0.0)},
+                    "name": format!("Layer section {drawn}")
+                }))?;
+                let id = reply["sketch"].clone();
+                let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
+                run("sketch.line", json!({"points": points, "closed": true}))?;
+                run("sketch.finish", json!({}))?;
+                ids.push(json!({"sketch": id}));
+            }
+            for (a, b) in smooth_runs(track, cell, 3).0 {
+                let made = run("solid.loft", json!({"sections": &ids[a..=b], "body_name": "Layer"}))?;
+                bands.push(host::created(&made, "solid.loft")?);
+            }
         }
         let first = bands.first().cloned().ok_or_else(|| PluginError::Trap("the smooth layer made no band".into()))?;
         if bands.len() > 1 {
-            run("solid.combine", json!({"target": first, "tools": &bands[1..], "operation": "join", "touching": "one_body"}))?;
+            let joined = run("solid.combine", json!({"target": first, "tools": &bands[1..], "operation": "join", "touching": "one_body"}))?;
+            if joined["created_bodies"].as_array().is_some_and(|b| !b.is_empty()) {
+                return Err(PluginError::Unsupported("the smooth layer came out in separate pieces here: choose Stacked outlines without smoothing".into()));
+            }
         }
         // The sections' sketches would clutter the design (and a plugin's sketches can't be hidden).
         run("body.remove_history", json!({"body": first}))?;
@@ -3109,15 +3179,16 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
     let cost = stepped_cost(&slabs, count);
     if cost > budget.most {
         let ways = if want_smooth {
-            "use standard density, choose Simplified prism, or use the exact offset"
+            "use standard density, or choose Simplified prism"
         } else {
-            "use standard density, turn smoothing on, or use the exact offset"
+            "use standard density, or turn smoothing on"
         };
         return Err(PluginError::Unsupported(format!(
-            "the {} outline layer needs {} slabs ({} loops), about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}",
+            "the {} outline layer needs {} slabs ({} loops), about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}{}",
             o.outline_density.label(),
             count,
-            loops
+            loops,
+            or_offset(o, ", or use the exact offset")
         )));
     }
     let mut bodies: Vec<String> = Vec::new();
@@ -3163,9 +3234,10 @@ fn prism_cost(loops: usize) -> usize {
 fn grown_by_prism(o: &Options, f: Frame, bounds: &Bounds, local: &Mesh, budget: Calls) -> Result<(String, usize), PluginError> {
     if !outline::resolution_ok(bounds, o.silicone) {
         return Err(PluginError::Unsupported(format!(
-            "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer, or set Silicone layer built by to Exact offset",
+            "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer{}",
             plan::round(o.silicone),
-            plan::round(outline::cell(bounds, o.silicone))
+            plan::round(outline::cell(bounds, o.silicone)),
+            or_offset(o, ", or set Silicone layer built by to Exact offset")
         )));
     }
     let loops = outline::prism(local, bounds, o.silicone);
@@ -3275,7 +3347,11 @@ fn capped_hole_start(exposed_w: f64) -> f64 {
 /// Two things are not in `most`, as they can't be known yet: outlines read from a shifted copy can
 /// have more loops than the part's own, and the parting can leave loose pieces to size, name and
 /// colour.
-fn estimate_run_calls(o: &Options, cuts: &RunCuts, made: usize, local: &Mesh, bounds: &Bounds) -> Result<Calls, PluginError> {
+///
+/// Also gives the outline layer worked out here, which takes much of the plugin's fuel to do twice,
+/// unless its outlines are to be read from a shifted copy.
+fn estimate_run_calls(o: &Options, cuts: &RunCuts, made: usize, local: &Mesh, bounds: &Bounds) -> Result<(Calls, Option<Layout>), PluginError> {
+    let mut layout = None;
     let mut est = sure(made) + before_layer_calls(o, cuts) + outline_tail_reserve(o, cuts);
     if cuts.by_offset {
         est += offset_layer_calls(o, cuts);
@@ -3284,9 +3360,10 @@ fn estimate_run_calls(o: &Options, cuts: &RunCuts, made: usize, local: &Mesh, bo
             return Err(invalid(
                 "silicone_wall",
                 format!(
-                    "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer, or set Silicone layer built by to Exact offset",
+                    "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer{}",
                     plan::round(o.silicone),
-                    plan::round(outline::cell(bounds, o.silicone))
+                    plan::round(outline::cell(bounds, o.silicone)),
+                    or_offset(o, ", or set Silicone layer built by to Exact offset")
                 ),
             ));
         }
@@ -3299,36 +3376,24 @@ fn estimate_run_calls(o: &Options, cuts: &RunCuts, made: usize, local: &Mesh, bo
         } else {
             let count = o.outline_density.slabs();
             let want_smooth = o.outline_smooth || o.method == Method::Loft;
-            let cell = outline::cell(bounds, o.silicone);
-            let budget = layer_budget(o, cuts, made);
-            let (slabs, _) = if want_smooth {
-                (outline::slabs(local, bounds, o.silicone, count), false)
-            } else {
-                stepped_slabs(o, local, bounds, count, budget.least)
-            };
-            let sections = if want_smooth { outline::smooth_sections(&slabs, bounds, 96, cell) } else { None };
-            if o.method == Method::Loft && sections.is_none() {
-                return Err(PluginError::Unsupported(
-                    "the smooth / loft layer lofts every slab's outline as one loop, and here the slab outlines cannot be lofted within the layer tolerance (a slab has several loops at that height, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): pick Stacked outlines for a stepped layer, Simplified prism, or Exact offset".into(),
-                ));
-            }
-            let cost = if let Some(sections) = sections {
-                let (runs, _, _, _) = smooth_runs(&sections, cell, 3);
-                smooth_runs_cost(sections.len(), runs.len())
-            } else {
-                stepped_cost(&slabs, count)
+            let ready = outline_layer(o, local, bounds, layer_budget(o, cuts, made).least)?;
+            let cost = match &ready.1 {
+                Some(tracks) => smooth_cost(tracks, outline::cell(bounds, o.silicone)),
+                None => stepped_cost(&ready.0, count),
             };
             if shifted_outlines(o, cuts) {
-                // Of a copy still to be made only the least is certain: one loop a slab.
-                let lofted = smooth_runs_cost(count, (count - 1).div_ceil(3));
-                Calls { least: cost.min(if want_smooth { lofted } else { 5 * count + 2 }), most: cost }
+                // Of a copy still to be made only the least is certain: one loop a slab, or one
+                // track with a section at each end and where its slabs meet.
+                let least = if want_smooth { lofts_cost(count + 1, count.div_ceil(3)) } else { 5 * count + 2 };
+                Calls { least: cost.min(least), most: cost }
             } else {
+                layout = Some(ready);
                 sure(cost)
             }
         };
         est += cost;
     }
-    Ok(est)
+    Ok((est, layout))
 }
 
 /// The ways a run over the host-call limit can be made to fit, by how its layer is built, and the
@@ -3340,13 +3405,14 @@ fn budget_ways(o: &Options, by_offset: bool, supported: bool) -> (&'static str, 
     }
     match o.method {
         Method::Prism => ("silicone_wall", "turn off doors/keys/lid, pick fewer pieces, or choose Stacked outlines".into()),
-        Method::Loft => ("outline_density", "pick standard density, choose Stacked outlines without smoothing, or use the exact offset".into()),
+        Method::Loft => ("outline_density", format!("pick standard density, or choose Stacked outlines without smoothing{}", or_offset(o, ", or use the exact offset"))),
         _ => {
             let mut w = String::from("use standard density");
             if o.outline_smooth {
                 w.push_str(", turn smoothing off");
             }
-            w.push_str(", use Simplified prism, or use the exact offset");
+            w.push_str(", or use Simplified prism");
+            w.push_str(or_offset(o, ", or use the exact offset"));
             if supported || o.pegs {
                 w.push_str("; or pick fewer supported faces or pegs");
             }
@@ -3452,18 +3518,55 @@ fn mesh_outward(mesh: &Mesh, point: [f64; 3], kind: CurveKind, tol: f64) -> Opti
 pub fn make(o: &Options) -> Result<Value, PluginError> {
     let f = o.frame;
     plan::check_wall(o.shell, o.keys, None).map_err(|e| invalid("shell_wall", e))?;
+    // Calls made already, when Automatic comes here again after a wrong offset.
+    let again = host::calls() > 0;
     let parts = host::parts(&o.body, false)?;
     let before = host::names()?;
-    let part = &parts[0];
+    let named = &parts[0];
     step(0.0, "Reading the part")?;
-    let (min, max, _) = host::solid_box(part)?;
-    let mesh = host::part_mesh(part, min, max)?;
+    // A mesh can't be cut with: a copy of it made into a solid is, and is taken away at the end.
+    let measured = host::measured(named)?;
+    let picked_mesh = mesh_part::find(named, &measured)?;
+    let picked_faces = [
+        ("support_faces", !o.support.is_empty()),
+        ("insert_faces", !o.insert_faces.is_empty()),
+        ("parting_face", o.parting_face.is_some()),
+        ("second_face", matches!(o.second, Second::Face(_))),
+    ];
+    if picked_mesh.is_some() && let Some((field, _)) = picked_faces.iter().find(|f| f.1) {
+        return Err(invalid(
+            field,
+            format!("`{named}` is a mesh, which has no faces to pick: clear the picked faces, or make it a solid first with Convert Mesh and pick that"),
+        ));
+    }
+    let o = &Options { on_mesh: picked_mesh.is_some(), ..o.clone() };
+    let (solid, mesh, (min, max, part_mm3)) = match &picked_mesh {
+        Some(m) => {
+            let (copy, mesh) = mesh_part::solid_copy(m, "Mesh as a solid")?;
+            let solid = host::measured(&copy)?;
+            // Every facet that isn't flat with its neighbours is a face of the copy.
+            let faces = solid["faces"].as_u64().unwrap_or(0) as usize;
+            if o.method == Method::Offset && faces > AUTO_OFFSET_MAX_FACES {
+                return Err(invalid(
+                    "shell_method",
+                    format!("`{named}` is a mesh, and as a solid it has {faces} faces: Exact offset takes {AUTO_OFFSET_MAX_FACES} at most on a mesh. Set Silicone layer built by to Automatic or Stacked outlines"),
+                ));
+            }
+            let size = host::solid_box_of(&copy, &solid)?;
+            (copy, mesh, size)
+        }
+        None => {
+            let size = host::solid_box_of(named, &measured)?;
+            (named.clone(), host::part_mesh(named, size.0, size.1)?, size)
+        }
+    };
+    let part = &solid;
     let solids = mesh.solid_pieces();
     if solids > 1 {
         return Err(invalid(
             "body",
             format!(
-                "`{part}` is one body with {solids} separate solids; a silicone mold needs one connected part: join them into one solid, or split the body and make one mold for each"
+                "`{named}` is one body with {solids} separate solids; a silicone mold needs one connected part: join them into one solid, or split the body and make one mold for each"
             ),
         ));
     }
@@ -3498,7 +3601,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.3, "Making the mold")?;
-    let by_offset = offset_will_work(o, part)?;
+    let by_offset = if o.method == Method::Auto && picked_mesh.is_some() { false } else { offset_will_work(o, part, &mesh)? };
     let by_prism = o.method == Method::Prism;
     if by_prism && (!o.support.is_empty() || !o.insert_faces.is_empty()) {
         return Err(PluginError::Unsupported(
@@ -3536,9 +3639,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         by_offset,
     };
     let made_before = host::calls();
-    let estimate = estimate_run_calls(o, &cuts, made_before, &local, &bounds)?;
+    let (estimate, layout) = estimate_run_calls(o, &cuts, made_before, &local, &bounds)?;
     let (field, ways) = budget_ways(o, by_offset, !support_idx.is_empty());
+    let after_wrong_offset = || {
+        invalid(
+            "shell_method",
+            format!("SolidCraft's offset of `{named}` came out wrong, and too few of the 256 host calls a run may make are left to build the layer another way: set Silicone layer built by to Stacked outlines"),
+        )
+    };
     if estimate.least > host::MAX_CALLS {
+        if again {
+            return Err(after_wrong_offset());
+        }
         return Err(invalid(
             field,
             format!(
@@ -3548,7 +3660,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         ));
     }
     // What is left turns on the geometry: a run that turns out not to fit says so itself.
-    host::limit_calls(invalid(field, late_budget_refusal(o, &ways)));
+    host::limit_calls(if again { after_wrong_offset() } else { invalid(field, late_budget_refusal(o, &ways)) });
     let curved_support = support_geom.iter().any(|g| !g.is_flat());
     let conformal = by_offset && curved_support && !support_idx.is_empty();
     if !by_offset && curved_support && (thickness_changes || o.support_insert) {
@@ -3708,6 +3820,19 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 }
             }
         }
+        // A wrong offset is found here, while another layer can still be built. A run that may need its
+        // last call for the mold itself leaves it to the check of the finished silicone.
+        if o.method == Method::Auto && !thickness_changes && estimate.most <= host::MAX_CALLS {
+            let block: f64 = (0..3).map(|i| wmax[i] - wmin[i]).product();
+            if block - measure_body(&mold)?.0 - part_mm3 < 0.1 * offset_guard::least_layer(part_mm3, o.silicone) {
+                run("solid.remove", json!({"bodies": [mold]}))?;
+                let mut made = make(&Options { method: Method::Outline, ..o.clone() })?;
+                if let Some(notes) = made["notes"].as_array_mut() {
+                    notes.push(json!("SolidCraft's offset of this part came out wrong, so the layer is built from stacked outlines"));
+                }
+                return Ok(made);
+            }
+        }
         // The silicone: what the cavity holds beside the part.
         step(0.5, "Working out the silicone")?;
         silicone = host::block(sil_min, sil_max, "Silicone")?;
@@ -3729,7 +3854,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let tloc = tmesh.local(f);
             let (ta, tb) = (f.local(tmin), f.local(tmax));
             let tbounds = Bounds { min: [0, 1, 2].map(|i| ta[i].min(tb[i])), max: [0, 1, 2].map(|i| ta[i].max(tb[i])) };
-            let (g, smooth, wider) = grown_by_outline(o, f, &tloc, &tbounds, budget)?;
+            let (g, smooth, wider) = grown_by_outline(o, f, &tloc, &tbounds, budget, None)?;
             run("solid.remove", json!({"bodies": [tool]}))?;
             outline_smoothed = smooth;
             outline_wider = wider;
@@ -3739,7 +3864,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             prism_points = points;
             g
         } else {
-            let (g, smooth, wider) = grown_by_outline(o, f, &local, &bounds, budget)?;
+            let (g, smooth, wider) = grown_by_outline(o, f, &local, &bounds, budget, layout)?;
             outline_smoothed = smooth;
             outline_wider = wider;
             g
@@ -3748,7 +3873,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             notes.push("the trimmed stepped layer needs too many host calls here: built with the wider padding, which takes more silicone".into());
         }
         if !by_prism && (o.outline_smooth || o.method == Method::Loft) && !outline_smoothed {
-            notes.push("the outline layer could not be lofted smooth (a slab has several loops, a slab's outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs): built as steps instead".into());
+            notes.push("the outline layer could not be lofted smooth (a slab's outline is too slender or notched to sample without cutting into the layer, or an outline changes too sharply between slabs): built as steps instead".into());
         }
         if by_prism {
             notes.push("simplified prism layer: grown from the part's shadow across the pull, so it keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow".into());
@@ -4610,6 +4735,32 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     {
         notes.push(silicone_split_note(None, None) + &split_note_end(&Filled::Unknown(None)));
     }
+    if matches!(o.method, Method::Prism) {
+        // What the steps would take, from the outlines alone: no host call.
+        let slabs = outline::layer_slabs(&local, &bounds, o.silicone, o.outline_density.slabs());
+        let steps = slabs.iter().map(|s| outline::loops_area(&s.loops) * (s.w1 - s.w0)).sum::<f64>() - part_mm3;
+        if silicone_mm3 > PRISM_MUCH * steps {
+            notes.push(format!("the prism takes about {} ml of silicone here, and Stacked outlines would take about {} ml", (silicone_mm3 / 1000.0).round(), (steps / 1000.0).round()));
+        }
+    }
+    if !by_offset {
+        let shut = mesh.hollows().iter().map(|h| h.signed_volume().abs()).sum::<f64>();
+        if shut > 1.0 {
+            notes.push(format!("the part has a closed hollow inside, which no silicone gets into: the amount counts {} ml for it that you don't need", plan::round(shut / 1000.0)));
+        }
+    }
+    // The offset can come out wrong without an error (a block with a gutter and a slot leaves
+    // 0.01 ml of silicone). A tenth of the least there can be allows for an exposed face.
+    let thinnest = if support_idx.is_empty() { o.silicone } else { o.silicone.min(support_layer(o)) };
+    let least = 0.1 * offset_guard::least_layer(part_mm3, thinnest);
+    if by_offset && silicone_mm3 < least {
+        return Err(PluginError::Unsupported(format!(
+            "SolidCraft's offset of `{named}` came out wrong: it leaves {} ml of silicone, where a {} mm layer takes several times {} ml. Set Silicone layer built by to Stacked outlines, or try another silicone thickness",
+            plan::round(silicone_mm3 / 1000.0),
+            plan::round(o.silicone),
+            plan::round(least / 1000.0)
+        )));
+    }
 
     step(0.75, "Splitting the mold")?;
     let (uc, vc) = (bounds.mid(0), bounds.mid(1));
@@ -4988,7 +5139,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
     run("appearance.assign", json!({"bodies": [silicone], "color": SILICONE_COLOUR, "opacity": 0.55}))?;
     if o.hide_part {
-        host::hide(&[part])?;
+        host::hide(&[named])?;
+    }
+    if picked_mesh.is_some() {
+        run("solid.remove", json!({"bodies": [part]}))?;
+        notes.extend(mesh_part::report(picked_mesh.as_slice()).1);
     }
     let mut made: Vec<&str> = vec![&top, &silicone];
     made.extend(bottom.as_deref());
@@ -5023,13 +5178,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let side_name = |(a, s): (usize, f64)| format!("{}{}", if s < 0.0 { "-" } else { "+" }, ["X", "Y", "Z"][a]);
     Ok(json!({
         "summary": format!(
-            "Made {}{} round {part}, with a {} mm silicone layer ({} ml, about {} g to mix){}{}.",
+            "Made {}{} round {named}, with a {} mm silicone layer ({} ml, about {} g to mix){}{}.",
             top, bottom.as_ref().map(|b| format!(" and {b}")).unwrap_or_default(),
             r(o.silicone), r(ml), (ml * o.density * 1.1).ceil(),
             o.exposed.map(|e| format!(", the part's {} face exposed", side_name(e))).unwrap_or_default(),
             o.floor.map(|_| format!(", with a {} mm floor", r(o.floor_thickness))).unwrap_or_default()
         ),
-        "part": part,
+        "part": named,
         "halves": {"top": top, "bottom": bottom},
         "extra_mold_pieces": extra_top.iter().chain(extra_bottom.iter()).collect::<Vec<_>>(),
         "exposed_face": o.exposed.map(side_name),
@@ -5183,7 +5338,7 @@ mod tests {
         }
         let tail = |g: &SupportGeom| outline_tail_reserve(&o, &one(g)).most;
         assert_eq!(tail(&studded) - tail(&single), delta);
-        let estimate = |g: &SupportGeom| estimate_run_calls(&o, &one(g), 9, &local, &bounds).unwrap().most;
+        let estimate = |g: &SupportGeom| estimate_run_calls(&o, &one(g), 9, &local, &bounds).unwrap().0.most;
         assert_eq!(estimate(&studded) - estimate(&single), delta);
         // The rectangular Plate footprint keeps the single-round slab cost in both budgets.
         let mut plate_o = o.clone();
@@ -5191,7 +5346,7 @@ mod tests {
         let plate = geom(studded.outline.clone());
         let plate_tail = outline_tail_reserve(&plate_o, &one(&plate)).most;
         assert_eq!(plate_tail, tail(&single));
-        let plate_estimate = estimate_run_calls(&plate_o, &one(&plate), 9, &local, &bounds).unwrap().most;
+        let plate_estimate = estimate_run_calls(&plate_o, &one(&plate), 9, &local, &bounds).unwrap().0.most;
         assert_eq!(plate_estimate, estimate(&single));
     }
 
@@ -5230,7 +5385,7 @@ mod tests {
         let doors = door_regions(&o, &survey, &undercuts, inserts).map(|(_, regions)| regions.len());
         let probed = backing_probes(&o, &mesh, &list, faces, &geoms).iter().flatten().count();
         let cuts = RunCuts { support_geom: &geoms, placed: 0, doors, probed, by_offset };
-        estimate_run_calls(&o, &cuts, made, &local, &bounds).unwrap()
+        estimate_run_calls(&o, &cuts, made, &local, &bounds).unwrap().0
     }
 
     /// The size of a part in tests/ that is a plain box.
@@ -5253,18 +5408,18 @@ mod tests {
             ("big-block-support-four-faces-vents", 10, None, None),
             ("big-block-support-six-faces", 10, None, None),
             ("block-20-prism", 8, Some(0), Some(6)),
-            ("block-blind-pocket-exposed-top-floor", 8, Some(0), None),
-            ("block-exposed-top-floor-pour-16", 8, Some(0), None),
-            ("block-exposed-top-floor-manual-pour-16", 8, Some(0), None),
+            ("block-blind-pocket-exposed-top-floor", 9, Some(0), None),
+            ("block-exposed-top-floor-pour-16", 9, Some(0), None),
+            ("block-exposed-top-floor-manual-pour-16", 9, Some(0), None),
             ("block-exposed-top-floor-thicker-side-pour-24", 10, None, None),
             ("block-open-top-offset-support-plate-thinner", 9, None, None),
             ("block-open-top-offset-support-thinner", 9, None, None),
             ("block-open-top-outline-support-plate-thinner", 9, None, Some(102)),
             ("block-open-top-outline-support-thinner", 9, None, Some(102)),
-            ("block-loft-defaults", 8, Some(0), Some(97)),
-            ("block-loft-dense", 8, Some(0), Some(149)),
-            ("block-loft-support-thick", 9, Some(0), Some(97)),
-            ("block-loft", 8, Some(0), Some(97)),
+            ("block-loft-defaults", 8, Some(0), Some(93)),
+            ("block-loft-dense", 8, Some(0), Some(145)),
+            ("block-loft-support-thick", 9, Some(0), Some(93)),
+            ("block-loft", 8, Some(0), Some(93)),
             ("block-outline-dense-floor-max-pieces", 8, Some(0), Some(162)),
             ("block-outline-dense-support-doors-off", 9, None, Some(162)),
             ("block-outline-support-notch", 9, Some(0), Some(102)),
@@ -5275,10 +5430,10 @@ mod tests {
             ("comb-outline", 8, Some(0), Some(102)),
             ("cone-curved-support", 10, Some(0), None),
             ("cone-prism", 8, None, Some(6)),
-            ("cup-exposed-floor-pour-minus-z", 8, None, None),
+            ("cup-exposed-floor-pour-minus-z", 9, None, None),
             ("cylinder-floor-3-curved-support", 9, None, None),
             ("cylinder-open-top-curved-support-thinner", 9, None, None),
-            ("figure-sphere-support", 10, Some(1), None),
+            ("figure-sphere-support", 11, Some(1), None),
             ("hollow-box-prism", 8, Some(1), Some(6)),
             ("pawn-curved-sphere-support", 10, Some(1), None),
             ("pawn-curved-support-no-insert", 10, Some(1), None),
@@ -5290,9 +5445,9 @@ mod tests {
             ("pawn-mixed-support", 10, Some(1), None),
             ("prism-200-auto-outline", 9, Some(0), Some(102)),
             ("prism-200-prism", 8, Some(0), Some(6)),
-            ("raw-sweep-corner-loft", 10, Some(4), Some(104)),
-            ("raw-sweep-corner-outline-smooth-high", 10, Some(4), Some(153)),
-            ("raw-sweep-corner-outline-smooth", 10, Some(4), Some(104)),
+            ("raw-sweep-corner-loft", 10, Some(4), Some(106)),
+            ("raw-sweep-corner-outline-smooth-high", 10, Some(4), Some(166)),
+            ("raw-sweep-corner-outline-smooth", 10, Some(4), Some(106)),
             ("raw-sweep-corner-outline", 10, Some(4), Some(102)),
             ("raw-sweep-corner-prism", 10, Some(4), Some(6)),
             ("raw-sweep-corner", 11, Some(4), Some(102)),
@@ -5300,10 +5455,28 @@ mod tests {
             ("support-offset-keys-build", 10, None, None),
             ("slant-then-step-offset-support", 9, None, None),
             ("slant-then-step-outline-support", 9, None, Some(102)),
-            ("sweep-corner-loft", 8, Some(0), Some(97)),
+            ("sweep-corner-loft", 8, Some(0), Some(93)),
             ("thin-fin-outline-smooth-fallback", 8, Some(0), Some(162)),
             ("thin-fin-prism", 8, Some(0), Some(6)),
             ("tube-curved-support", 10, Some(3), None),
+            ("chess-pawn-auto-offset", 9, Some(4), None),
+            ("conical-pit-auto-offset", 9, Some(0), None),
+            ("drafted-fin-loft", 8, Some(0), Some(106)),
+            ("drafted-fin-outline", 8, Some(0), Some(102)),
+            ("figure-loft", 8, Some(1), Some(95)),
+            ("flange-loft", 8, Some(0), Some(94)),
+            ("game-pawn-loft", 8, Some(1), Some(93)),
+            ("gutter-block-auto-outline", 21, Some(1), Some(102)),
+            ("hollow-box-auto-outline", 9, Some(1), Some(102)),
+            ("lid-auto-outline", 9, Some(0), Some(102)),
+            ("mesh-figure", 13, Some(1), Some(102)),
+            ("posts-10-apart-auto-outline", 9, Some(0), Some(102)),
+            ("round-ended-bar-auto-offset", 10, Some(0), None),
+            ("round-ended-slot-auto-outline", 10, Some(0), Some(102)),
+            ("tapered-hole-auto-outline", 9, Some(0), Some(102)),
+            ("tubes-10-apart-auto-outline", 9, Some(0), Some(102)),
+            ("two-legs-loft", 8, Some(0), Some(146)),
+            ("two-legs-outline-smooth", 8, Some(0), Some(146)),
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
         let mut checked = Vec::new();
@@ -5654,11 +5827,11 @@ mod tests {
         );
         assert_eq!(
             late(json!({"shell_method": "loft"}), false, true),
-            "pick standard density, choose Stacked outlines without smoothing, or use the exact offset; or set fewer vents"
+            "pick standard density, or choose Stacked outlines without smoothing, or use the exact offset; or set fewer vents"
         );
         assert_eq!(
             late(json!({"shell_method": "outline", "outline_smooth": true}), false, true),
-            "use standard density, turn smoothing off, use Simplified prism, or use the exact offset; or pick fewer supported faces or pegs; or set fewer vents"
+            "use standard density, turn smoothing off, or use Simplified prism, or use the exact offset; or pick fewer supported faces or pegs; or set fewer vents"
         );
         // The prism takes no supported faces, so its list has none.
         let prism = "turn off doors/keys/lid, pick fewer pieces, or choose Stacked outlines";
@@ -5722,7 +5895,7 @@ mod tests {
         let o = Options::read(&json!({"max_pieces": 8})).unwrap();
         let bounds = Bounds { min: [0.0; 3], max: [60.0, 40.0, 40.0] };
         let with = |doors: Option<usize>| RunCuts { support_geom: &[], placed: 0, doors, probed: 0, by_offset: true };
-        let estimate = |doors| estimate_run_calls(&o, &with(doors), 9, &mesh, &bounds).unwrap().most;
+        let estimate = |doors| estimate_run_calls(&o, &with(doors), 9, &mesh, &bounds).unwrap().0.most;
         assert_eq!(estimate(Some(all)) - estimate(None), 17);
         assert_eq!(outline_tail_reserve(&o, &with(Some(all))).most - outline_tail_reserve(&o, &with(None)).most, 17);
     }
@@ -6433,7 +6606,21 @@ mod tests {
         assert_eq!(jumps.len(), 8);
         assert!((biggest - 1.0).abs() < 1e-9);
         // Four calls per section, one loft per run, one join, one history clean-up.
-        assert_eq!(smooth_runs_cost(9, runs.len()), 4 * 9 + 3 + 1 + 1);
+        assert_eq!(runs.len(), 3);
+        assert_eq!(smooth_cost(std::slice::from_ref(&sections), 0.5), 4 * 9 + 3 + 1 + 1);
+        assert_eq!(smooth_cost(&[sections.clone(), sections], 0.5), 2 * (4 * 9 + 3) + 1 + 1, "two tracks share the join and the clean-up");
+    }
+
+    #[test]
+    fn a_big_move_or_dense_rings_are_lofted_gap_by_gap() {
+        let runs = |jump: f64, points: usize| {
+            let ring = |x: f64| (0..points).map(|k| (k as f64 / points as f64 * std::f64::consts::TAU).sin_cos()).map(|(s, c)| (x + 9.0 * c, 9.0 * s)).collect();
+            let sections: Vec<(f64, Vec<(f64, f64)>)> = [0.0, 0.0, jump, jump].iter().enumerate().map(|(k, &x)| (k as f64, ring(x))).collect();
+            smooth_runs(&sections, 0.5, 3).0
+        };
+        assert_eq!(runs(2.95, 96), vec![(0, 3)]);
+        assert_eq!(runs(3.05, 96), vec![(0, 1), (1, 2), (2, 3)]);
+        assert_eq!(runs(0.0, 192), vec![(0, 1), (1, 2), (2, 3)]);
     }
 
     #[test]
@@ -6449,6 +6636,6 @@ mod tests {
         assert!((biggest - 20.0).abs() < 1e-9);
         assert_eq!(at, 4);
         assert_eq!(runs, vec![(0, 3), (3, 4), (4, 6)]);
-        assert_eq!(smooth_runs_cost(7, runs.len()), 4 * 7 + 3 + 1 + 1);
+        assert_eq!(smooth_cost(std::slice::from_ref(&sections), 0.6), 4 * 7 + 3 + 1 + 1);
     }
 }
