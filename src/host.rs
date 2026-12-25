@@ -6,19 +6,40 @@ use crate::craft::plugin::{commands, control};
 use crate::invalid;
 use crate::mesh::Mesh;
 use serde_json::{Value, json};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
     /// Host commands called so far this run, against the 256 a run may make.
     static CALLS: Cell<usize> = const { Cell::new(0) };
     /// Those of them that asked where a part's component stands (none for a part at the top).
     static PLACING: Cell<usize> = const { Cell::new(0) };
+    /// What a run that set a limit says instead of making one call too many ([`limit_calls`]).
+    static LIMIT: RefCell<Option<PluginError>> = const { RefCell::new(None) };
 }
+
+/// The most host calls a run may make.
+pub const MAX_CALLS: usize = 256;
 
 /// Starts the count of a run.
 pub fn start_run() {
     CALLS.with(|c| c.set(0));
     PLACING.with(|c| c.set(0));
+    LIMIT.with(|l| l.replace(None));
+}
+
+/// From here on the run ends with `refusal` instead of making a call past [`MAX_CALLS`], where
+/// SolidCraft would stop it with a message that is no use to the person using the dialog.
+pub fn limit_calls(refusal: PluginError) {
+    LIMIT.with(|l| l.replace(Some(refusal)));
+}
+
+/// Counts a call about to be made, or gives the refusal when the run set a limit and is at it.
+fn count_call() -> Result<(), PluginError> {
+    if calls() >= MAX_CALLS && let Some(refusal) = LIMIT.with(|l| l.borrow().clone()) {
+        return Err(refusal);
+    }
+    CALLS.with(|c| c.set(c.get() + 1));
+    Ok(())
 }
 
 /// How many host commands this run has made.
@@ -33,14 +54,14 @@ pub fn placing_calls() -> usize {
 }
 
 pub fn run(command: &str, args: Value) -> Result<Value, PluginError> {
-    CALLS.with(|c| c.set(c.get() + 1));
+    count_call()?;
     let reply = commands::run(command, &args.to_string())?;
     serde_json::from_str(&reply).map_err(|e| PluginError::Trap(format!("{command} replied with something that is not JSON: {e}")))
 }
 
 pub fn step(fraction: f32, message: &str) -> Result<(), PluginError> {
     // The host counts a progress call against the same budget as a command call.
-    CALLS.with(|c| c.set(c.get() + 1));
+    count_call()?;
     if control::cancelled() {
         return Err(PluginError::Cancelled);
     }
@@ -373,5 +394,25 @@ mod tests {
         // A reply that goes round in a circle ends too.
         let round = json!({"components": [{"id": 1, "occurrences": [{"id": 2, "parent": 1}]}]});
         assert_eq!(path_to(&round, 1), None);
+    }
+
+    #[test]
+    fn a_run_with_a_limit_is_refused_at_its_last_call_and_the_next_run_has_none() {
+        start_run();
+        limit_calls(invalid("vents", "too many"));
+        for _ in 0..MAX_CALLS {
+            count_call().unwrap();
+        }
+        // Neither reaches SolidCraft, which these tests don't have, and neither is counted.
+        for refused in [run("view.fit", json!({})).unwrap_err(), step(1.0, "Done").unwrap_err()] {
+            assert!(format!("{refused:?}").contains("too many"), "{refused:?}");
+        }
+        assert_eq!(calls(), MAX_CALLS);
+        // Without a limit the count goes on, and SolidCraft does the stopping.
+        start_run();
+        for _ in 0..MAX_CALLS + 1 {
+            count_call().unwrap();
+        }
+        assert_eq!(calls(), MAX_CALLS + 1);
     }
 }
