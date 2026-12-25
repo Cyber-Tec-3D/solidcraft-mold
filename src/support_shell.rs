@@ -52,6 +52,11 @@ const MIN_TIGHT_FRACTION: f64 = 0.25;
 /// cap rounding); more than a tenth of a slice left empty asks for a form-fit split.
 const LOOSE_SHARE: f64 = 0.90;
 const NOTCH_DIAMETER: f64 = 8.0;
+/// Rows along the rim in which a place for the notches is sought, and steps to each side of one.
+const NOTCH_ROWS: usize = 400;
+const NOTCH_STEPS: usize = 8;
+/// Places along the rim that are compared for them, at most.
+const NOTCH_PLACES: usize = 60;
 const RIB_THICKNESS: f64 = 2.5;
 const RIB_SPACING: f64 = 35.0;
 const HEAVY_VOLUME_MM3: f64 = 150_000.0;
@@ -220,8 +225,8 @@ struct ShapeGrid {
     sil_count: usize,
     rmax: f64,
     bottom_count: usize,
-    bottom_lo: [f64; 2],
-    bottom_hi: [f64; 2],
+    /// The convex hull of the bottom contact patch, counter-clockwise.
+    seat: Vec<(f64, f64)>,
 }
 
 fn fill_holes(raw: &[bool], nx: usize, ny: usize) -> Vec<bool> {
@@ -330,23 +335,26 @@ impl ShapeGrid {
         }
         // Bottom contact cells: columns with material within SEAT_TOL_MM of the assembly's base.
         let mut bottom_count = 0usize;
-        let mut bottom_lo = [f64::INFINITY; 2];
-        let mut bottom_hi = [f64::NEG_INFINITY; 2];
-        for (i, j) in (0..nx).flat_map(|i| (0..ny).map(move |j| (i, j))) {
-            let c = i * ny + j;
-            if runs[c].iter().any(|&(lo, _)| lo <= bounds.min[2] + SEAT_TOL_MM) {
-                bottom_count += 1;
-                let p = [u0 + i as f64 * cell, v0 + j as f64 * cell];
-                let q = [p[0] + cell, p[1] + cell];
-                bottom_lo = [bottom_lo[0].min(p[0]), bottom_lo[1].min(p[1])];
-                bottom_hi = [bottom_hi[0].max(q[0]), bottom_hi[1].max(q[1])];
+        for run in &runs {
+            bottom_count += usize::from(run.iter().any(|&(lo, _)| lo <= bounds.min[2] + SEAT_TOL_MM));
+        }
+        // The patch's hull comes from the mesh itself, as the grid's cells are up to several mm.
+        let top = bounds.min[2] + SEAT_TOL_MM;
+        let mut touching: Vec<(f64, f64)> = Vec::new();
+        for t in &local.triangles {
+            for k in 0..3 {
+                let (p, q) = (local.points[t[k]], local.points[t[(k + 1) % 3]]);
+                if p[2] <= top {
+                    touching.push((p[0], p[1]));
+                }
+                if (p[2] <= top) != (q[2] <= top) {
+                    let f = (top - p[2]) / (q[2] - p[2]);
+                    touching.push((p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])));
+                }
             }
         }
-        if bottom_count == 0 {
-            bottom_lo = [bounds.min[0], bounds.min[1]];
-            bottom_hi = [bounds.max[0], bounds.max[1]];
-        }
-        ShapeGrid { bounds, dw, counts, sil_count, rmax, bottom_count, bottom_lo, bottom_hi }
+        let seat = outline::convex_hull(&touching);
+        ShapeGrid { bounds, dw, counts, sil_count, rmax, bottom_count, seat }
     }
 
     fn seat_share(&self) -> f64 {
@@ -363,10 +371,11 @@ impl ShapeGrid {
         if self.bottom_count == 0 || self.seat_share() < SEAT_SHARE {
             return false;
         }
-        com[0] >= self.bottom_lo[0]
-            && com[0] <= self.bottom_hi[0]
-            && com[1] >= self.bottom_lo[1]
-            && com[1] <= self.bottom_hi[1]
+        // Inside, or on, every side of the hull: between separate feet the assembly stands too.
+        (0..self.seat.len()).all(|k| {
+            let (a, b) = (self.seat[k], self.seat[(k + 1) % self.seat.len()]);
+            (b.0 - a.0) * (com[1] - a.1) - (b.1 - a.1) * (com[0] - a.0) >= -1e-9
+        })
     }
 
     /// Highest rim a one-piece tight pocket can rise to (None when the tight pocket would be too
@@ -424,6 +433,13 @@ fn bounds_in_direction(world: Bounds, dir: Direction) -> Bounds {
 /// How far each ring slab but the last reaches up into the next one, so the rings join.
 const RING_OVERLAP_MM: f64 = 0.2;
 
+/// Each ring slab's (bottom, top).
+fn ring_bands(floor_top: f64, rim: f64, count: usize) -> Vec<(f64, f64)> {
+    let count = count.max(2);
+    let dz = (rim - floor_top) / count as f64;
+    (0..count).map(|k| (floor_top + k as f64 * dz, floor_top + (k + 1) as f64 * dz)).collect()
+}
+
 /// The pocket as it is built: per ring slab, the hole its ring leaves on the pocket grid. The
 /// split check runs on these holes, not on a model of its own, so what it accepts is what the
 /// halves really do. Tests of a half sliding off use each hole filled and drawn in by one cell
@@ -441,9 +457,7 @@ struct Pocket {
 impl Pocket {
     fn build(mesh: &Mesh, bounds: Bounds, clearance: f64, count: usize, floor_top: f64, rim: f64) -> Pocket {
         let grid = GrowGrid::build(mesh, bounds, clearance, inner_cell(&bounds, clearance));
-        let count = count.max(2);
-        let dz = (rim - floor_top) / count as f64;
-        let bands: Vec<(f64, f64)> = (0..count).map(|k| (floor_top + k as f64 * dz, floor_top + (k + 1) as f64 * dz)).collect();
+        let bands = ring_bands(floor_top, rim, count);
         let holes = bands.iter().map(|&(a, b)| grid.grown(a, b)).collect();
         Pocket { grid, bounds, bands, holes }
     }
@@ -1216,36 +1230,144 @@ fn add_ribs(dir: Direction, shell: &str, bounds: Bounds, o: &Options, local_mesh
     Ok(n)
 }
 
-/// Cuts two opposing finger notches in the rim. `notch_axis` is the local horizontal axis of the
-/// wall normal (0 = end walls normal u, 1 = side walls normal v).
-fn cut_notches(dir: Direction, shell: &str, bounds: Bounds, o: &Options, safety: f64, floor_top: f64, rim: f64, notch_axis: usize) -> Result<usize, PluginError> {
-    let tangent_span = bounds.size(1 - notch_axis);
-    let r = (NOTCH_DIAMETER / 2.0).min((rim - floor_top).max(1.0) * 0.45).min(((tangent_span - 2.0) / 2.0).max(0.0));
-    if r < 1.0 {
-        return Ok(0);
-    }
-    let margin = o.clearance + o.shell_wall + safety + 2.0;
-    let t_center = bounds.mid(1 - notch_axis);
-    let world_axis = if notch_axis == 0 { dir.u_axis() } else { dir.v_axis() };
-    let axis_name = ["X", "Y", "Z"][world_axis];
-    let mut n = 0usize;
-    for sign in [-1.0_f64, 1.0_f64] {
-        let base_n = bounds.min[notch_axis] - o.clearance - margin;
-        let inner_n = bounds.min[notch_axis] - o.clearance + 0.5;
-        let high_n = bounds.max[notch_axis] + o.clearance + margin;
-        let inner_hi = bounds.max[notch_axis] + o.clearance - 0.5;
-        let points = [(base_n, inner_n), (inner_hi, high_n)];
-        let (start, end) = if sign < 0.0 { points[0] } else { points[1] };
-        if end <= start {
-            continue;
+/// A finger notch: a round cut across the wall, from `start` to `end` along the wall's normal.
+struct Notch {
+    radius: f64,
+    along: f64,
+    start: f64,
+    end: f64,
+}
+
+/// A height band of the wall as it is built: bottom, top, and its outlines with their holes.
+type Wall<'a> = (f64, f64, &'a [(Loop, Vec<Loop>)]);
+
+/// Where the line at `t` on local axis `t_axis` crosses the outlines `loops`, in order.
+fn crossings<'a>(loops: impl Iterator<Item = &'a Loop>, t_axis: usize, t: f64) -> Vec<f64> {
+    let mut hits = Vec::new();
+    for ring in loops {
+        for (k, &p) in ring.iter().enumerate() {
+            let q = ring[(k + 1) % ring.len()];
+            let ((pt, pn), (qt, qn)) = if t_axis == 0 { (p, q) } else { ((p.1, p.0), (q.1, q.0)) };
+            if (pt <= t) != (qt <= t) {
+                hits.push(pn + (t - pt) / (qt - pt) * (qn - pn));
+            }
         }
-        let q = if notch_axis == 0 { [start, t_center, rim] } else { [t_center, start, rim] };
-        let base = dir.world(q[0], q[1], q[2]);
-        run("solid.cylinder", json!({
-            "diameter": 2.0 * r, "height": end - start, "base": base, "axis": axis_name,
+    }
+    hits.sort_by(f64::total_cmp);
+    hits
+}
+
+/// Along the line at `t` on local axis `t_axis`: the wall's outer and inner side on the low end,
+/// and its inner and outer side on the high end. `None` where the line meets no hole.
+fn wall_row(rings: &[(Loop, Vec<Loop>)], t_axis: usize, t: f64) -> Option<[f64; 4]> {
+    let outer = crossings(rings.iter().map(|r| &r.0), t_axis, t);
+    let inner = crossings(rings.iter().flat_map(|r| &r.1), t_axis, t);
+    Some([*outer.first()?, *inner.first()?, *inner.last()?, *outer.last()?])
+}
+
+/// How much wall lies between `start` and `end` on that line.
+fn wall_between(rings: &[(Loop, Vec<Loop>)], t_axis: usize, t: f64, start: f64, end: f64) -> f64 {
+    let sides = crossings(rings.iter().flat_map(|r| std::iter::once(&r.0).chain(&r.1)), t_axis, t);
+    sides.chunks_exact(2).map(|w| (w[1].min(end) - w[0].max(start)).max(0.0)).sum()
+}
+
+/// Where two opposing finger notches go in the rim. `notch_axis` is the local horizontal axis of
+/// the wall normal (0 = end walls normal u, 1 = side walls normal v). They are laid out on the
+/// wall as it is built, `walls` from the floor up, so they open the rim on any outline: from
+/// outside every wall in the notch's height into the pocket, but not into the wall across it.
+/// `pads` are added after the cut and would fill a notch again, so it keeps off them. Where the
+/// line across the rim runs along a wall (the inside corner of an L, the web of a U) a notch would
+/// take its whole length off, so they go where they take about the least wall and, of those places, open widest.
+fn plan_notches(walls: &[Wall], pads: &[Pad], o: &Options, safety: f64, notch_axis: usize) -> Vec<Notch> {
+    let (Some(&(floor_top, ..)), Some(&(_, rim, rings))) = (walls.first(), walls.last()) else { return Vec::new() };
+    let t_axis = 1 - notch_axis;
+    let row = |t: f64| wall_row(rings, t_axis, t);
+    let at = |p: &(f64, f64)| if t_axis == 0 { p.0 } else { p.1 };
+    let (lo, hi) = rings.iter().flat_map(|r| &r.1).flatten().map(at).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)));
+    if lo >= hi {
+        return Vec::new();
+    }
+    let (middle, step) = ((lo + hi) / 2.0, (hi - lo) / NOTCH_ROWS as f64);
+    let full = (NOTCH_DIAMETER / 2.0).min((rim - floor_top).max(1.0) * 0.45);
+    let in_way: Vec<&Pad> = pads.iter().filter(|p| p.hi[2] > rim - full).collect();
+    // The stretches along the rim that have a pocket behind the wall and no pad on it.
+    let mut stretches: Vec<(f64, f64)> = Vec::new();
+    for k in 0..NOTCH_ROWS {
+        let (a, b) = (lo + k as f64 * step, lo + (k + 1) as f64 * step);
+        if in_way.iter().all(|p| p.hi[t_axis] <= a || p.lo[t_axis] >= b) && row((a + b) / 2.0).is_some() {
+            match stretches.last_mut() {
+                Some(s) if a - s.1 < step / 2.0 => s.1 = b,
+                _ => stretches.push((a, b)),
+            }
+        }
+    }
+    // Those with room for the widest notch: two prongs have none in the middle.
+    let radius_in = |s: &(f64, f64)| full.min((s.1 - s.0 - 2.0 * o.clearance - 2.0) / 2.0);
+    let radius = stretches.iter().map(radius_in).fold(0.0, f64::max);
+    if radius < 1.0 {
+        return Vec::new();
+    }
+    let below: Vec<&Wall> = walls.iter().filter(|w| w.1 > rim - radius).collect();
+    let past = o.clearance + safety + 2.0;
+    let steps = NOTCH_STEPS as i32;
+    let offset = |k: i32| radius * k as f64 / NOTCH_STEPS as f64;
+    let place = |along: f64| -> Option<(f64, usize, Vec<Notch>)> {
+        let centre = row(along)?;
+        // One end, seen with its wall on the low side: `side` turns a row round for the other one.
+        let cut = |side: &dyn Fn([f64; 4]) -> [f64; 4]| -> (f64, f64) {
+            let [mut outside, mut inside, mut across, _] = side(centre);
+            for way in [-1, 1] {
+                // On along the wall for as long as it is the same one: its inside goes on without
+                // a jump, which a slope up to 76 degrees does.
+                let mut last = side(centre);
+                for k in 1..=steps {
+                    let t = along + offset(way * k);
+                    let same = |n: &[f64; 4]| n[0] <= last[1] && n[1] >= last[0] && n[1] - last[1] <= 4.0 * offset(1);
+                    let Some(next) = row(t).map(side).filter(same) else { break };
+                    (inside, across) = (inside.max(next[1]), across.min(next[2]));
+                    outside = below.iter().filter_map(|w| wall_row(w.2, t_axis, t).map(side)).filter(|n| n[0] <= next[1]).fold(outside, |out, n| out.min(n[0]));
+                    last = next;
+                }
+            }
+            (outside - past, (inside + 0.5).min(across).max(side(centre)[1] + 0.2))
+        };
+        let (low, high) = (cut(&|r| r), cut(&|r| [-r[3], -r[2], -r[1], -r[0]]));
+        let notches = vec![Notch { radius, along, start: low.0, end: low.1 }, Notch { radius, along, start: -high.1, end: -high.0 }];
+        let taken = |n: &Notch| (-steps..=steps).map(|k| wall_between(rings, t_axis, along + 0.95 * offset(k), n.start, n.end)).fold(0.0, f64::max);
+        // On how many of those lines each end comes through into the pocket.
+        let rows: Vec<[f64; 4]> = (-steps..=steps).filter_map(|k| row(along + 0.95 * offset(k))).collect();
+        let open = rows.iter().filter(|r| low.1 > r[1]).count().min(rows.iter().filter(|r| -high.1 < r[2]).count());
+        Some((notches.iter().map(taken).fold(0.0, f64::max), open, notches))
+    };
+    // In each stretch its place nearest to the middle, and others evenly along it.
+    let mut places: Vec<(f64, usize, Vec<Notch>)> = Vec::new();
+    let apart = ((hi - lo) / NOTCH_PLACES as f64).max(radius / 4.0);
+    for (a, b) in stretches.into_iter().filter(|s| radius_in(s) > radius - 1e-9) {
+        let (a, b) = (a + radius, (b - radius).max(a + radius));
+        let n = ((b - a) / apart).ceil() as usize;
+        places.extend(place(middle.clamp(a, b)));
+        places.extend((0..=n).filter_map(|k| place(a + (b - a) * k as f64 / n.max(1) as f64)));
+    }
+    let least = places.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    places.retain(|p| p.0 <= 1.3 * least + 1.0);
+    // A notch that ends in a corner of the wall takes little too, but opens over half its width.
+    let widest = places.iter().map(|p| p.1).max().unwrap_or(0);
+    let off = |p: &(f64, usize, Vec<Notch>)| (p.2[0].along - middle).abs();
+    places.into_iter().filter(|p| p.1 == widest).min_by(|a, b| off(a).total_cmp(&off(b))).map_or(Vec::new(), |p| p.2)
+}
+
+/// Cuts the notches in the rim: how many of them took something off the shell.
+fn cut_notches(dir: Direction, shell: &str, notches: &[Notch], rim: f64, notch_axis: usize) -> Result<usize, PluginError> {
+    let axis = axis_name(if notch_axis == 0 { dir.u_axis() } else { dir.v_axis() });
+    let mut n = 0usize;
+    for c in notches {
+        let q = if notch_axis == 0 { [c.start, c.along, rim] } else { [c.along, c.start, rim] };
+        let reply = run("solid.cylinder", json!({
+            "diameter": 2.0 * c.radius, "height": c.end - c.start, "base": dir.world(q[0], q[1], q[2]), "axis": axis,
             "operation": "cut", "targets": [shell]
         }))?;
-        n += 1;
+        // A cut that meets nothing is no error, but it changes no body.
+        n += usize::from(reply["changed_bodies"].as_array().is_some_and(|b| !b.is_empty()));
     }
     Ok(n)
 }
@@ -1273,9 +1395,29 @@ fn local_point(axis: usize, _other_axis: usize, a: f64, b: f64, w: f64) -> [f64;
     if axis == 0 { [a, b, w] } else { [b, a, w] }
 }
 
+/// Where the wall stands for most of the height `w`, on the low (`sign` < 0) or high side along
+/// `t`: the middle one, by height, of the extents that the rings `bands` there are built round.
+/// One ring can be higher than a pad, and it leaves room for the widest silicone it passes, up to
+/// `reach` above and below it.
+fn wall_side(mesh: &Mesh, bands: &[(f64, f64)], reach: f64, w: (f64, f64), s_axis: usize, t: usize, s_win: (f64, f64), sign: f64) -> Option<f64> {
+    let mut sides: Vec<(f64, f64)> = bands
+        .iter()
+        .map(|&(a, b)| (b.min(w.1) - a.max(w.0), (a, b)))
+        .filter(|&(share, _)| share > 1e-9)
+        .filter_map(|(share, band)| {
+            let (lo, hi) = material_extent(mesh, s_axis, 2, t, s_win, (band.0 - reach, band.1 + reach))?;
+            Some((sign * if sign < 0.0 { lo } else { hi }, share))
+        })
+        .collect();
+    sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let half = sides.iter().map(|s| s.1).sum::<f64>() / 2.0;
+    let mut below = 0.0;
+    sides.iter().find(|s| { below += s.1; below >= half - 1e-9 }).map(|s| sign * s.0)
+}
+
 /// Pads, keys and bolt ears for a two-piece split. Pure: nothing is built here. Pad positions
-/// follow the assembly's real extent at the pad's height window (not the whole-body box), so a
-/// pad on a tapering shape stays joined to the shell wall instead of floating in the air.
+/// follow the assembly's real extent where the pad is (not the whole-body box), so a pad on a
+/// tapering shape stays joined to the shell wall instead of floating in the air.
 fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, plane: f64, bottom: f64, rim: f64, mesh: &Mesh) -> Result<SplitPlan, PluginError> {
     let s_local = if split_axis == dir.axis {
         2
@@ -1306,6 +1448,8 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
         let s_axis = s_local;
         let t = 1 - s_local;
         let s_win = (s_mid - pad_half, s_mid + pad_half);
+        let bands = ring_bands(bottom + o.base_thickness, rim, o.outline_density.slabs());
+        let pocket_reach = o.clearance + outline::LAYER_PAD_CELLS * inner_cell(&bounds, o.clearance);
         let mut key_w = [rim - 0.5 - pad_h, rim - 0.5];
         let mut bolt_w = [bottom, bottom + pad_h];
         // If the rim or base is narrower than the split plane at this height, slide the pad band
@@ -1322,8 +1466,15 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
             }
         }
         let zone_span = |w_band: [f64; 2], sign: f64| -> (f64, f64) {
-            let (t_lo, t_hi) = material_extent(mesh, s_axis, 2, t, s_win, (w_band[0], w_band[1]))
-                .unwrap_or((bounds.min[t], bounds.max[t]));
+            // The clearance counts above and below a pad too, so look that much further. And each
+            // half slides past all the silicone on its side at that height, not only what is beside
+            // the pad: a ring is higher than a step in it and lets that through, the pad would not.
+            let along = (bounds.min[s_axis] - 1.0, bounds.max[s_axis] + 1.0);
+            let w = (w_band[0] - o.clearance, w_band[1] + o.clearance);
+            let (mut t_lo, mut t_hi) = material_extent(mesh, s_axis, 2, t, along, w).unwrap_or((bounds.min[t], bounds.max[t]));
+            if let Some(side) = wall_side(mesh, &bands, pocket_reach, w, s_axis, t, s_win, sign) {
+                if sign < 0.0 { t_lo = t_lo.min(side) } else { t_hi = t_hi.max(side) }
+            }
             edge_span(t_lo, t_hi, sign)
         };
         reach = pad_half;
@@ -1362,16 +1513,21 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
                 ),
             ));
         }
+        // Each half slides past all the silicone on its side of the plane, so the pads have to
+        // clear that at every height, not only near the plane. The wall is there: the ring at the
+        // plane has a hole that lets the silicone of both sides pass.
+        let all = (bounds.min[2] - 1.0, bounds.max[2] + 1.0);
         // Keys on the walls normal to local v (1); bolts on the walls normal to local u (0).
         for (t, want_keys) in [(1usize, true), (0usize, false)] {
             if want_keys && !o.keys || !want_keys && !o.bolts {
                 continue;
             }
             let r_axis = 1 - t;
-            let r_ext = material_extent(mesh, 2, t, r_axis, (w0, w1), (bounds.min[t], bounds.max[t]));
+            let r_ext = material_extent(mesh, 2, t, r_axis, all, (bounds.min[t], bounds.max[t]));
             let r_mid = r_ext.map(|(a, b)| (a + b) / 2.0).unwrap_or(bounds.mid(r_axis));
-            let r_win = (r_mid - pad_half, r_mid + pad_half);
-            let (t_lo, t_hi) = material_extent(mesh, 2, r_axis, t, (w0, w1), r_win)
+            // The clearance counts beside a pad too, so look that much further.
+            let r_win = (r_mid - pad_half - o.clearance, r_mid + pad_half + o.clearance);
+            let (t_lo, t_hi) = material_extent(mesh, 2, r_axis, t, all, r_win)
                 .unwrap_or((bounds.min[t], bounds.max[t]));
             for sign in [-1.0_f64, 1.0_f64] {
                 let (t0, t1) = edge_span(t_lo, t_hi, sign);
@@ -1420,6 +1576,22 @@ fn world_label(v: [f64; 3]) -> String {
     format!("{}{}", if v[a] < 0.0 { "-" } else { "+" }, axis_name(a))
 }
 
+/// The two halves: the one piece there has to be on either side of the split plane.
+fn one_piece_each(mut neg: Vec<String>, mut pos: Vec<String>) -> Result<(String, String), PluginError> {
+    if !neg.is_empty() && !pos.is_empty() && neg.len() + pos.len() > 2 {
+        let what = match neg.len() + pos.len() - 2 {
+            1 => "a loose piece".to_string(),
+            n => format!("{n} loose pieces"),
+        };
+        return Err(PluginError::Unsupported(format!(
+            "the split leaves {what} beside the two halves: try another split_pull, turn Registration keys and Bolt ears off, or set Fit to Silhouette"
+        )));
+    }
+    let a = neg.pop().ok_or_else(|| PluginError::Trap("solid.split_body left nothing on the negative side".into()))?;
+    let b = pos.pop().ok_or_else(|| PluginError::Trap("solid.split_body left nothing on the positive side".into()))?;
+    Ok((a, b))
+}
+
 fn execute_split(dir: Direction, body: &str, o: &Options, sp: &SplitPlan, split_axis: usize) -> Result<(Vec<String>, String, String), PluginError> {
     for pad in &sp.pads {
         add_box_local(body, dir, pad.lo, pad.hi)?;
@@ -1450,23 +1622,17 @@ fn execute_split(dir: Direction, body: &str, o: &Options, sp: &SplitPlan, split_
     pieces.extend(created);
     let refs: Vec<&str> = pieces.iter().map(String::as_str).collect();
     let boxes = host::boxes(&refs)?;
-    let mut neg: Vec<(String, f64)> = Vec::new();
-    let mut pos: Vec<(String, f64)> = Vec::new();
+    let mut neg: Vec<String> = Vec::new();
+    let mut pos: Vec<String> = Vec::new();
     for (name, (lo, hi)) in pieces.into_iter().zip(boxes.into_iter()) {
         let mid = dir.local([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0));
-        let size: f64 = (0..3).map(|i| (hi[i] - lo[i]).max(0.0)).product();
         if mid[sp.s_local] >= sp.s_mid {
-            pos.push((name, size));
+            pos.push(name);
         } else {
-            neg.push((name, size));
+            neg.push(name);
         }
     }
-    let pick = |mut v: Vec<(String, f64)>| -> Option<String> {
-        let best = v.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i)?;
-        Some(v.swap_remove(best).0)
-    };
-    let a = pick(neg).ok_or_else(|| PluginError::Trap("solid.split_body left nothing on the negative side".into()))?;
-    let b = pick(pos).ok_or_else(|| PluginError::Trap("solid.split_body left nothing on the positive side".into()))?;
+    let (a, b) = one_piece_each(neg, pos)?;
     let a = host::rename(&a, "Support shell A")?;
     let b = host::rename(&b, "Support shell B")?;
     if o.keys && sp.key_centers.len() >= 1 {
@@ -1548,6 +1714,15 @@ fn measure_bodies(names: &[String]) -> Result<Vec<Measured>, PluginError> {
     Ok(out)
 }
 
+/// The note on a silhouette cradle whose narrowest slice fills `share` of its outline.
+fn silhouette_note(share: f64) -> String {
+    format!(
+        "the silhouette cradle has straight walls from the largest outline; its narrowest slice fills {}% of its outline{}",
+        plan::round(share * 100.0),
+        if share < LOOSE_SHARE { ", so the silicone sits loosely there" } else { "" }
+    )
+}
+
 fn resolve_body(picked: &[String]) -> Result<String, PluginError> {
     if let Some(b) = picked.first() {
         return Ok(b.clone());
@@ -1612,10 +1787,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
         },
         Fit::Silhouette => {
-            notes.push(format!(
-                "the silhouette cradle has straight walls from the largest outline; its narrowest slice fills {}% of its outline, so the silicone sits loosely there",
-                plan::round(share * 100.0)
-            ));
+            notes.push(silhouette_note(share));
             ("silhouette", "silhouette", local_bounds.max[2])
         }
         Fit::Split => match choose_split(o, split_pocket.insert(pocket_to(local_bounds.max[2])), dir, bottom, local_bounds.max[2])? {
@@ -1782,7 +1954,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         ribs_added = add_ribs(dir, &shell, local_bounds, o, &local_mesh, built.bottom, built.rim)?;
     }
     let notches_added = if o.notch {
-        cut_notches(dir, &shell, local_bounds, o, ref_safety, built.floor_top, built.rim, notch_axis)?
+        // A rib in front of a notch comes off with it.
+        let safety = ref_safety + if ribs_on { pad_offsets(local_bounds, o).1 } else { 0.0 };
+        let walls: Vec<Wall> = match &plan {
+            BuildPlan::Outline { slabs, .. } => slabs.iter().map(|s| (s.w0, s.w1, &s.rings[..])).collect(),
+            BuildPlan::Silhouette { pairs, .. } => vec![(built.floor_top, built.rim, &pairs[..])],
+        };
+        cut_notches(dir, &shell, &plan_notches(&walls, chosen_split.as_ref().map_or(&[], |(_, sp)| &sp.pads), o, safety, notch_axis), built.rim, notch_axis)?
     } else {
         0
     };
@@ -2434,5 +2612,308 @@ mod tests {
         let (_, hi) = material_extent(&tray, 2, 1, 0, (-3.0, 29.8), (58.75, 61.25)).unwrap();
         let round = (125.0f64 * 125.0 - 58.75 * 58.75).sqrt();
         assert!(hi <= round + 1e-9 && hi > round - 0.1, "{hi}, the circle is at {round}");
+    }
+
+    /// Boxes, each from a corner with a size, as one mesh.
+    fn boxes_of(boxes: &[([f64; 3], [f64; 3])]) -> Mesh {
+        let solids: Vec<Mesh> = boxes.iter().map(|&(at, size)| crate::mesh::tests::cuboid(at, [0, 1, 2].map(|i| at[i] + size[i]))).collect();
+        Mesh::merged(&solids)
+    }
+
+    /// The pads of the split a standard shell round `mesh` gets.
+    fn pads_of(mesh: &Mesh, params: Value) -> Vec<Pad> {
+        let choice = split_of(mesh, params.clone()).unwrap().unwrap();
+        let (o, b) = (Options::read(&params).unwrap(), box_of(mesh));
+        let bottom = b.min[2] - o.clearance - o.base_thickness;
+        plan_split(b, &o, Direction::TOP, choice.world_axis, choice.plane, bottom, b.max[2], mesh).unwrap().pads
+    }
+
+    #[test]
+    fn pads_of_a_split_along_the_height_stay_clear_of_the_wider_part_the_halves_pass() {
+        // Issue #79: a ring is over 5 mm high here, so the plane lies well above the base (or
+        // below the plate), where only the pins or the tower are near it.
+        let four_pins = [([0.0, 0.0, 0.0], [60.0, 60.0, 10.5]), ([5.0, 26.0, 0.0], [8.0, 8.0, 110.0]), ([47.0, 26.0, 0.0], [8.0, 8.0, 110.0]), ([26.0, 5.0, 0.0], [8.0, 8.0, 110.0]), ([26.0, 47.0, 0.0], [8.0, 8.0, 110.0])];
+        let two_pins = [([0.0, 0.0, 105.0], [40.0, 20.0, 5.0]), ([5.0, 7.0, 0.0], [6.0, 6.0, 110.0]), ([29.0, 7.0, 0.0], [6.0, 6.0, 110.0])];
+        let tower = [([0.0, 0.0, 0.0], [20.0, 20.0, 10.5]), ([6.0, 6.0, 0.0], [8.0, 8.0, 110.0])];
+        let wider = [([0.0, 0.0, 0.0], [60.0, 60.0, 10.5]), ([24.0, 24.0, 0.0], [12.0, 12.0, 110.0])];
+        for (name, boxes) in [("four pins", &four_pins[..]), ("two pins", &two_pins[..]), ("tower", &tower[..]), ("wider base", &wider[..])] {
+            let mesh = boxes_of(boxes);
+            let b = box_of(&mesh);
+            let pads = pads_of(&mesh, json!({"fit": "split", "split_pull": "Z"}));
+            assert_eq!(pads.len(), 4, "{name}");
+            for p in &pads {
+                let beside = (0..2).any(|i| p.hi[i] < b.min[i] || p.lo[i] > b.max[i]);
+                assert!(beside, "{name}: the pad {:?}..{:?} is in the way of the silicone", p.lo, p.hi);
+            }
+        }
+    }
+
+    #[test]
+    fn pads_of_a_split_across_reach_the_wall_of_a_ring_that_also_holds_a_wider_step() {
+        // The top ring is 20 mm high and holds the step at 387 mm, 3 mm under the key pads.
+        let mesh = boxes_of(&[([0.0, 0.0, 0.0], [60.0, 60.0, 387.0]), ([0.0, 25.0, 0.0], [60.0, 10.0, 400.0])]);
+        // At high density the step lies half a millimetre under the top ring, whose pocket is
+        // grown upward too and still makes room for it.
+        for density in ["standard", "high"] {
+            let pads = pads_of(&mesh, json!({"fit": "split", "split_pull": "X", "outline_density": density}));
+            let keys: Vec<&Pad> = pads.iter().filter(|p| p.lo[2] > 300.0).collect();
+            assert_eq!(keys.len(), 2);
+            for p in keys {
+                // The wall is 0.3 to 3.3 mm outside the 60 mm step.
+                let gap = (p.lo[1] - 60.0).max(-p.hi[1]);
+                assert!(gap > 0.3 && gap < 3.3, "{density}: the key pad {:?}..{:?} does not start in the wall", p.lo, p.hi);
+            }
+        }
+    }
+
+    #[test]
+    fn a_split_that_leaves_more_than_two_pieces_is_refused() {
+        let piece = |name: &str| name.to_string();
+        let halves = one_piece_each(vec![piece("a")], vec![piece("b")]).unwrap();
+        assert_eq!(halves, ("a".to_string(), "b".to_string()));
+        for (neg, pos) in [(vec![piece("a"), piece("c")], vec![piece("b")]), (vec![piece("a")], vec![piece("b"), piece("c")])] {
+            let err = one_piece_each(neg, pos).unwrap_err().to_string();
+            assert!(err.contains("a loose piece beside"), "{err}");
+        }
+    }
+
+    #[test]
+    fn pads_keep_the_clearance_from_silicone_beside_above_and_below_them() {
+        type Boxes = Vec<([f64; 3], [f64; 3])>;
+        let shapes: [(&str, Boxes, Value); 3] = [
+            // A step 0.05 mm beside where the pad ends.
+            ("beside", vec![([0.0; 3], [60.0, 20.0, 30.0]), ([36.05, 0.0, 0.0], [23.95, 40.0, 30.0])], json!({"fit": "split", "split_pull": "Z"})),
+            ("beside, off centre", vec![([0.0; 3], [68.0, 20.0, 10.5]), ([0.0; 3], [60.0, 20.0, 110.0]), ([40.05, 0.0, 0.0], [19.95, 40.0, 110.0])], json!({"fit": "split", "split_pull": "Z", "bolt_ears": false})),
+            // A step 0.05 mm under the key pad.
+            ("below", vec![([0.0; 3], [60.0, 60.0, 90.45]), ([0.0, 25.0, 0.0], [60.0, 10.0, 100.0])], json!({"fit": "split", "split_pull": "X"})),
+        ];
+        for (name, boxes, params) in shapes {
+            let mesh = boxes_of(&boxes);
+            for p in pads_of(&mesh, params) {
+                for (at, size) in &boxes {
+                    let gap = (0..3).map(|i| (at[i] - p.hi[i]).max(p.lo[i] - at[i] - size[i]).max(0.0).powi(2)).sum::<f64>().sqrt();
+                    assert!(gap >= 0.3 - 1e-9, "{name}: {gap} mm between the pad {:?}..{:?} and the silicone", p.lo, p.hi);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pads_of_a_split_across_slide_off_past_all_the_silicone_at_their_height() {
+        // The rings are 8 mm high here: the one over the 60 mm wide part lets the slightly higher
+        // blocks beside the pads through, and so must the pads.
+        for dip in [23.6, 20.0] {
+            let mut boxes = vec![([0.0; 3], [60.0, 60.0, 150.0]), ([0.0, 25.0, 0.0], [60.0, 10.0, 160.0])];
+            boxes.extend([([0.0; 3], [dip, 60.0, 151.4]), ([40.0, 0.0, 0.0], [20.0, 60.0, 151.4])]);
+            let pads = pads_of(&boxes_of(&boxes), json!({"fit": "split", "split_pull": "X"}));
+            assert_eq!(pads.len(), 4);
+            for p in pads {
+                // Both halves of a pad together sweep all of X.
+                for (at, size) in &boxes {
+                    let gap = (1..3).map(|i| (at[i] - p.hi[i]).max(p.lo[i] - at[i] - size[i])).fold(f64::NEG_INFINITY, f64::max);
+                    assert!(gap >= 0.3 - 1e-9, "dip from {dip}: {gap} mm between the path of {:?}..{:?} and the silicone", p.lo, p.hi);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pad_starts_at_the_wall_that_stands_for_most_of_its_height() {
+        // 40 mm wide up to z 3, 10 mm above. The ring over the step is built round the wide part.
+        let mesh = boxes_of(&[([0.0, -20.0, 0.0], [40.0, 40.0, 3.0]), ([0.0, -5.0, 0.0], [40.0, 10.0, 20.0])]);
+        let side = |bands: &[(f64, f64)], sign: f64| wall_side(&mesh, bands, 0.5, (0.0, 10.0), 0, 1, (14.0, 26.0), sign).unwrap();
+        for sign in [-1.0, 1.0] {
+            assert_eq!(side(&[(0.0, 4.0), (4.0, 12.0)], sign), sign * 5.0);
+            assert_eq!(side(&[(0.0, 6.0), (6.0, 12.0)], sign), sign * 20.0);
+        }
+    }
+
+    #[test]
+    fn finger_notches_keep_off_the_pads_of_the_split() {
+        // A cap on a stem, split along the height just under the cap: the key pads reach up into
+        // the notches' height, in the middle of the long sides.
+        let mesh = boxes_of(&[([0.0, 0.0, 36.0], [60.0, 40.0, 4.0]), ([24.0, 14.0, 0.0], [12.0, 12.0, 40.0])]);
+        let pads = pads_of(&mesh, json!({"fit": "split", "split_pull": "Z"}));
+        assert!(pads.iter().any(|p| p.hi[2] > 37.0), "the pads do not reach the notches");
+        let (o, b) = (Options::read(&json!({})).unwrap(), box_of(&mesh));
+        let slabs = ring_slabs(&mesh, o.clearance, o.shell_wall, &Pocket::build(&mesh, b, o.clearance, 20, -0.3, 40.0));
+        let walls: Vec<Wall> = slabs.iter().map(|s| (s.w0, s.w1, &s.rings[..])).collect();
+        let cuts = plan_notches(&walls, &pads, &o, 1.0, 1);
+        assert_eq!(cuts.len(), 2);
+        for c in cuts {
+            for p in pads.iter().filter(|p| p.lo[1] < c.end && p.hi[1] > c.start) {
+                assert!(c.along + c.radius <= p.lo[0] || c.along - c.radius >= p.hi[0], "the notch at {} is on the pad {:?}..{:?}", c.along, p.lo, p.hi);
+            }
+        }
+    }
+
+    #[test]
+    fn a_seat_on_large_feet_is_judged_to_better_than_a_grid_cell() {
+        // The grid has cells of 3.75 mm here; the line between two feet is x + y = 800.
+        let foot = |x: f64, y: f64| ([x, y, 0.0], [200.0, 200.0, 10.0]);
+        let mesh = boxes_of(&[foot(0.0, 0.0), foot(400.0, 0.0), foot(0.0, 400.0), ([0.0, 0.0, 10.0], [600.0, 600.0, 10.0])]);
+        let grid = ShapeGrid::build(&mesh, box_of(&mesh), CHECK_SLICES);
+        assert!(!grid.seat_stable([401.0, 401.0]));
+        assert!(grid.seat_stable([399.0, 399.0]));
+    }
+
+    #[test]
+    fn a_seat_on_separate_feet_needs_the_centre_of_mass_between_them() {
+        // Issue #78: a plate on three corner feet, with a block over the corner that has none.
+        let mesh = boxes_of(&[([0.0, 0.0, 0.0], [20.0, 20.0, 1.0]), ([40.0, 0.0, 0.0], [20.0, 20.0, 1.0]), ([0.0, 40.0, 0.0], [20.0, 20.0, 1.0]), ([0.0, 0.0, 1.0], [60.0, 60.0, 1.0]), ([40.0, 40.0, 2.0], [20.0, 20.0, 18.0])]);
+        let grid = ShapeGrid::build(&mesh, box_of(&mesh), CHECK_SLICES);
+        assert!(!grid.seat_stable([41.33, 41.33]), "it tips over the line between two feet, x + y = 80");
+        assert!(grid.seat_stable([35.0, 35.0]), "between the feet, over no foot");
+        assert!(grid.seat_stable([10.0, 10.0]));
+    }
+
+    /// The rings a standard shell round `mesh` is built from, and the notches cut in them.
+    fn notched(mesh: &Mesh, notch_axis: usize) -> (Vec<RingSlab>, Vec<Notch>) {
+        let (o, b) = (Options::read(&json!({})).unwrap(), box_of(mesh));
+        let slabs = ring_slabs(mesh, o.clearance, o.shell_wall, &Pocket::build(mesh, b, o.clearance, 20, b.min[2] - o.clearance, b.max[2]));
+        let walls: Vec<Wall> = slabs.iter().map(|s| (s.w0, s.w1, &s.rings[..])).collect();
+        let cuts = plan_notches(&walls, &[], &o, 1.0, notch_axis);
+        (slabs, cuts)
+    }
+
+    /// Both notches go from outside the wall into the pocket at the rim, and not on into the wall
+    /// across the pocket.
+    fn assert_open(name: &str, mesh: &Mesh, notch_axis: usize) -> Vec<Notch> {
+        let (slabs, cuts) = notched(mesh, notch_axis);
+        assert_eq!(cuts.len(), 2, "{name}");
+        let rings = &slabs.last().unwrap().rings;
+        let [out_lo, in_lo, ..] = wall_row(rings, 1 - notch_axis, cuts[0].along).unwrap_or_else(|| panic!("{name}: no wall at the low notch"));
+        assert!(cuts[0].start < out_lo && cuts[0].end > in_lo, "{name}: {}..{} through {out_lo}..{in_lo}", cuts[0].start, cuts[0].end);
+        let [.., in_hi, out_hi] = wall_row(rings, 1 - notch_axis, cuts[1].along).unwrap();
+        assert!(cuts[1].end > out_hi && cuts[1].start < in_hi, "{name}: {}..{} through {in_hi}..{out_hi}", cuts[1].start, cuts[1].end);
+        for k in -3..=3 {
+            let Some([_, in_lo, in_hi, _]) = wall_row(rings, 1 - notch_axis, cuts[0].along + k as f64) else { continue };
+            assert!(cuts[0].end <= in_hi + 0.3 && cuts[1].start >= in_lo - 0.3, "{name}: a notch goes on into the wall across, {k} mm along");
+        }
+        cuts
+    }
+
+    #[test]
+    fn finger_notches_open_the_rim_of_any_outline() {
+        // A right-angled prism (issue #78), whose sloping side is at y = 100 - x.
+        let c = crate::mesh::tests::cuboid([0.0, 0.0, 0.0], [100.0, 100.0, 10.0]);
+        let points: Vec<[f64; 3]> = c.points.iter().map(|p| if p[0] > 50.0 && p[1] > 50.0 { [50.0, 50.0, p[2]] } else { *p }).collect();
+        let cuts = assert_open("prism", &Mesh { points, ..c }, 1);
+        // Across the notch the silicone's side is at 46 at the least. The pocket's is 0.42 further out
+        // for the clearance and up to 1 for its grid; the wall's outside is at 58.7 at the most.
+        assert!((cuts[1].along - 50.0).abs() < 0.5 && cuts[1].start < 47.0 && cuts[1].end > 58.7, "{}..{}", cuts[1].start, cuts[1].end);
+        // A taper: the wall under the rim is further out than the one at it.
+        assert_open("pyramid", &turned(&[(50.0, 0.0), (3.0, 20.0)], 40), 0);
+        // A neck on a wide shoulder: the ring round the neck is solid out to the shoulder.
+        assert_open("neck", &boxes_of(&[([0.0, 0.0, 0.0], [60.0, 60.0, 94.0]), ([25.0, 25.0, 0.0], [10.0, 10.0, 100.0])]), 0);
+        // A post near one end: there is no wall at the middle of the body.
+        let cuts = assert_open("post", &boxes_of(&[([0.0, 0.0, 0.0], [100.0, 40.0, 10.0]), ([70.0, 10.0, 10.0], [20.0, 20.0, 30.0])]), 1);
+        assert!((cuts[0].along - 80.0).abs() < 0.5, "at {}", cuts[0].along);
+        // Two prongs: none at the middle of the rim either.
+        assert_open("prongs", &boxes_of(&[([0.0, 0.0, 0.0], [60.0, 20.0, 14.0]), ([0.0, 0.0, 0.0], [8.0, 20.0, 110.0]), ([52.0, 0.0, 0.0], [8.0, 20.0, 110.0])]), 1);
+        // A thin plate at 44 degrees: the two walls lie close together across the notch.
+        let (sin, cos) = 44.0f64.to_radians().sin_cos();
+        let plate = crate::mesh::tests::cuboid([-10.0, -1.5, 0.0], [10.0, 1.5, 10.0]);
+        let points = plate.points.iter().map(|p| [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos, p[2]]).collect();
+        assert_open("plate", &Mesh { points, ..plate }, 0);
+    }
+
+    /// The most wall a notch takes along one line across it: about a wall's thickness, not its length.
+    fn longest_cut(slabs: &[RingSlab], notch: &Notch, notch_axis: usize) -> f64 {
+        let mut longest = 0.0f64;
+        for k in -19..=19 {
+            let t = notch.along + notch.radius * k as f64 / 20.0;
+            let mut hits: Vec<f64> = Vec::new();
+            for ring in slabs.last().unwrap().rings.iter().flat_map(|r| std::iter::once(&r.0).chain(&r.1)) {
+                for (i, &p) in ring.iter().enumerate() {
+                    let q = ring[(i + 1) % ring.len()];
+                    let ((pt, pn), (qt, qn)) = if notch_axis == 1 { (p, q) } else { ((p.1, p.0), (q.1, q.0)) };
+                    if (pt <= t) != (qt <= t) {
+                        hits.push(pn + (t - pt) / (qt - pt) * (qn - pn));
+                    }
+                }
+            }
+            hits.sort_by(f64::total_cmp);
+            let cut: f64 = hits.chunks_exact(2).map(|w| (w[1].min(notch.end) - w[0].max(notch.start)).max(0.0)).sum();
+            longest = longest.max(cut);
+        }
+        longest
+    }
+
+    #[test]
+    fn a_finger_notch_goes_through_a_wall_and_not_along_it() {
+        type Boxes = Vec<([f64; 3], [f64; 3])>;
+        // In each of these the middle of the rim, one way or the other, is in a wall beside a pocket.
+        let teeth = [0.0, 10.0, 20.0, 30.0, 40.0].map(|x| ([x, 0.0, 0.0], [5.0, 40.0, 30.0]));
+        let shapes: [(&str, Boxes); 6] = [
+            // Every place on the teeth's side is narrower than a notch.
+            ("comb", teeth.into_iter().chain([([0.0, 30.0, 0.0], [45.0, 10.0, 30.0])]).collect()),
+            ("L", vec![([0.0; 3], [20.0, 42.0, 30.0]), ([0.0, 30.0, 0.0], [44.0, 12.0, 30.0])]),
+            ("two posts", vec![([0.0; 3], [75.0, 60.0, 12.0]), ([5.0, 5.0, 0.0], [30.0, 20.0, 60.0]), ([30.0, 35.0, 0.0], [40.0, 20.0, 60.0])]),
+            ("U, 10 mm apart", vec![([0.0; 3], [20.0, 45.0, 30.0]), ([30.0, 0.0, 0.0], [20.0, 45.0, 30.0]), ([0.0, 45.0, 0.0], [50.0, 10.0, 30.0])]),
+            ("U, 8 mm apart", vec![([0.0; 3], [20.0, 45.0, 30.0]), ([28.0, 0.0, 0.0], [20.0, 45.0, 30.0]), ([0.0, 45.0, 0.0], [48.0, 10.0, 30.0])]),
+            ("fins", vec![([0.0, 19.0, 0.0], [40.0, 2.0, 30.0]), ([19.0, 0.0, 0.0], [2.0, 40.0, 30.0])]),
+        ];
+        for (name, boxes) in shapes {
+            for notch_axis in [0, 1] {
+                let (slabs, cuts) = notched(&boxes_of(&boxes), notch_axis);
+                assert_eq!(cuts.len(), 2, "{name}, axis {notch_axis}");
+                for c in &cuts {
+                    let cut = longest_cut(&slabs, c, notch_axis);
+                    assert!(cut < 8.0, "{name}, axis {notch_axis}: the notch at {} takes {cut} mm of wall", c.along);
+                    // And it opens into the pocket over its whole width, where that has room for one.
+                    let open = (-9..=9).filter(|k| {
+                        let row = wall_row(&slabs.last().unwrap().rings, 1 - notch_axis, c.along + c.radius * *k as f64 / 10.0);
+                        row.is_some_and(|r| if c.start < r[0] { c.end > r[1] } else { c.start < r[2] })
+                    });
+                    let open = open.count();
+                    assert!(open == 19 || ["comb", "fins"].contains(&name), "{name}, axis {notch_axis}: the notch at {} opens over {open} of 19 lines", c.along);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn finger_notches_start_outside_the_lower_rings_and_go_to_the_middle() {
+        // The wall comes out 0.75 mm for every mm down.
+        let (slabs, cuts) = notched(&turned(&[(50.0, 0.0), (3.0, 20.0)], 40), 0);
+        for s in slabs.iter().filter(|s| s.w1 > 20.0 - cuts[0].radius + 1e-9) {
+            let out = wall_row(&s.rings, 1, cuts[0].along).unwrap();
+            assert!(cuts[0].start < out[0] && cuts[1].end > out[3], "{}..{} does not clear {out:?}", cuts[0].start, cuts[1].end);
+        }
+        // Three equal posts in a row: the middle one gets the notches, in its own middle.
+        let post = |x: f64| ([x, 0.0, 0.0], [20.0, 20.0, 40.0]);
+        let (_, cuts) = notched(&boxes_of(&[([0.0; 3], [110.0, 20.0, 10.0]), post(0.0), post(40.0), post(90.0)]), 1);
+        assert!((cuts[0].along - 55.0).abs() < 1.0, "at {}", cuts[0].along);
+    }
+
+    #[test]
+    fn pads_follow_the_rings_of_the_asked_density() {
+        // Top band from z 379.985 at standard density and from 387.491 at high, with a pocket that
+        // reaches 0.5375 further down: the step at 386.9 is out of reach of the second only.
+        let mesh = boxes_of(&[([0.0; 3], [60.0, 60.0, 386.9]), ([0.0, 25.0, 0.0], [60.0, 10.0, 400.0])]);
+        for (density, side) in [("standard", 60.0), ("high", 35.0)] {
+            let pads = pads_of(&mesh, json!({"fit": "split", "split_pull": "X", "outline_density": density}));
+            let gaps: Vec<f64> = pads.iter().filter(|p| p.lo[2] > 300.0 && p.lo[1] > 30.0).map(|p| p.lo[1] - side).collect();
+            assert!(gaps.len() == 1 && gaps[0] > 0.3 && gaps[0] < 3.3, "{density}: {gaps:?}");
+        }
+    }
+
+    #[test]
+    fn a_finger_notch_stays_in_one_wall() {
+        // Two posts side by side but set back from each other: the notch in the one must not
+        // run on through the other.
+        let (slabs, cuts) = notched(&boxes_of(&[([0.0, 0.0, 0.0], [80.0, 60.0, 5.0]), ([5.0, 5.0, 0.0], [10.0, 10.0, 30.0]), ([45.0, 15.0, 0.0], [10.0, 10.0, 30.0])]), 0);
+        assert_eq!(slabs.last().unwrap().rings.len(), 2);
+        for c in &cuts {
+            assert!(c.end - c.start < 20.0, "{}..{}", c.start, c.end);
+        }
+    }
+
+    #[test]
+    fn a_snug_silhouette_is_not_called_loose() {
+        assert!(!silhouette_note(1.0).contains("loose"));
+        assert!(silhouette_note(1.0).contains("100%"));
+        assert!(silhouette_note(0.114).contains("sits loosely"));
     }
 }

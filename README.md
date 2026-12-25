@@ -506,11 +506,12 @@ without force.
   every part of its pocket clear of all the silicone it passes, so it can sit off-centre
   where that is what lets a tapered or rounded shape release (for example near the wide base of
   a wedge or sweep corner); the halves are joined with registration keys and bolt ears along the
-  seam, and the reply gives the split plane. **Automatic** tries Tight, falls back to
+  seam, and the reply gives the split plane. A split that would leave loose pieces beside the two
+  halves is refused. **Automatic** tries Tight, falls back to
   Silhouette, and escalates to Split when the silhouette would be too loose (its narrowest slice
   fills less than 90% of its outline). A Silhouette cradle checks its seat too: if the bottom
   contact patch is under 15% of the outline or the centre of mass sits outside it (a rounded or
-  narrow base), the reply sets `stable_seat: false` and notes that the silicone can rock; Split
+  narrow base, or separate feet that are all to one side), the reply sets `stable_seat: false` and notes that the silicone can rock; Split
   gives a form-fit pocket that follows the bottom.
 - **Pour side** is any of the six world sides, like the silicone mold: the floor is on the
   opposite side and the rim is open at the pour side. The shell never places or cuts pour holes
@@ -519,7 +520,7 @@ without force.
   turning the assembly for any other side.
 - **Shell**: **clearance** 0.3 mm (0.1 to 1), **wall** 3 mm (2 to 6), **base thickness** 3 mm,
   **foot flange** 4 mm wider than the base (0 to 20), two opposing 8 mm **finger notches** in the
-  rim, and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
+  rim, at its middle or the nearest place where they go straight through the wall and meet no pad (`finger_notches` in the reply counts those that were cut), and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
   120 mm up; on/off override). The fit follows the silicone's real outer shape with stacked ring
   slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
   The pocket uses a fine grid tied to the clearance (half the clearance or 0.25 mm,
