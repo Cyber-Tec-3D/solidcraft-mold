@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.15.0",
+  "version": "0.17.0",
   "description": "Molds round a part: injection inserts, casting, blow, rotocasting shell and support shell, silicone box/mold, modular box, sand frames and core, pour/vents.",
   "min_host_version": "0.68.0",
   "updates": {
@@ -2856,6 +2856,186 @@
             "kind": "ribbon",
             "name": "Mold",
             "label": "Blow Mold"
+          }
+        ]
+      },
+      {
+        "name": "vacuum-form",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/vacuum-form.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Mold",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "The shape the formed sheet takes, drawn solid: standing on its open side for a male plug, open side up for a female mold. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "kind": {
+              "type": "string",
+              "title": "Mold",
+              "description": "Male: the sheet drapes over a plug, and the formed part's inside is exact. Female: the sheet is drawn into a cavity, and its outside is exact.",
+              "default": "male",
+              "oneOf": [
+                {
+                  "const": "male",
+                  "title": "Male plug"
+                },
+                {
+                  "const": "female",
+                  "title": "Female mold"
+                }
+              ],
+              "x-solidcraft-section": "Part"
+            },
+            "up": {
+              "type": "string",
+              "title": "Sheet comes from",
+              "default": "Z",
+              "oneOf": [
+                {
+                  "const": "Z",
+                  "title": "+Z"
+                },
+                {
+                  "const": "Y",
+                  "title": "+Y"
+                },
+                {
+                  "const": "X",
+                  "title": "+X"
+                }
+              ],
+              "x-solidcraft-section": "Part"
+            },
+            "base_height": {
+              "type": "number",
+              "title": "Base height",
+              "description": "Male: the base under the part, where the sheet wraps and is trimmed. Female: the floor under the cavity.",
+              "default": 10,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "margin": {
+              "type": "number",
+              "title": "Margin",
+              "description": "How far the mold reaches past the part all round.",
+              "default": 15,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "shrink": {
+              "type": "number",
+              "title": "Shrink allowance (%)",
+              "description": "Makes the mold this much bigger for the sheet's shrinkage, as its maker gives it.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 10,
+              "x-solidcraft-section": "Mold"
+            },
+            "vents": {
+              "type": "boolean",
+              "title": "Vent holes",
+              "description": "Holes where air is trapped (the foot of every wall, the bottom of every pocket), straight through to the base's underside.",
+              "default": true,
+              "x-solidcraft-section": "Vents"
+            },
+            "vent_diameter": {
+              "type": "number",
+              "title": "Vent diameter",
+              "default": 1,
+              "minimum": 0.3,
+              "unit": "mm",
+              "x-solidcraft-section": "Vents",
+              "x-solidcraft-visible-when": {
+                "field": "vents",
+                "eq": true
+              }
+            },
+            "vent_spacing": {
+              "type": "number",
+              "title": "Vent spacing",
+              "description": "The least distance between two vents.",
+              "default": 15,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-section": "Vents",
+              "x-solidcraft-visible-when": {
+                "field": "vents",
+                "eq": true
+              }
+            },
+            "min_draft": {
+              "type": "number",
+              "title": "Least draft",
+              "description": "Walls steeper than this, and faces that lean over, are listed in the notes.",
+              "default": 3,
+              "minimum": 0,
+              "maximum": 45,
+              "unit": "deg",
+              "x-solidcraft-section": "Checks"
+            },
+            "web_ratio": {
+              "type": "number",
+              "title": "Webbing ratio",
+              "description": "A gap the sheet must reach down into deeper than this times its width is listed as a place it may fold into webs.",
+              "default": 1,
+              "minimum": 0.1,
+              "x-solidcraft-section": "Checks"
+            },
+            "bed_length": {
+              "type": "number",
+              "title": "Bed length",
+              "description": "Your vacuum former's forming area; 0 is not checked.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-section": "Vacuum former"
+            },
+            "bed_width": {
+              "type": "number",
+              "title": "Bed width",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-section": "Vacuum former"
+            },
+            "bed_depth": {
+              "type": "number",
+              "title": "Most depth",
+              "description": "How tall a mold it draws over; 0 is not checked.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-section": "Vacuum former"
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "It stays in the design, hidden.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Vacuum Form"
           }
         ]
       },
