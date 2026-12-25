@@ -5,9 +5,15 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "?",
-        "host_calls": 0,
+        "summary": "Made Mold top and Mold bottom round Bar, with a 5 mm silicone layer (10.47 ml, about 13 g to mix).",
+        "host_calls": 47,
         "shell_method": "offset"
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "total": {
+        "volume_mm3": 94348.48923342589
       }
     }
   }

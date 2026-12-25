@@ -7,20 +7,20 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Mold top and Mold bottom round Figure, with a 5 mm silicone layer (39.287 ml, about 48 g to mix).",
+        "summary": "Made Mold top and Mold bottom round Figure, with a 5 mm silicone layer (39.293 ml, about 48 g to mix).",
         "shell_method": "loft",
         "outline": {
           "density": "standard",
           "slabs": 20,
           "smooth": true
         },
-        "host_calls": 139
+        "host_calls": 138
       }
     },
     "model": {
       "body_count": 4,
       "total": {
-        "volume_mm3": 276442.55028959236
+        "volume_mm3": 276442.5502895924
       }
     }
   }

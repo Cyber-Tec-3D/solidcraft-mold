@@ -14,7 +14,9 @@
         },
         "host_calls": 147,
         "notes": [
-          "?"
+          "the part has a closed hollow inside, which no silicone gets into: the amount counts 0.4 ml for it that you don't need",
+          "nothing frees the undercut near [15.0, 10.0, 5.0]: it cannot go sideways, and the part is in the way along the opening",
+          "the part has undercuts (top half near [10.781,5.313,0.0]): the flexible silicone can pull past them, but the rigid mother mold can lock there: try another Opens along or parting, turn on Doors, or split the part"
         ]
       }
     },
