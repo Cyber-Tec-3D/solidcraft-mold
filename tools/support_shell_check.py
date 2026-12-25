@@ -7,7 +7,7 @@ staged package (or uses an existing --out DIR) and checks on the saved designs:
      are added, and every shell piece is closed and has exactly one shell (no loose plugs).
   2. `inspect.interference {}` finds no overlap involving a shell body (a pre-existing
      silicone/insert peg overlap is allowed), with no unchecked or truncated pairs.
-  3. `inspect.clearance` shows no overlap and at least 0.3 mm gap between each shell piece and
+  3. `inspect.clearance` shows no overlap and at least the asked gap between each shell piece and
      the silicone (and inserts), and the shell floor is on the base plane.
   4. Closed-top cases keep the pour side open: test points above the middle are outside the
      shell, and split halves do not overlap each other.
@@ -66,6 +66,19 @@ CASES = {
     "support-shell-tower": ("support-shell-tower.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-arch": ("support-shell-arch.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-pin-auto": ("support-shell-pin.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-pins-auto": ("support-shell-pins.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-table-split-z": ("support-shell-table.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-mast-split-z": ("support-shell-mast.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-ridge-split-x": ("support-shell-ridge.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-ridge-split-x-high": ("support-shell-ridge.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-step-beside": ("support-shell-step-beside.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-step-below": ("support-shell-step-below.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-posts": ("support-shell-posts.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-dip-split-x": ("support-shell-dip.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-ell": ("support-shell-ell.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-mushroom": ("support-shell-mushroom.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-feet-silhouette": ("support-shell-feet.sc", ["Support shell"], ["Silicone"], (2, -1), []),
+    "support-shell-prism": ("support-shell-prism.sc", ["Support shell"], ["Silicone"], (2, -1), []),
 }
 # Cases with ribs whose attachment above the floor is checked by cutting the floor off.
 RIBBED = {
@@ -168,6 +181,8 @@ def check_case(stem: str, out_dir: Path, root: Path, run: bool):
     if not design.exists():
         failures.append(f"{stem}: no saved design")
         return failures
+    params = json.loads((TESTS / f"{stem}.json").read_text(encoding="utf-8")).get("params", {})
+    gap, base = params.get("clearance", 0.3), params.get("base_thickness", 3.0)
     source = measure(TESTS / fixture, tmp)
     result = measure(design, tmp)
     src_b = {b["name"]: b for b in source["bodies"]}
@@ -179,6 +194,8 @@ def check_case(stem: str, out_dir: Path, root: Path, run: bool):
         a, b = src_b[name], res_b[name]
         if abs(a["volume_mm3"] - b["volume_mm3"]) > 1e-6 or a["bbox"] != b["bbox"]:
             failures.append(f"{stem}: input `{name}` changed")
+    if loose := sorted(set(res_b) - set(src_b) - set(shells)):
+        failures.append(f"{stem}: loose bodies left in the design: {', '.join(loose)}")
     for name in shells:
         if name not in res_b or res_b[name].get("closed") is not True or res_b[name]["volume_mm3"] <= 0:
             failures.append(f"{stem}: shell `{name}` missing, open or empty")
@@ -187,7 +204,7 @@ def check_case(stem: str, out_dir: Path, root: Path, run: bool):
     config = [[b, name] for name in shells for b in inputs]
     commands = [
         {"command": "inspect.interference", "params": {}},
-        {"command": "inspect.clearance", "params": {"pairs": config, "clearance": 2.0}},
+        {"command": "inspect.clearance", "params": {"pairs": config, "clearance": max(2.0, 2 * gap)}},
     ]
     if len(shells) == 2:
         commands.append({"command": "inspect.clearance", "params": {"pairs": [[shells[0], shells[1]]], "clearance": 0.05}})
@@ -205,14 +222,14 @@ def check_case(stem: str, out_dir: Path, root: Path, run: bool):
     if clear.get("overlaps") or clear.get("unchecked_count") or clear.get("truncated"):
         failures.append(f"{stem}: clearance overlaps or incomplete: {clear.get('overlaps')} {clear.get('unchecked')}")
     for pair in clear.get("near", []):
-        if pair["distance_mm"] < 0.3 - 1e-6:
-            failures.append(f"{stem}: {pair['a']} <-> {pair['b']} gap {pair['distance_mm']:.4f} < 0.3 mm")
-    # Floor on the base plane: the lowest shell coordinate along the base axis is the input's
-    # lowest coordinate less clearance (0.3) and base thickness (3).
+        if pair["distance_mm"] < gap - 1e-6:
+            failures.append(f"{stem}: {pair['a']} <-> {pair['b']} gap {pair['distance_mm']:.4f} < {gap} mm")
+    # Floor on the base plane: along the base axis the shell ends the clearance and the base
+    # thickness past the input's end on that side.
     if len(shells) == 1:
-        lo_in = min(res_b[n]["bbox"]["min"][base_axis] for n in inputs)
+        end_in = min(res_b[n]["bbox"]["min"][base_axis] for n in inputs) if base_sign < 0 else max(res_b[n]["bbox"]["max"][base_axis] for n in inputs)
         lo_sh = res_b[shells[0]]["bbox"]["min"][base_axis] if base_sign < 0 else res_b[shells[0]]["bbox"]["max"][base_axis]
-        expected = lo_in + base_sign * (0.3 + 3.0)
+        expected = end_in + base_sign * (gap + base)
         if abs(lo_sh - expected) > 1e-3:
             failures.append(f"{stem}: base plane {lo_sh} != {expected}")
     if len(shells) == 2:
@@ -231,7 +248,7 @@ def check_case(stem: str, out_dir: Path, root: Path, run: bool):
         # Cut everything on the base side of the silicone up to just above the pocket floor;
         # ribs that only met the foot fall off, leaving more closed shells than shell pieces.
         base_ext = min(res_b[n]["bbox"]["min"][base_axis] for n in inputs) if base_sign < 0 else max(res_b[n]["bbox"]["max"][base_axis] for n in inputs)
-        floor_top = base_ext + base_sign * 0.3
+        floor_top = base_ext + base_sign * gap
         all_lo = [min(b["bbox"]["min"][i] for b in result["bodies"]) - 100 for i in range(3)]
         all_hi = [max(b["bbox"]["max"][i] for b in result["bodies"]) + 100 for i in range(3)]
         if base_sign < 0:

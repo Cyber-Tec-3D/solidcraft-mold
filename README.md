@@ -23,11 +23,44 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of the
   make it in.
 - **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
   pour in.
+- **Check the part first**: whether the part can be molded at all, with the free Moldability plugin.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
 Every tool previews as you change its settings, makes ordinary SolidCraft bodies in one undo
 step, and never changes the part itself (it's copied, and hidden if you like).
+
+## Check the part first
+
+MoldCraft builds the mold; [Moldability](https://github.com/mkinney/solidcraft-moldability), another free
+plugin, checks whether the part can be molded, and why not: walls too thin or too thick, no draft,
+undercuts, sharp corners, ribs and bosses. **It is optional.** Without it every tool works as it always did, and this
+button only says where to get it.
+
+- **The button** changes nothing in the design. It lists the findings in plain words, worst first (will fail, costly, note), each
+  with where it is and what to do, and the draft angles it asked for.
+- **In the tools** (casting, injection, silicone and shell mold) the same check, with the tool's own part, opening
+  direction and parting, puts the findings first in the notes. No finding stops the mold, and the
+  mold is the same with and without it. Turn it off with **Check the part first** in the tool.
+- **The first time**, install Moldability and allow its memory request, then give **Moldability's folder** in the button's dialog:
+  SolidCraft does not tell MoldCraft where plugins are installed. Run it with the folder empty to see the usual
+  places. The tools check too from then on. After an update of MoldCraft, use the button once more; it still knows the folder.
+- **Undercuts**: Moldability sees the bare part and a flat parting. Where your mold differs (an insert, a filled hollow, a
+  parting that follows the outline) or its side actions free it, the finding is told as a note or as costly, with the reason.
+- **Very detailed parts are not checked**, such as a plate with 81 holes: Moldability could use up all the work SolidCraft
+  allows it, and that would end the mold's run too. The mold is made, and one line says so. Check a simpler copy instead,
+  for example with only a few of the holes.
+- **If a run ends with "command plugin.run failed"**, run the tool again: it makes the mold and says in its notes what
+  happened. Either Moldability's folder has moved (give it again in the button's dialog), or Moldability itself failed on
+  this part (the message then goes on with "Moldability:"): the folder stays, and that part is not asked about again.
+- It needs Moldability 0.3.8 or newer. An older one, or one that is turned off or not approved, gets one line that says what to do.
+- It reads the part's shape from SolidCraft's mesh, so it can miss what Moldability's own full check finds,
+  and it refuses parts in moved components. No finding is not a promise.
+
+**Why MoldCraft asks to "run plugins":** to ask Moldability, and for nothing else. The permission is
+broader than that (SolidCraft has none for a single plugin), so it is fair to know: MoldCraft looks up only Moldability and calls only its
+check, which can't change the design. Leave the permission off and everything but this button works.
+[What is asked and what comes back](docs/moldability.md).
 
 ## Casting mold
 
@@ -336,44 +369,60 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   so in a note), while
   steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
   are filled), which works on any part; **smooth /
-  loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host
-  calls than a step layer: 128 against 133 at standard density on the 30 x 20 x 10 block, 180
-  against 193 at high density), refusing before editing when the slab outlines cannot be lofted
-  within tolerance (several loops at one height, an outline too slender or notched to sample
-  without cutting into the layer, or a change too sharp between slabs; use Stacked outlines for
-  steps there); or the **simplified prism**: one extruded shadow of the part, grown by the layer
-  thickness, built from a handful of host calls (37 against 133 for the stacked outlines on that
-  block). The prism traces its shadow on a grid up to about twice as fine as the slabs (half the
-  slab cell, at least 0.25 mm, same grid-cell limit), keeping its contour close to the requested
-  thickness, and keeps the layer at the part's widest silhouette and uses more silicone where
-  the part narrows or is hollow (it takes no picked support or insert faces).
+  loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host calls
+  than a step layer: 124 against 133 at standard density on the 30 x 20 x 10 block, 176 against 193
+  at high density). Where the outline splits or joins (legs under a body), each loop is lofted by
+  itself, with a step at that height. It refuses before editing when the outlines cannot be lofted
+  within tolerance (one too slender or notched to sample without cutting into the layer, or a change
+  too sharp between slabs; use Stacked outlines for steps there); or the **simplified prism**: one
+  extruded shadow of the part, grown by the layer thickness, built from a handful of host calls (37
+  against 133 for the stacked outlines on that block). The prism traces its shadow on a grid up to
+  about twice as fine as the slabs (half the slab cell, at least 0.25 mm, same grid-cell limit),
+  keeping its contour close to the requested thickness, and keeps the layer at the part's widest
+  silhouette and uses more silicone where the part narrows or is hollow (it takes no picked support
+  or insert faces).
   **One connected solid per body**: a body holding several separate solids is refused with a
   message to join them or split the body and make one mold for each.
-  Measured `inspect.clearance` part-to-mold minima on the block, fin, cone, wedge, cup, comb and
-  sweep corner fixtures stay at or above the requested layer with no overlaps; outline-derived
-  smooth layers can still sit up to about one grid cell under in spots, including plain shoulders
-  and steps as well as curved walls (for example 3.79 mm on the top rim of a Ø38 x 11 mm flange on
-  a Ø20 shaft with 4 mm asked; tracked in issue #39).
-  **Automatic** uses the offset unless the part has faces from a mesh, a hollow curve tighter than
-  the layer, or more than 100 faces (where the kernel's round offset gets slow or refuses), and then
-  uses the stacked outlines. **Stacked slabs density** is **standard** (20 slabs) or **high** (32
-  slabs, finer steps; it costs more of the run's 256 host calls and is checked against them, refusing
-  with the fix if too few would remain). **Smooth the stacked layer** on Stacked outlines does the
-  same lofting; it samples the slab sections at equal angles in short runs of up to four sections
-  round the part's middle for convex loops, and **for concave loops always** (over 3% under the
-  convex hull) round each loop's own centroid, or at equal arc length round its perimeter when
-  the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned to the one
-  below, every vertex and chord is checked against the raw slab loop, and the ring is lightly
-  smoothed while those checks pass; when a slab has several loops, an outline is too slender or
-  notched to sample without cutting into the layer, or the shape changes too sharply between
-  slabs, it falls back to the steps with a note (the fallback keeps the loft-padded slabs, so it
-  is at least as thick as a straight stacked layer).
+  A loft's sections stand where two slabs meet and go round both, so the layer keeps its thickness
+  between them too, at shoulders and steps as well as on curved walls. `tools/layer_check.py`
+  measures the gap from the part to the mold (`inspect.clearance`) on the block, cone, wedge, comb,
+  fin, sweep corner, flange, figure, pawn, lid and two-leg cases: none is under the thickness asked.
+  **Automatic** uses the offset where SolidCraft can make it, and otherwise the stacked outlines:
+  for a mesh, a part with free-form faces or more than 100 faces (where the offset gets slow or
+  refuses), a hole or a slot's round end whose radius is not over the layer (straight or tapered), a closed hollow narrower than
+  twice the layer, and a round post exactly twice the layer from a wall or another post.
+  **What the offset still can't do** (SolidCraft 0.68.0): a very shallow notch (0.08 mm deep in a
+  hole's rim) or openings about as small as the layer (6 x 4 mm windows with an 8 mm layer) can end
+  the run with SolidCraft's own message, and a few parts keep it busy for minutes; a plugin can't
+  catch either. Pick Stacked outlines there. Where an offset comes out wrong without a message, with
+  hardly any silicone, Automatic builds the stacked outlines instead and **Exact offset** refuses.
+  The **prism** says in a note about how much silicone the stacked outlines would take when that is
+  much less, as on a corner sweep.
+  **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
+  more of the run's 256 host calls and is checked against them, refusing with the fix if too few
+  would remain). **Smooth the stacked layer** on Stacked outlines does the same lofting; it samples
+  the slab sections at equal angles in short runs of up to four sections round the part's middle for
+  convex loops, and **for concave loops always** (over 3% under the convex hull) round one middle
+  that lies inside them all, else each loop's own centroid, or at equal arc length round its
+  perimeter when the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned
+  to the one below, every vertex and chord is checked against the raw slab loop, and the ring is
+  lightly smoothed while those checks pass; when an outline is too slender or notched to sample
+  without cutting into the layer, or the shape changes too sharply between slabs, it falls back to
+  the steps with a note (the fallback keeps the loft-padded slabs, so it is at least as thick as a
+  straight stacked layer).
+- **A mesh** (an STL, OBJ or 3MF inserted in the design) can be the part, within the limits of the
+  casting mold's: the mold is cut with a copy made into a solid, and the mesh stays as it is. It has
+  no faces to pick for support or inserts: for those run Convert Mesh first.
 - **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
   curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
-  under the mold wall). A **backing insert** stays with the cured silicone: flat faces take the real
-  outline of the face on the part mesh (not its bounding rectangle), so the insert never reaches into
-  a neighbouring cavity or the silicone around it; curved faces use a conformal insert that follows
+  under the mold wall). Thicker silicone over a side face can reach into the wall where a registration
+  key would sit: that key is left out, and a note names the offset that keeps it (2.1 mm with the
+  default mold wall and keys). Over a free-form face the note only says that the key has no material
+  there, and a key that would not have been placed anyway gets no such note. A **backing insert**
+  stays with the cured silicone: flat faces take the real outline of the face on the part mesh (not
+  its bounding rectangle), so the insert never reaches into a neighbouring cavity or the silicone
+  around it; curved faces use a conformal insert that follows
   the face (a finite backing behind the real cavity for more silicone, or the filled cavity out to
   the wall for less). Mixed flat and curved faces work in one run.
 - **Support insert style**: **Block** (default) is the monolithic insert through the mold wall on a
@@ -385,12 +434,39 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   conformal backing on curved faces. A plate must leave mold wall behind it; a depth that does not
   fit is refused with the largest depth that does.
 - **Reinforcement footprint**: **Tight** (default) makes the insert follow the real outline of the
-  supported face on the part (for example a symbol-shaped face). **Plate** makes a rectangular
-  insert whose face is the bounding rectangle around the supported face. On the stacked outline
-  method the silicone over each supported flat face is flattened to the requested support thickness,
+  supported face on the part (for example a symbol-shaped face). **Rectangular** makes a rectangular
+  insert whose face is the bounding rectangle around the supported face. On stacked outlines, stepped
+  or lofted, the silicone over each supported flat face is flattened to the requested support thickness,
   so the insert is a clean prism in full contact with the silicone instead of a stair-notched plate;
-  it stays outside the silicone boundary and trimmed against the mold. Curved faces always follow
-  the face tightly.
+  it stays outside the silicone boundary and trimmed against the mold. Where a boss or wall rises
+  from the face, the layer within the silicone thickness of it is left as grown, so the silicone over
+  and round it stays whole; there the insert keeps its nominal overall depth but is thinner along
+  that protected band, by as much as the grown layer sits above the nominal support plane: a 1.5 mm
+  plate is about 0.5 mm thick round a 1 mm boss. What rises can be too detailed to work that band out
+  in one run: the face is then refused, with what to change.
+  A face is refused when that silicone leaves too little mold behind it to cut an insert from (less
+  than 15 % of the plate) or a pour hole leaves none: turn **Backing insert** off, use the **Block**
+  style where a boss is in the way, or pick another face. Inserts are cut in the order the faces are
+  picked: when one takes the place of a later one, leave that later face out; picking it first also
+  works if enough mold is then left behind the other. On the **open top** an insert needs thinner
+  silicone over the face (a negative offset), as the opening starts one full layer past it. A flat
+  face on the **exposed side** takes none, with a floor or without: there is no silicone over it for
+  an insert to back.
+  Curved faces always follow the face tightly. With **Backing insert** off, the footprint is where
+  the extra silicone goes: **Tight** thickens (or thins) it over the face itself; **Rectangular**
+  also fills the bounding rectangle round the face out to the same height, on the exact offset,
+  stacked outline and smooth layers. It only adds silicone, so the layer over a boss that rises
+  inside the rectangle never gets thinner. It needs a flat face and an offset above 0.05 mm (at 0 the
+  reply says nothing changed; a negative offset, or curved faces alone, is refused). Where the part
+  drops away beside the face by more than the layer, rigid mold reaches under the rectangle's edge,
+  and the reply says so. A second note tells where some of that mold looks thinner than 3 mm, which
+  may not print or may snap; the look is a coarse one, so take it as a hint. Before anything is
+  built, the run is refused where the rectangle would leave under 3 mm of mold round it, would
+  thicken the silicone over another flat supported face lower down, or where the picked face lies on
+  the exposed side, which has no silicone. A rectangle can also cut mold loose inside the silicone:
+  in a pocket, or together with a parting, an exposed side or a second rectangle. That shows only in
+  the finished pieces, so they are checked as they are cut, and the run is refused and undone when
+  one is loose. Use **Tight** there. A door that comes out in separate pieces gets a note.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
   port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**
@@ -431,18 +507,43 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   pour side being both exposed and open is refused with the fix. **Automatic ports at inserts**:
   *pass through* cuts the spout or vent through an insert in line with it, *move clear* shifts the
   automatic ones to high points off the square-cut inserts' footprints (a curved conformal insert is
-  cut after the ports, so a port in line passes through it).
+  cut after the ports, so a port in line passes through it). With a **floor over the pour side** the
+  part's own face is up against the floor, so the automatic pour hole and vents go through the floor
+  into the silicone beside the part. At least 25% of the pour hole has to open into silicone there;
+  when no place found gives that much, the run is refused with what to change. Where the part cuts the
+  silicone into separate pieces (a cup poured through a floor over its rim, a pocket in the exposed
+  face), that pour hole goes to the piece round the part; where no place there takes 25% of it, to one
+  where 25% opens into silicone in all, across the rim or inside it. The automatic vents go to the
+  piece the pour hole opens into: for an automatic hole the one round the part if 25% of the hole, or
+  half of what opens at all, is there, and else, as for a picked one, the piece under the hole's
+  middle. Where the pieces can be told apart, the reply names every piece left without a pour hole or a
+  vent, with its volume, and says how to fill it, unless it is in a closed hollow of the part, which no
+  hole reaches; where they cannot, it says to check each piece. The way it gives can be to leave the
+  floor off, and where only the floor holds a part of the mold inside the part, the reply says that it
+  then stands loose and has to be held in place for the pour. While the silicone is in one piece, the
+  places beside the part are looked for on a grid of 20 by 20 cells over it, which can miss a rim or
+  rib thinner than a cell (5 mm on a 100 mm part): the run is then refused, or makes fewer vents or
+  none and says so. Pick the pour point and the vents yourself there.
 - **Manual ports**: in the tool, pick sketch points or face points for the pour spout and vents to
   replace the automatic placement (manual vents replace automatic vents, manual pour replaces the
   automatic spout); holes go down to the part (leaving a margin above it) or through the mold's
-  material plus 1 mm.
+  material plus 1 mm. A point whose hole through the mold would miss the mold is refused. With a floor
+  over the pour side they start just below the exposed face instead, so a point over the part is
+  refused: pick one on the silicone beside it. A pour hole picked where less than 25% of it opens into
+  silicone is made, with a note that it fills slowly. Picked holes that would run into each other are
+  refused. The automatic pour hole keeps its funnel clear of picked vents (11.5 mm between centres at
+  the default diameters); a run where they leave it no place is refused.
 - **Pour & Vents** (the `mold-ports` entry, also on the Mold tab): a stand-alone tool to cut pour holes
   (with a funnel) and air vents after the mold exists, along any world side, at picked sketch or face
   points, through any bodies picked (mold pieces, silicone, ...), either down to a picked part with a
   margin or through the picked bodies plus 1 mm. It shares the same hole cutter as the silicone mold.
-- The outline method makes a stepped layer (20 slabs from the part's mesh, so at most 16,384
-  triangles) and takes 30 to 60 seconds on a part like a corner sweep; the offset is smooth but
-  refuses a part made from a mesh. Curved supported faces use the exact offset (thickening or
+- The outline method works from the part's mesh, so at most 16,384 triangles, and takes 30 to 60
+  seconds on a part like a corner sweep. The offset seldom takes a part made from a mesh, and is
+  refused for a mesh that has more than 100 faces as a solid. SolidCraft's offset can also fail on a
+  thin-walled part, which ends the run with "the body built is not a manifold solid": the 40 x 30 x
+  12 mm lid with 2 mm walls in `tests/lid.sc` fails at the default 5 mm layer. Automatic builds that
+  lid from stacked outlines; with Exact offset picked, set a 3 or 4 mm layer (both work on it).
+  Curved supported faces use the exact offset (thickening or
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
   Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
 
@@ -465,11 +566,12 @@ without force.
   every part of its pocket clear of all the silicone it passes, so it can sit off-centre
   where that is what lets a tapered or rounded shape release (for example near the wide base of
   a wedge or sweep corner); the halves are joined with registration keys and bolt ears along the
-  seam, and the reply gives the split plane. **Automatic** tries Tight, falls back to
+  seam, and the reply gives the split plane. A split that would leave loose pieces beside the two
+  halves is refused. **Automatic** tries Tight, falls back to
   Silhouette, and escalates to Split when the silhouette would be too loose (its narrowest slice
   fills less than 90% of its outline). A Silhouette cradle checks its seat too: if the bottom
   contact patch is under 15% of the outline or the centre of mass sits outside it (a rounded or
-  narrow base), the reply sets `stable_seat: false` and notes that the silicone can rock; Split
+  narrow base, or separate feet that are all to one side), the reply sets `stable_seat: false` and notes that the silicone can rock; Split
   gives a form-fit pocket that follows the bottom.
 - **Pour side** is any of the six world sides, like the silicone mold: the floor is on the
   opposite side and the rim is open at the pour side. The shell never places or cuts pour holes
@@ -478,7 +580,7 @@ without force.
   turning the assembly for any other side.
 - **Shell**: **clearance** 0.3 mm (0.1 to 1), **wall** 3 mm (2 to 6), **base thickness** 3 mm,
   **foot flange** 4 mm wider than the base (0 to 20), two opposing 8 mm **finger notches** in the
-  rim, and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
+  rim, at its middle or the nearest place where they go straight through the wall and meet no pad (`finger_notches` in the reply counts those that were cut), and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
   120 mm up; on/off override). The fit follows the silicone's real outer shape with stacked ring
   slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
   The pocket uses a fine grid tied to the clearance (half the clearance or 0.25 mm,
@@ -706,8 +808,8 @@ tab (or **Plugins › MoldCraft**).
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
 `solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
-`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.shell-mold` and
-`solidcraft-mold.mold-base`; their fields are in `plugin.json`.
+`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.shell-mold`,
+`solidcraft-mold.mold-base` and `solidcraft-mold.check-part`; their fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
 sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
@@ -750,7 +852,8 @@ with the settings and the numbers to expect.
   sprue, gates or risers, and does not check the core's strength.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
-- Only the casting mold makes a mesh into a solid. For the other tools, run Convert Mesh first.
+- Only the casting mold and the silicone mold make a mesh into a solid. For the other tools, run
+  Convert Mesh first.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
   thin features can be missed.
 - Slides have an angle pin hole and a heel, but no wear plates or gib rails; lifters sit in a

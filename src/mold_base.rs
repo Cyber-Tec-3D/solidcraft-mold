@@ -480,7 +480,7 @@ impl Tables {
             if !text.is_empty() {
                 return Ok(text.to_string());
             }
-            host::count_call();
+            host::count_setting();
             let json = user_storage::get(key)?;
             Ok(json.and_then(|j| serde_json::from_str::<String>(&j).ok()).unwrap_or_default())
         };
@@ -493,7 +493,7 @@ impl Tables {
             if keep && text.is_empty() {
                 continue;
             }
-            host::count_call();
+            host::count_setting();
             if keep {
                 user_storage::set(key, &json!(text).to_string())?;
             } else {
@@ -838,7 +838,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "screws": k.screws.count(),
         "sizes_mm": k.sizes().map(|x| (x.0.to_string(), json!(s.get(x.0)))).collect::<Map<_, _>>(),
         "volumes_mm3": bodies,
-        "host_calls": host::calls(),
+        "host_calls": host::spent(),
         "notes": notes,
     }))
 }

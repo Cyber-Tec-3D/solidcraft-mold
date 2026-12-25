@@ -26,6 +26,8 @@
 
 use crate::base;
 use crate::casting::{self, flag, num, positive};
+use crate::check::{self, Asked, Check, Kind, Own, Undercuts};
+use crate::look;
 use crate::craft::plugin::types::PluginError;
 use crate::features;
 use crate::core_block;
@@ -43,6 +45,7 @@ use crate::slots::Slot;
 use crate::survey::{self, Survey};
 use crate::two_blocks;
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::f64::consts::PI;
 
 const GRID: usize = 32;
@@ -64,6 +67,8 @@ const POCKET: f64 = 2.5;
 /// The gate's land: how long its thin part is.
 const LAND: f64 = 1.5;
 const HOST_CALLS: usize = 256;
+/// The calls still to come once the reply is written.
+const AFTER_ALL: usize = 3;
 /// Calls kept back for the end of a run: selecting the result and framing it (2), the checks for
 /// loose pieces after the split and the side actions (a measure each, and a join or removal for
 /// what they find: up to 4), and slack.
@@ -154,6 +159,8 @@ pub struct Options {
     /// The press chosen from the list or typed in (#12), to check the mold against.
     pub press_check: Option<press::Press>,
     pub draft: f64,
+    /// Ask Moldability about the part (#16).
+    pub check_first: bool,
     pub show_draft: bool,
     pub hide_part: bool,
     pub lay_out: bool,
@@ -401,6 +408,7 @@ impl Options {
             press_clamp: num(p, "press_clamp", 0.0).max(0.0),
             press_check: press::read(p)?,
             draft: num(p, "draft_angle", 1.0).clamp(0.0, 30.0),
+            check_first: flag(p, "check_first", true),
             show_draft: flag(p, "show_draft", false),
             hide_part: flag(p, "hide_part", true),
             lay_out: flag(p, "lay_out", false),
@@ -799,6 +807,76 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 outlines[s.part].height_at(uc + (r + 1.0) * angle.cos(), vc + (r + 1.0) * angle.sin())
             }
         });
+    }
+    // Moldability is asked about each part once, with a flat plane: the mold's own, or the widest
+    // section for one that follows the outline.
+    let asked: Vec<(String, f64)> = prepared
+        .iter()
+        .enumerate()
+        .map(|(p, x)| {
+            let own = slots.iter().position(|s| s.part == p).filter(|_| o.flat.is_some()).map(|k| heights[k]);
+            let h = own.unwrap_or_else(|| parts[p].survey.widest(casting::HEIGHTS));
+            // Insert molding leaves the shrink allowance out.
+            let shrink = if insert.is_some() { 0.0 } else { o.shrink };
+            (x.part.clone(), check::on_part(h, parts[p].pb.min[2], parts[p].pb.max[2], shrink))
+        })
+        .collect();
+    let own = match () {
+        _ if insert.is_some() => Own::WithInsert,
+        _ if o.flat.is_none() => Own::FollowsOutline,
+        _ => Own::AsAsked,
+    };
+    // The parting each part really gets; its mesh here has the insert in it.
+    let (lines, flat): (Vec<Outline>, Vec<f64>) = (outlines.clone(), (0..np).map(|p| slots.iter().position(|s| s.part == p).map_or(0.0, |k| heights[k])).collect());
+    let grown = (f, if insert.is_some() { 0.0 } else { o.shrink });
+    // The inserts, once they are cut, and where the parts are in them: which points of a part's cavity lie in one. (In the part's first
+    // cavity: the others are split the same way.) With what the run has over after all else.
+    type Made = ([String; 2], Vec<Slot>, Option<(Bounds, f64)>);
+    let inserts: RefCell<Option<Made>> = RefCell::default();
+    let cut = |p: usize, top: bool, points: &[[f64; 3]]| -> Option<Vec<bool>> {
+        let made = inserts.borrow();
+        let (names, slots, laid) = made.as_ref()?;
+        let s = slots.iter().find(|s| s.part == p)?;
+        if host::spent() + 1 + AFTER_ALL > HOST_CALLS {
+            return None;
+        }
+        let points: Vec<[f64; 3]> = points
+            .iter()
+            .map(|x| {
+                let (u, v) = s.to_mold(x[0], x[1]);
+                let at = [u, v, x[2] + s.dw];
+                let [u, v, w] = laid.as_ref().filter(|_| top).map_or(at, |(blk, pivot)| features::laid_out(at, blk, *pivot));
+                f.world(u, v, w)
+            })
+            .collect();
+        let reply = run("inspect.classify_points", json!({"body": names[!top as usize], "points": points})).ok()?;
+        Some(reply["results"].as_array()?.iter().map(|x| x["class"] == "inside").collect())
+    };
+    let look = |p: usize, at: &[Option<[f64; 3]>], taken: &check::Taken| {
+        let (local, pb) = (&parts[p].local, &parts[p].pb);
+        let taken = |u: f64, v: f64, gap: look::Gap| taken(p, u, v, gap);
+        // (With a parting that follows the outline, twice for a part.)
+        let looks = np * if lines.is_empty() { 1 } else { 2 };
+        let plane = |h: f64| check::look_flat(local, pb, h, grown, looks, at, &taken);
+        match lines.get(p) {
+            Some(line) => {
+                let at: Vec<_> = at.iter().map(|&x| check::on_cavity(x, f, pb, grown.1)).collect();
+                let close = look::Closeness::following(line.span(), host::meshed_within()).one_of(looks);
+                let own = look::look(local, pb, line, close, &at, &taken, &|top, points| cut(p, top, points));
+                Undercuts::seen(&own, || plane(parts[p].survey.widest(casting::HEIGHTS)))
+            }
+            None => {
+                let own = plane(flat[p]);
+                Undercuts::seen(&own, || own.clone())
+            }
+        }
+    };
+    let mut first = Check::new(o.check_first, Asked { parts: asked, frame: f, kind: Kind::Injection { slides: o.side_actions, lifters: o.lifters.is_some() }, own, draft: Some(o.draft) }, look);
+    // Before the mold if the estimate leaves the calls for it, else at the end with what is left: it
+    // takes none from the parting's rays or the side actions, so the mold is the same without it.
+    let sliders = if slider_budget > 0 { slider_budget * per_slide + 3 } else { 0 };
+    if base_calls + RESERVE + 3 * rays * np + 3 + sliders + first.calls() <= HOST_CALLS {
+        first.run(0.12, 0)?;
     }
     let base_height = heights[0];
     for (s, h) in slots.iter_mut().zip(&heights) {
@@ -1206,6 +1284,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     let mut channels: Vec<(f64, f64)> = cooling_lines.iter().map(|&v| (v, 0.0)).collect();
     let mut sliders: Vec<Value> = Vec::new();
+    // What the slides take, and the locked columns that lifters free, for the check.
+    let (mut slid, mut lifted): (Vec<Box3>, Vec<Locked>) = Default::default();
     if slider_budget > 0 && !locked.is_empty() {
         step(0.9, "Making the side actions")?;
         let keys = (key_at.as_slice(), o.keys.map(|(d, c)| d / 2.0 + c + 1.0).unwrap_or(0.0));
@@ -1242,6 +1322,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         // side action it touches; one touching none is refused.
         let moving: Vec<&str> = sliders.iter().filter_map(|x| x["body"].as_str()).collect();
         loose_into(&[&cavity, &core], &moving)?;
+        // (Grown by what is cut loose beside a slide and joined to it.)
+        slid = taken.iter().map(|(min, max)| (min.map(|x| x - 0.3), max.map(|x| x + 0.3))).collect();
+        lifted = freed.iter().map(|&i| locked[i]).collect();
         // What the slides and lifters free, off the list.
         locked = told(locked).into_iter().enumerate().filter(|(i, _)| !freed.contains(i)).map(|(_, x)| x).collect();
         locked.extend(missed);
@@ -1419,6 +1502,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             finish_base(o, p, fed.sprue, &rods, &bolt_at, cooled, &pockets, &mut notes)?
         }
     };
+    first.last(0.98, AFTER_ALL)?;
     step(1.0, "Done")?;
     let mut made: Vec<&str> = vec![cavity.as_str(), core.as_str()];
     if let Some(p) = &plates {
@@ -1523,7 +1607,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             json!({"kind": "follows the outline", "from": r(lo), "to": r(hi), "along": f.axis_name(), "rays": outlines[0].sections.len()})
         }
     };
-    Ok(json!({
+    let mut reply = json!({
         "summary": format!(
             "Made {cavity} and {core} for {}, {n} cavit{}, a {} x {} x {} mm block, opening along {}.{}",
             names.join(", "), if n == 1 { "y" } else { "ies" }, r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2]), f.axis_name(),
@@ -1561,7 +1645,27 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "draft": draft_reply,
         "undercuts": undercut_reply,
         "notes": notes,
-    }))
+    });
+    // (Laid out for printing, the cavity insert is no longer where it was cut.)
+    inserts.replace(Some(([cavity.clone(), core.clone()], slots.clone(), o.lay_out.then_some((blk, pivot)))));
+    // Those that no slide takes: a lifter does.
+    lifted.retain(|&(k, x, w0, w1)| {
+        let s = &slots[k];
+        let (u, v) = parts[s.part].survey.grid.column(x.column);
+        !layout::covered(&slid, s.to_mold(u, v), w0 + s.dw, w1 + s.dw)
+    });
+    first.tell(&mut reply, &|p, u, v, (w0, w1)| {
+        slots.iter().enumerate().filter(|(_, s)| s.part == p).all(|(k, s)| {
+            let grid = &parts[p].survey.grid;
+            let beside = |x: &Locked| {
+                let (uc, vc) = grid.column(x.1.column);
+                x.0 == k && (u - uc).abs() <= grid.bounds.size(0) / grid.n as f64 && (v - vc).abs() <= grid.bounds.size(1) / grid.n as f64 && x.2 < w1 && w0 < x.3
+            };
+            layout::covered(&slid, s.to_mold(u, v), w0 + s.dw, w1 + s.dw) || lifted.iter().any(beside)
+        })
+    });
+    reply["host_calls"] = json!(host::calls());
+    Ok(reply)
 }
 
 /// The plate above the inserts that the sprue runs on through, and how thick it is: the mold
@@ -2158,7 +2262,7 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                     continue;
                 }
                 // (The feet so far may have used up what was set aside for the last ones.)
-                let left = HOST_CALLS.saturating_sub(host::calls() + m.after);
+                let left = HOST_CALLS.saturating_sub(host::spent() + m.after);
                 if made >= budget || footed && left < SLIDE_CALLS {
                     notes.push(format!("no side action for the undercut near {near:?}: a run has no steps left for more"));
                     continue;
