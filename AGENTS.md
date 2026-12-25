@@ -35,6 +35,9 @@ No host calls, unit tested natively:
   screw places for inserts in a press frame (`make` cuts them).
 - `src/core_block.rs` (`plan`, `screw_places`): the changeable core's block, flange, pocket and
   screws (`make` cuts them and the variants' blocks).
+- `src/vacuum.rs` (`surface`, `vent_places`, `webbing`, `draft`, `fits_bed`): the vacuum form's
+  height map of the forming surface, its vents, webbing places, draft check and bed check (`make`
+  builds the plug or mold and drills the vents).
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification, and the projected-prism outlines for the pour box, with `close_gaps`
   and `outer_only`).
@@ -68,7 +71,7 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's and silicone mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,
-    `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold),
+    `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold), `src/vacuum.rs` (the vacuum form),
     `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
@@ -109,7 +112,8 @@ python3 tools/check_pipe_spool_set.py                  # the sand casting set: v
 ```
 
 `scripts/test.sh` runs `solidcraft-cli plugin test --require-cases` on every case in `tests/`,
-in batches (the CLI takes at most 256 cases from one package). It runs them inside SolidCraft's real plugin sandbox, on the test
+in batches (the CLI takes at most 256 cases from one package); `scripts/test.sh CLI 200 K/4` runs
+only batch K of 4, as CI does in four jobs side by side. It runs them inside SolidCraft's real plugin sandbox, on the test
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open. `tools/slide_check.py` opens a kept injection mold in steps

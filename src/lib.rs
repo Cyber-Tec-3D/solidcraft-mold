@@ -60,6 +60,7 @@ mod slots;
 mod support_shell;
 mod survey;
 mod two_blocks;
+mod vacuum;
 
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;
@@ -80,6 +81,7 @@ impl Guest for Plugin {
             "mold-ports" => Ok(ports::make_manual(&ports::ManualOptions::read(&params)?)?.to_string()),
             "support-shell" => Ok(support_shell::make(&support_shell::Options::read(&params)?)?.to_string()),
             "blow-mold" => Ok(blow::make(&blow::Options::read(&params)?)?.to_string()),
+            "vacuum-form" => Ok(vacuum::make(&vacuum::Options::read(&params)?)?.to_string()),
             "sand-frames" => Ok(flask::make(&flask::Options::read(&params)?)?.to_string()),
             "sand-core" => Ok(sandcore::make(&sandcore::Options::read(&params)?)?.to_string()),
             "shell-mold" => Ok(shell::make(&shell::Options::read(&params)?)?.to_string()),
@@ -107,7 +109,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 12);
+        assert_eq!(entries.len(), 13);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -126,6 +128,7 @@ mod tests {
                 "mold-ports" => format!("{:?}", ports::ManualOptions::read(p)),
                 "support-shell" => format!("{:?}", support_shell::Options::read(p)),
                 "blow-mold" => format!("{:?}", blow::Options::read(p)),
+                "vacuum-form" => format!("{:?}", vacuum::Options::read(p)),
                 "sand-frames" => format!("{:?}", flask::Options::read(p)),
                 "sand-core" => format!("{:?}", sandcore::Options::read(p)),
                 "shell-mold" => format!("{:?}", shell::Options::read(p)),
