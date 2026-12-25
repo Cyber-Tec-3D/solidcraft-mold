@@ -11,10 +11,47 @@ use std::cell::{Cell, RefCell};
 thread_local! {
     /// Host commands called so far this run, against the 256 a run may make.
     static CALLS: Cell<usize> = const { Cell::new(0) };
-    /// Those of them that asked where a part's component stands (none for a part at the top).
+    /// Times this run read or wrote the plugin's own settings, which SolidCraft counts as well.
+    static SETTINGS: Cell<usize> = const { Cell::new(0) };
+    /// Those of [`CALLS`] that asked where a part's component stands (none for a part at the top).
     static PLACING: Cell<usize> = const { Cell::new(0) };
     /// What a run that set a limit says instead of making one call too many ([`limit_calls`]).
     static LIMIT: RefCell<Option<PluginError>> = const { RefCell::new(None) };
+    /// The coarsest mesh [`part_mesh`] asked for in this run, mm.
+    static SAG: Cell<f64> = const { Cell::new(0.0) };
+    /// What [`part_mesh`] read in this run, by body.
+    static READ: RefCell<Vec<(String, Detail)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// How detailed a body is, as SolidCraft measured and meshed it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Detail {
+    pub faces: u64,
+    pub area_mm2: f64,
+    pub triangles: u64,
+    /// The fineness of that mesh, mm.
+    pub tolerance: f64,
+    /// A mesh body, not a solid.
+    pub mesh: bool,
+}
+
+impl Detail {
+    /// From a reply of `inspect.measure` for one body, with a mesh still to come.
+    pub fn measured(reply: &Value) -> Detail {
+        let b = &reply["bodies"][0];
+        Detail {
+            faces: b["faces"].as_u64().unwrap_or(0),
+            area_mm2: b["area_mm2"].as_f64().unwrap_or(f64::INFINITY),
+            triangles: 0,
+            tolerance: 0.0,
+            mesh: b["measured_by"] == "mesh",
+        }
+    }
+}
+
+/// The bodies [`part_mesh`] has read in this run.
+pub fn details() -> Vec<(String, Detail)> {
+    READ.with(|r| r.borrow().clone())
 }
 
 /// The most host calls a run may make.
@@ -23,8 +60,11 @@ pub const MAX_CALLS: usize = 256;
 /// Starts the count of a run.
 pub fn start_run() {
     CALLS.with(|c| c.set(0));
+    SETTINGS.with(|c| c.set(0));
     PLACING.with(|c| c.set(0));
     LIMIT.with(|l| l.replace(None));
+    SAG.with(|c| c.set(0.0));
+    READ.with(|r| r.borrow_mut().clear());
 }
 
 /// From here on the run ends with `refusal` instead of making a call past [`MAX_CALLS`], where
@@ -42,7 +82,12 @@ fn count_call() -> Result<(), PluginError> {
     Ok(())
 }
 
-/// How many host commands this run has made.
+/// How far this run's meshes can be off their parts' curved faces, mm.
+pub fn meshed_within() -> f64 {
+    SAG.with(Cell::get)
+}
+
+/// How many host commands and progress steps this run has made.
 pub fn calls() -> usize {
     CALLS.with(Cell::get)
 }
@@ -51,6 +96,16 @@ pub fn calls() -> usize {
 /// to add for parts in components.
 pub fn placing_calls() -> usize {
     PLACING.with(Cell::get)
+}
+
+/// Counts reading or writing the plugin's own settings.
+pub fn count_setting() {
+    SETTINGS.with(|c| c.set(c.get() + 1));
+}
+
+/// All that SolidCraft counts against the 256 a run may make: [`calls`], and the settings.
+pub fn spent() -> usize {
+    calls() + SETTINGS.with(Cell::get)
 }
 
 pub fn run(command: &str, args: Value) -> Result<Value, PluginError> {
@@ -239,7 +294,8 @@ pub fn mesh_sag(size: f64) -> f64 {
 /// faces the part has, to stay under the transfer limit (16384 triangles).
 pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, PluginError> {
     let measured = run("inspect.measure", json!({"bodies": [part], "summary": true}))?;
-    let faces = measured["bodies"][0]["faces"].as_u64().unwrap_or(0);
+    let detail = Detail::measured(&measured);
+    let faces = detail.faces;
     // SolidCraft hands a plugin at most 16,384 triangles of a body and a body has at least one per
     // face, so a bigger one can only fail, and failing ends the run: refuse it here, before any edit.
     if faces > MESH_LIMIT {
@@ -255,8 +311,10 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
         251..=800 => 0.3,
         _ => COARSEST,
     }) * coarser(size);
+    SAG.with(|c| c.set(c.get().max(tolerance)));
     let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;
     let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;
+    READ.with(|r| r.borrow_mut().push((part.to_string(), Detail { triangles: mesh.triangles.len() as u64, tolerance, ..detail })));
     match m["component"].as_u64() {
         Some(0) => {}
         Some(component) => mesh.place(&placement(component)?),

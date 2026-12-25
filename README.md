@@ -23,11 +23,44 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of the
   make it in.
 - **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
   pour in.
+- **Check the part first**: whether the part can be molded at all, with the free Moldability plugin.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
 Every tool previews as you change its settings, makes ordinary SolidCraft bodies in one undo
 step, and never changes the part itself (it's copied, and hidden if you like).
+
+## Check the part first
+
+MoldCraft builds the mold; [Moldability](https://github.com/mkinney/solidcraft-moldability), another free
+plugin, checks whether the part can be molded, and why not: walls too thin or too thick, no draft,
+undercuts, sharp corners, ribs and bosses. **It is optional.** Without it every tool works as it always did, and this
+button only says where to get it.
+
+- **The button** changes nothing in the design. It lists the findings in plain words, worst first (will fail, costly, note), each
+  with where it is and what to do, and the draft angles it asked for.
+- **In the tools** (casting, injection, silicone and shell mold) the same check, with the tool's own part, opening
+  direction and parting, puts the findings first in the notes. No finding stops the mold, and the
+  mold is the same with and without it. Turn it off with **Check the part first** in the tool.
+- **The first time**, install Moldability and allow its memory request, then give **Moldability's folder** in the button's dialog:
+  SolidCraft does not tell MoldCraft where plugins are installed. Run it with the folder empty to see the usual
+  places. The tools check too from then on. After an update of MoldCraft, use the button once more; it still knows the folder.
+- **Undercuts**: Moldability sees the bare part and a flat parting. Where your mold differs (an insert, a filled hollow, a
+  parting that follows the outline) or its side actions free it, the finding is told as a note or as costly, with the reason.
+- **Very detailed parts are not checked**, such as a plate with 81 holes: Moldability could use up all the work SolidCraft
+  allows it, and that would end the mold's run too. The mold is made, and one line says so. Check a simpler copy instead,
+  for example with only a few of the holes.
+- **If a run ends with "command plugin.run failed"**, run the tool again: it makes the mold and says in its notes what
+  happened. Either Moldability's folder has moved (give it again in the button's dialog), or Moldability itself failed on
+  this part (the message then goes on with "Moldability:"): the folder stays, and that part is not asked about again.
+- It needs Moldability 0.3.8 or newer. An older one, or one that is turned off or not approved, gets one line that says what to do.
+- It reads the part's shape from SolidCraft's mesh, so it can miss what Moldability's own full check finds,
+  and it refuses parts in moved components. No finding is not a promise.
+
+**Why MoldCraft asks to "run plugins":** to ask Moldability, and for nothing else. The permission is
+broader than that (SolidCraft has none for a single plugin), so it is fair to know: MoldCraft looks up only Moldability and calls only its
+check, which can't change the design. Leave the permission off and everything but this button works.
+[What is asked and what comes back](docs/moldability.md).
 
 ## Casting mold
 
@@ -724,8 +757,8 @@ tab (or **Plugins › MoldCraft**).
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
 `solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
-`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core` and `solidcraft-mold.shell-mold`; their
-fields are in `plugin.json`.
+`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.shell-mold` and
+`solidcraft-mold.check-part`; their fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
 sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
