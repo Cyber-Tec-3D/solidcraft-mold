@@ -336,38 +336,50 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   so in a note), while
   steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
   are filled), which works on any part; **smooth /
-  loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host
-  calls than a step layer: 128 against 133 at standard density on the 30 x 20 x 10 block, 180
-  against 193 at high density), refusing before editing when the slab outlines cannot be lofted
-  within tolerance (several loops at one height, an outline too slender or notched to sample
-  without cutting into the layer, or a change too sharp between slabs; use Stacked outlines for
-  steps there); or the **simplified prism**: one extruded shadow of the part, grown by the layer
-  thickness, built from a handful of host calls (37 against 133 for the stacked outlines on that
-  block). The prism traces its shadow on a grid up to about twice as fine as the slabs (half the
-  slab cell, at least 0.25 mm, same grid-cell limit), keeping its contour close to the requested
-  thickness, and keeps the layer at the part's widest silhouette and uses more silicone where
-  the part narrows or is hollow (it takes no picked support or insert faces).
+  loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host calls
+  than a step layer: 124 against 133 at standard density on the 30 x 20 x 10 block, 176 against 193
+  at high density). Where the outline splits or joins (legs under a body), each loop is lofted by
+  itself, with a step at that height. It refuses before editing when the outlines cannot be lofted
+  within tolerance (one too slender or notched to sample without cutting into the layer, or a change
+  too sharp between slabs; use Stacked outlines for steps there); or the **simplified prism**: one
+  extruded shadow of the part, grown by the layer thickness, built from a handful of host calls (37
+  against 133 for the stacked outlines on that block). The prism traces its shadow on a grid up to
+  about twice as fine as the slabs (half the slab cell, at least 0.25 mm, same grid-cell limit),
+  keeping its contour close to the requested thickness, and keeps the layer at the part's widest
+  silhouette and uses more silicone where the part narrows or is hollow (it takes no picked support
+  or insert faces).
   **One connected solid per body**: a body holding several separate solids is refused with a
   message to join them or split the body and make one mold for each.
-  Measured `inspect.clearance` part-to-mold minima on the block, fin, cone, wedge, cup, comb and
-  sweep corner fixtures stay at or above the requested layer with no overlaps; outline-derived
-  smooth layers can still sit up to about one grid cell under in spots, including plain shoulders
-  and steps as well as curved walls (for example 3.79 mm on the top rim of a Ø38 x 11 mm flange on
-  a Ø20 shaft with 4 mm asked; tracked in issue #39).
-  **Automatic** uses the offset unless the part has faces from a mesh, a hollow curve tighter than
-  the layer, or more than 100 faces (where the kernel's round offset gets slow or refuses), and then
-  uses the stacked outlines. **Stacked slabs density** is **standard** (20 slabs) or **high** (32
-  slabs, finer steps; it costs more of the run's 256 host calls and is checked against them, refusing
-  with the fix if too few would remain). **Smooth the stacked layer** on Stacked outlines does the
-  same lofting; it samples the slab sections at equal angles in short runs of up to four sections
-  round the part's middle for convex loops, and **for concave loops always** (over 3% under the
-  convex hull) round each loop's own centroid, or at equal arc length round its perimeter when
-  the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned to the one
-  below, every vertex and chord is checked against the raw slab loop, and the ring is lightly
-  smoothed while those checks pass; when a slab has several loops, an outline is too slender or
-  notched to sample without cutting into the layer, or the shape changes too sharply between
-  slabs, it falls back to the steps with a note (the fallback keeps the loft-padded slabs, so it
-  is at least as thick as a straight stacked layer).
+  A loft's sections stand where two slabs meet and go round both, so the layer keeps its thickness
+  between them too, at shoulders and steps as well as on curved walls. `tools/layer_check.py`
+  measures the gap from the part to the mold (`inspect.clearance`) on the block, cone, wedge, comb,
+  fin, sweep corner, flange, figure, pawn, lid and two-leg cases: none is under the thickness asked.
+  **Automatic** uses the offset where SolidCraft can make it, and otherwise the stacked outlines:
+  for a mesh, a part with free-form faces or more than 100 faces (where the offset gets slow or
+  refuses), a hole or a slot's round end whose radius is not over the layer (straight or tapered), a closed hollow narrower than
+  twice the layer, and a round post exactly twice the layer from a wall or another post.
+  **What the offset still can't do** (SolidCraft 0.68.0): a very shallow notch (0.08 mm deep in a
+  hole's rim) or openings about as small as the layer (6 x 4 mm windows with an 8 mm layer) can end
+  the run with SolidCraft's own message, and a few parts keep it busy for minutes; a plugin can't
+  catch either. Pick Stacked outlines there. Where an offset comes out wrong without a message, with
+  hardly any silicone, Automatic builds the stacked outlines instead and **Exact offset** refuses.
+  The **prism** says in a note about how much silicone the stacked outlines would take when that is
+  much less, as on a corner sweep.
+  **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
+  more of the run's 256 host calls and is checked against them, refusing with the fix if too few
+  would remain). **Smooth the stacked layer** on Stacked outlines does the same lofting; it samples
+  the slab sections at equal angles in short runs of up to four sections round the part's middle for
+  convex loops, and **for concave loops always** (over 3% under the convex hull) round one middle
+  that lies inside them all, else each loop's own centroid, or at equal arc length round its
+  perimeter when the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned
+  to the one below, every vertex and chord is checked against the raw slab loop, and the ring is
+  lightly smoothed while those checks pass; when an outline is too slender or notched to sample
+  without cutting into the layer, or the shape changes too sharply between slabs, it falls back to
+  the steps with a note (the fallback keeps the loft-padded slabs, so it is at least as thick as a
+  straight stacked layer).
+- **A mesh** (an STL, OBJ or 3MF inserted in the design) can be the part, within the limits of the
+  casting mold's: the mold is cut with a copy made into a solid, and the mesh stays as it is. It has
+  no faces to pick for support or inserts: for those run Convert Mesh first.
 - **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
   curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
@@ -492,12 +504,13 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   (with a funnel) and air vents after the mold exists, along any world side, at picked sketch or face
   points, through any bodies picked (mold pieces, silicone, ...), either down to a picked part with a
   margin or through the picked bodies plus 1 mm. It shares the same hole cutter as the silicone mold.
-- The outline method makes a stepped layer (20 slabs from the part's mesh, so at most 16,384
-  triangles) and takes 30 to 60 seconds on a part like a corner sweep; the offset is smooth but
-  refuses a part made from a mesh. SolidCraft's offset can also fail on a thin-walled part, which ends
-  the run with "the body built is not a manifold solid": the 40 x 30 x 12 mm lid with 2 mm walls in
-  `tests/lid.sc` fails at the default 5 mm layer. Set a 3 or 4 mm layer (both work on that lid), or
-  build the layer by Stacked outlines. Curved supported faces use the exact offset (thickening or
+- The outline method works from the part's mesh, so at most 16,384 triangles, and takes 30 to 60
+  seconds on a part like a corner sweep. The offset seldom takes a part made from a mesh, and is
+  refused for a mesh that has more than 100 faces as a solid. SolidCraft's offset can also fail on a
+  thin-walled part, which ends the run with "the body built is not a manifold solid": the 40 x 30 x
+  12 mm lid with 2 mm walls in `tests/lid.sc` fails at the default 5 mm layer. Automatic builds that
+  lid from stacked outlines; with Exact offset picked, set a 3 or 4 mm layer (both work on it).
+  Curved supported faces use the exact offset (thickening or
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
   Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
 
@@ -769,7 +782,8 @@ with the settings and the numbers to expect.
   sprue, gates or risers, and does not check the core's strength.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
-- Only the casting mold makes a mesh into a solid. For the other tools, run Convert Mesh first.
+- Only the casting mold and the silicone mold make a mesh into a solid. For the other tools, run
+  Convert Mesh first.
 - The analysis reads the part's triangles at 0.05 mm (coarser for very detailed parts), so very
   thin features can be missed.
 - Slides have an angle pin hole and a heel, but no wear plates or gib rails; lifters sit in a

@@ -44,6 +44,7 @@ mod layout;
 mod mesh;
 mod mesh_part;
 mod modular;
+mod offset_guard;
 mod outline;
 mod parting;
 mod plan;

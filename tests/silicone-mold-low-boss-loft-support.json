@@ -20,7 +20,7 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Mold top and Mold bottom round Low boss, with a 4 mm silicone layer (42.24 ml, about 52 g to mix).",
+        "summary": "Made Mold top and Mold bottom round Low boss, with a 4 mm silicone layer (42.582 ml, about 52 g to mix).",
         "shell_method": "loft",
         "pour_hole": {
           "at": [
@@ -54,12 +54,12 @@
         {
           "name": "Mold top",
           "closed": true,
-          "volume_mm3": 110432.304
+          "volume_mm3": 110232.608
         },
         {
           "name": "Silicone",
           "closed": true,
-          "volume_mm3": 42240.5
+          "volume_mm3": 42582.377
         },
         {
           "name": "Support insert 1",
@@ -69,7 +69,7 @@
         {
           "name": "Mold bottom",
           "closed": true,
-          "volume_mm3": 79785.682
+          "volume_mm3": 79643.501
         }
       ],
       "total": {

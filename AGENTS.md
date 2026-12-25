@@ -58,6 +58,9 @@ No host calls, unit tested natively:
   cases saves (holes open into silicone, insert thickness, keys, interference), which the cases' own
   numbers can't show: run it with `--pkg dist/solidcraft-mold` when you change these, and keep its case
   list in step with the fixtures.
+- `src/offset_guard.rs`: which parts SolidCraft's round offset refuses, told from their faces and
+  mesh before it is asked, and the least silicone a right offset leaves (the silicone mold's
+  Automatic layer).
 - `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
 - `src/binder.rs`: the sand core's binder, the amounts to weigh and its job sheet.
 - `src/ports.rs` (pure helpers: pour directions, port depth rules, the shared hole cutter used by
@@ -69,14 +72,15 @@ No host calls, unit tested natively:
   helpers unit tested, host calls in `make`). External `tools/support_shell_check.py` runs
   `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs; the support
   shell itself needs neither in `runtime.commands` (the sand core and the flask use
-  `inspect.interference`).
+  `inspect.interference`). `tools/layer_check.py` measures the silicone mold's layer
+  the same way: run it when you change how the layer is made.
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
-  (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,
+  (mesh bodies as the casting mold's and silicone mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,
     `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold), `src/vacuum.rs` (the vacuum form),
     `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
