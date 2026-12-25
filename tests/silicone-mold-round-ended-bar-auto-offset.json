@@ -1,0 +1,14 @@
+{
+  "entry": "silicone-mold",
+  "design": "round-ended-bar.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "?",
+        "host_calls": 0,
+        "shell_method": "offset"
+      }
+    }
+  }
+}

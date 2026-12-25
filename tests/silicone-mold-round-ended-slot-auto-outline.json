@@ -1,0 +1,14 @@
+{
+  "entry": "silicone-mold",
+  "design": "round-ended-slot.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "?",
+        "host_calls": 0,
+        "shell_method": "outline"
+      }
+    }
+  }
+}

@@ -2,8 +2,8 @@
 //! before it is asked: a refused command ends the run, so the silicone mold's Automatic layer has
 //! to know first. No host calls. Each rule is measured on SolidCraft 0.68.0 (#39):
 //!
-//! - **A tapered hole tighter than the layer** ("the edge bends more tightly"). The rim of a hole
-//!   has to be wider than the layer. (Straight holes are the caller's: it asks SolidCraft which
+//! - **A tapered hole tighter than the layer** ("the edge bends more tightly"). The rim's radius
+//!   has to be more than the layer; a pit that ends in a tip has only its outer rim. (Straight holes are the caller's: it asks SolidCraft which
 //!   side their material is.) A tight inside fillet is fine, and so is the hole of a ring.
 //! - **A round post just twice the layer from a wall or another post**: the two grown faces touch
 //!   along a line and the body comes out "not a manifold solid". 0.02 mm more or less is fine, and
@@ -14,13 +14,15 @@
 //! [`least_layer`] is for what no rule foresees: an offset that is wrong without an error.
 
 use crate::host::triple;
-use crate::mesh::{Mesh, cross, dot, sub};
+use crate::mesh::{Columns, Mesh, cross, dot, sub};
 use serde_json::Value;
 
 /// How far a triangle's corner may be from the curved face it is on, mm.
 const ON_FACE: f64 = 1e-3;
 /// How near to twice the layer a gap has to be for the grown faces to touch, mm.
 const TOUCH: f64 = 0.015;
+/// The most directions a closed hollow's width is measured in.
+const HOLLOW_WAYS: usize = 200;
 
 /// A cylinder face: its axis, radius, whether the material is outside it, and how far it goes along
 /// the axis.
@@ -61,8 +63,20 @@ fn about(p: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -> (f64, [f64; 3]) {
 
 fn narrow_hollow(mesh: &Mesh, r: f64) -> bool {
     mesh.hollows().iter().any(|h| {
-        let (a, b) = h.bounds();
-        (0..3).any(|i| b[i] - a[i] < 2.0 * r + TOUCH)
+        // Its width along the axes and square to its own sides, for one that lies at an angle.
+        let mut ways = vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        for (_, n) in triangles(h) {
+            if ways.len() >= HOLLOW_WAYS {
+                break;
+            }
+            if ways.iter().all(|w| dot(*w, n).abs() < 0.9999) {
+                ways.push(n);
+            }
+        }
+        ways.iter().any(|&w| {
+            let (lo, hi) = h.points.iter().map(|&p| dot(p, w)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
+            hi - lo < 2.0 * r + TOUCH
+        })
     })
 }
 
@@ -73,15 +87,21 @@ fn tapered_hole(faces: &[Value], mesh: &Mesh, r: f64) -> bool {
             return false;
         };
         let (sin, cos) = half.to_radians().sin_cos();
-        triangles(mesh).any(|(p, n)| {
+        let mut rim = (f64::INFINITY, 0.0f64);
+        for (p, n) in triangles(mesh) {
             let at = p.map(|p| about(p, apex, axis));
             let rho = at.map(|(_, out)| dot(out, out).sqrt());
             let on = (0..3).all(|i| (rho[i] * cos - at[i].0.abs() * sin).abs() < ON_FACE);
             // Not a flat face that only has its rim on the cone.
             let mid = [0, 1, 2].map(|i| at.iter().map(|(_, o)| o[i]).sum::<f64>() / 3.0);
             let inward = unit(mid).is_some_and(|m| dot(m, n) < -0.5 * cos);
-            on && inward && rho.iter().any(|q| q / cos < r)
-        })
+            if on && inward {
+                rim = rho.iter().fold(rim, |(lo, hi), &q| (lo.min(q), hi.max(q)));
+            }
+        }
+        // A tip has no edge to round, so a pit that ends in one only counts at its rim.
+        let narrow = if rim.0 < 0.05 { rim.1 } else { rim.0 };
+        narrow > 0.0 && narrow / cos < r
     })
 }
 
@@ -116,6 +136,24 @@ fn touching_posts(faces: &[Value], mesh: &Mesh, r: f64) -> bool {
     let touch = |gap: f64| (gap - 2.0 * r).abs() < TOUCH;
     let meet = |a: (f64, f64), b: (f64, f64)| a.0.max(b.0) < a.1.min(b.1);
     let all = rounds(faces, mesh);
+    if all.iter().all(|p| p.hollow) {
+        return false;
+    }
+    let columns = Columns::new(mesh);
+    let inside = |p: [f64; 3]| {
+        // A hair to the side, off the edges of the triangles.
+        let q = [0, 1, 2].map(|i| p[i] + mesh.shift[i]);
+        columns.runs(q[0] + 1.3e-4, q[1] + 0.7e-4).iter().any(|&(a, b)| a < q[2] && q[2] < b)
+    };
+    // Whether a post's own side looks across open space at what is `2 r` from it that way: the
+    // rounded corners of one block, or the round ends of a bar, have the block between them.
+    let open = |p: &Round, way: [f64; 3], heights: (f64, f64)| {
+        [0.25, 0.5, 0.75].iter().any(|t| {
+            let h = heights.0 + (heights.1 - heights.0) * t;
+            let at = |out: f64| [0, 1, 2].map(|i| p.origin[i] + p.axis[i] * h + way[i] * out);
+            inside(at(0.8 * p.radius)) && !inside(at(p.radius + r))
+        })
+    };
     all.iter().filter(|p| !p.hollow).any(|p| {
         let post = all.iter().any(|q| {
             let along = dot(p.axis, q.axis);
@@ -125,7 +163,14 @@ fn touching_posts(faces: &[Value], mesh: &Mesh, r: f64) -> bool {
             let (h, off) = about(q.origin, p.origin, p.axis);
             let (a, b) = (h + along * q.span.0, h + along * q.span.1);
             let apart = dot(off, off).sqrt();
-            meet(p.span, (a.min(b), a.max(b))) && touch(if q.hollow { q.radius - apart - p.radius } else { apart - p.radius - q.radius })
+            let span = (a.min(b), a.max(b));
+            if !meet(p.span, span) || !touch(if q.hollow { q.radius - apart - p.radius } else { apart - p.radius - q.radius }) {
+                return false;
+            }
+            // In a hole on the same axis every way is the nearest.
+            let way = unit(off).unwrap_or_else(|| unit(cross(p.axis, if p.axis[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] })).unwrap_or(p.axis));
+            let way = if q.hollow && apart > 1e-9 { way.map(|x| -x) } else { way };
+            open(p, way, (p.span.0.max(span.0), p.span.1.min(span.1)))
         });
         post || triangles(mesh).any(|(t, n)| {
             // A wall along the post, facing it: seen along the axis it is a line.
@@ -141,7 +186,7 @@ fn touching_posts(faces: &[Value], mesh: &Mesh, r: f64) -> bool {
             // The wall reaches the place nearest the post.
             let side = cross(p.axis, n);
             let s = at.map(|(_, o)| dot(o, side));
-            s.iter().any(|x| *x <= TOUCH) && s.iter().any(|x| *x >= -TOUCH)
+            s.iter().any(|x| *x <= TOUCH) && s.iter().any(|x| *x >= -TOUCH) && open(p, n.map(|x| -x), (p.span.0.max(span.0), p.span.1.min(span.1)))
         })
     })
 }
@@ -207,7 +252,7 @@ mod tests {
     #[test]
     fn a_post_in_a_round_hole_counts_by_the_gap_round_it() {
         for (hole, bad) in [(14.0, true), (13.9, false)] {
-            let mesh = Mesh::merged(&[cuboid([-30.0, -30.0, -5.0], [30.0, 30.0, 25.0]), frustum([0.0, 0.0], (0.0, hole), (20.0, hole), true), frustum([0.0, 0.0], (0.0, 4.0), (20.0, 4.0), false)]);
+            let mesh = Mesh::merged(&[cuboid([-30.0, -30.0, -5.0], [30.0, 30.0, 25.0]), frustum([0.0, 0.0], (0.0, hole), (20.0, hole), true), frustum([0.0, 0.0], (1.0, 4.0), (19.0, 4.0), false)]);
             assert_eq!(touching_posts(&[cylinder([0.0, 0.0], hole), cylinder([0.0, 0.0], 4.0)], &mesh, 5.0), bad, "hole {hole}");
         }
     }
@@ -224,12 +269,43 @@ mod tests {
     }
 
     #[test]
+    fn round_ends_of_one_bar_are_not_two_posts() {
+        // A bar 10 mm wide with round ends, their axes 20 mm apart: 10 mm between them, all bar.
+        let n = 24;
+        let mut rim: Vec<[f64; 2]> = Vec::new();
+        for (x, from) in [(20.0, -0.5), (0.0, 0.5)] {
+            rim.extend((0..=n).map(|k| {
+                let a = std::f64::consts::PI * (from + k as f64 / n as f64);
+                [x + 5.0 * a.cos(), 5.0 * a.sin()]
+            }));
+        }
+        let m = rim.len();
+        let mut points: Vec<[f64; 3]> = [0.0, 10.0].iter().flat_map(|&z| rim.iter().map(move |p| [p[0], p[1], z])).collect();
+        points.extend([[10.0, 0.0, 0.0], [10.0, 0.0, 10.0]]);
+        let triangles = (0..m).flat_map(|k| {
+            let q = (k + 1) % m;
+            [[k, q, q + m], [k, q + m, k + m], [2 * m, q, k], [2 * m + 1, k + m, q + m]]
+        });
+        let mesh = Mesh { triangles: triangles.collect(), points, shift: [0.0; 3] };
+        let faces = [cylinder([0.0, 0.0], 5.0), cylinder([20.0, 0.0], 5.0)];
+        assert!(!refused(&faces, &mesh, 5.0));
+    }
+
+    #[test]
     fn a_closed_hollow_needs_room_for_the_layer_on_both_sides() {
         let mut inside = cuboid([5.0, 5.0, 5.0], [25.0, 25.0, 15.0]);
         inside.triangles.iter_mut().for_each(|t| t.swap(0, 1));
         let mesh = Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [30.0, 30.0, 20.0]), inside]);
         assert!(refused(&[], &mesh, 5.0));
         assert!(!refused(&[], &mesh, 4.9));
+        // A slot 2 mm wide standing at 45 degrees is wider than that along every axis.
+        let mut slot = cuboid([-20.0, -7.0, -1.0], [20.0, 7.0, 1.0]);
+        slot.triangles.iter_mut().for_each(|t| t.swap(0, 1));
+        let s = 0.5f64.sqrt();
+        slot.points.iter_mut().for_each(|p| *p = [40.0 + s * (p[0] - p[2]), 30.0 + p[1], 30.0 + s * (p[0] + p[2])]);
+        let mesh = Mesh::merged(&[cuboid([0.0; 3], [80.0, 60.0, 60.0]), slot]);
+        assert!(refused(&[], &mesh, 5.0));
+        assert!(!refused(&[], &mesh, 0.9));
     }
 
     #[test]

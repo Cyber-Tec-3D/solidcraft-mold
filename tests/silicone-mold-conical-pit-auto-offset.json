@@ -1,0 +1,14 @@
+{
+  "entry": "silicone-mold",
+  "design": "conical-pit.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "?",
+        "host_calls": 0,
+        "shell_method": "offset"
+      }
+    }
+  }
+}

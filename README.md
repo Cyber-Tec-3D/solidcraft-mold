@@ -351,16 +351,16 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   A loft's sections stand where two slabs meet and go round both, so the layer keeps its thickness
   between them too, at shoulders and steps as well as on curved walls. `tools/layer_check.py`
   measures the gap from the part to the mold (`inspect.clearance`) on the block, cone, wedge, comb,
-  fin, sweep corner, flange, figure, pawn, lid and two-leg cases: never under the thickness asked.
+  fin, sweep corner, flange, figure, pawn, lid and two-leg cases: none is under the thickness asked.
   **Automatic** uses the offset where SolidCraft can make it, and otherwise the stacked outlines:
-  for a mesh, a part with faces from one or more than 100 faces (where the offset gets slow or
-  refuses), a hole narrower than the layer (straight or tapered), a closed hollow narrower than
+  for a mesh, a part with free-form faces or more than 100 faces (where the offset gets slow or
+  refuses), a hole or a slot's round end whose radius is not over the layer (straight or tapered), a closed hollow narrower than
   twice the layer, and a round post exactly twice the layer from a wall or another post.
   **What the offset still can't do** (SolidCraft 0.68.0): a very shallow notch (0.08 mm deep in a
   hole's rim) or openings about as small as the layer (6 x 4 mm windows with an 8 mm layer) can end
   the run with SolidCraft's own message, and a few parts keep it busy for minutes; a plugin can't
-  catch either. Pick Stacked outlines there. An offset that comes out wrong without a message, with
-  hardly any silicone, is refused.
+  catch either. Pick Stacked outlines there. Where an offset comes out wrong without a message, with
+  hardly any silicone, Automatic builds the stacked outlines instead and **Exact offset** refuses.
   The **prism** says in a note about how much silicone the stacked outlines would take when that is
   much less, as on a corner sweep.
   **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
@@ -450,9 +450,9 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   (with a funnel) and air vents after the mold exists, along any world side, at picked sketch or face
   points, through any bodies picked (mold pieces, silicone, ...), either down to a picked part with a
   margin or through the picked bodies plus 1 mm. It shares the same hole cutter as the silicone mold.
-- The outline method makes a stepped layer (20 slabs from the part's mesh, so at most 16,384
-  triangles) and takes 30 to 60 seconds on a part like a corner sweep; the offset is smooth but
-  refuses a part made from a mesh. Curved supported faces use the exact offset (thickening or
+- The outline method works from the part's mesh, so at most 16,384 triangles, and takes 30 to 60
+  seconds on a part like a corner sweep. The offset seldom takes a part made from a mesh, and is
+  refused for a mesh that has more than 100 faces as a solid. Curved supported faces use the exact offset (thickening or
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
   Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
 

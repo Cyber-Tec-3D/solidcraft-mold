@@ -58,7 +58,8 @@ No host calls, unit tested natively:
   helpers unit tested, host calls in `make`). External `tools/support_shell_check.py` runs
   `inspect.interference` and `inspect.clearance` directly in the CLI on saved designs; the support
   shell itself needs neither in `runtime.commands` (the sand core and the flask use
-  `inspect.interference`). `tools/layer_check.py` measures the silicone mold's layer the same way.
+  `inspect.interference`). `tools/layer_check.py` measures the silicone mold's layer
+  the same way: run it when you change how the layer is made.
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.

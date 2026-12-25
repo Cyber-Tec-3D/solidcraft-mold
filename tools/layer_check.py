@@ -4,11 +4,11 @@
 Runs the cases through `solidcraft-cli plugin test --out DIR` on a staged copy of the built package
 (or takes the designs of an earlier --out DIR), and checks on each saved design:
   1. `inspect.clearance`: no mold piece overlaps the part or comes nearer to it than the layer
-     asked for, less --under grid cells (default 0.05).
+     asked for.
   2. With --overlaps, `inspect.interference`: no two of the part, the silicone and the mold pieces
      overlap (up to half a minute a case).
 
-Usage: python tools/layer_check.py [--cli PATH] [--out DIR] [--skip-run] [--jobs N] [--under CELLS] [--overlaps] [case ...]
+Usage: python tools/layer_check.py [--cli PATH] [--out DIR] [--skip-run] [--jobs N] [--overlaps] [case ...]
 (after scripts/build.sh)
 """
 from __future__ import annotations
@@ -30,7 +30,10 @@ CASES = [
     "silicone-mold-block-outline-smooth-dense",
     "silicone-mold-cone-outline-smooth",
     "silicone-mold-comb-outline",
+    "silicone-mold-drafted-fin-loft",
+    "silicone-mold-drafted-fin-outline",
     "silicone-mold-figure-loft",
+    "silicone-mold-gutter-block-auto-outline",
     "silicone-mold-flange-loft",
     "silicone-mold-game-pawn-loft",
     "silicone-mold-lid-auto-outline",
@@ -42,15 +45,14 @@ CASES = [
     "silicone-mold-two-legs-loft",
     "silicone-mold-two-legs-outline-smooth",
     "silicone-mold-wedge-outline-smooth",
+    "silicone-mold-wedge-outline-support-plate",
 ]
 # The mold's own pieces; the part and the silicone are the other bodies.
-MOLD = ("Mold top", "Mold bottom", "Mold")
+MOLD = "Mold"
+MADE = ("Mold", "Silicone", "Support insert", "Insert", "Door")
 OVERLAP_MM3 = 0.01
-
-
-def cell(size, r):
-    """The outline grid's cell, as `outline::cell` has it below its cell limit."""
-    return max(min(max(max(size) / 100, r / 8), max(r / 3, 0.3)), 0.3)
+# SolidCraft gives 3.9999999 for a flat gap of 4.
+ROUNDING_MM = 1e-5
 
 
 def script(cli, design, commands, tmp, tag):
@@ -71,21 +73,23 @@ def run_case(cli, package, stem, out, tmp):
     for name in (f"{stem}.json", design):
         shutil.copy(TESTS / name, stage / "tests")
     made = tmp / stem / "out"
-    # Entries without a case here fail with their defaults: only this case's design counts.
-    subprocess.run([cli, "plugin", "test", str(stage), "--out", str(made)], capture_output=True)
+    # Entries without a case here fail with their defaults: only this case counts.
+    r = subprocess.run([cli, "plugin", "test", str(stage), "--json", "--out", str(made)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    result = next(c for c in json.loads(r.stdout)["cases"] if c["name"] == stem)
+    if result["status"] != "passed":
+        raise RuntimeError(result.get("message", "the case fails"))
     shutil.copy(made / f"{stem}.sc", out / f"{stem}.sc")
 
 
-def check(cli, stem, design, tmp, under, overlaps):
+def check(cli, stem, design, tmp, overlaps):
     case = json.loads((TESTS / f"{stem}.json").read_text(encoding="utf-8"))
     r = case["params"].get("silicone_wall", 5)
     bodies = {b["name"]: b for b in script(cli, design, [{"command": "inspect.measure", "params": {}}], tmp, f"{stem}-measure")[0]["bodies"]}
-    molds = [n for n in bodies if n in MOLD]
-    part = next(n for n in bodies if n not in MOLD and n != "Silicone")
-    size = [bodies[part]["bbox"]["max"][i] - bodies[part]["bbox"]["min"][i] for i in range(2)]
+    molds = [n for n in bodies if n.startswith(MOLD)]
+    part = next(n for n in bodies if not n.startswith(MADE))
     # The layer is never this far off, so every piece is listed with its distance.
     # The commands measure solids: a mesh part is made into one first, in this copy of the design.
-    first = [{"command": "mesh.convert", "params": {"body": part, "repair": True}}] if bodies[part].get("measured_by") == "mesh" else []
+    first = [{"command": "mesh.convert", "params": {"body": part, "repair": True, "tolerance": 1e-6}}] if bodies[part].get("measured_by") == "mesh" else []
     ask = [*first, {"command": "inspect.clearance", "params": {"pairs": [[part, m] for m in molds], "clearance": 4 * r}}]
     if overlaps:
         ask.append({"command": "inspect.interference", "params": {}})
@@ -94,7 +98,7 @@ def check(cli, stem, design, tmp, under, overlaps):
     if gaps["unchecked_count"] or gaps["truncated"] or not gaps["near"]:
         failures.append(f"{stem}: the gap between the part and the mold was not fully checked")
     least = min((x["distance_mm"] for x in gaps["near"]), default=0)
-    if least < r - under * cell(size, r):
+    if least < r - ROUNDING_MM:
         failures.append(f"{stem}: {least:.3f} mm between the part and the mold, and the layer asked for is {r} mm")
     for hit in hits:
         if hit["unchecked"] or hit.get("truncated") or hit["budget_exceeded"]:
@@ -109,7 +113,6 @@ def main():
     a.add_argument("--out", type=Path)
     a.add_argument("--skip-run", action="store_true", help="check the designs already in --out")
     a.add_argument("--jobs", type=int, default=3)
-    a.add_argument("--under", type=float, default=0.05)
     a.add_argument("--overlaps", action="store_true")
     a.add_argument("cases", nargs="*")
     args = a.parse_args()
@@ -124,7 +127,7 @@ def main():
             try:
                 if not args.skip_run:
                     run_case(args.cli, package, stem, out, tmp)
-                return check(args.cli, stem, out / f"{stem}.sc", tmp, args.under, args.overlaps)
+                return check(args.cli, stem, out / f"{stem}.sc", tmp, args.overlaps)
             except (OSError, RuntimeError, KeyError, StopIteration) as e:
                 return f"{stem}: not checked", [f"{stem}: {type(e).__name__} {e}"]
 

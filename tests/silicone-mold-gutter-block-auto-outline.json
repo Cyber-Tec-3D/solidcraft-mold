@@ -1,0 +1,17 @@
+{
+  "entry": "silicone-mold",
+  "design": "gutter-block-side-slot.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "?",
+        "host_calls": 0,
+        "shell_method": "outline",
+        "notes": [
+          "?"
+        ]
+      }
+    }
+  }
+}

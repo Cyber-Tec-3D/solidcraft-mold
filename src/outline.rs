@@ -21,9 +21,10 @@
 //! begins (the bottom, or a height where the outline splits or joins) to where it ends. Its
 //! sections stand at the heights where slabs meet, and each is the outline of both slabs there
 //! together, so a loft between two of them stays outside the slab they enclose. Each section is
-//! sampled at equal angles round the part's middle (convex loops) or its own centroid, or at equal
-//! arc length round its perimeter as the last resort; every vertex and chord is checked against
-//! the raw loops and the pairing against the section below, the rings are lightly smoothed (1-2-1
+//! sampled at equal angles round the part's middle (convex loops), one middle inside all the track's
+//! loops, or its own centroid, or at equal arc length round its perimeter as the last resort; every
+//! vertex and chord is checked against its outline, the surface between two sections against the
+//! slab there, and the pairing against the section below, the rings are lightly smoothed (1-2-1
 //! filter, kept only while the checks pass), and `silicone_mold` lofts them in short runs. A loop
 //! that cannot be sampled without cutting into the layer keeps the whole layer stepped.
 
@@ -185,11 +186,11 @@ fn layers_with_pad(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize, pad: f64,
                 }
             }
         }
-        out.slabs.push(Slab { w0: z0, w1: z1, loops: trace(&occupied, nx, ny, (u0, v0), c) });
+        out.slabs.push(Slab { w0: z0, w1: z1, loops: outer_only(trace(&occupied, nx, ny, (u0, v0), c)) });
         if with_seams {
             if k > 0 {
                 let both: Vec<bool> = below.iter().zip(&occupied).map(|(a, b)| *a || *b).collect();
-                out.seams.push(trace(&both, nx, ny, (u0, v0), c));
+                out.seams.push(outer_only(trace(&both, nx, ny, (u0, v0), c)));
             }
             below = occupied;
         }
@@ -437,29 +438,50 @@ pub(crate) fn material_runs(mesh: &Mesh, u0: f64, v0: f64, c: f64, nx: usize, ny
     runs
 }
 
-/// Marks the grid cells a triangle's edges pass through, with the w range the triangle has there.
-/// For a vertical wall (projected to a line) that is from its lowest to its highest edge in the
-/// cell, so a wall thinner than a cell is never skipped and a wall with a slanted top is no higher
-/// than it is. Any other triangle marks each edge's own range (its projected interior cells hold
-/// centre columns that see the part already).
+/// How far a wall may lean and still be marked as one: the sine of its angle to w (about 6 degrees).
+const STEEP: f64 = 0.1;
+
+/// Marks the grid cells a triangle's edges pass through. A wall, upright or with a slight draft, is
+/// marked with the w range it has inside each cell: one thinner than a cell is never skipped, and
+/// one with a slanted top is no higher than it is. Any other triangle marks each edge's own range:
+/// the columns through the cells' centres meet it too often to miss what it bounds.
 fn mark_triangle(runs: &mut [Vec<(f64, f64)>], u0: f64, v0: f64, c: f64, nx: usize, ny: usize, a: [f64; 3], b: [f64; 3], d: [f64; 3]) {
     let area2 = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
     let mut marks = Vec::new();
     for (p, q) in [(a, b), (b, d), (d, a)] {
         mark_segment(&mut marks, u0, v0, c, nx, ny, p, q);
     }
-    if area2.abs() <= 1e-12 {
-        marks.sort_by_key(|m| m.0);
-        marks.dedup_by(|m, kept| {
-            let same = m.0 == kept.0;
-            if same {
-                kept.1 = (kept.1.0.min(m.1.0), kept.1.1.max(m.1.1));
-            }
-            same
-        });
+    // Its slope: the normal's share along w.
+    let (e, g) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| d[i] - a[i]));
+    let normal = [e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], area2];
+    if area2.abs() > STEEP * normal.iter().map(|x| x * x).sum::<f64>().sqrt() {
+        for (cell, range) in marks {
+            runs[cell].push(range);
+        }
+        return;
     }
-    for (cell, range) in marks {
-        runs[cell].push(range);
+    marks.sort_by_key(|m| m.0);
+    marks.dedup_by(|m, kept| {
+        let same = m.0 == kept.0;
+        if same {
+            kept.1 = (kept.1.0.min(m.1.0), kept.1.1.max(m.1.1));
+        }
+        same
+    });
+    for (cell, (mut lo, mut hi)) in marks {
+        // The highest and lowest points in a cell are on an edge, or at a corner of the cell.
+        if area2.abs() > 1e-12 {
+            for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (u, v) = (u0 + (cell / ny + i) as f64 * c, v0 + (cell % ny + j) as f64 * c);
+                let s = ((u - a[0]) * (d[1] - a[1]) - (v - a[1]) * (d[0] - a[0])) / area2;
+                let t = ((b[0] - a[0]) * (v - a[1]) - (b[1] - a[1]) * (u - a[0])) / area2;
+                if s >= 0.0 && t >= 0.0 && s + t <= 1.0 {
+                    let w = a[2] + s * (b[2] - a[2]) + t * (d[2] - a[2]);
+                    (lo, hi) = (lo.min(w), hi.max(w));
+                }
+            }
+        }
+        runs[cell].push((lo, hi));
     }
 }
 
@@ -562,7 +584,7 @@ pub fn smooth_tracks(layers: &Layers, bounds: &Bounds, samples: usize, cell: f64
         for mut t in open {
             t.polys.push(oriented(&slabs[k].loops[t.at]));
             let rings = sample_rings(&t.polys, &t.raw, bounds, samples, cell)?;
-            let top = slabs[k].w1 + if last { 0.0 } else { TRACK_OVERLAP };
+            let top = slabs[k].w1 + if last { 0.0 } else { TRACK_OVERLAP.min((slabs[k].w1 - slabs[k].w0) / 2.0) };
             let heights = (t.from..=k).map(|j| slabs[j].w0).chain([top]);
             out.push(heights.zip(rings).collect());
         }
@@ -658,11 +680,11 @@ fn sample_rings(polys: &[Vec<(f64, f64)>], raw: &[Vec<(f64, f64)>], bounds: &Bou
         }
         None
     };
-    // One centre for every loop, the middle of one that lies inside them all: a point between two sections is then as far
-    // out along its ray as they are, so nothing between them can cut deeper than they do.
+    // One centre for every loop, the middle of one that lies inside them all. Points paired along
+    // the same ray keep the surface between two sections outside both slabs; `validate` checks it.
     // A ray that grazes the grid's steps crosses a loop more than once: its outermost crossing is
     // taken, which can only add silicone, and `SHARED_EXTRA` keeps it from filling real hollows.
-    let shared = || {
+    let shared = |samples: usize| {
         let middle = polys.iter().filter_map(|p| area_centroid(p)).find(|&c| polys.iter().all(|p| point_in_polygon(c, p)))?;
         let angles = uniform_angles(samples);
         let rings = polys.iter().map(|p| resample_star_angles(p, middle, &angles, true)).collect::<Option<Vec<_>>>()?;
@@ -671,12 +693,13 @@ fn sample_rings(polys: &[Vec<(f64, f64)>], raw: &[Vec<(f64, f64)>], bounds: &Bou
     let raw_loops = if !concave {
         resample_around(polys, centre, samples)
             .and_then(&validate)
-            .or_else(|| shared().and_then(&validate))
+            .or_else(|| shared(samples).and_then(&validate)).or_else(|| shared(2 * samples).and_then(&validate))
             .or_else(|| resample_centroids(polys, samples).and_then(&validate))
             .or_else(try_perimeters)?
     } else {
-        shared()
+        shared(samples)
             .and_then(&validate)
+            .or_else(|| shared(2 * samples).and_then(&validate))
             .or_else(|| resample_centroids(polys, samples).and_then(&validate))
             .or_else(try_perimeters)?
     };
@@ -763,7 +786,10 @@ fn chord_cut(ring: &[(f64, f64)], poly: &[(f64, f64)]) -> f64 {
     let mut worst = 0.0f64;
     for j in 0..m {
         let (a, b) = (ring[j], ring[(j + 1) % m]);
-        for t in [0.25, 0.5, 0.75] {
+        // Quarters of a short chord, and every half millimetre or so of a long one.
+        let parts = (2.0 * (b.0 - a.0).hypot(b.1 - a.1)).ceil().clamp(4.0, 32.0) as usize;
+        for i in 1..parts {
+            let t = i as f64 / parts as f64;
             let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
             if point_in_polygon(p, poly) {
                 worst = worst.max(distance_to_polygon(p, poly));
@@ -1259,9 +1285,10 @@ mod tests {
     fn two_parts_apart_make_two_outlines() {
         let m = Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [5.0, 5.0, 5.0]), cuboid([40.0, 0.0, 0.0], [45.0, 5.0, 5.0])]);
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [45.0, 5.0, 5.0] };
-        let s = slabs(&m, &bounds, 3.0, 3);
-        assert_eq!(s[1].loops.len(), 2);
-        // Two loops in a slab cannot be lofted point for point: no smooth sections.
+        let layers = loft_layers(&m, &bounds, 3.0, 3);
+        assert_eq!(layers.slabs[1].loops.len(), 2);
+        // Each is lofted by itself.
+        assert_eq!(smooth_tracks(&layers, &bounds, 96, cell(&bounds, 3.0)).map(|t| t.len()), Some(2));
     }
 
     #[test]
@@ -1490,7 +1517,7 @@ mod tests {
         let (base, legs) = (&tracks[0], &tracks[1..]);
         let split = base.last().unwrap().0;
         for leg in legs {
-            assert!((split - leg[0].0 - TRACK_OVERLAP).abs() < 1e-9, "the base runs on into the legs");
+            assert!((split - leg[0].0 - 0.2).abs() < 1e-9, "the base runs on into the legs");
             assert!((leg.last().unwrap().0 - 22.0).abs() < 1e-9);
         }
         // One leg on each side, all the way up.
@@ -1517,6 +1544,82 @@ mod tests {
     }
 
     #[test]
+    fn a_thin_wall_with_a_draft_is_in_every_slab() {
+        // 0.4 mm at the foot, 0.3 at the top: no column through a cell's middle need meet it.
+        for (foot, top, r) in [(0.4, 0.3, 4.0), (0.7, 0.5, 3.0), (0.3, 0.1, 5.0)] {
+            let side = |y: f64, t: f64, z: f64| [[0.0, y - t / 2.0, z], [60.0, y - t / 2.0, z], [60.0, y + t / 2.0, z], [0.0, y + t / 2.0, z]];
+            let mut points = side(0.13, foot, 0.0).to_vec();
+            points.extend(side(0.13, top, 40.0));
+            let mut triangles = vec![[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]];
+            for k in 0..4 {
+                let n = (k + 1) % 4;
+                triangles.extend([[k, n, n + 4], [k, n + 4, k + 4]]);
+            }
+            let mesh = Mesh { points, triangles, shift: [0.0; 3] };
+            let bounds = Bounds { min: [0.0, 0.13 - foot / 2.0, 0.0], max: [60.0, 0.13 + foot / 2.0, 40.0] };
+            for s in layer_slabs(&mesh, &bounds, r, 20).iter().chain(&loft_layers(&mesh, &bounds, r, 20).slabs) {
+                if s.w1 < 0.0 || s.w0 > 40.0 {
+                    continue;
+                }
+                assert_eq!(s.loops.len(), 1, "slab at {}", s.w0);
+                for (u, v) in (0..=120).map(|k| k as f64 / 2.0).flat_map(|u| [(u, 0.13 - r + 0.01), (u, 0.13 + r - 0.01)]) {
+                    assert!(point_in_polygon((u, v), &s.loops[0]), "({u}, {v}) at {} with a {r} mm layer", s.w0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_island_in_a_filled_hole_is_not_lofted() {
+        // A frame with a post in its hole, held by a bar at the top (the hole is filled anyway).
+        let boxes = [
+            ([0.0, 0.0, 0.0], [80.0, 10.0, 10.0]),
+            ([0.0, 70.0, 0.0], [80.0, 80.0, 10.0]),
+            ([0.0, 9.0, 0.0], [10.0, 71.0, 10.0]),
+            ([70.0, 9.0, 0.0], [80.0, 71.0, 10.0]),
+            ([35.0, 35.0, 0.0], [45.0, 45.0, 10.0]),
+            ([9.0, 38.0, 8.0], [71.0, 42.0, 10.0]),
+        ];
+        let mesh = Mesh::merged(&boxes.map(|(a, b)| cuboid(a, b)));
+        let bounds = Bounds { min: [0.0; 3], max: [80.0, 80.0, 10.0] };
+        let layers = loft_layers(&mesh, &bounds, 3.0, 20);
+        assert!(layers.slabs.iter().all(|s| s.loops.len() == 1), "{:?}", layers.slabs.iter().map(|s| s.loops.len()).collect::<Vec<_>>());
+        assert_eq!(smooth_tracks(&layers, &bounds, 96, cell(&bounds, 3.0)).map(|t| t.len()), Some(1));
+    }
+
+    #[test]
+    fn a_shared_middle_takes_grazing_rays_but_fills_no_real_hollow() {
+        // An L whose middle sees every corner is sampled round it; a U's hollow would be filled, so
+        // it is not, and its rings go down into the hollow.
+        let u = vec![(0.0, 0.0), (30.0, 0.0), (30.0, 30.0), (20.0, 30.0), (20.0, 14.0), (10.0, 14.0), (10.0, 30.0), (0.0, 30.0)];
+        let bounds = Bounds { min: [0.0; 3], max: [30.0, 30.0, 10.0] };
+        let rings = sample_rings(&[u.clone(), u.clone()], &[u.clone()], &bounds, 192, 0.5).expect("samples");
+        assert!(signed_area(&rings[0]).abs() < SHARED_EXTRA * signed_area(&u).abs(), "the hollow is kept");
+        // A step of one cell on a long side, seen at a grazing angle from the middle.
+        let step = vec![(0.0, 0.0), (60.0, 0.0), (60.0, 6.0), (31.0, 6.0), (31.0, 6.5), (0.0, 6.5)];
+        let far = [step.clone(), vec![(40.0, 0.0), (60.0, 0.0), (60.0, 6.0), (40.0, 6.0)]];
+        assert!(resample_star_angles(&step, (50.0, 3.0), &uniform_angles(720), false).is_none(), "some ray meets it twice or more");
+        assert!(resample_star_angles(&far[0], (50.0, 3.0), &uniform_angles(720), true).is_some());
+    }
+
+    #[test]
+    fn the_surface_between_sections_is_checked_against_the_slab() {
+        // Two sections that each clear a small square, but whose loft would cross a wider slab.
+        let square = |a: f64| vec![(-a, -a), (a, -a), (a, a), (-a, a)];
+        let bounds = Bounds { min: [-20.0, -20.0, 0.0], max: [20.0, 20.0, 1.0] };
+        let polys = [square(8.0), square(8.0)];
+        assert!(sample_rings(&polys, &[square(8.0)], &bounds, 96, 0.5).is_some());
+        assert!(sample_rings(&polys, &[square(10.0)], &bounds, 96, 0.5).is_none());
+    }
+
+    #[test]
+    fn a_long_chord_is_checked_all_along() {
+        // A chord over a corner is deepest between its quarters: 1.2 where they see 0.98.
+        let corner = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)];
+        assert!(chord_cut(&[(16.0, 0.0), (0.0, 1.3), (-5.0, -5.0)], &corner) > 1.15);
+    }
+
+    #[test]
     fn wedges_loft_up_to_their_edge() {
         for (l, w, h) in [(30.0, 20.0, 10.0), (30.0, 20.0, 6.0), (30.0, 20.0, 16.0), (60.0, 15.0, 20.0), (20.0, 20.0, 30.0)] {
             let mesh = Mesh {
@@ -1532,6 +1635,26 @@ mod tests {
                 // The sides are as high as the slope, so the top outline is short, not a frame.
                 let top = &layers.slabs[count - 1].loops[0];
                 assert!(top.iter().all(|p| p.0 > 0.4 * l), "{l} x {w} x {h}, {count} slabs");
+                // And the loft keeps its distance from the slope's planes and the box round the wedge.
+                let long = l.hypot(h);
+                for pair in smooth_tracks(&layers, &bounds, 96, cell(&bounds, 4.0)).unwrap()[0].windows(2) {
+                    for f in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                        let z = pair[0].0 + (pair[1].0 - pair[0].0) * f;
+                        for (p, q) in pair[0].1.iter().zip(&pair[1].1) {
+                            let (x, y) = (p.0 + (q.0 - p.0) * f, p.1 + (q.1 - p.1) * f);
+                            // The triangle's nearest point to (x, z), and the distance out along y.
+                            let above = (z * l - x * h) / long;
+                            let along = ((x * l + z * h) / long).clamp(0.0, long);
+                            let flat = if above > 0.0 {
+                                (x - along * l / long).hypot(z - along * h / long)
+                            } else {
+                                (x - x.clamp(0.0, l)).hypot(z - z.clamp(0.0, h))
+                            };
+                            let gap = flat.hypot((-y).max(y - w).max(0.0));
+                            assert!(gap >= 4.0 - 1e-6, "{l} x {w} x {h}, {count} slabs: {gap} at {x} {y} {z}");
+                        }
+                    }
+                }
             }
         }
     }
