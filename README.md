@@ -434,7 +434,7 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   conformal backing on curved faces. A plate must leave mold wall behind it; a depth that does not
   fit is refused with the largest depth that does.
 - **Reinforcement footprint**: **Tight** (default) makes the insert follow the real outline of the
-  supported face on the part (for example a symbol-shaped face). **Plate** makes a rectangular
+  supported face on the part (for example a symbol-shaped face). **Rectangular** makes a rectangular
   insert whose face is the bounding rectangle around the supported face. On stacked outlines, stepped
   or lofted, the silicone over each supported flat face is flattened to the requested support thickness,
   so the insert is a clean prism in full contact with the silicone instead of a stair-notched plate;
@@ -452,7 +452,21 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   silicone over the face (a negative offset), as the opening starts one full layer past it. A flat
   face on the **exposed side** takes none, with a floor or without: there is no silicone over it for
   an insert to back.
-  Curved faces always follow the face tightly.
+  Curved faces always follow the face tightly. With **Backing insert** off, the footprint is where
+  the extra silicone goes: **Tight** thickens (or thins) it over the face itself; **Rectangular**
+  also fills the bounding rectangle round the face out to the same height, on the exact offset,
+  stacked outline and smooth layers. It only adds silicone, so the layer over a boss that rises
+  inside the rectangle never gets thinner. It needs a flat face and an offset above 0.05 mm (at 0 the
+  reply says nothing changed; a negative offset, or curved faces alone, is refused). Where the part
+  drops away beside the face by more than the layer, rigid mold reaches under the rectangle's edge,
+  and the reply says so. A second note tells where some of that mold looks thinner than 3 mm, which
+  may not print or may snap; the look is a coarse one, so take it as a hint. Before anything is
+  built, the run is refused where the rectangle would leave under 3 mm of mold round it, would
+  thicken the silicone over another flat supported face lower down, or where the picked face lies on
+  the exposed side, which has no silicone. A rectangle can also cut mold loose inside the silicone:
+  in a pocket, or together with a parting, an exposed side or a second rectangle. That shows only in
+  the finished pieces, so they are checked as they are cut, and the run is refused and undone when
+  one is loose. Use **Tight** there. A door that comes out in separate pieces gets a note.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
   port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**

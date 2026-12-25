@@ -1981,7 +1981,7 @@
             "support_faces": {
               "type": "array",
               "title": "Faces needing solid support",
-              "description": "Faces of the part (flat, or curved with the exact offset layer) to back with a rigid insert that lifts out of the mold and stays on the cured silicone. The silicone over them changes by the offset below; for curved faces the insert and pegs follow the face (Stacked outlines and Smooth / loft support flat faces only; Simplified prism takes no picked support faces). Flat, cylinder, cone, sphere and torus faces take pegs; curved faces of other types can be backed with pegs off.",
+              "description": "Faces of the part (flat, or curved with the exact offset layer) that need support: the silicone over them changes by the offset below and, with Backing insert on, each gets a rigid insert that lifts out of the mold and stays on the cured silicone. For curved faces the insert and pegs follow the face (Stacked outlines and Smooth / loft support flat faces only; Simplified prism takes no picked support faces). Flat, cylinder, cone, sphere and torus faces take pegs; curved faces of other types can be backed with pegs off.",
               "maxItems": 12,
               "x-solidcraft-selection": {
                 "version": 1,
@@ -1994,7 +1994,7 @@
             "support_offset": {
               "type": "number",
               "title": "Change in silicone over supported faces",
-              "description": "Offset from the silicone thickness: positive adds silicone (a thicker layer, the insert further out), negative thins it. The result must stay between 1 and 20 mm and under the mold wall.",
+              "description": "Offset from the silicone thickness: positive adds silicone (a thicker layer, any backing insert further out), negative thins it. The result must stay between 1 and 20 mm and under the mold wall.",
               "default": 0,
               "minimum": -9,
               "maximum": 9,
@@ -2032,7 +2032,7 @@
             "support_footprint": {
               "type": "string",
               "title": "Reinforcement footprint",
-              "description": "Tight: the insert follows the real outline of the supported face (like a symbol shape), making full contact with the silicone. Plate: a rectangular insert whose face is the bounding rectangle around the face, giving a flat rectangular backing plate trimmed against the mold/silicone. Curved faces always follow the face tightly.",
+              "description": "Tight: follow the real outline of the supported face (like a symbol shape). Rectangular: the bounding rectangle round the face. It shapes the backing insert; without one, it is where the silicone changes, and Rectangular then needs a flat face, and a change above 0.05 mm; it is refused where it would cut a piece of the mold loose. Curved faces always follow the face tightly.",
               "default": "tight",
               "oneOf": [
                 {
@@ -2041,14 +2041,10 @@
                 },
                 {
                   "const": "plate",
-                  "title": "Rectangular plate"
+                  "title": "Rectangular"
                 }
               ],
-              "x-solidcraft-section": "Support",
-              "x-solidcraft-visible-when": {
-                "field": "support_insert",
-                "eq": true
-              }
+              "x-solidcraft-section": "Support"
             },
             "support_depth": {
               "type": "number",
