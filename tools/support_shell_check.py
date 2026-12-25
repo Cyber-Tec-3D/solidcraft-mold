@@ -74,6 +74,7 @@ CASES = {
     "support-shell-step-beside": ("support-shell-step-beside.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
     "support-shell-step-below": ("support-shell-step-below.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
     "support-shell-posts": ("support-shell-posts.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
+    "support-shell-dip-split-x": ("support-shell-dip.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
     "support-shell-ell": ("support-shell-ell.sc", ["Support shell"], ["Silicone"], (2, -1), []),
     "support-shell-mushroom": ("support-shell-mushroom.sc", ["Support shell A", "Support shell B"], ["Silicone"], (2, -1), []),
     "support-shell-feet-silhouette": ("support-shell-feet.sc", ["Support shell"], ["Silicone"], (2, -1), []),

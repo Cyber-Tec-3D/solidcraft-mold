@@ -1277,7 +1277,7 @@ fn wall_between(rings: &[(Loop, Vec<Loop>)], t_axis: usize, t: f64, start: f64, 
 /// outside every wall in the notch's height into the pocket, but not into the wall across it.
 /// `pads` are added after the cut and would fill a notch again, so it keeps off them. Where the
 /// line across the rim runs along a wall (the inside corner of an L, the web of a U) a notch would
-/// take its whole length off, so they go where they take about the least wall.
+/// take its whole length off, so they go where they take about the least wall and, of those places, open widest.
 fn plan_notches(walls: &[Wall], pads: &[Pad], o: &Options, safety: f64, notch_axis: usize) -> Vec<Notch> {
     let (Some(&(floor_top, ..)), Some(&(_, rim, rings))) = (walls.first(), walls.last()) else { return Vec::new() };
     let t_axis = 1 - notch_axis;
@@ -1311,7 +1311,7 @@ fn plan_notches(walls: &[Wall], pads: &[Pad], o: &Options, safety: f64, notch_ax
     let past = o.clearance + safety + 2.0;
     let steps = NOTCH_STEPS as i32;
     let offset = |k: i32| radius * k as f64 / NOTCH_STEPS as f64;
-    let place = |along: f64| -> Option<(f64, Vec<Notch>)> {
+    let place = |along: f64| -> Option<(f64, usize, Vec<Notch>)> {
         let centre = row(along)?;
         // One end, seen with its wall on the low side: `side` turns a row round for the other one.
         let cut = |side: &dyn Fn([f64; 4]) -> [f64; 4]| -> (f64, f64) {
@@ -1334,10 +1334,13 @@ fn plan_notches(walls: &[Wall], pads: &[Pad], o: &Options, safety: f64, notch_ax
         let (low, high) = (cut(&|r| r), cut(&|r| [-r[3], -r[2], -r[1], -r[0]]));
         let notches = vec![Notch { radius, along, start: low.0, end: low.1 }, Notch { radius, along, start: -high.1, end: -high.0 }];
         let taken = |n: &Notch| (-steps..=steps).map(|k| wall_between(rings, t_axis, along + 0.95 * offset(k), n.start, n.end)).fold(0.0, f64::max);
-        Some((notches.iter().map(taken).fold(0.0, f64::max), notches))
+        // On how many of those lines each end comes through into the pocket.
+        let rows: Vec<[f64; 4]> = (-steps..=steps).filter_map(|k| row(along + 0.95 * offset(k))).collect();
+        let open = rows.iter().filter(|r| low.1 > r[1]).count().min(rows.iter().filter(|r| -high.1 < r[2]).count());
+        Some((notches.iter().map(taken).fold(0.0, f64::max), open, notches))
     };
     // In each stretch its place nearest to the middle, and others evenly along it.
-    let mut places: Vec<(f64, Vec<Notch>)> = Vec::new();
+    let mut places: Vec<(f64, usize, Vec<Notch>)> = Vec::new();
     let apart = ((hi - lo) / NOTCH_PLACES as f64).max(radius / 4.0);
     for (a, b) in stretches.into_iter().filter(|s| radius_in(s) > radius - 1e-9) {
         let (a, b) = (a + radius, (b - radius).max(a + radius));
@@ -1346,8 +1349,11 @@ fn plan_notches(walls: &[Wall], pads: &[Pad], o: &Options, safety: f64, notch_ax
         places.extend((0..=n).filter_map(|k| place(a + (b - a) * k as f64 / n.max(1) as f64)));
     }
     let least = places.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-    let off = |p: &(f64, Vec<Notch>)| (p.1[0].along - middle).abs();
-    places.into_iter().filter(|p| p.0 <= 1.3 * least + 1.0).min_by(|a, b| off(a).total_cmp(&off(b))).map_or(Vec::new(), |p| p.1)
+    places.retain(|p| p.0 <= 1.3 * least + 1.0);
+    // A notch that ends in a corner of the wall takes little too, but opens over half its width.
+    let widest = places.iter().map(|p| p.1).max().unwrap_or(0);
+    let off = |p: &(f64, usize, Vec<Notch>)| (p.2[0].along - middle).abs();
+    places.into_iter().filter(|p| p.1 == widest).min_by(|a, b| off(a).total_cmp(&off(b))).map_or(Vec::new(), |p| p.2)
 }
 
 /// Cuts the notches in the rim: how many of them took something off the shell.
@@ -1460,10 +1466,12 @@ fn plan_split(bounds: Bounds, o: &Options, dir: Direction, split_axis: usize, pl
             }
         }
         let zone_span = |w_band: [f64; 2], sign: f64| -> (f64, f64) {
-            // The clearance counts above and below a pad too, so look that much further. Not beside
-            // it: a half can't slide off past silicone that stands out there.
+            // The clearance counts above and below a pad too, so look that much further. And each
+            // half slides past all the silicone on its side at that height, not only what is beside
+            // the pad: a ring is higher than a step in it and lets that through, the pad would not.
+            let along = (bounds.min[s_axis] - 1.0, bounds.max[s_axis] + 1.0);
             let w = (w_band[0] - o.clearance, w_band[1] + o.clearance);
-            let (mut t_lo, mut t_hi) = material_extent(mesh, s_axis, 2, t, s_win, w).unwrap_or((bounds.min[t], bounds.max[t]));
+            let (mut t_lo, mut t_hi) = material_extent(mesh, s_axis, 2, t, along, w).unwrap_or((bounds.min[t], bounds.max[t]));
             if let Some(side) = wall_side(mesh, &bands, pocket_reach, w, s_axis, t, s_win, sign) {
                 if sign < 0.0 { t_lo = t_lo.min(side) } else { t_hi = t_hi.max(side) }
             }
@@ -2691,6 +2699,25 @@ mod tests {
     }
 
     #[test]
+    fn pads_of_a_split_across_slide_off_past_all_the_silicone_at_their_height() {
+        // The rings are 8 mm high here: the one over the 60 mm wide part lets the slightly higher
+        // blocks beside the pads through, and so must the pads.
+        for dip in [23.6, 20.0] {
+            let mut boxes = vec![([0.0; 3], [60.0, 60.0, 150.0]), ([0.0, 25.0, 0.0], [60.0, 10.0, 160.0])];
+            boxes.extend([([0.0; 3], [dip, 60.0, 151.4]), ([40.0, 0.0, 0.0], [20.0, 60.0, 151.4])]);
+            let pads = pads_of(&boxes_of(&boxes), json!({"fit": "split", "split_pull": "X"}));
+            assert_eq!(pads.len(), 4);
+            for p in pads {
+                // Both halves of a pad together sweep all of X.
+                for (at, size) in &boxes {
+                    let gap = (1..3).map(|i| (at[i] - p.hi[i]).max(p.lo[i] - at[i] - size[i])).fold(f64::NEG_INFINITY, f64::max);
+                    assert!(gap >= 0.3 - 1e-9, "dip from {dip}: {gap} mm between the path of {:?}..{:?} and the silicone", p.lo, p.hi);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_pad_starts_at_the_wall_that_stands_for_most_of_its_height() {
         // 40 mm wide up to z 3, 10 mm above. The ring over the step is built round the wide part.
         let mesh = boxes_of(&[([0.0, -20.0, 0.0], [40.0, 40.0, 3.0]), ([0.0, -5.0, 0.0], [40.0, 10.0, 20.0])]);
@@ -2834,6 +2861,13 @@ mod tests {
                 for c in &cuts {
                     let cut = longest_cut(&slabs, c, notch_axis);
                     assert!(cut < 8.0, "{name}, axis {notch_axis}: the notch at {} takes {cut} mm of wall", c.along);
+                    // And it opens into the pocket over its whole width, where that has room for one.
+                    let open = (-9..=9).filter(|k| {
+                        let row = wall_row(&slabs.last().unwrap().rings, 1 - notch_axis, c.along + c.radius * *k as f64 / 10.0);
+                        row.is_some_and(|r| if c.start < r[0] { c.end > r[1] } else { c.start < r[2] })
+                    });
+                    let open = open.count();
+                    assert!(open == 19 || ["comb", "fins"].contains(&name), "{name}, axis {notch_axis}: the notch at {} opens over {open} of 19 lines", c.along);
                 }
             }
         }
