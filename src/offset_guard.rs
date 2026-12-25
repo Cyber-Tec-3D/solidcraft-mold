@@ -3,8 +3,8 @@
 //! to know first. No host calls. Each rule is measured on SolidCraft 0.68.0 (#39):
 //!
 //! - **A tapered hole tighter than the layer** ("the edge bends more tightly"). The rim's radius
-//!   has to be more than the layer; a pit that ends in a tip has only its outer rim. (Straight holes are the caller's: it asks SolidCraft which
-//!   side their material is.) A tight inside fillet is fine, and so is the hole of a ring.
+//!   has to be more than the layer; a pit that ends in a tip has only its outer rim.
+//!   (Straight holes are the caller's: it asks SolidCraft which side their material is.) A tight inside fillet is fine, and so is the hole of a ring.
 //! - **A round post just twice the layer from a wall or another post**: the two grown faces touch
 //!   along a line and the body comes out "not a manifold solid". 0.02 mm more or less is fine, and
 //!   so are flat faces, balls and cones at that distance.
@@ -151,7 +151,8 @@ fn touching_posts(faces: &[Value], mesh: &Mesh, r: f64) -> bool {
         [0.25, 0.5, 0.75].iter().any(|t| {
             let h = heights.0 + (heights.1 - heights.0) * t;
             let at = |out: f64| [0, 1, 2].map(|i| p.origin[i] + p.axis[i] * h + way[i] * out);
-            inside(at(0.8 * p.radius)) && !inside(at(p.radius + r))
+            // Just under the surface, as the post can be a tube with a thin wall.
+            inside(at(p.radius - (p.radius / 2.0).min(0.1))) && !inside(at(p.radius + r))
         })
     };
     all.iter().filter(|p| !p.hollow).any(|p| {
@@ -289,6 +290,17 @@ mod tests {
         let mesh = Mesh { triangles: triangles.collect(), points, shift: [0.0; 3] };
         let faces = [cylinder([0.0, 0.0], 5.0), cylinder([20.0, 0.0], 5.0)];
         assert!(!refused(&faces, &mesh, 5.0));
+    }
+
+    #[test]
+    fn tubes_count_as_posts() {
+        // 20 mm outside with a 17 mm bore, 10 mm apart, then 11.
+        for (at, bad) in [(30.0, true), (31.0, false)] {
+            let tube = |x: f64| Mesh::merged(&[frustum([x, 0.0], (0.0, 10.0), (20.0, 10.0), false), frustum([x, 0.0], (-0.1, 8.5), (20.1, 8.5), true)]);
+            let mesh = Mesh::merged(&[tube(0.0), tube(at)]);
+            let faces = [cylinder([0.0, 0.0], 10.0), cylinder([0.0, 0.0], 8.5), cylinder([at, 0.0], 10.0), cylinder([at, 0.0], 8.5)];
+            assert_eq!(touching_posts(&faces, &mesh, 5.0), bad, "{at} between the axes");
+        }
     }
 
     #[test]

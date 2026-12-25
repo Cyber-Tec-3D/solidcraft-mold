@@ -1978,7 +1978,8 @@ fn outline_layer(o: &Options, mesh: &Mesh, bounds: &Bounds, calls_left: usize) -
     if least > 256 {
         if o.method == Method::Loft {
             return Err(PluginError::Unsupported(format!(
-                "the smooth / loft layer needs at least {least} host calls here, more than the 256 a run may make, as the part has many separate branches side by side: thicken the layer so they merge, or choose Simplified prism{}",
+                "the smooth / loft layer needs at least {least} host calls here, more than the 256 a run may make, as the part has many separate branches side by side: {}thicken the layer so they merge, or choose Simplified prism{}",
+                if o.outline_density.slabs() > SLABS { "use standard density, " } else { "" },
                 or_offset(o, ", or Exact offset")
             )));
         }
@@ -2525,6 +2526,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
             ("outline_density", w)
         };
+        if used > 0 {
+            return Err(invalid(
+                "shell_method",
+                format!("SolidCraft's offset of `{named}` came out wrong, and too few of the 256 host calls a run may make are left to build the layer another way: set Silicone layer built by to Stacked outlines"),
+            ));
+        }
         return Err(invalid(
             field,
             format!(
