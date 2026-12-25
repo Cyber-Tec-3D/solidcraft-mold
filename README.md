@@ -15,6 +15,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of the
   a box does.
 - **Blow mold**: two halves round a bottle, split along its axis, with the neck open for the
   blow pin, a pinch land and flash pocket under the base, vents and cooling, and what it holds.
+- **Vacuum form**: a male plug or a female mold for vacuum forming a plastic sheet, with vent
+  holes where air is trapped, a draft and undercut check, webbing warnings and a bed-size check.
 - **Sand frames**: the two wooden frames (cope and drag) for casting in sand, with the cut list and
   how much sand to have ready.
 - **Sand core**: the loose sand core that forms a hole in a metal casting, and the two-half box to
@@ -122,7 +124,16 @@ The mesh can be in a component, turned or moved any way, and that component can 
   must open. Each slide's outer end slopes back from the parting at 2° more than its pin:
   the wedge behind it stays in the cavity insert as its **heel**, which locks the slide shut
   against the plastic's push and lifts clear before the pin starts to pull (the pin moves toward
-  the part to make room; when both won't fit, the slide has no heel and says so). Slides go the
+  the part to make room; when both won't fit, the slide has no heel and says so; nor has it one in
+  a wall so thin that the heel would cut into the slide's tip). Under an opening above the parting,
+  the slide reaches down to the parting, so no ledge of the cavity insert is left under it to catch
+  it; where the part is in the way of that, there is no slide and the reply says
+  why. If the pin is out of the slide before the slide is clear, the reply says so. A slide that
+  lies wholly under the parting has no angle pin, as the core insert over it is in the pin's way:
+  pull it with a cylinder or a spring. A slide never goes through the inside of the part and out
+  of its other wall: each window gets its own, or is listed as an undercut with the reason. So is
+  an opening whose slide would run into another slide or its pin, and one in a wall that curves
+  by more than 0.5 mm round it. Slides go the
   shortest clear way (never through the gate's side), and the
   alignment keys move along their sides to keep out of the slides' way. With several cavities
   each gets its own, only out through the layout's outer sides (never through another cavity or
@@ -509,6 +520,32 @@ neck up.
 
 It refuses a bottle with its neck at the low end of the axis given, one open through its middle
 (a tube), an opening direction along the axis, and a flash pocket deeper than half the wall.
+
+## Vacuum form
+
+For vacuum forming (thermoforming): a heated plastic sheet is drawn over or into the mold and
+pulled tight by vacuum. Pick the part, the shape the formed sheet takes, drawn solid, and the way
+the sheet comes from (+Z by default).
+
+- **Male plug**: the part on a base, the margin wider all round, so the sheet wraps below the part
+  and is trimmed at the base's top; the formed part's inside is exact. Draw the part standing on
+  its open side.
+- **Female mold**: a block round the part, its top at the part's rim, the part cut into it and a
+  floor under it; the formed part's outside is exact. Draw the part open side up. A part with a
+  pocket or step in its top would leave a loose piece of the mold in the cavity, and is refused,
+  saying where.
+- **Vent holes** of the given diameter where the sheet traps air: at the foot of every wall and
+  the bottom of every pocket, read from a height map of the surface the sheet lies on, at least
+  the given spacing apart, straight down through the base, to print or drill.
+- **Draft check**: the area of walls steeper than the least draft given, and of faces that lean
+  over (undercuts: down-facing on a plug, up-facing in a cavity), with where the largest is.
+- **Webbing**: where the sheet must reach down into a gap deeper than the webbing ratio times its
+  width, it may fold into webs; the reply lists the places.
+- **Bed**: give your former's forming area and most depth, and a mold that doesn't fit is refused
+  with both sizes.
+
+The draft, vent size and spacing, webbing ratio and shrink are yours to set for your sheet and
+former: no number here is claimed as a rule for a material.
 
 ## Sand frames
 
