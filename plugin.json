@@ -493,7 +493,7 @@
             "check_first": {
               "type": "boolean",
               "title": "Check the part first",
-              "description": "Adds Moldability's findings to the notes. Needs that plugin, and the Check the part first button used once. It never stops the mold.",
+              "description": "Adds Moldability's findings to the notes. Needs that plugin, and the Check the part first button used once. A finding never stops the mold; a very detailed part is not checked.",
               "default": true,
               "x-solidcraft-section": "Checks"
             },
@@ -1611,7 +1611,7 @@
             "check_first": {
               "type": "boolean",
               "title": "Check the part first",
-              "description": "Adds Moldability's findings to the notes. Needs that plugin, and the Check the part first button used once. It never stops the mold.",
+              "description": "Adds Moldability's findings to the notes. Needs that plugin, and the Check the part first button used once. A finding never stops the mold; a very detailed part is not checked.",
               "default": true,
               "x-solidcraft-section": "Checks"
             },
@@ -2708,7 +2708,7 @@
             "check_first": {
               "type": "boolean",
               "title": "Check the part first",
-              "description": "Adds Moldability's findings to the notes. Needs that plugin, and the Check the part first button used once. It never stops the mold.",
+              "description": "Adds Moldability's findings to the notes. Needs that plugin, and the Check the part first button used once. A finding never stops the mold; a very detailed part is not checked.",
               "default": true,
               "x-solidcraft-section": "Result"
             },
@@ -3747,7 +3747,7 @@
             "check_first": {
               "type": "boolean",
               "title": "Check the part first",
-              "description": "Adds Moldability's findings to the notes. Needs that plugin, and the Check the part first button used once. It never stops the mold.",
+              "description": "Adds Moldability's findings to the notes. Needs that plugin, and the Check the part first button used once. A finding never stops the mold; a very detailed part is not checked.",
               "default": true,
               "x-solidcraft-section": "Checks"
             },

@@ -6,7 +6,7 @@ use crate::craft::plugin::{commands, control};
 use crate::invalid;
 use crate::mesh::Mesh;
 use serde_json::{Value, json};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
     /// Host commands called so far this run, against the 256 a run may make.
@@ -17,6 +17,39 @@ thread_local! {
     static PLACING: Cell<usize> = const { Cell::new(0) };
     /// The coarsest mesh [`part_mesh`] asked for in this run, mm.
     static SAG: Cell<f64> = const { Cell::new(0.0) };
+    /// What [`part_mesh`] read in this run, by body.
+    static READ: RefCell<Vec<(String, Detail)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// How detailed a body is, as SolidCraft measured and meshed it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Detail {
+    pub faces: u64,
+    pub area_mm2: f64,
+    pub triangles: u64,
+    /// The fineness of that mesh, mm.
+    pub tolerance: f64,
+    /// A mesh body, not a solid.
+    pub mesh: bool,
+}
+
+impl Detail {
+    /// From a reply of `inspect.measure` for one body, with a mesh still to come.
+    pub fn measured(reply: &Value) -> Detail {
+        let b = &reply["bodies"][0];
+        Detail {
+            faces: b["faces"].as_u64().unwrap_or(0),
+            area_mm2: b["area_mm2"].as_f64().unwrap_or(f64::INFINITY),
+            triangles: 0,
+            tolerance: 0.0,
+            mesh: b["measured_by"] == "mesh",
+        }
+    }
+}
+
+/// The bodies [`part_mesh`] has read in this run.
+pub fn details() -> Vec<(String, Detail)> {
+    READ.with(|r| r.borrow().clone())
 }
 
 /// Starts the count of a run.
@@ -25,6 +58,7 @@ pub fn start_run() {
     SETTINGS.with(|c| c.set(0));
     PLACING.with(|c| c.set(0));
     SAG.with(|c| c.set(0.0));
+    READ.with(|r| r.borrow_mut().clear());
 }
 
 /// How far this run's meshes can be off their parts' curved faces, mm.
@@ -239,7 +273,8 @@ pub fn mesh_sag(size: f64) -> f64 {
 /// faces the part has, to stay under the transfer limit (16384 triangles).
 pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, PluginError> {
     let measured = run("inspect.measure", json!({"bodies": [part], "summary": true}))?;
-    let faces = measured["bodies"][0]["faces"].as_u64().unwrap_or(0);
+    let detail = Detail::measured(&measured);
+    let faces = detail.faces;
     // SolidCraft hands a plugin at most 16,384 triangles of a body and a body has at least one per
     // face, so a bigger one can only fail, and failing ends the run: refuse it here, before any edit.
     if faces > MESH_LIMIT {
@@ -258,6 +293,7 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
     SAG.with(|c| c.set(c.get().max(tolerance)));
     let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;
     let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;
+    READ.with(|r| r.borrow_mut().push((part.to_string(), Detail { triangles: mesh.triangles.len() as u64, tolerance, ..detail })));
     match m["component"].as_u64() {
         Some(0) => {}
         Some(component) => mesh.place(&placement(component)?),

@@ -43,6 +43,7 @@ that show each case:
 | | `plugin.run` all the same | ends the run: `it asks for 512 MiB of memory, and plugins may use 128 MiB` |
 | Another package than was approved | `plugin.run` with an old hash | ends the run: `approval does not match` |
 | Moldability refuses (no such body, ...) | `plugin.run` | a normal reply: `{"schema": 1, "checked": false, "error": "...", "what_to_do": "..."}` |
+| Moldability runs out of its 100 billion fuel, or a command of its own is refused | `plugin.run` | ends the run: `command plugin.run failed: Moldability: This plugin used all 100,000,000,000 fuel allowed` |
 | MoldCraft may not run plugins | `plugin.list {}` | ends the run: no command says beforehand what a plugin itself was granted |
 | In a dialog's preview | `plugin.preview {}` | `{"preview": true}`: previews run without the permission, so nothing is asked |
 
@@ -53,8 +54,9 @@ settings (`user-storage@0.1`), with which MoldCraft package it was. The mold too
 when that is there and from this same package (an update has its permissions approved anew), so someone who never used the
 button, or did not allow the permission, gets the same runs as before.
 
-**Two ways the check can still end a run**, both until SolidCraft tells a plugin the folder: a typed folder that
-ends in `moldability` but is not there, and a kept folder that has moved since.
+**Three ways the check can still end a run.** Two are there until SolidCraft tells a plugin the folder: a typed folder that
+ends in `moldability` but is not there, and a kept folder that has moved since. The third is Moldability failing on a part
+that MoldCraft took for an easy one (next section).
 
 - The next run of any MoldCraft tool in the same session sees the failure in `plugin.last_failure`. If it was the
   kept folder, that run works and forgets the folder for good. If it was another one typed in the button, the good one stays.
@@ -65,6 +67,44 @@ ends in `moldability` but is not there, and a kept folder that has moved since.
 
 SolidCraft counts each reading and writing of the settings as a host call; `host_calls` in a reply leaves those
 out (one or two a run).
+
+## A part that is too detailed for Moldability
+
+SolidCraft gives Moldability 100 billion fuel for a call. Moldability (0.3.8) has no bound of its own on its work: it holds
+up to about 6000 samples of the part's surface against every triangle of the part's mesh. When it runs out, its call
+fails, and with it the run that asked: no mold. So MoldCraft works out beforehand how much a part asks, from what it has
+measured and meshed for the mold anyway, and does not ask about one that is
+
+- over 16 million: the area in mm² (at most 6000) x the triangles of MoldCraft's own mesh x how much coarser than 0.1 mm that mesh is, or
+- over 500 faces.
+
+The mold is made as without the check, and its first note says that the part was not checked (`too_detailed`). The button
+says the same. In a mold for several parts the others are still checked.
+
+The limit was measured on 658 parts (this repository's test parts, and plates, lids and boxes made for it) with a copy of
+Moldability that may use more:
+
+| Part | Fuel, billion | Asked |
+|---|---|---|
+| plate 6 mm thick, 6 mm holes 10 mm apart, 8 x 8 | 93 | no |
+| the same, 9 x 9 | 121 | no |
+| the same, 12 x 12 | 334 | no |
+| the dearest part under the limit | 45 | yes |
+| a 72 mm block with eight crossing bores, at 16.5 million | 151 | no |
+
+It leaves out more than it must: 41 of the 187 test parts, of which one would run out, and a plate with only 4 x 4 such holes
+(21 billion). That block is why the limit is not higher: it takes three times what any other part near it does. A part it leaves out can be
+checked as a simpler copy. The numbers are for Moldability 0.3.8; once Moldability bounds its own work and answers
+`"checked": false` ([CamCraftLabs#1228](https://github.com/mkinney/CamCraftLabs/issues/1228)), the limit can go.
+
+It is measured, not proven. If Moldability still fails on a part under the limit, or one of its own commands is refused
+(SolidCraft gives a plugin at most 16,384 triangles of a mesh), that run ends. SolidCraft's message then names Moldability after
+`plugin.run failed:`, so MoldCraft knows that the folder was right and keeps it:
+
+- The next mold is made without asking, and says why (`moldability_stopped`). MoldCraft keeps its parts (by their faces and
+  area, at most 20) and does not ask this version of Moldability about them again. It can't know which part the failed run was
+  about, so if you changed parts in between, it is the new one that is left out.
+- Giving the folder again in the button asks about the part all the same. If that works, the part is off the list.
 
 ## The same numbers on both sides
 
@@ -90,9 +130,10 @@ it) and against its own parting. Each finding is judged by itself:
 |---|---|
 | something holds a half | as Moldability says |
 | something would, but a side action takes all of it out | costly |
+| neither insert has mold there, and a side action has | costly |
 | nothing holds, and the look would see a hook 0.35 mm wide | a note that says why, with the width it could miss |
 | nothing is seen, but the look could miss a hook wider than 0.35 mm | as Moldability says, with that width |
-| a strip that may be only the rounding of a parting between its rays | as Moldability says, with the strip's width; a note if it is at most 1 mm wide and a flat parting holds at least twice as wide there |
+| a strip that may be only the rounding of a parting between its rays | as Moldability says, with the strip's width; a note if it is at most 1 mm wide and a flat parting holds at least twice as wide there; costly if a side action has a share in that place |
 
 Where the mold's own reply has `undercuts`, only what a side action takes out is told as less than Moldability says.
 What was lowered is always among the notes, never only in `findings`. `moldability_severity` keeps Moldability's own word.
@@ -117,11 +158,12 @@ does the mold; its own coarser survey (`undercuts`) sees none of them:
 | lid 160 x 100, bead 1 mm inside | casting | 120 mm³ |
 | box 200 x 120, clip 1 mm outside | casting | 20 mm³ |
 | box 300 x 180, clip 2 mm outside | casting | 60 mm³ |
+| box with a clip that two slides take the ends of | injection | less than 1 mm³: costly |
 | box with a side hole and a bead in the wall across | injection | the bead fails, the hole (a slide takes it) is costly |
 
 The casting, injection and shell cases in `tests/`, opened the same way:
 
-- 13 molds have an undercut told as a note. In 10 the halves share nothing with the part and insert, in `tube` at most
+- 11 molds have an undercut told as a note. In 8 the halves share nothing with the part and insert, in `tube` at most
   0.5 mm³. The other two are `tube` with two cavities, which can't be measured that way.
 - Where a side action frees it (costly), molds with one cavity and no mold base share at most 4 mm³. Where that was
   looked at, it is a film 0.02 to 0.04 mm thick beside the slides' tips.
@@ -136,7 +178,7 @@ With the check on, no run took more than 16.6 of the 20 billion fuel (that mold 
 
 | Field | Meaning |
 |---|---|
-| `status` | `ready`, `missing`, `off`, `older`, `not_approved`; for the button also `folder_needed`, `wrong_folder`, `part`; for a tool also `no_steps_left`, `last_check_failed` |
+| `status` | `ready`, `missing`, `off`, `older`, `not_approved`, `too_detailed`, `moldability_stopped`; for the button also `folder_needed`, `wrong_folder`, `part`; for a tool also `no_steps_left`, `last_check_failed` |
 | `version` | Moldability's |
 | `checked`, `not_checked` | the parts checked (for the button: true or false), and why others were not |
 | `findings` | worst first: `severity` (`unsafe`, `will_fail`, `costly`, `note`), `part`, `what`, `near` (mm), `fix`, `rule`, `moldability_severity` |

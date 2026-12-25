@@ -112,6 +112,8 @@ pub struct Look {
     pub places: Vec<Place>,
     /// How wide what holds there is, mm: the largest square in it, 0 where nothing does.
     pub wide: Vec<f64>,
+    /// Whether a side action takes out some of what would hold there.
+    pub slid: Vec<bool>,
     /// A hook narrower than this (mm) may be missed.
     pub sees: f64,
 }
@@ -218,7 +220,7 @@ pub fn look(local: &Mesh, within: &Bounds, height: impl Parting, close: Closenes
     }
     let pitch = (work * rough * rough * close.looks as f64 / WORK).sqrt().max(PITCH);
     let sees = ((LEAST + 1) as f64 * pitch).max(close.sag);
-    let mut found = Look { places: vec![Place::Free; at.len()], wide: vec![0.0; at.len()], sees };
+    let mut found = Look { places: vec![Place::Free; at.len()], wide: vec![0.0; at.len()], slid: vec![false; at.len()], sees };
     let mut astray = (Place::Free, 0.0);
     // Each column once, for the top half and for the bottom one.
     let mut traps: Map<[Option<Trap>; 2]> = Map::default();
@@ -239,7 +241,7 @@ pub fn look(local: &Mesh, within: &Bounds, height: impl Parting, close: Closenes
     for half in 0..2 {
         let traps: Map<Trap> = traps.iter().filter_map(|(&k, t)| t[half].map(|t| (k, t))).collect();
         let mut places: Vec<(Vec<Key>, Place)> = pieces(&traps).into_iter().map(|p| (judge(&p, &traps, pitch, close), p)).map(|(what, p)| (p, what)).collect();
-        settle(&mut places, &traps, within, pitch, half == 0, cut);
+        settle(&mut places, &traps, within, pitch, half == 0, freed, cut);
         for (piece, what) in places {
             if what != Place::Free {
                 let lost = give(&piece, &traps, within, pitch, at, what, &mut found);
@@ -281,8 +283,8 @@ fn worse(a: Place, b: Place) -> Place {
 }
 
 /// Asks the half as it is cut about the pieces it may hold. One that is all in the other half holds nothing:
-/// the parting really runs on the other side of it.
-fn settle(places: &mut [(Vec<Key>, Place)], traps: &Map<Trap>, within: &Bounds, pitch: f64, top: bool, cut: &Cut) {
+/// the parting really runs on the other side of it, or a side action has it (`freed`), and that one costs money.
+fn settle(places: &mut [(Vec<Key>, Place)], traps: &Map<Trap>, within: &Bounds, pitch: f64, top: bool, freed: &dyn Fn(f64, f64, Gap) -> bool, cut: &Cut) {
     let mut unsure: Vec<&mut (Vec<Key>, Place)> = places.iter_mut().filter(|p| p.1 == Place::Unsure).collect();
     if unsure.is_empty() {
         return;
@@ -314,8 +316,14 @@ fn settle(places: &mut [(Vec<Key>, Place)], traps: &Map<Trap>, within: &Bounds, 
             holds[*i] |= there.as_ref().is_none_or(|t| t[j]);
         }
     }
-    for (piece, _) in unsure.into_iter().zip(holds).filter(|(_, holds)| !holds) {
-        piece.1 = if piece.0.iter().any(|k| traps[k].freed) { Place::Freed } else { Place::Free };
+    // The halves are asked after the side actions are cut out of them, so a point in neither may be in one of
+    // those, also where it does not take all that the column would trap.
+    let mut slid = vec![false; unsure.len()];
+    for &(i, [u, v, w]) in &asked {
+        slid[i] = slid[i] || freed(u, v, (w - 0.05, w + 0.05));
+    }
+    for ((piece, _), slid) in unsure.into_iter().zip(holds).zip(slid).filter(|((_, holds), _)| !holds) {
+        piece.1 = if slid || piece.0.iter().any(|k| traps[k].freed) { Place::Freed } else { Place::Free };
     }
 }
 
@@ -369,7 +377,9 @@ fn give(piece: &[Key], traps: &Map<Trap>, within: &Bounds, pitch: f64, at: &[Opt
     if near.iter().all(|&d| d > reach) {
         return (what, wide);
     }
+    let slid = widest(piece, |k| traps[&k].freed) >= LEAST;
     for (i, _) in near.iter().enumerate().filter(|(_, d)| **d <= reach) {
+        found.slid[i] |= slid;
         found.wide[i] = found.wide[i].max(wide);
         found.places[i] = worse(found.places[i], what);
     }
@@ -595,6 +605,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn what_a_side_action_has_costs_money_even_if_it_takes_not_all_of_the_column() {
+        // A clip outside a box, 4 mm over its rim, and a parting that is known only roughly.
+        let m = Mesh::merged(&[cuboid([0.0; 3], [60.0, 40.0, 20.0]), cuboid([27.0, -1.0, 4.0], [33.0, 0.0, 6.0])]);
+        let close = Closeness::following((0.0, 0.0), 0.05);
+        let at = [Some([30.0, -0.5, 4.0])];
+        let seen = |freed: &dyn Fn(f64, f64, Gap) -> bool, inside: bool| super::look(&m, &bounds(&m), |_, _| (0.0, 0.0, 0.0), close, &at, freed, &|_, p| Some(vec![inside; p.len()])).places[0];
+        // The slide starts 1 mm over the parting: it frees no whole column, but it has the mold under the clip.
+        let slide = |u: f64, v: f64, (a, b): Gap| (26.0..=34.0).contains(&u) && v < 0.0 && a >= 1.0 && b <= 7.0;
+        assert_eq!(seen(&slide, false), Place::Freed);
+        // In neither insert and in no slide: nothing there. In an insert: not settled.
+        assert_eq!(seen(&none, false), Place::Free);
+        assert_eq!(seen(&slide, true), Place::Unsure);
+        // A slide somewhere else has nothing to do with it.
+        assert_eq!(seen(&|u, v, g| slide(u + 11.0, v, g), false), Place::Free);
     }
 
     #[test]

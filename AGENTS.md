@@ -70,7 +70,8 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/check.rs`: **Check the part first**, one entry, and the same check in the casting, injection, silicone and
   shell molds: asks the Moldability plugin through `plugin.run` (docs/moldability.md says what that
   needs). Reading its replies and the wording are pure and unit tested. In a tool it uses only host
-  calls the mold leaves over, so it never changes the mold; keep that so. An undercut Moldability finds on the bare
+  calls the mold leaves over, so it never changes the mold; keep that so. A failure inside Moldability ends the mold's run too, so a part near its
+  fuel limit is not asked about (`MOST_WORK`, measured: docs/moldability.md). An undercut Moldability finds on the bare
   part is held against the mold's own reply and a close look (`look::look`) before it is called a failure.
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's parts: limits, making the copy a solid), `src/casting.rs`,

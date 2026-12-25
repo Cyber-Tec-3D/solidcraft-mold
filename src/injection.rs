@@ -821,7 +821,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             (x.part.clone(), check::on_part(h, parts[p].pb.min[2], parts[p].pb.max[2], shrink))
         })
         .collect();
-    let slides = o.side_actions || o.lifters.is_some();
     let own = match () {
         _ if insert.is_some() => Own::WithInsert,
         _ if o.flat.is_none() => Own::FollowsOutline,
@@ -872,7 +871,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
         }
     };
-    let mut first = Check::new(o.check_first, Asked { parts: asked, frame: f, kind: Kind::Injection { slides }, own, draft: Some(o.draft) }, look);
+    let mut first = Check::new(o.check_first, Asked { parts: asked, frame: f, kind: Kind::Injection { slides: o.side_actions, lifters: o.lifters.is_some() }, own, draft: Some(o.draft) }, look);
     // Before the mold if the estimate leaves the calls for it, else at the end with what is left: it
     // takes none from the parting's rays or the side actions, so the mold is the same without it.
     let sliders = if slider_budget > 0 { slider_budget * per_slide + 3 } else { 0 };

@@ -7,7 +7,9 @@ runs: missing, not approved, older, ready but no folder, a wrong folder, approve
 three parts, the same check in the build tools (and that the molds are the same with and without
 it), molds whose parting, insert or filled hollow frees what Moldability sees held on the bare part
 (and those that really hold, down to a 0.5 mm bead: their halves are opened in steps
-and what they share with the part is measured), Moldability taken away again, and a folder that no longer works. Each
+and what they share with the part is measured), plates with so many holes that Moldability would run out of the fuel
+SolidCraft allows it (it is not asked), a Moldability that fails all the same (a copy with a small limit), Moldability
+taken away again, and a folder that no longer works. Each
 reply's count of host calls is compared with SolidCraft's own.
 
     python3 tools/moldability_check.py MOLDABILITY.zip OLDER.zip [solidcraft-cli]
@@ -149,6 +151,35 @@ def zipped(folder, out):
     return out
 
 
+def tight(path, out, fuel):
+    """A copy of a plugin's zip that may use only so much fuel: one that fails on any part."""
+    with zipfile.ZipFile(path) as old, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in old.namelist():
+            data = old.read(name)
+            if os.path.basename(name) == "plugin.json":
+                manifest = json.loads(data)
+                manifest["runtime"]["limits"]["fuel"] = fuel
+                data = json.dumps(manifest).encode()
+            z.writestr(name, data)
+    return out
+
+
+def holed(cli, top, n, deep=8, hole=6, pitch=10):
+    """A plate 6 mm thick with n x n holes, not kept in tests/."""
+    size, first = n * pitch, -(n - 1) * pitch / 2
+    script = [
+        {"command": "solid.box", "params": {"length": size, "width": size, "height": 6, "corner": [-size / 2, -size / 2, 0], "body_name": "Plate"}},
+        {"command": "solid.cylinder", "params": {"diameter": hole, "height": deep, "base": [first, first, 7 - deep], "axis": "Z", "operation": "cut", "targets": ["Plate"], "name": "Hole"}},
+        {"command": "solid.pattern.rectangular", "params": {"features": ["Hole"], "dir1": [1, 0, 0], "count1": n, "spacing1": pitch, "dir2": [0, 1, 0], "count2": n, "spacing2": pitch}},
+    ]
+    path = os.path.join(top, f"holed-{n}-{deep}")
+    with open(path + ".json", "w") as f:
+        json.dump({"commands": script}, f)
+    r = subprocess.run([cli, "run", path + ".json", "--save", path + ".sc", "--quiet"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return path
+
+
 def severities(reply):
     return [f["severity"] for f in reply["findings"]] if isinstance(reply, dict) and "findings" in reply else reply
 
@@ -268,8 +299,7 @@ def main():
         # (each half was moved off its part in steps and shared nothing with it).
         free = [
             ("injection-mold", "knob-on-nut", {"body": ["Knob"], "insert": ["Nut"]}, "the insert fills"),
-            ("injection-mold", "handle-with-a-grip", {"body": ["Grip"], "insert": ["Handle"], "insert_material": "plastic"}, "the insert fills"),
-            ("shell-mold", "float-hollow", {"keys": False, "bolts": False}, "hollow is filled"),
+            ("shell-mold", "hollow-cube", {"keys": False, "bolts": False}, "hollow is filled"),
             ("casting-mold", "pawn", {"pull": "X"}, "disagree"),
             ("shell-mold", "pawn", {"pull": "X"}, "disagree"),
             ("injection-mold", "pawn", {"pull": "X", "parting": "widest"}, "disagree"),
@@ -326,6 +356,44 @@ def main():
         r = a.run("injection-mold", "box-side-hole-and-bead", shrink=0)
         found = sorted((round(f["near"][1]) > 0, f["severity"]) for f in undercuts(r))
         expect("a side action for a hole does not play down the bead beside it", isinstance(r, dict) and len(r["side_actions"]) == 1 and found == [(False, "will_fail"), (True, "costly")], r)
+        # Two slides share a clip in the middle of a wall, and neither takes all that a column over it would trap.
+        save = os.path.join(top, "clip.sc")
+        r = a.run("injection-mold", "box-clip-two-slides", save, shrink=0)
+        found = undercuts(r)
+        expect("a clip that two slides take out costs money", isinstance(r, dict) and len(r["side_actions"]) == 2 and bool(found) and all(f["severity"] == "costly" and "side action" in f["fix"] for f in found), r)
+        most = shared(cli, save)
+        expect(f"  measured: {most:.2f} mm3 shared", most < 1, most)
+        r = a.run("injection-mold", "box-clip-two-slides", side_actions=False)
+        found = undercuts(r)
+        expect("  without side actions it fails, and the advice is to turn them on", bool(found) and all(f["severity"] == "will_fail" and "turn on Side actions" in f["fix"] and "leave it to" not in f["fix"] for f in found), r)
+
+        # Plates with holes: from 9 x 9 on Moldability would use more fuel than SolidCraft allows it, which ends
+        # the run that asks. Each mold is made, and says in one line that the plate was not checked.
+        for n, deep in ((9, 8), (10, 8), (12, 8), (12, 4)):
+            plate = "plate-81-holes" if n == 9 else holed(cli, top, n, deep)
+            for entry in ("casting-mold", "injection-mold", "shell-mold", "silicone-mold"):
+                if n > 9 and entry == "silicone-mold":
+                    continue
+                more = {"part_wall": 1} if entry == "shell-mold" else {}
+                off = a.run(entry, plate, check_first=False, **more)
+                r = a.run(entry, plate, **more)
+                said = status(r["moldability"]) if isinstance(r, dict) and "moldability" in r else r
+                ok = said == "too_detailed" and "so detailed a part" in r["notes"][0] and r["moldability"]["findings"] == []
+                # (A tool that refuses the part for a reason of its own does so with the check off too.)
+                expect(f"{entry} on a plate with {n} x {n} holes{' 3 mm deep' if deep == 4 else ''}: made, and says it was not checked", ok or (isinstance(off, str) and off == r), r)
+                if isinstance(off, str):
+                    print("        the tool refuses it, with and without the check:", off[:200])
+            r = a.run("check-part", plate)
+            expect("  the button: a normal reply that says so", status(r) == "too_detailed" and r["checked"] is False and "Check a simpler copy" in r["summary"], r)
+        # Parts that this run meshes only with the hollow filled, or with the insert in them.
+        for entry, design, more in (("shell-mold", "float-hollow", {}), ("injection-mold", "handle-side-hole-with-a-grip", {"body": ["Grip"], "insert": ["Handle"], "insert_material": "plastic"})):
+            r = a.run(entry, design, **more)
+            expect(f"{entry} on {design}: made, and says it was not checked", isinstance(r, dict) and status(r["moldability"]) == "too_detailed", r)
+        plate = holed(cli, top, 3)
+        for entry in ("casting-mold", "injection-mold", "check-part"):
+            r = a.run(entry, plate)
+            expect(f"{entry} on a plate with 3 x 3 holes: checked", bool(r["checked"] is True if entry == "check-part" else r["moldability"]["checked"]) if isinstance(r, dict) else False, r)
+
         # Parted at the mark's underside, the top half has 0.6 mm of mold under the whole part.
         r = a.run("shell-mold", "taper-raised-mark", part_wall=0.5, parting="height", parting_height=0)
         ok = isinstance(r, dict) and r["undercuts"] == [] and severities(r["moldability"])[0] == "will_fail"
@@ -369,6 +437,38 @@ def main():
                 expect("  and so do molds in a later session", isinstance(r, dict) and "moldability" not in r, r)
         r = a.run("check-part", box, moldability_folder=a.folder)
         expect("the folder given again works", isinstance(r, dict) and r["checked"] is True, r)
+
+        # Moldability itself fails, on a part MoldCraft takes for easy: the folder is fine, and stays.
+        small = tight(new, os.path.join(top, "tight.zip"), 50_000_000)
+        for between in (None, "sand-frames"):
+            a.moldability(new)
+            r = a.run("check-part", box, moldability_folder=a.folder)
+            expect("a part that was checked before", isinstance(r, dict) and r["checked"] is True, r)
+            a.moldability(small)
+            with Session(a, box) as s:
+                r = s.run("casting-mold")
+                expect("Moldability runs out of fuel all the same: that run ends", isinstance(r, str) and "Moldability: " in r and "fuel" in r, r)
+                if between:
+                    r = s.run(between)
+                    expect(f"  then {between} works", isinstance(r, dict), r)
+                r = s.run("casting-mold")
+                expect("  then the mold is made, and says why the part was not checked", asked(r) == "moldability_stopped" and "folder is fine" in r["notes"][0], r)
+            r = a.run("casting-mold", box)
+            expect("  and in a later session", asked(r) == "moldability_stopped", r)
+            r = a.run("check-part", box)
+            expect("  and in the button", asked(r) == "moldability_stopped" and r["checked"] is False, r)
+        with Session(a, box) as s:
+            r = s.run("check-part", moldability_folder=a.folder)
+            expect("  with the folder given again it is asked, and fails again", isinstance(r, str) and "fuel" in r, r)
+            r = s.run("check-part")
+            expect("  after which the button works, and the folder is still there", asked(r) == "moldability_stopped", r)
+        a.moldability(new)
+        r = a.run("casting-mold", "block")
+        expect("another part is still checked", asked(r) == "ready", r)
+        r = a.run("check-part", box, moldability_folder=a.folder)
+        expect("a check that works takes the part off the list", isinstance(r, dict) and r["checked"] is True, r)
+        r = a.run("casting-mold", box)
+        expect("  and the tools ask about it again", asked(r) == "ready", r)
 
         a.exec("plugin.revoke", {"id": "moldability"})
         r = a.run("casting-mold", box)
