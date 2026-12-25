@@ -383,9 +383,13 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
 - **Faces needing solid support**: pick faces of the part (thin or delicate areas): flat faces, or
   curved ones with the **exact offset** layer. The silicone over them changes by an **offset** from
   the layer (-9 to +9 mm; positive adds silicone, negative thins it; the result stays 1 to 20 mm and
-  under the mold wall). A **backing insert** stays with the cured silicone: flat faces take the real
-  outline of the face on the part mesh (not its bounding rectangle), so the insert never reaches into
-  a neighbouring cavity or the silicone around it; curved faces use a conformal insert that follows
+  under the mold wall). Thicker silicone over a side face can reach into the wall where a registration
+  key would sit: that key is left out, and a note names the offset that keeps it (2.1 mm with the
+  default mold wall and keys). Over a free-form face the note only says that the key has no material
+  there, and a key that would not have been placed anyway gets no such note. A **backing insert**
+  stays with the cured silicone: flat faces take the real outline of the face on the part mesh (not
+  its bounding rectangle), so the insert never reaches into a neighbouring cavity or the silicone
+  around it; curved faces use a conformal insert that follows
   the face (a finite backing behind the real cavity for more silicone, or the filled cavity out to
   the wall for less). Mixed flat and curved faces work in one run.
 - **Support insert style**: **Block** (default) is the monolithic insert through the mold wall on a
@@ -398,11 +402,24 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   fit is refused with the largest depth that does.
 - **Reinforcement footprint**: **Tight** (default) makes the insert follow the real outline of the
   supported face on the part (for example a symbol-shaped face). **Plate** makes a rectangular
-  insert whose face is the bounding rectangle around the supported face. On the stacked outline
-  method the silicone over each supported flat face is flattened to the requested support thickness,
+  insert whose face is the bounding rectangle around the supported face. On stacked outlines, stepped
+  or lofted, the silicone over each supported flat face is flattened to the requested support thickness,
   so the insert is a clean prism in full contact with the silicone instead of a stair-notched plate;
-  it stays outside the silicone boundary and trimmed against the mold. Curved faces always follow
-  the face tightly.
+  it stays outside the silicone boundary and trimmed against the mold. Where a boss or wall rises
+  from the face, the layer within the silicone thickness of it is left as grown, so the silicone over
+  and round it stays whole; there the insert keeps its nominal overall depth but is thinner along
+  that protected band, by as much as the grown layer sits above the nominal support plane: a 1.5 mm
+  plate is about 0.5 mm thick round a 1 mm boss. What rises can be too detailed to work that band out
+  in one run: the face is then refused, with what to change.
+  A face is refused when that silicone leaves too little mold behind it to cut an insert from (less
+  than 15 % of the plate) or a pour hole leaves none: turn **Backing insert** off, use the **Block**
+  style where a boss is in the way, or pick another face. Inserts are cut in the order the faces are
+  picked: when one takes the place of a later one, leave that later face out; picking it first also
+  works if enough mold is then left behind the other. On the **open top** an insert needs thinner
+  silicone over the face (a negative offset), as the opening starts one full layer past it. A flat
+  face on the **exposed side** takes none, with a floor or without: there is no silicone over it for
+  an insert to back.
+  Curved faces always follow the face tightly.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
   port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**
@@ -443,18 +460,43 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   pour side being both exposed and open is refused with the fix. **Automatic ports at inserts**:
   *pass through* cuts the spout or vent through an insert in line with it, *move clear* shifts the
   automatic ones to high points off the square-cut inserts' footprints (a curved conformal insert is
-  cut after the ports, so a port in line passes through it).
+  cut after the ports, so a port in line passes through it). With a **floor over the pour side** the
+  part's own face is up against the floor, so the automatic pour hole and vents go through the floor
+  into the silicone beside the part. At least 25% of the pour hole has to open into silicone there;
+  when no place found gives that much, the run is refused with what to change. Where the part cuts the
+  silicone into separate pieces (a cup poured through a floor over its rim, a pocket in the exposed
+  face), that pour hole goes to the piece round the part; where no place there takes 25% of it, to one
+  where 25% opens into silicone in all, across the rim or inside it. The automatic vents go to the
+  piece the pour hole opens into: for an automatic hole the one round the part if 25% of the hole, or
+  half of what opens at all, is there, and else, as for a picked one, the piece under the hole's
+  middle. Where the pieces can be told apart, the reply names every piece left without a pour hole or a
+  vent, with its volume, and says how to fill it, unless it is in a closed hollow of the part, which no
+  hole reaches; where they cannot, it says to check each piece. The way it gives can be to leave the
+  floor off, and where only the floor holds a part of the mold inside the part, the reply says that it
+  then stands loose and has to be held in place for the pour. While the silicone is in one piece, the
+  places beside the part are looked for on a grid of 20 by 20 cells over it, which can miss a rim or
+  rib thinner than a cell (5 mm on a 100 mm part): the run is then refused, or makes fewer vents or
+  none and says so. Pick the pour point and the vents yourself there.
 - **Manual ports**: in the tool, pick sketch points or face points for the pour spout and vents to
   replace the automatic placement (manual vents replace automatic vents, manual pour replaces the
   automatic spout); holes go down to the part (leaving a margin above it) or through the mold's
-  material plus 1 mm.
+  material plus 1 mm. A point whose hole through the mold would miss the mold is refused. With a floor
+  over the pour side they start just below the exposed face instead, so a point over the part is
+  refused: pick one on the silicone beside it. A pour hole picked where less than 25% of it opens into
+  silicone is made, with a note that it fills slowly. Picked holes that would run into each other are
+  refused. The automatic pour hole keeps its funnel clear of picked vents (11.5 mm between centres at
+  the default diameters); a run where they leave it no place is refused.
 - **Pour & Vents** (the `mold-ports` entry, also on the Mold tab): a stand-alone tool to cut pour holes
   (with a funnel) and air vents after the mold exists, along any world side, at picked sketch or face
   points, through any bodies picked (mold pieces, silicone, ...), either down to a picked part with a
   margin or through the picked bodies plus 1 mm. It shares the same hole cutter as the silicone mold.
 - The outline method works from the part's mesh, so at most 16,384 triangles, and takes 30 to 60
   seconds on a part like a corner sweep. The offset seldom takes a part made from a mesh, and is
-  refused for a mesh that has more than 100 faces as a solid. Curved supported faces use the exact offset (thickening or
+  refused for a mesh that has more than 100 faces as a solid. SolidCraft's offset can also fail on a
+  thin-walled part, which ends the run with "the body built is not a manifold solid": the 40 x 30 x
+  12 mm lid with 2 mm walls in `tests/lid.sc` fails at the default 5 mm layer. Automatic builds that
+  lid from stacked outlines; with Exact offset picked, set a 3 or 4 mm layer (both work on it).
+  Curved supported faces use the exact offset (thickening or
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
   Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
 
@@ -477,11 +519,12 @@ without force.
   every part of its pocket clear of all the silicone it passes, so it can sit off-centre
   where that is what lets a tapered or rounded shape release (for example near the wide base of
   a wedge or sweep corner); the halves are joined with registration keys and bolt ears along the
-  seam, and the reply gives the split plane. **Automatic** tries Tight, falls back to
+  seam, and the reply gives the split plane. A split that would leave loose pieces beside the two
+  halves is refused. **Automatic** tries Tight, falls back to
   Silhouette, and escalates to Split when the silhouette would be too loose (its narrowest slice
   fills less than 90% of its outline). A Silhouette cradle checks its seat too: if the bottom
   contact patch is under 15% of the outline or the centre of mass sits outside it (a rounded or
-  narrow base), the reply sets `stable_seat: false` and notes that the silicone can rock; Split
+  narrow base, or separate feet that are all to one side), the reply sets `stable_seat: false` and notes that the silicone can rock; Split
   gives a form-fit pocket that follows the bottom.
 - **Pour side** is any of the six world sides, like the silicone mold: the floor is on the
   opposite side and the rim is open at the pour side. The shell never places or cuts pour holes
@@ -490,7 +533,7 @@ without force.
   turning the assembly for any other side.
 - **Shell**: **clearance** 0.3 mm (0.1 to 1), **wall** 3 mm (2 to 6), **base thickness** 3 mm,
   **foot flange** 4 mm wider than the base (0 to 20), two opposing 8 mm **finger notches** in the
-  rim, and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
+  rim, at its middle or the nearest place where they go straight through the wall and meet no pad (`finger_notches` in the reply counts those that were cut), and external **ribs** for heavy assemblies (automatic: from 150 ml or a span of
   120 mm up; on/off override). The fit follows the silicone's real outer shape with stacked ring
   slabs (20 standard, 32 high density), so it works on both offset and stacked-outline silicones.
   The pocket uses a fine grid tied to the clearance (half the clearance or 0.25 mm,
