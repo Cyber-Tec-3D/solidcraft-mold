@@ -18,6 +18,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "cut off the mold that stands in a hole or pocket there, leaving it loose inside the silicone: set Reinforcement footprint to Tight"
+    "message": "a piece of the mold comes loose, where nothing holds it for the pour: set Reinforcement footprint to Tight"
   }
 }

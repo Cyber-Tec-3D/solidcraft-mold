@@ -20,6 +20,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "cuts a piece of the mold loose, where nothing holds it for the pour: set Reinforcement footprint to Tight"
+    "message": "a piece of the mold comes loose, where nothing holds it for the pour: set Reinforcement footprint to Tight"
   }
 }

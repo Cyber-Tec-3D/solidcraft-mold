@@ -1813,7 +1813,7 @@
             "support_footprint": {
               "type": "string",
               "title": "Reinforcement footprint",
-              "description": "Tight: follow the real outline of the supported face (like a symbol shape). Rectangular: the bounding rectangle round the face. It shapes the backing insert; without one, it is where the silicone changes, and Rectangular then needs a flat face, a change above 0.05 mm, and no hole or pocket wide enough to hold mold under the rectangle. Curved faces always follow the face tightly.",
+              "description": "Tight: follow the real outline of the supported face (like a symbol shape). Rectangular: the bounding rectangle round the face. It shapes the backing insert; without one, it is where the silicone changes, and Rectangular then needs a flat face, and a change above 0.05 mm; it is refused where it would cut a piece of the mold loose. Curved faces always follow the face tightly.",
               "default": "tight",
               "oneOf": [
                 {

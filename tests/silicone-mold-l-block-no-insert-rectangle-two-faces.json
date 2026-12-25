@@ -28,7 +28,7 @@
           "the rectangle round supported face 2 reaches past the part, with rigid mold under its edge: the silicone must flex there to let the mold go. Set Reinforcement footprint to Tight if it holds too fast",
           "the rectangle round supported face 5 reaches past the part, with rigid mold under its edge: the silicone must flex there to let the mold go. Set Reinforcement footprint to Tight if it holds too fast"
         ],
-        "host_calls": 51,
+        "host_calls": 52,
         "silicone": {
           "ml": 38.048
         },

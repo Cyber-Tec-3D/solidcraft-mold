@@ -394,14 +394,15 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   layers. It only adds silicone, so the layer over a boss that rises inside the rectangle never gets
   thinner. It needs a flat face and an offset above 0.05 mm (at 0 the reply says nothing changed; a
   negative offset, or curved faces alone, is refused). Where the part drops away beside the face by
-  more than the layer, rigid mold reaches under the rectangle's edge, and the reply says so. Before
-  anything is built, the run is refused where the rectangle would leave under 3 mm of mold round it,
-  leave mold under it less than 3 mm thick (a taper, or a strip reaching no more than about 3 mm from
-  thicker mold, is let through), cut loose the mold in a blind pocket (on the exact offset layer), or
-  thicken the silicone over another supported face lower down; and where the picked face lies on the
-  exposed side, which has no silicone. Whether a rectangle cuts mold loose in another way, with the
-  parting, an exposed side or a second rectangle, shows only in the finished mold: that is checked
-  after the parting, and the run is refused and undone. Use **Tight** there.
+  more than the layer, rigid mold reaches under the rectangle's edge, and the reply says so. A
+  second note tells where some of that mold looks thinner than 3 mm, which may not print or may snap;
+  the look is a coarse one, so take it as a hint. Before anything is built, the run is refused where
+  the rectangle would leave under 3 mm of mold round it, would thicken the silicone over another flat
+  supported face lower down, or where the picked face lies on the exposed side, which has no silicone.
+  A rectangle can also cut mold loose inside the silicone: in a pocket, or together with a parting, an
+  exposed side or a second rectangle. That shows only in the finished pieces, so they are checked as
+  they are cut, and the run is refused and undone when one is loose. Use **Tight** there. A door that
+  comes out in separate pieces gets a note.
 - **Retention pegs**: stand on the insert's surface along the face's true normal (on a curve, each
   peg follows its own point's normal) where the insert has material behind the face (a peg in a
   port or in a gap left by projecting geometry is left off). Their tips keep the rule: **normal**
