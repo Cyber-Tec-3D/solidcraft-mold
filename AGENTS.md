@@ -13,6 +13,9 @@ No host calls, unit tested natively:
 - `src/mesh.rs`: the part's triangles (`model.mesh`): vertical columns through it, how far it
   reaches each way, draft.
 - `src/survey.rs`: a grid of columns through the part: widest section, tops, bottoms, undercuts.
+- `src/look.rs`: a close look, in columns 0.05 mm apart, at the undercuts another plugin found: what holds a half
+  there against the mold's own parting, and the width it could miss. Its work is bounded (`WORK`): the check must
+  never use up a run's fuel or memory.
 - `src/parting.rs`: the parting surface that follows the outline (rays, sections, heights;
   rim steps smoothed so facet noise doesn't fold the loft; heights between rays curved like the
   loft).
@@ -79,6 +82,12 @@ Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's 
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
 
 Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
+- `src/check.rs`: **Check the part first**, one entry, and the same check in the casting, injection, silicone and
+  shell molds: asks the Moldability plugin through `plugin.run` (docs/moldability.md says what that
+  needs). Reading its replies and the wording are pure and unit tested. In a tool it uses only host
+  calls the mold leaves over, so it never changes the mold; keep that so. A failure inside Moldability ends the mold's run too, so a part near its
+  fuel limit is not asked about (`MOST_WORK`, measured: docs/moldability.md). An undercut Moldability finds on the bare
+  part is held against the mold's own reply and a close look (`look::look`) before it is called a failure.
 - `src/host.rs` (helpers), `src/features.rs` (spout, keys, bolts, reports), `src/mesh_part.rs`
   (mesh bodies as the casting mold's and silicone mold's parts: limits, making the copy a solid), `src/casting.rs`,
   `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,
@@ -134,7 +143,9 @@ only batch K of 4, as CI does in four jobs side by side. It runs them inside Sol
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open. `tools/slide_check.py` opens a kept injection mold in steps
-and measures what its slide runs into.
+and measures what its slide runs into. `tools/moldability_check.py MOLDABILITY.zip OLDER.zip` (0.3.8 or newer, and 0.3.7) installs
+MoldCraft and Moldability together in a scratch folder and tries every case of `src/check.rs`: run it when you
+change that file (`plugin test` installs only this plugin, so CI sees only the case without Moldability).
 
 ## The manifest's size
 

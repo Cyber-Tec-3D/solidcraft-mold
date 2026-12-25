@@ -6,7 +6,8 @@
 //! ([`modular::make`]), a rigid mother mold with a tight silicone layer
 //! ([`silicone_mold::make`]), a stand-alone pour-hole and vent cutter
 //! ([`ports::make_manual`]), the wooden frames for sand casting ([`flask::make`]), a sand core
-//! with its core box ([`sandcore::make`]) and a rotocasting shell ([`shell::make`]). Everything is
+//! with its core box ([`sandcore::make`]) and a rotocasting shell ([`shell::make`]). A button and the
+//! main tools ask the Moldability plugin about the part first ([`check`]). Everything is
 //! built with SolidCraft's own commands (box, combine, split, loft, cylinder, ...), so the mold is
 //! ordinary bodies in the design, and one run is one undo step. The casting mold's steps:
 //!
@@ -31,6 +32,7 @@ mod base;
 mod binder;
 mod blow;
 mod casting;
+mod check;
 mod color;
 mod core_block;
 mod features;
@@ -41,6 +43,7 @@ mod injection;
 mod insert;
 mod keepout;
 mod layout;
+mod look;
 mod mesh;
 mod mesh_part;
 mod modular;
@@ -73,23 +76,31 @@ struct Plugin;
 impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         host::start_run();
+        check::start_run();
         let params: Value = serde_json::from_str(&params).map_err(|e| invalid("params", e))?;
-        match entry.as_str() {
-            "casting-mold" => Ok(casting::make(&casting::Options::read(&params)?)?.to_string()),
-            "injection-mold" => Ok(injection::make(&injection::Options::read(&params)?)?.to_string()),
-            "silicone-box" => Ok(silicone::make(&silicone::Options::read(&params)?)?.to_string()),
-            "modular-box" => Ok(modular::make(&modular::Options::read(&params)?)?.to_string()),
-            "silicone-mold" => Ok(silicone_mold::make(&silicone_mold::Options::read(&params)?)?.to_string()),
-            "mold-ports" => Ok(ports::make_manual(&ports::ManualOptions::read(&params)?)?.to_string()),
-            "support-shell" => Ok(support_shell::make(&support_shell::Options::read(&params)?)?.to_string()),
-            "blow-mold" => Ok(blow::make(&blow::Options::read(&params)?)?.to_string()),
-            "vacuum-form" => Ok(vacuum::make(&vacuum::Options::read(&params)?)?.to_string()),
-            "sand-frames" => Ok(flask::make(&flask::Options::read(&params)?)?.to_string()),
-            "sand-core" => Ok(sandcore::make(&sandcore::Options::read(&params)?)?.to_string()),
-            "shell-mold" => Ok(shell::make(&shell::Options::read(&params)?)?.to_string()),
-            "color-amounts" => Ok(color::make(&color::Options::read(&params)?)?.to_string()),
-            _ => Err(invalid("entry", format!("no entry `{entry}`"))),
-        }
+        let reply = make(&entry, &params)?;
+        check::after()?;
+        Ok(reply.to_string())
+    }
+}
+
+fn make(entry: &str, params: &Value) -> Result<Value, PluginError> {
+    match entry {
+        "check-part" => check::make(&check::Options::read(params)?),
+        "casting-mold" => casting::make(&casting::Options::read(params)?),
+        "injection-mold" => injection::make(&injection::Options::read(params)?),
+        "silicone-box" => silicone::make(&silicone::Options::read(params)?),
+        "modular-box" => modular::make(&modular::Options::read(params)?),
+        "silicone-mold" => silicone_mold::make(&silicone_mold::Options::read(params)?),
+        "mold-ports" => ports::make_manual(&ports::ManualOptions::read(params)?),
+        "support-shell" => support_shell::make(&support_shell::Options::read(params)?),
+        "blow-mold" => blow::make(&blow::Options::read(params)?),
+        "vacuum-form" => vacuum::make(&vacuum::Options::read(params)?),
+        "sand-frames" => flask::make(&flask::Options::read(params)?),
+        "sand-core" => sandcore::make(&sandcore::Options::read(params)?),
+        "shell-mold" => shell::make(&shell::Options::read(params)?),
+        "color-amounts" => color::make(&color::Options::read(params)?),
+        _ => Err(invalid("entry", format!("no entry `{entry}`"))),
     }
 }
 
@@ -111,7 +122,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 13);
+        assert_eq!(entries.len(), 14);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -122,6 +133,7 @@ mod tests {
                 .collect();
             let (bare, full) = (json!({}), Value::Object(defaults));
             let read = |p: &Value| match name {
+                "check-part" => format!("{:?}", check::Options::read(p)),
                 "casting-mold" => format!("{:?}", casting::Options::read(p)),
                 "injection-mold" => format!("{:?}", injection::Options::read(p)),
                 "silicone-box" => format!("{:?}", silicone::Options::read(p)),
