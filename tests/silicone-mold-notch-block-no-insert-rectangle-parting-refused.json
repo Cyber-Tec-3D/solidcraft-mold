@@ -1,6 +1,6 @@
 {
   "entry": "silicone-mold",
-  "design": "pocket-block.sc",
+  "design": "notch-block.sc",
   "params": {
     "silicone_wall": 4,
     "keys": false,
@@ -8,17 +8,18 @@
     "support_faces": [
       {
         "type": "face",
-        "body": "Pocket block",
-        "index": 0
+        "body": "Notch block",
+        "index": 4
       }
     ],
     "support_insert": false,
     "support_offset": 2,
     "support_footprint": "plate",
-    "shell_method": "outline"
+    "pull": "Y",
+    "parting": "middle"
   },
   "expect": {
     "error": "invalid_input",
-    "message": "leaving it loose inside the silicone"
+    "message": "cuts a piece of the mold loose, where nothing holds it for the pour: set Reinforcement footprint to Tight"
   }
 }

@@ -347,7 +347,7 @@ impl Options {
         if has_support_faces && !support_insert && support_footprint == SupportFootprint::Plate && support_offset < 0.0 {
             return Err(invalid(
                 "support_footprint",
-                "without a backing insert, Rectangular only adds silicone: set Change in silicone over supported faces above 0, or set Reinforcement footprint to Tight to thin the silicone over the face itself",
+                "without a backing insert, Rectangular only adds silicone: set Change in silicone over supported faces above 0.05 mm, or set Reinforcement footprint to Tight to thin the silicone over the face itself",
             ));
         }
         if has_support_faces && support_insert && pegs && peg_anchor == PegRootMode::Stake && support_style == SupportStyle::Block {
@@ -1105,8 +1105,11 @@ fn adds_rectangles(o: &Options) -> bool {
 }
 
 /// Host calls one rectangle takes: its prism (sketch, line, finish, extrude, history) and the
-/// combine, with a merge when that leaves the body in pieces.
-const RECTANGLE_CALLS: usize = 7;
+/// combine. (A merge comes on top when that leaves the mold in pieces, which is refused.)
+const RECTANGLE_CALLS: usize = 6;
+/// Host calls the thicker layer over one face takes beside a curved one: a copy, its face taken off,
+/// thickened, and cut from the mold.
+const CAP_CALLS: usize = 4;
 
 /// The bounding rectangle of a flat supported face, as a loop in the face's plane.
 fn support_rectangle(g: &SupportGeom) -> Vec<(f64, f64)> {
@@ -1139,20 +1142,103 @@ fn rectangle_wall(g: &SupportGeom, fp: &FacePlane, t: f64, wmin: [f64; 3], wmax:
 struct UnderRectangle {
     /// Rigid mold reaches under the rectangle: the part drops away there by more than the layer.
     overhangs: bool,
-    /// Some of that mold touches no mold outside the rectangle (it stands in a hole or pocket).
+    /// Some of that mold stands in a blind hole or pocket, where nothing else holds it.
     loose: bool,
-    /// The thickness of mold too thin to stand between the layer below and the rectangle, mm.
+    /// Mold under the rectangle is too thin to stand: how thick it is downwards, or infinite where
+    /// it is an upright blade.
     fin: Option<f64>,
     /// Another supported face lies under the rectangle, near enough for it to thicken the layer there.
     covers: Option<usize>,
 }
 
+/// A grid over a rectangle and a margin round it.
+struct RectangleGrid {
+    lo: [f64; 2],
+    cell: [f64; 2],
+    /// Cells along each side of the rectangle, and in the margin at each end.
+    n: [usize; 2],
+    pad: [usize; 2],
+}
+
+impl RectangleGrid {
+    /// Cells of about `step` over the rectangle, and at least `margin` round it.
+    fn new(lo: [f64; 2], hi: [f64; 2], step: f64, margin: f64) -> Self {
+        let size = [hi[0] - lo[0], hi[1] - lo[1]];
+        let n = size.map(|s| (s / step).ceil().max(1.0) as usize);
+        let cell = [size[0] / n[0] as f64, size[1] / n[1] as f64];
+        RectangleGrid { lo, cell, n, pad: cell.map(|c| (margin / c).ceil() as usize + 1) }
+    }
+    fn across(&self, a: usize) -> usize {
+        self.n[a] + 2 * self.pad[a]
+    }
+    fn len(&self) -> usize {
+        self.across(0) * self.across(1)
+    }
+    fn split(&self, k: usize) -> [usize; 2] {
+        [k / self.across(1), k % self.across(1)]
+    }
+    /// The middle of a cell, in the face's plane.
+    fn place(&self, k: usize) -> (f64, f64) {
+        let ij = self.split(k);
+        let [u, v] = [0, 1].map(|a| self.lo[a] + (ij[a] as f64 + 0.5 - self.pad[a] as f64) * self.cell[a]);
+        (u, v)
+    }
+    /// Whether a cell is in the rectangle itself, not its margin.
+    fn within(&self, k: usize) -> bool {
+        let ij = self.split(k);
+        (0..2).all(|a| ij[a] >= self.pad[a] && ij[a] < self.pad[a] + self.n[a])
+    }
+    /// The up to four cells beside one.
+    fn beside(&self, k: usize) -> impl Iterator<Item = usize> {
+        let ([i, j], [ni, nj]) = (self.split(k), [self.across(0), self.across(1)]);
+        [(i > 0).then(|| k - nj), (i + 1 < ni).then(|| k + nj), (j > 0).then(|| k - 1), (j + 1 < nj).then(|| k + 1)].into_iter().flatten()
+    }
+    /// Calls `visit` with every cell whose middle is within `radius` of cell `k`'s, and the square of
+    /// that distance.
+    fn disc(&self, k: usize, radius: f64, mut visit: impl FnMut(usize, f64)) {
+        let (ij, wide) = (self.split(k), self.across(1));
+        let d = self.cell.map(|c| (radius / c) as usize);
+        for i in ij[0].saturating_sub(d[0])..(ij[0] + d[0] + 1).min(self.across(0)) {
+            let x = i.abs_diff(ij[0]) as f64 * self.cell[0];
+            for j in ij[1].saturating_sub(d[1])..(ij[1] + d[1] + 1).min(wide) {
+                let y = j.abs_diff(ij[1]) as f64 * self.cell[1];
+                let q = x * x + y * y;
+                if q <= radius * radius {
+                    visit(i * wide + j, q);
+                }
+            }
+        }
+    }
+    /// The cells within `radius` of a marked one. Only cells at the edge of a marked patch are looked
+    /// round: from any other, the way out passes nearer to one of those.
+    fn near(&self, marked: &[bool], radius: f64) -> Vec<bool> {
+        let mut out = marked.to_vec();
+        for k in (0..marked.len()).filter(|&k| marked[k] && self.beside(k).any(|b| !marked[b])) {
+            self.disc(k, radius, |b, _| out[b] = true);
+        }
+        out
+    }
+}
+
 /// Looks at what is under the rectangle of flat supported face `k`, before any edit: a map, over the
-/// rectangle and the layer's width round it, of how high the silicone on the part reaches.
-fn under_rectangle(geoms: &[SupportGeom], k: usize, mesh: &Mesh, silicone: f64, support: f64) -> UnderRectangle {
+/// rectangle and the layer's width round it, of how high the silicone on the part reaches. `on_curved`
+/// tells which curved supported face a point of the part lies on. What it says is loose surely is; mold
+/// that may be held elsewhere (through a hole) or cut off later (by the parting) is for
+/// `loose_mold` to find in the finished mold.
+fn under_rectangle(geoms: &[SupportGeom], k: usize, mesh: &Mesh, silicone: f64, support: f64, on_curved: &dyn Fn([f64; 3]) -> Option<usize>) -> UnderRectangle {
     let mut found = UnderRectangle::default();
     let g = &geoms[k];
     let Some(fp) = g.fp.as_ref() else { return found };
+    let (_, lo, hi) = support_insert_footprint(g, SupportFootprint::Plate);
+    let size = [hi[0] - lo[0], hi[1] - lo[1]];
+    let face = g.outline.iter().map(|l| poly_area(l).abs()).enumerate().fold(0.0, |a, (i, x)| if i == 0 { x } else { a - x });
+    let reach = silicone.max(support);
+    // Fine enough for the layer's round edge, and at most 256 cells along the rectangle.
+    let step = (silicone / 10.0).max(reach / 24.0).max(size[0].max(size[1]) / 256.0);
+    // A face that fills its rectangle has nothing beside it, and a sliver no room for any mold.
+    if size[0] * size[1] - face < 1.0 || size[0].min(size[1]) < step {
+        return found;
+    }
     let points = mesh
         .points
         .iter()
@@ -1163,90 +1249,97 @@ fn under_rectangle(geoms: &[SupportGeom], k: usize, mesh: &Mesh, silicone: f64, 
         .collect();
     let flat = Mesh { points, triangles: mesh.triangles.clone(), shift: [0.0; 3] };
     let columns = Columns::new(&flat);
-    let (_, lo, hi) = support_insert_footprint(g, SupportFootprint::Plate);
-    let size = [hi[0] - lo[0], hi[1] - lo[1]];
-    // Fine enough for the layer's round edge, and at most 256 cells along the rectangle.
-    let reach = silicone.max(support);
-    let step = (silicone / 10.0).max(reach / 24.0).max(size[0].max(size[1]) / 256.0);
-    let n = size.map(|s| (s / step).ceil().max(1.0) as usize);
-    let cell = [size[0] / n[0] as f64, size[1] / n[1] as f64];
-    let pad = cell.map(|c| (reach / c.max(step / 2.0)).ceil() as usize + 1);
-    let all = [n[0] + 2 * pad[0], n[1] + 2 * pad[1]];
-    let place = |i: usize, j: usize| (lo[0] + (i as f64 + 0.5 - pad[0] as f64) * cell[0], lo[1] + (j as f64 + 0.5 - pad[1] as f64) * cell[1]);
-    let within = |i: usize, j: usize| i >= pad[0] && i < pad[0] + n[0] && j >= pad[1] && j < pad[1] + n[1];
-    // The part's top in each cell, no higher than the face, and the layer over it there.
-    let mut tops = vec![None; all[0] * all[1]];
-    for i in 0..all[0] {
-        for j in 0..all[1] {
-            let (u, v) = place(i, j);
-            let Some(top) = columns.runs(u, v).iter().filter(|r| r.0 < support).map(|r| r.1.min(0.0)).reduce(f64::max) else { continue };
-            let p = fp.along(fp.at(u, v), top);
-            let other = geoms.iter().enumerate().position(|(m, h)| {
-                m != k
-                    && h.fp.as_ref().is_some_and(|hp| {
-                        let d = [0, 1, 2].map(|a| p[a] - hp.c[a]);
-                        dot(d, hp.n).abs() < 0.05 && dot(hp.n, fp.n) > 0.1 && inside_outline(&h.outline, dot(d, hp.e1), dot(d, hp.e2))
-                    })
-            });
-            if let Some(m) = other {
-                if within(i, j) && top < -CHANGES_LAYER && top > -support {
-                    found.covers.get_or_insert(m);
-                }
+    let grid = RectangleGrid::new(lo, hi, step, reach);
+    // The part's top in each cell, no higher than the face, and the thickness of the layer over it.
+    // Material that starts above the face hangs over the rectangle, not under it.
+    let mut pierced = false;
+    let tops: Vec<Option<(f64, f64)>> = (0..grid.len())
+        .map(|c| {
+            let (u, v) = grid.place(c);
+            let runs = columns.runs(u, v);
+            let mut below = runs.iter().filter(|r| r.0 < 0.01).map(|r| r.1.min(0.0));
+            let top = below.next_back()?;
+            pierced |= below.next().is_some() && grid.within(c);
+            if top > -CHANGES_LAYER {
+                return Some((top, silicone));
             }
-            tops[i * all[1] + j] = Some((top, if other.is_some() { support } else { silicone }));
+            let p = fp.along(fp.at(u, v), top);
+            let other = geoms
+                .iter()
+                .enumerate()
+                .position(|(m, h)| {
+                    m != k
+                        && h.fp.as_ref().is_some_and(|hp| {
+                            let d = [0, 1, 2].map(|a| p[a] - hp.c[a]);
+                            dot(d, hp.n).abs() < 0.05 && dot(hp.n, fp.n) > 0.1 && inside_outline(&h.outline, dot(d, hp.e1), dot(d, hp.e2))
+                        })
+                })
+                .or_else(|| on_curved(p));
+            // Its own layer reaching the rectangle's underside counts: the two then make one.
+            if grid.within(c) && top > -support - 0.01 {
+                found.covers = found.covers.or(other);
+            }
+            Some((top, if other.is_some() { support } else { silicone }))
+        })
+        .collect();
+    // How far the mold goes down from the face's plane before it meets the layer, in each cell. On a
+    // level patch only the cells at its edge reach past it.
+    let mut depth = vec![f64::INFINITY; grid.len()];
+    for c in 0..grid.len() {
+        let Some((top, layer)) = tops[c] else { continue };
+        if grid.beside(c).all(|b| tops[b].is_some_and(|(z, l)| (z - top).abs() < 1e-6 && l == layer)) {
+            depth[c] = depth[c].min(-top - layer);
+        } else {
+            grid.disc(c, layer, |b, q| depth[b] = depth[b].min(-top - (layer * layer - q).sqrt()));
         }
     }
-    // How far the mold goes down from the face's plane before it meets the layer, in each cell.
-    let around = |i: usize, j: usize, r: f64| {
-        let d = cell.map(|c| (r / c) as usize);
-        (i.saturating_sub(d[0])..(i + d[0] + 1).min(all[0])).flat_map(move |a| (j.saturating_sub(d[1])..(j + d[1] + 1).min(all[1])).map(move |b| (a, b))).filter_map(move |(a, b)| {
-            let q = (a.abs_diff(i) as f64 * cell[0]).powi(2) + (b.abs_diff(j) as f64 * cell[1]).powi(2);
-            (q <= r * r).then_some((a, b, q))
+    let mold: Vec<bool> = depth.iter().map(|&d| d > 0.01).collect();
+    let under: Vec<usize> = (0..grid.len()).filter(|&c| mold[c] && grid.within(c)).collect();
+    // The tip of a corner just past the layer holds nothing.
+    found.overhangs = under.len() as f64 * grid.cell[0] * grid.cell[1] > 1.0;
+    // Mold joined to what is outside the rectangle, or open below, is held (or for the finished mold
+    // to tell); what is left stands on the layer in a blind hole.
+    let mut held: Vec<bool> = (0..grid.len()).map(|c| mold[c] && (!grid.within(c) || tops[c].is_none())).collect();
+    let mut next: Vec<usize> = (0..grid.len()).filter(|&c| held[c]).collect();
+    while let Some(c) = next.pop() {
+        for b in grid.beside(c) {
+            if mold[b] && !held[b] {
+                held[b] = true;
+                next.push(b);
+            }
+        }
+    }
+    found.loose = !pierced && under.iter().any(|&c| !held[c]);
+    // Mold thick enough every way: as deep, and as wide, as the least wall. Edges and corners taper
+    // off beside it; mold further from any is a fin or a blade.
+    let shallow: Vec<bool> = (0..grid.len()).map(|c| !mold[c] || (grid.within(c) && depth[c] < LEAST_WALL - 0.01)).collect();
+    let middle: Vec<bool> = grid.near(&shallow, LEAST_WALL / 2.0).iter().map(|x| !x).collect();
+    let sound = grid.near(&grid.near(&middle, LEAST_WALL / 2.0), LEAST_WALL + step);
+    found.fin = under.iter().filter(|&&c| !sound[c]).map(|&c| if shallow[c] { depth[c] } else { f64::INFINITY }).reduce(f64::min);
+    found
+}
+
+/// Refuses a mold that Rectangular left with a loose piece in it. `pieces` are the mold's bodies after
+/// the parting, each with its box and shell count, the halves first (`halves` of them): a half in two
+/// shells holds a lump that touches nothing, and any further body at a rectangle is one it cut off.
+fn loose_mold(pieces: &[([f64; 3], [f64; 3], u64)], halves: usize, support_geom: &[SupportGeom], support: f64) -> Result<(), PluginError> {
+    let at_rectangle = |lo: &[f64; 3], hi: &[f64; 3]| {
+        support_geom.iter().any(|g| {
+            let Some(fp) = g.fp.as_ref() else { return false };
+            let (_, a, b) = support_insert_footprint(g, SupportFootprint::Plate);
+            let (rlo, rhi) = slab_bounds_span(fp, a[0], b[0], a[1], b[1], 0.0, support);
+            (0..3).all(|i| lo[i] < rhi[i] + 0.1 && hi[i] > rlo[i] - 0.1)
         })
     };
-    let mut depth = vec![f64::INFINITY; tops.len()];
-    for i in 0..all[0] {
-        for j in 0..all[1] {
-            let Some((top, layer)) = tops[i * all[1] + j] else { continue };
-            for (a, b, q) in around(i, j, layer) {
-                let d = &mut depth[a * all[1] + b];
-                *d = d.min(-top - (layer * layer - q).sqrt());
-            }
-        }
+    let lump = pieces[..halves].iter().any(|p| p.2 > 1);
+    let cut_off = pieces[halves..].iter().any(|(lo, hi, _)| (0..3).map(|i| hi[i] - lo[i]).product::<f64>() > layout::DEBRIS_MM3 && at_rectangle(lo, hi));
+    if lump || cut_off {
+        return Err(invalid(
+            "support_footprint",
+            "a rectangle round a supported face cuts a piece of the mold loose, where nothing holds it for the pour: set Reinforcement footprint to Tight, or try another parting or Exposed face",
+        ));
     }
-    let mold = |i: usize, j: usize| depth[i * all[1] + j] > 0.01;
-    // Mold joined to what is outside the rectangle, which goes on past the face's plane.
-    let mut joined = vec![false; depth.len()];
-    let mut next: Vec<(usize, usize)> = (0..all[0]).flat_map(|i| (0..all[1]).map(move |j| (i, j))).filter(|&(i, j)| !within(i, j) && mold(i, j)).collect();
-    for &(i, j) in &next {
-        joined[i * all[1] + j] = true;
-    }
-    while let Some((i, j)) = next.pop() {
-        for (a, b) in [(i.wrapping_sub(1), j), (i + 1, j), (i, j.wrapping_sub(1)), (i, j + 1)] {
-            if a < all[0] && b < all[1] && !joined[a * all[1] + b] && mold(a, b) {
-                joined[a * all[1] + b] = true;
-                next.push((a, b));
-            }
-        }
-    }
-    let mut area = 0.0;
-    for i in pad[0]..pad[0] + n[0] {
-        for j in pad[1]..pad[1] + n[1] {
-            if !mold(i, j) {
-                continue;
-            }
-            area += cell[0] * cell[1];
-            found.loose |= !joined[i * all[1] + j];
-            // A thin edge is held by the thicker mold beside it; a fin has none that near.
-            let d = depth[i * all[1] + j];
-            if d < LEAST_WALL - 0.01 && d < found.fin.unwrap_or(f64::INFINITY) && !around(i, j, LEAST_WALL).any(|(a, b, _)| mold(a, b) && (!within(a, b) || depth[a * all[1] + b] >= LEAST_WALL - 0.01)) {
-                found.fin = Some(d);
-            }
-        }
-    }
-    // The tip of a corner just past the layer holds nothing.
-    found.overhangs = area > 1.0;
-    found
+    Ok(())
 }
 
 /// The extra silicone of the rectangular footprint without a backing insert: a prism over each flat
@@ -2355,7 +2448,7 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
         est += 12;
     }
     if placed > 0 {
-        est += 6 * placed;
+        est += 7 * placed;
     }
     let changing = o.support_offset.abs() > 0.05;
     if adds_rectangles(o) {
@@ -2368,15 +2461,14 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
             + if matches!(o.peg_lock, PegLock::Head | PegLock::Both) { 1 } else { 0 }
             + if o.peg_anchor == PegRootMode::Stake { 1 } else { 0 };
         let mut peg_budget = MAX_PEGS_RUN;
+        let curved = support_geom.iter().any(|g| !g.is_flat());
         for g in support_geom {
             if !by_offset && g.fp.is_some() && !g.outline.is_empty() {
                 est += 11 + 2 * g.outline.len();
             }
             if !o.support_insert {
-                // Beside a curved face, each face's thicker layer is a cap: a copy, its face taken
-                // off, thickened, and cut from the mold (with a merge).
-                if by_offset && o.support_offset > CHANGES_LAYER && support_geom.iter().any(|g| !g.is_flat()) {
-                    est += 5;
+                if by_offset && o.support_offset > CHANGES_LAYER && curved {
+                    est += CAP_CALLS;
                 }
                 continue;
             }
@@ -2739,6 +2831,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut notes: Vec<String> = Vec::new();
     if rectangles {
         let t = support_layer(o);
+        // Which curved supported face a point of the part (on its mesh) lies on.
+        let curved: Vec<(usize, CurveKind)> = support_idx.iter().enumerate().filter(|&(m, _)| !support_geom[m].is_flat()).filter_map(|(m, &i)| Some((m, curve_kind(&list[i])?))).collect();
+        let on_curved = |p: [f64; 3]| curved.iter().find(|(_, c)| c.near(p, 0.1)).map(|&(m, _)| m);
         for (k, (g, &idx)) in support_geom.iter().zip(&support_idx).enumerate() {
             let Some(fp) = g.fp.as_ref() else { continue };
             let refuse = |why: String| Err(invalid("support_footprint", format!("the rectangle round supported face {idx}, with {} mm of silicone, would {why}", plan::round(t))));
@@ -2757,19 +2852,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 let way = if o.open_top && side == pour { "close the mold's top" } else { "lower Change in silicone over supported faces" };
                 return refuse(format!("{what}: set Reinforcement footprint to Tight, or {way}"));
             }
-            let under = under_rectangle(&support_geom, k, &mesh, o.silicone, t);
-            if under.loose {
+            let under = under_rectangle(&support_geom, k, &mesh, o.silicone, t, &on_curved);
+            // The stacked outlines fill some pockets themselves: there, only the finished mold tells.
+            if under.loose && by_offset {
                 return refuse("cut off the mold that stands in a hole or pocket there, leaving it loose inside the silicone: set Reinforcement footprint to Tight".into());
             }
             if let Some(m) = under.covers {
                 return refuse(format!("also thicken the silicone over supported face {}, which lies lower: set Reinforcement footprint to Tight, or leave one of the two unpicked", support_idx[m]));
             }
             if let Some(fin) = under.fin {
-                return refuse(format!(
-                    "leave a fin of mold only {} mm thick under it, where the part drops away a little more than the layer (at least {} mm is needed): set Reinforcement footprint to Tight, or change Silicone layer",
-                    plan::round(fin),
-                    plan::round(LEAST_WALL)
-                ));
+                let what = if fin.is_finite() { format!("a fin of mold only {} mm thick under it, where the part drops away a little more than the layer", plan::round(fin)) } else { "a thin upright blade of mold under it, in a gap of the part a little wider than the layer fills".into() };
+                return refuse(format!("leave {what} (at least {} mm is needed): set Reinforcement footprint to Tight, or thicken Silicone layer to fill the gap", plan::round(LEAST_WALL)));
             }
             if under.overhangs {
                 notes.push(format!(
@@ -3368,6 +3461,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut extra_bottom: Vec<String> = Vec::new();
     let (top, bottom): (String, Option<String>) = if at_face {
         notes.push("the parting is at the exposed face, so the mold is one piece".into());
+        if rectangles {
+            loose_mold(&host::boxes_and_shells(&[&mold])?, 1, &support_geom, support_layer(o))?;
+        }
         (host::rename(&mold, "Mold")?, None)
     } else {
         let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(uc, vc, parting), "normal": f.normal()}}))?;
@@ -3386,10 +3482,23 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let mut pieces: Vec<String> = vec![mold.clone()];
         pieces.extend(created);
         let refs: Vec<&str> = pieces.iter().map(String::as_str).collect();
-        let boxes = host::boxes(&refs)?;
+        let boxes = host::boxes_and_shells(&refs)?;
+        if rectangles {
+            // The halves are the largest piece on each side, as picked below.
+            let size = |p: &([f64; 3], [f64; 3], u64)| (0..3).map(|i| (p.1[i] - p.0[i]).max(0.0)).product::<f64>();
+            let above = |p: &([f64; 3], [f64; 3], u64)| f.local([0, 1, 2].map(|i| (p.0[i] + p.1[i]) / 2.0))[2] >= parting;
+            let (mut up, mut down): (Vec<_>, Vec<_>) = boxes.iter().copied().partition(above);
+            up.sort_by(|a, b| size(b).total_cmp(&size(a)));
+            down.sort_by(|a, b| size(b).total_cmp(&size(a)));
+            let (hu, hd) = (up.len().min(1), down.len().min(1));
+            let rest: Vec<_> = up.drain(hu..).chain(down.drain(hd..)).collect();
+            up.extend(down);
+            up.extend(rest);
+            loose_mold(&up, hu + hd, &support_geom, support_layer(o))?;
+        }
         let mut top_side: Vec<(String, f64)> = Vec::new();
         let mut bottom_side: Vec<(String, f64)> = Vec::new();
-        for (name, (lo, hi)) in pieces.into_iter().zip(boxes.into_iter()) {
+        for (name, (lo, hi, _)) in pieces.into_iter().zip(boxes.into_iter()) {
             let mid_w = f.local([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0))[2];
             let size: f64 = (0..3).map(|i| (hi[i] - lo[i]).max(0.0)).product();
             if mid_w >= parting {
@@ -3640,7 +3749,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let mut other = false;
             for (c, _) in key_candidates.iter().zip(&probed_ok).filter(|(_, ok)| !**ok) {
                 match in_rectangle(c).filter(|_| rectangles) {
-                    Some(idx) => notes.push(format!("a key left out where the extra silicone over supported face {idx} leaves no material for it")),
+                    Some(idx) => {
+                        let note = format!("a key left out where the extra silicone over supported face {idx} leaves no material for it");
+                        if !notes.contains(&note) {
+                            notes.push(note);
+                        }
+                    }
                     None => other = true,
                 }
             }
@@ -4064,7 +4178,7 @@ mod tests {
         let l = [face_up(l_outline()).0];
         let arms = [box_mesh([0.0, 0.0, -20.0], [40.0, 15.0, 0.0]), box_mesh([0.0, 15.0, -20.0], [15.0, 40.0, 0.0])];
         let on = |z: f64| Mesh::merged(&[arms[0].clone(), arms[1].clone(), box_mesh([15.0, 15.0, -20.0], [40.0, 40.0, z])]);
-        let look = |mesh: &Mesh| under_rectangle(&l, 0, mesh, 4.0, 6.0);
+        let look = |mesh: &Mesh| under_rectangle(&l, 0, mesh, 4.0, 6.0, &|_| None);
         let overhangs = UnderRectangle { overhangs: true, ..Default::default() };
         // The L alone, or with a floor 7.5 mm down in its corner: mold under a 4 mm layer's edge.
         assert_eq!(look(&Mesh::merged(&arms)), overhangs);
@@ -4077,28 +4191,84 @@ mod tests {
         assert_eq!(look(&on(-4.0)), UnderRectangle::default());
         // A face that is its own rectangle has nothing beside it.
         let whole = [face_up(vec![(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]).0];
-        assert_eq!(under_rectangle(&whole, 0, &box_mesh([0.0, 0.0, -20.0], [40.0, 40.0, 0.0]), 4.0, 6.0), UnderRectangle::default());
+        assert_eq!(under_rectangle(&whole, 0, &box_mesh([0.0, 0.0, -20.0], [40.0, 40.0, 0.0]), 4.0, 6.0, &|_| None), UnderRectangle::default());
+    }
+
+    /// A 40 mm square face round a square hole `wide` across, and its part: `floor` thick under the
+    /// hole, with a tunnel out through one side above that floor if asked.
+    fn rim(wide: f64, floor: Option<f64>, tunnel: bool) -> (SupportGeom, Mesh) {
+        let (a, b) = (20.0 - wide / 2.0, 20.0 + wide / 2.0);
+        let mut g = face_up(vec![(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]).0;
+        g.outline.push(vec![(a, a), (b, a), (b, b), (a, b)]);
+        let mut parts = vec![
+            box_mesh([0.0, 0.0, if tunnel { -5.0 } else { -20.0 }], [40.0, a, 0.0]),
+            box_mesh([0.0, b, -20.0], [40.0, 40.0, 0.0]),
+            box_mesh([0.0, a, -20.0], [a, b, 0.0]),
+            box_mesh([b, a, -20.0], [40.0, b, 0.0]),
+        ];
+        if let Some(thick) = floor {
+            parts.push(box_mesh([a, a, -20.0], [b, b, thick - 20.0]));
+        }
+        if tunnel {
+            parts.push(box_mesh([0.0, 0.0, -20.0], [40.0, a, -18.0]));
+        }
+        (g, Mesh::merged(&parts))
     }
 
     #[test]
-    fn a_rectangle_over_a_hole_cuts_the_mold_in_it_loose() {
-        // A 40 mm square rim round a square hole, 20 mm deep.
-        let rim = |wide: f64| {
-            let (a, b) = (20.0 - wide / 2.0, 20.0 + wide / 2.0);
-            let mut g = face_up(vec![(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]).0;
-            g.outline.push(vec![(a, a), (b, a), (b, b), (a, b)]);
-            let mesh = Mesh::merged(&[
-                box_mesh([0.0, 0.0, -20.0], [40.0, a, 0.0]),
-                box_mesh([0.0, b, -20.0], [40.0, 40.0, 0.0]),
-                box_mesh([0.0, a, -20.0], [a, b, 0.0]),
-                box_mesh([b, a, -20.0], [40.0, b, 0.0]),
-            ]);
-            under_rectangle(&[g], 0, &mesh, 4.0, 6.0)
+    fn a_rectangle_cuts_the_mold_in_a_blind_hole_loose() {
+        let look = |wide: f64, floor: Option<f64>, tunnel: bool| {
+            let (g, mesh) = rim(wide, floor, tunnel);
+            under_rectangle(&[g], 0, &mesh, 4.0, 6.0, &|_| None)
         };
-        assert!(rim(20.0).loose);
-        assert!(rim(9.0).loose);
+        assert!(look(20.0, Some(2.0), false).loose);
+        assert!(look(12.0, Some(2.0), false).loose);
         // The layer fills a hole no wider than twice its thickness.
-        assert_eq!(rim(7.5), UnderRectangle::default());
+        assert_eq!(look(7.5, Some(2.0), false), UnderRectangle::default());
+        // A hole right through, or a tunnel out to the side, may hold the mold: not for this to say.
+        assert_eq!(look(20.0, None, false), UnderRectangle { overhangs: true, ..Default::default() });
+        assert!(!look(20.0, Some(2.0), true).loose);
+    }
+
+    #[test]
+    fn the_finished_mold_tells_a_loose_piece() {
+        let g = [face_up(l_outline()).0];
+        let half = |shells: u64| ([-14.0, -14.0, -10.0], [54.0, 54.0, 20.0], shells);
+        let check = |pieces: &[([f64; 3], [f64; 3], u64)], halves: usize| loose_mold(pieces, halves, &g, 6.0);
+        assert!(check(&[half(1), half(1)], 2).is_ok());
+        assert!(check(&[half(1), half(2)], 2).is_err());
+        // A further piece counts where it meets a rectangle, and is no speck.
+        assert!(check(&[half(1), half(1), ([20.0, 20.0, -8.0], [30.0, 30.0, 0.0], 1)], 2).is_err());
+        assert!(check(&[half(1), half(1), ([20.0, 20.0, -0.01], [20.1, 20.1, 0.0], 1)], 2).is_ok());
+        assert!(check(&[half(1), half(1), ([20.0, 20.0, -9.0], [30.0, 30.0, -5.0], 1)], 2).is_ok());
+    }
+
+    #[test]
+    fn a_rectangle_leaves_no_thin_blade_of_mold() {
+        // Two 15 mm bars level with the face, a slot between them right across, 20 mm deep.
+        let look = |slot: f64| {
+            let mut g = face_up(vec![(0.0, 0.0), (15.0, 0.0), (15.0, 60.0), (0.0, 60.0)]).0;
+            // One U-shaped face: the bars joined at one end.
+            g.outline = vec![vec![(0.0, 0.0), (30.0 + slot, 0.0), (30.0 + slot, 60.0), (15.0 + slot, 60.0), (15.0 + slot, 10.0), (15.0, 10.0), (15.0, 60.0), (0.0, 60.0)]];
+            let mesh = Mesh::merged(&[
+                box_mesh([0.0, 0.0, -30.0], [15.0, 60.0, 0.0]),
+                box_mesh([15.0 + slot, 0.0, -30.0], [30.0 + slot, 60.0, 0.0]),
+                box_mesh([15.0, 0.0, -30.0], [15.0 + slot, 10.0, 0.0]),
+                box_mesh([15.0, 10.0, -30.0], [15.0 + slot, 60.0, -20.0]),
+            ]);
+            under_rectangle(&[g], 0, &mesh, 4.0, 6.0, &|_| None)
+        };
+        assert_eq!(look(10.0).fin, Some(f64::INFINITY));
+        assert_eq!(look(12.0), UnderRectangle { overhangs: true, ..Default::default() });
+        assert_eq!(look(7.5), UnderRectangle::default());
+    }
+
+    #[test]
+    fn a_rectangle_looks_under_itself_only() {
+        // A bridge over the L's corner, clear of the face: the mold under it is still there.
+        let l = [face_up(l_outline()).0];
+        let mesh = Mesh::merged(&[box_mesh([0.0, 0.0, -20.0], [40.0, 15.0, 0.0]), box_mesh([0.0, 15.0, -20.0], [15.0, 40.0, 0.0]), box_mesh([15.0, 15.0, 5.0], [40.0, 40.0, 8.0])]);
+        assert!(under_rectangle(&l, 0, &mesh, 4.0, 6.0, &|_| None).overhangs);
     }
 
     #[test]
@@ -4109,14 +4279,19 @@ mod tests {
             let (mut floor, mut fp) = face_up(vec![(15.0, 15.0), (40.0, 15.0), (40.0, 40.0), (15.0, 40.0)]);
             fp.c[2] = z;
             floor.fp = Some(fp);
-            under_rectangle(&[face_up(l_outline()).0, floor], 0, &mesh, 4.0, 6.0)
+            under_rectangle(&[face_up(l_outline()).0, floor], 0, &mesh, 4.0, 6.0, &|_| None)
         };
         // A picked floor near enough to be thickened, level with the face, and out of reach: its own
         // 6 mm layer (not 4) then leaves a fin, or enough mold.
         assert_eq!(look(-3.0).covers, Some(1));
+        assert_eq!(look(-6.0).covers, Some(1));
         assert_eq!(look(0.0), UnderRectangle::default());
         assert!(look(-6.3).covers.is_none() && (look(-6.3).fin.unwrap() - 0.3).abs() < 1e-6);
         assert_eq!(look(-9.5), UnderRectangle { overhangs: true, ..Default::default() });
+        // A curved one the same.
+        let mesh = Mesh::merged(&[arms[0].clone(), arms[1].clone(), box_mesh([15.0, 15.0, -20.0], [40.0, 40.0, -3.0])]);
+        let curved = |p: [f64; 3]| (p[2] + 3.0).abs().lt(&0.1).then_some(7);
+        assert_eq!(under_rectangle(&[face_up(l_outline()).0], 0, &mesh, 4.0, 6.0, &curved).covers, Some(7));
     }
 
     #[test]
@@ -4133,8 +4308,8 @@ mod tests {
         };
         assert_eq!(est("plate", false) - est("tight", false), 2 * RECTANGLE_CALLS);
         assert_eq!(est("plate", true) - est("tight", true), RECTANGLE_CALLS);
-        assert_eq!(est("tight", true) - est("tight", false), 10);
-        assert!(RECTANGLE_CALLS >= 7);
+        assert_eq!(est("tight", true) - est("tight", false), 2 * CAP_CALLS);
+        assert_eq!((RECTANGLE_CALLS, CAP_CALLS), (6, 4));
     }
 
     #[test]
