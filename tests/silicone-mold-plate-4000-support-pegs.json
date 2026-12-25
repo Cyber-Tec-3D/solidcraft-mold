@@ -1,0 +1,31 @@
+{
+  "entry": "silicone-mold",
+  "design": "plate-4000.sc",
+  "params": {
+    "support_style": "plate",
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Plate",
+        "index": 0
+      }
+    ],
+    "silicone_wall": 3,
+    "peg_length": "short"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "pegs": 12,
+            "peg_spacing_mm": 1000.8
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "entry": "silicone-mold",
+  "design": "disc-24.sc",
+  "params": {
+    "support_style": "plate",
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Disc",
+        "index": 1
+      }
+    ],
+    "peg_lock": "both",
+    "peg_density": "dense"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "pegs": 8,
+            "peg_spacing_mm": 5.556
+          }
+        ],
+        "notes": [
+          "Support insert 1 got 8 of 12 retention pegs: the others would stand where it has no material behind the face, such as a pour hole or a vent"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 115021.169
+      }
+    }
+  }
+}

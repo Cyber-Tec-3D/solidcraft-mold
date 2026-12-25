@@ -1,0 +1,40 @@
+{
+  "entry": "silicone-mold",
+  "design": "tube.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Tube",
+        "index": 0
+      }
+    ],
+    "support_offset": -0.08,
+    "peg_density": "sparse",
+    "keys": false,
+    "doors": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "pegs": 0
+          }
+        ],
+        "notes": [
+          "Support insert 1 has room for about 21 retention pegs at sparse density, but 6 is the most for one insert at that density",
+          "Support insert 1 got 0 of 6 retention pegs: it is too thin behind the face to hold a peg's root",
+          "the part has undercuts (bottom half near [-20.857,-4.75,0.299]; top half near [7.401,7.75,0.299]): the flexible silicone can pull past them, but the rigid mother mold can lock there: try another Opens along or parting, turn on Doors, or split the part"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 194880.683
+      }
+    }
+  }
+}

@@ -14,6 +14,8 @@
     "reply": {
       "result": {
         "notes": [
+          "Support insert 1 has room for about 52 retention pegs at standard density, but 12 is the most for one insert at that density",
+          "Support insert 1 got 8 of 9 retention pegs: the others would stand where it has no material behind the face, such as a pour hole or a vent",
           "the top half of the mold is in more than one piece, or may hold a closed hollow: look at it before printing, as a loose piece will not stay in place and a closed hollow stops the part being released"
         ]
       }

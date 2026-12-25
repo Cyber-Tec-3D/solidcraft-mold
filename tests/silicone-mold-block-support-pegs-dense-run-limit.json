@@ -1,0 +1,70 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "silicone_wall": 4,
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      },
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 1
+      },
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 2
+      },
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 3
+      }
+    ],
+    "support_style": "plate",
+    "peg_density": "dense"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "notes": [
+          "Support insert 1 got 20 of 24 retention pegs: the others would stand where it has no material behind the face, such as a pour hole or a vent",
+          "Support insert 4 has no retention pegs: the inserts before it took all 40 one run may make"
+        ],
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "pegs": 20,
+            "peg_spacing_mm": 4.444
+          },
+          {
+            "body": "Support insert 2",
+            "pegs": 12,
+            "peg_spacing_mm": 4.444
+          },
+          {
+            "body": "Support insert 3",
+            "pegs": 8,
+            "peg_spacing_mm": 4.444
+          },
+          {
+            "body": "Support insert 4",
+            "pegs": 0
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 8,
+      "total": {
+        "volume_mm3": 103802.778
+      }
+    }
+  }
+}

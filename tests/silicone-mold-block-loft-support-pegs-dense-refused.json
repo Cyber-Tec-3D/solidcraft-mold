@@ -1,0 +1,28 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "shell_method": "loft",
+    "outline_density": "standard",
+    "silicone_wall": 4,
+    "top": "closed",
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 0
+      }
+    ],
+    "support_style": "plate",
+    "peg_anchor": "stake",
+    "peg_lock": "both",
+    "keys": true,
+    "doors": true,
+    "lid": true,
+    "peg_density": "dense"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "this mold needs too many commands for one run, more than the 256 it may make: choose Stacked outlines without smoothing, use the exact offset, pick fewer supported faces, choose a lower Peg density or turn Retention pegs off, use a simpler peg lock or clamped roots, turn off doors, keys or the lid, or set fewer pieces; or set fewer vents. Nothing was changed"
+  }
+}

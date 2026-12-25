@@ -1,0 +1,37 @@
+{
+  "entry": "silicone-mold",
+  "design": "disc-with-a-boss.sc",
+  "params": {
+    "support_style": "plate",
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Disc",
+        "index": 1
+      }
+    ],
+    "peg_lock": "both",
+    "peg_density": "dense"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "pegs": 8,
+            "peg_spacing_mm": 5.556
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 178449.683
+      }
+    }
+  }
+}

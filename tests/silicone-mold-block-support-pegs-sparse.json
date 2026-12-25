@@ -1,0 +1,41 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "silicone_wall": 4,
+    "keys": false,
+    "doors": false,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 1
+      }
+    ],
+    "support_style": "plate",
+    "peg_density": "sparse"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "support": {
+          "peg_density": "sparse"
+        },
+        "notes": [],
+        "inserts": [
+          {
+            "body": "Support insert 1",
+            "pegs": 4,
+            "peg_spacing_mm": 8.0
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 104037.276
+      }
+    }
+  }
+}

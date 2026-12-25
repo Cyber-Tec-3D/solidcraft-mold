@@ -22,7 +22,8 @@
         "vents": 0,
         "notes": [
           "no pour hole: every high point is under an insert",
-          "0 of 2 vents: the part has no more high points far enough apart and clear of the inserts"
+          "0 of 2 vents: the part has no more high points far enough apart and clear of the inserts",
+          "Support insert 1 has room for about 20 retention pegs at standard density, but 12 is the most for one insert at that density"
         ]
       }
     },

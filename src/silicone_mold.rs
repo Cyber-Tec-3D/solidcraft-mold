@@ -53,9 +53,8 @@ const DOOR_COLOUR: &str = "#6fbf73";
 const LID_COLOUR: &str = "#c58af9";
 const INSERT_COLOUR: &str = "#e5c07b";
 const SUPPORT_COLOUR: &str = "#e06c75";
-/// The most retention pegs one backing insert gets, and one run in all: each peg takes 2 to 4 host
-/// calls (ribs, a head, or both).
-const MAX_PEGS: usize = 12;
+/// The most retention pegs one run gets in all: each peg takes 2 to 5 host calls (ribs, a head or
+/// both, and a stake). One insert's most is `PegDensity::most`.
 const MAX_PEGS_RUN: usize = 40;
 /// The least change in the silicone over supported faces that is made, mm.
 const CHANGES_LAYER: f64 = 0.05;
@@ -132,6 +131,43 @@ impl PegLength {
         match self {
             PegLength::Normal => 2.0 / 3.0,
             PegLength::Short => 0.5,
+        }
+    }
+}
+
+/// How close together the retention pegs of one backing insert stand, and the most it gets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PegDensity {
+    Sparse,
+    Standard,
+    Dense,
+}
+
+impl PegDensity {
+    /// Centre to centre, in peg diameters. A flared head is 1.8 diameters across, so dense still
+    /// leaves 0.7 of a diameter of silicone between two heads.
+    fn pitch(self) -> f64 {
+        match self {
+            PegDensity::Sparse => 4.5,
+            PegDensity::Standard => 3.0,
+            PegDensity::Dense => 2.5,
+        }
+    }
+
+    /// The most pegs on one insert.
+    fn most(self) -> usize {
+        match self {
+            PegDensity::Sparse => 6,
+            PegDensity::Standard => 12,
+            PegDensity::Dense => 24,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            PegDensity::Sparse => "sparse",
+            PegDensity::Standard => "standard",
+            PegDensity::Dense => "dense",
         }
     }
 }
@@ -241,6 +277,7 @@ pub struct Options {
     pub pegs: bool,
     pub peg_lock: PegLock,
     pub peg_length: PegLength,
+    pub peg_density: PegDensity,
     /// Clamped inside the insert, or staked through into the mold body behind a plate.
     pub peg_anchor: PegRootMode,
     /// Cut a finger notch in the edge of a plate insert (flat faces), to help lift it out.
@@ -343,6 +380,12 @@ impl Options {
             "normal" => PegLength::Normal,
             "short" => PegLength::Short,
             other => return Err(invalid("peg_length", format!("`{other}` is not normal or short"))),
+        };
+        let peg_density = match p.get("peg_density").and_then(Value::as_str).unwrap_or("standard") {
+            "sparse" => PegDensity::Sparse,
+            "standard" => PegDensity::Standard,
+            "dense" => PegDensity::Dense,
+            other => return Err(invalid("peg_density", format!("`{other}` is not sparse, standard or dense"))),
         };
         let support_style = match p.get("support_style").and_then(Value::as_str).unwrap_or("block") {
             "block" => SupportStyle::Block,
@@ -532,6 +575,7 @@ impl Options {
             pegs,
             peg_lock,
             peg_length,
+            peg_density,
             peg_anchor,
             finger_notch,
             insert_faces: p.get("insert_faces").and_then(Value::as_array).cloned().unwrap_or_default(),
@@ -910,6 +954,8 @@ struct SupportGeom {
     fp: Option<FacePlane>,
     lo: [f64; 2],
     hi: [f64; 2],
+    /// The face's area, mm².
+    area: f64,
     /// Boundary loops of the flat face (outer first in size, holes after), counter-clockwise outer.
     outline: Vec<Vec<(f64, f64)>>,
     /// Where the outline layer over the face is made flat (`flatten_footprint`); empty when it is
@@ -930,14 +976,16 @@ fn support_geoms(list: &[Value], support_idx: &[usize], mesh: &Mesh, centre: [f6
             let face = &list[i];
             let flat = face["surface_type"] == "plane" || face.get("plane_normal").is_some_and(|n| !n.is_null());
             if !flat {
-                return Ok(SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], outline: Vec::new(), flatten: Vec::new() });
+                // A face that gives no area counts as a big one.
+                let area = face["area"].as_f64().unwrap_or(f64::INFINITY);
+                return Ok(SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], area, outline: Vec::new(), flatten: Vec::new() });
             }
             let fp = face_plane(face, centre)?;
             let area = face["area"].as_f64().unwrap_or(1.0).max(1.0);
             let (lo, hi) = plane_footprint(mesh, &fp, area);
             let seed = host::triple(&face["point"]).or_else(|| host::triple(&face["centroid"])).unwrap_or(fp.c);
             let outline = face_outline(mesh, &fp, seed).unwrap_or_default();
-            Ok(SupportGeom { fp: Some(fp), lo, hi, outline, flatten: Vec::new() })
+            Ok(SupportGeom { fp: Some(fp), lo, hi, area, outline, flatten: Vec::new() })
         })
         .collect()
 }
@@ -2153,17 +2201,270 @@ fn peg_points(lo: [f64; 2], hi: [f64; 2], d: f64, most: usize) -> Vec<(f64, f64)
     out
 }
 
+/// The most points of a grid that are looked at one by one: a huge face has millions.
+const GRID_POINTS: usize = 2000;
+
+/// How far a point on a face is from the nearest edge of its outline.
+fn edge_distance(outline: &[Vec<(f64, f64)>], u: f64, v: f64) -> f64 {
+    let mut nearest = f64::INFINITY;
+    for ring in outline {
+        for (k, &(ax, ay)) in ring.iter().enumerate() {
+            let (bx, by) = ring[(k + 1) % ring.len()];
+            nearest = nearest.min(point_segment_distance([u, v, 0.0], [ax, ay, 0.0], [bx, by, 0.0]));
+        }
+    }
+    nearest
+}
+
+/// A flat face as sparse and dense pegs see it: its footprint, its outline when the mesh gave one,
+/// and the peg diameter `d`, which is also how far a peg's centre stays from every edge. (A flared
+/// head reaches 0.9 `d` out, so nothing of a peg passes the edge.)
+struct PegFace<'a> {
+    lo: [f64; 2],
+    hi: [f64; 2],
+    outline: &'a [Vec<(f64, f64)>],
+    d: f64,
+}
+
+impl<'a> PegFace<'a> {
+    /// The footprint is the outline's own bounds: the one read near the face's middle misses the
+    /// ends of a long face.
+    fn new(lo: [f64; 2], hi: [f64; 2], outline: &'a [Vec<(f64, f64)>], d: f64) -> Self {
+        let Some(outer) = outline.first() else { return PegFace { lo, hi, outline, d } };
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for &(u, v) in outer {
+            (lo, hi) = ([lo[0].min(u), lo[1].min(v)], [hi[0].max(u), hi[1].max(v)]);
+        }
+        PegFace { lo, hi, outline, d }
+    }
+
+    /// The length pegs' centres have along `e1` or `e2` (below zero: none fits).
+    fn side(&self, i: usize) -> f64 {
+        self.hi[i] - self.lo[i] - 2.0 * self.d
+    }
+
+    fn holds(&self, u: f64, v: f64) -> bool {
+        // The outline comes from the mesh, so allow it a hair.
+        self.outline.is_empty() || (inside_outline(self.outline, u, v) && edge_distance(self.outline, u, v) >= self.d - 1e-3)
+    }
+
+    /// How many pegs `pitch` apart go along each side, both ends included.
+    fn counts(&self, pitch: f64) -> [usize; 2] {
+        [0, 1].map(|i| if self.side(i) < 0.0 { 0 } else { (self.side(i) / pitch + 1e-9).floor() as usize + 1 })
+    }
+
+    /// The points on the face of a centred grid with `n` pegs along each side, looking at every
+    /// `every`th along each.
+    fn grid(&self, pitch: f64, n: [usize; 2], every: [usize; 2]) -> Vec<(f64, f64)> {
+        let at = |i: usize, k: usize| (self.lo[i] + self.hi[i]) / 2.0 + (k as f64 - (n[i] as f64 - 1.0) / 2.0) * pitch;
+        let mut points = Vec::new();
+        for i in (0..n[0]).step_by(every[0]) {
+            for j in (0..n[1]).step_by(every[1]) {
+                let (u, v) = (at(0, i), at(1, j));
+                if self.holds(u, v) {
+                    points.push((u, v));
+                }
+            }
+        }
+        points
+    }
+
+    /// About how many pegs `pitch` apart the face has room for: counted, or on a huge face judged
+    /// from an even sample of the grid.
+    fn room(&self, pitch: f64) -> usize {
+        let n = self.counts(pitch);
+        if n[0].saturating_mul(n[1]) <= GRID_POINTS {
+            return self.grid(pitch, n, [1, 1]).len();
+        }
+        let every = n.map(|n| n.div_ceil(40));
+        self.grid(pitch, n, every).len().saturating_mul(every[0] * every[1])
+    }
+
+    /// At most `most` points for pegs at least `pitch` apart. The grid at that pitch when it fits;
+    /// or else, of the wider pitches that put the outer pegs at the edges, the one that keeps the
+    /// most pegs, and the widest of those. A face that every centred grid misses (a ring, an L)
+    /// takes what fits from a fine grid and from points just clear of its edges.
+    fn spots(&self, pitch: f64, most: usize) -> Vec<(f64, f64)> {
+        let (w, h) = (self.side(0), self.side(1));
+        if most == 0 || w < 0.0 || h < 0.0 {
+            return Vec::new();
+        }
+        let whole = |p: f64| {
+            let n = self.counts(p);
+            (n[0].saturating_mul(n[1]) <= GRID_POINTS).then(|| self.grid(p, n, [1, 1])).filter(|points| points.len() <= most)
+        };
+        if let Some(points) = whole(pitch).filter(|points| !points.is_empty()) {
+            return points;
+        }
+        let mut wider: Vec<f64> = [w, h].iter().flat_map(|side| (1..=2 * most).map(move |k| side / k as f64)).filter(|&p| p > pitch).collect();
+        wider.sort_by(f64::total_cmp);
+        let best = wider.into_iter().filter_map(whole).fold(Vec::new(), |best, points| if points.len() >= best.len() { points } else { best });
+        if !best.is_empty() {
+            return best;
+        }
+        let fine = (self.d / 2.0).max((w + h) / GRID_POINTS as f64 * 2.0).max((w * h / GRID_POINTS as f64).sqrt());
+        let mut points = self.grid(fine, self.counts(fine), [1, 1]);
+        points.extend(self.along_edges(pitch));
+        spaced(&points, pitch, most)
+    }
+
+    /// Points on the face a peg diameter in from its edges, about `pitch` apart along each: a narrow
+    /// band can have room for a peg that every grid steps over.
+    fn along_edges(&self, pitch: f64) -> Vec<(f64, f64)> {
+        let edges: Vec<_> = self.outline.iter().flat_map(|ring| (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()]))).collect();
+        let mut points = Vec::new();
+        for &((ax, ay), (bx, by)) in edges.iter().step_by(edges.len().div_ceil(GRID_POINTS).max(1)) {
+            let (x, y) = (bx - ax, by - ay);
+            let long = x.hypot(y);
+            if long < 1e-9 {
+                continue;
+            }
+            let n = ((long / pitch).ceil() as usize).clamp(1, PegDensity::Dense.most());
+            for k in 0..n {
+                let t = (k as f64 + 0.5) / n as f64;
+                for side in [self.d, -self.d] {
+                    let (u, v) = (ax + x * t - y / long * side, ay + y * t + x / long * side);
+                    if self.holds(u, v) {
+                        points.push((u, v));
+                    }
+                }
+            }
+        }
+        points
+    }
+}
+
+/// Of some points, in order, those at least `pitch` from every one taken before, at most `most`.
+fn spaced(points: &[(f64, f64)], pitch: f64, most: usize) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for &(u, v) in points {
+        if out.len() < most && out.iter().all(|&(a, b)| (a - u).hypot(b - v) >= pitch - 1e-9) {
+            out.push((u, v));
+        }
+    }
+    out
+}
+
+/// Where the pegs go on a flat face at a density, at most `most`. Standard thins its grid to fit
+/// (`peg_points`) and keeps the pegs whose centre is on the face; sparse and dense are laid out by
+/// `PegFace`.
+fn peg_spots(lo: [f64; 2], hi: [f64; 2], outline: &[Vec<(f64, f64)>], d: f64, density: PegDensity, most: usize) -> Vec<(f64, f64)> {
+    let on_face = |mut points: Vec<(f64, f64)>| {
+        if !outline.is_empty() {
+            points.retain(|&(u, v)| inside_outline(outline, u, v));
+        }
+        points
+    };
+    if density == PegDensity::Standard {
+        return on_face(peg_points(lo, hi, d, most));
+    }
+    let face = PegFace::new(lo, hi, outline, d);
+    let best = face.spots(density.pitch() * d, most);
+    // An odd outline can suit the standard grid better. Its pegs count here only where they are
+    // clear of the edges and far enough apart for this density.
+    let mut usual = on_face(peg_points(face.lo, face.hi, d, PegDensity::Standard.most()));
+    usual.retain(|&(u, v)| face.holds(u, v));
+    let usual = spaced(&usual, density.pitch() * d, most);
+    if usual.len() > best.len() && (density == PegDensity::Dense || best.is_empty()) { usual } else { best }
+}
+
+/// About how many pegs a flat face has room for at a density, whatever the limits.
+fn peg_room(lo: [f64; 2], hi: [f64; 2], outline: &[Vec<(f64, f64)>], d: f64, density: PegDensity) -> usize {
+    let pitch = density.pitch() * d;
+    if density != PegDensity::Standard {
+        return PegFace::new(lo, hi, outline, d).room(pitch);
+    }
+    // Standard asks only that a peg's centre is on the face, so count its grid that way.
+    let (w, h) = (hi[0] - lo[0] - 2.0 * d, hi[1] - lo[1] - 2.0 * d);
+    if w < 0.0 || h < 0.0 {
+        return 0;
+    }
+    let n = [w, h].map(|side| (side / pitch).floor() as usize + 1);
+    let every = if n[0].saturating_mul(n[1]) <= GRID_POINTS { [1, 1] } else { n.map(|n| n.div_ceil(40)) };
+    let at = |i: usize, k: usize| (lo[i] + hi[i]) / 2.0 + (k as f64 - (n[i] as f64 - 1.0) / 2.0) * pitch;
+    let mut found = 0usize;
+    for i in (0..n[0]).step_by(every[0]) {
+        for j in (0..n[1]).step_by(every[1]) {
+            found += usize::from(outline.is_empty() || inside_outline(outline, at(0, i), at(1, j)));
+        }
+    }
+    found.saturating_mul(every[0] * every[1])
+}
+
+/// How many pegs a curved face of this area has room for at a density: one to each square of the
+/// pitch, and at least one.
+fn curved_room(area: f64, d: f64, density: PegDensity) -> usize {
+    let pitch = density.pitch() * d;
+    ((area / (pitch * pitch)).round() as usize).max(1)
+}
+
+/// The most pegs to expect on a curved face of this area before the run. The run counts them from the
+/// face's mesh, whose area can come out a little over the real one, so this leans high.
+fn curved_most(area: f64, d: f64, density: PegDensity) -> usize {
+    let pitch = density.pitch() * d;
+    ((1.05 * area / (pitch * pitch)).ceil() as usize).max(1)
+}
+
+/// A retention peg's length into a silicone layer `t` thick, and its diameter.
+fn peg_size(t: f64, fraction: f64) -> (f64, f64) {
+    let length = fraction * t;
+    (length, (2.0 * length / 3.0).clamp(1.2, 6.0))
+}
+
 /// Where retention pegs go and how big they are: the grid points (kept inside the real face outline
 /// when it is known, so a peg is never placed off a non-rectangular face), their length into the
 /// silicone and their diameter.
-fn peg_layout(lo: [f64; 2], hi: [f64; 2], outline: &[Vec<(f64, f64)>], t: f64, fraction: f64, most: usize) -> (Vec<(f64, f64)>, f64, f64) {
-    let length = fraction * t;
-    let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
-    let mut points = peg_points(lo, hi, d, most);
-    if !outline.is_empty() {
-        points.retain(|&(u, v)| inside_outline(outline, u, v));
+fn peg_layout(lo: [f64; 2], hi: [f64; 2], outline: &[Vec<(f64, f64)>], t: f64, fraction: f64, density: PegDensity, most: usize) -> (Vec<(f64, f64)>, f64, f64) {
+    let (length, d) = peg_size(t, fraction);
+    (peg_spots(lo, hi, outline, d, density, most), length, d)
+}
+
+/// The distance between the two closest of some points, if there are two.
+fn closest(points: &[[f64; 3]]) -> Option<f64> {
+    let apart = |a: &[f64; 3], b: &[f64; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt();
+    points.iter().enumerate().flat_map(|(k, a)| points[k + 1..].iter().map(move |b| apart(a, b))).min_by(f64::total_cmp)
+}
+
+/// Says that an insert with room for `room` pegs at its density was kept to `available`, and by
+/// which limit: the insert's own, or what was left of the run's.
+fn peg_limit_note(insert: &str, room: usize, available: usize, density: PegDensity) -> Option<String> {
+    if room <= available {
+        return None;
     }
-    (points, length, d)
+    let limit = if available < density.most() {
+        format!("only {available} were left of the {MAX_PEGS_RUN} one run may make")
+    } else {
+        format!("{available} is the most for one insert at that density")
+    };
+    Some(format!("{insert} has room for about {room} retention pegs at {} density, but {limit}", density.label()))
+}
+
+/// The pegs an insert got: where on the face they stand, how many were laid out, and how many of
+/// those had insert behind them too thin to hold a root.
+struct PegsMade {
+    at: Vec<[f64; 3]>,
+    laid: usize,
+    thin: usize,
+}
+
+/// Says that some of an insert's pegs were left off, and why.
+fn pegs_left_off(insert: &str, pegs: &PegsMade) -> Option<String> {
+    let (made, laid) = (pegs.at.len(), pegs.laid);
+    if made >= laid {
+        return None;
+    }
+    let bare = "where it has no material behind the face, such as a pour hole or a vent";
+    let why = match pegs.thin {
+        0 => format!("the others would stand {bare}"),
+        thin if made + thin >= laid => "it is too thin behind the face to hold a peg's root".to_string(),
+        _ => format!("the others would stand {bare}, or where it is too thin to hold a peg's root"),
+    };
+    Some(format!("{insert} got {made} of {laid} retention pegs: {why}"))
+}
+
+/// Says that an insert came after the run's last peg.
+fn no_pegs_left(insert: &str) -> String {
+    format!("{insert} has no retention pegs: the inserts before it took all {MAX_PEGS_RUN} one run may make")
 }
 
 /// How a peg's root ends: clamped inside the insert, or staked through it into the mold body.
@@ -2245,11 +2546,11 @@ fn stepped_surface_inners(mold: &str, fp: &FacePlane, points: &[(f64, f64)], t: 
 /// along its normal (`fp.n`), perpendicular to it. Each reaches `fraction` of the silicone's
 /// thickness `t` into the silicone (the tip's cover stays `t - length`), is rooted into the insert
 /// (or staked through it, per `root`), and is locked with ribs, a flared head, or both. `inners`
-/// holds the real insert inner distance per peg for a stepped layer, empty for nominal `t`. How
-/// many pegs.
+/// holds the real insert inner distance per peg for a stepped layer, empty for nominal `t`. Gives
+/// back the pegs made.
 #[allow(clippy::too_many_arguments)]
-fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], outline: &[Vec<(f64, f64)>], t: f64, lock: PegLock, fraction: f64, most: usize, inners: &[f64], root: &PegRootSpec) -> Result<usize, PluginError> {
-    let (points, length, d) = peg_layout(lo, hi, outline, t, fraction, most);
+fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], outline: &[Vec<(f64, f64)>], t: f64, lock: PegLock, fraction: f64, density: PegDensity, most: usize, inners: &[f64], root: &PegRootSpec) -> Result<PegsMade, PluginError> {
+    let (points, length, d) = peg_layout(lo, hi, outline, t, fraction, density, most);
     // Only keep pegs whose root really lands in the insert: where a port or a projecting
     // neighbour's cavity has left the insert with no material behind the face, a peg there
     // would float loose in the silicone.
@@ -2263,6 +2564,7 @@ fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], outline: &
             cands.push(((u, v), base_w));
         }
     }
+    let thin = points.len() - cands.len();
     let keep = if probes.is_empty() {
         Vec::new()
     } else {
@@ -2280,17 +2582,19 @@ fn add_pegs(insert: &str, fp: &FacePlane, lo: [f64; 2], hi: [f64; 2], outline: &
         parts.extend(add_peg_at(insert, &format!("peg {n}"), fp.at(u, v), fp.n, t, lock, length, d, base_w, root)?);
     }
     merge_parts(insert, &parts)?;
-    Ok(keep.len())
+    Ok(PegsMade { at: keep.iter().map(|&((u, v), _)| fp.at(u, v)).collect(), laid: points.len(), thin })
 }
 
 /// Retention pegs at exact points on a face, each along the face's outward normal there. The
-/// conformal insert's inner surface over the face is at distance `t` along the normal.
-fn add_pegs_on(insert: &str, anchors: &[PegAnchor], t: f64, lock: PegLock, fraction: f64, root: &PegRootSpec) -> Result<usize, PluginError> {
+/// conformal insert's inner surface over the face is at distance `t` along the normal. Gives back
+/// the pegs made.
+fn add_pegs_on(insert: &str, anchors: &[PegAnchor], t: f64, lock: PegLock, fraction: f64, root: &PegRootSpec) -> Result<PegsMade, PluginError> {
     let length = fraction * t;
     let d = (2.0 * length / 3.0).clamp(1.2, 6.0);
     let base_w = peg_root_base(root, t);
     let probes: Vec<[f64; 3]> = anchors.iter().map(|&(p, n)| [0, 1, 2].map(|i| p[i] + n[i] * (t + base_w) / 2.0)).collect();
-    let keep: Vec<PegAnchor> = if probes.is_empty() || base_w <= t + 0.05 {
+    let thin = if base_w <= t + 0.05 { anchors.len() } else { 0 };
+    let keep: Vec<PegAnchor> = if probes.is_empty() || thin > 0 {
         Vec::new()
     } else {
         let reply = run("inspect.classify_points", json!({"body": insert, "points": probes}))?;
@@ -2307,7 +2611,7 @@ fn add_pegs_on(insert: &str, anchors: &[PegAnchor], t: f64, lock: PegLock, fract
         parts.extend(add_peg_at(insert, &format!("peg {k}"), p, dir, t, lock, length, d, base_w, root)?);
     }
     merge_parts(insert, &parts)?;
-    Ok(keep.len())
+    Ok(PegsMade { at: keep.iter().map(|&(p, _)| p).collect(), laid: anchors.len(), thin })
 }
 
 /// Joins the peg cylinders standing on an insert (their roots bite into it) into the insert body,
@@ -2621,6 +2925,8 @@ fn curved_patch(mesh: &Mesh, faces: usize, face: &Value, point: [f64; 3]) -> Opt
 /// outward normals). Mesh triangles lying on the analytic surface around the picked point give the
 /// face's extent; candidate points are projected onto the exact surface, kept `d` in from the
 /// face's edges, spread evenly, and each is confirmed and given its exact outward normal by the host.
+/// Also gives about how many the face has room for at this density.
+#[allow(clippy::too_many_arguments)]
 fn curved_peg_anchors(
     part: &str,
     mesh: &Mesh,
@@ -2628,9 +2934,10 @@ fn curved_peg_anchors(
     face: &Value,
     point: [f64; 3],
     d: f64,
+    density: PegDensity,
     most: usize,
-) -> Result<Vec<PegAnchor>, PluginError> {
-    let Some((kind, tol, comp)) = curved_patch(mesh, list.len(), face, point) else { return Ok(Vec::new()) };
+) -> Result<(Vec<PegAnchor>, usize), PluginError> {
+    let Some((kind, tol, comp)) = curved_patch(mesh, list.len(), face, point) else { return Ok((Vec::new(), 0)) };
     // Boundary edges of the patch, and its area.
     let mut edge_count: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
     let mut area = 0.0;
@@ -2673,15 +2980,16 @@ fn curved_peg_anchors(
         }
     }
     if candidates.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     // Thin very dense meshes evenly before choosing anchors.
     if candidates.len() > 4000 {
         let stride = candidates.len().div_ceil(4000);
         candidates = candidates.into_iter().step_by(stride).collect();
     }
-    let pitch = 3.0 * d;
-    let target = ((area / (pitch * pitch)).round() as usize).clamp(1, most);
+    let pitch = density.pitch() * d;
+    let wanted = curved_room(area, d, density);
+    let target = wanted.min(most);
     // Farthest-point spread from the candidate nearest the pick.
     let mut chosen: Vec<[f64; 3]> = Vec::with_capacity(target);
     let seed_c = candidates
@@ -2707,6 +3015,8 @@ fn curved_peg_anchors(
             chosen.push(best);
         }
     }
+    // Short of the target, the face itself had no more room.
+    let room = if chosen.len() < target { chosen.len() } else { wanted };
     // Confirm each point is on the picked face and read its exact outward normal.
     let reply = run("inspect.classify_points", json!({"body": part, "points": chosen}))?;
     let face_name = face["name"].as_str().unwrap_or("");
@@ -2722,7 +3032,79 @@ fn curved_peg_anchors(
             out.push((p, n));
         }
     }
-    Ok(out)
+    Ok((out, room))
+}
+
+/// What a run spends host calls on. `method` is `None` for the exact offset.
+struct Spending {
+    method: Option<Method>,
+    on_mesh: bool,
+    high_slabs: bool,
+    smooth: bool,
+    supported: bool,
+    pegs: Option<PegDensity>,
+    costly_pegs: bool,
+    extras: bool,
+    pieces: usize,
+}
+
+/// The settings that would save calls, leaving out any already at their lowest or not on offer.
+fn ways_to_save(s: &Spending) -> String {
+    let mut ways: Vec<&str> = Vec::new();
+    if matches!(s.method, Some(m) if m != Method::Prism) {
+        if s.high_slabs {
+            ways.push("use standard slab density");
+        }
+        if s.method == Some(Method::Loft) {
+            ways.push("choose Stacked outlines without smoothing");
+        } else {
+            if s.smooth {
+                ways.push("turn smoothing off");
+            }
+            // The simplified prism takes no supported faces.
+            if !s.supported {
+                ways.push("use Simplified prism");
+            }
+        }
+        // The offset seldom takes a mesh.
+        if !s.on_mesh {
+            ways.push("use the exact offset");
+        }
+    }
+    if s.method == Some(Method::Prism) {
+        ways.push("choose Stacked outlines");
+    }
+    if s.supported {
+        ways.push("pick fewer supported faces");
+    }
+    match s.pegs {
+        Some(PegDensity::Sparse) => ways.push("turn Retention pegs off"),
+        Some(_) => ways.push("choose a lower Peg density or turn Retention pegs off"),
+        None => {}
+    }
+    if s.pegs.is_some() && s.costly_pegs {
+        ways.push("use a simpler peg lock or clamped roots");
+    }
+    if s.extras {
+        ways.push("turn off doors, keys or the lid");
+    }
+    if s.pieces > 2 {
+        ways.push("set fewer pieces");
+    }
+    match ways.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{}, or {last}", rest.join(", ")),
+        _ => ways.concat(),
+    }
+}
+
+/// The pegs to count for a curved face before the run. Standard has always counted the most; sparse
+/// and dense count the most the face's area can take.
+fn curved_pegs(o: &Options, g: &SupportGeom, available: usize) -> usize {
+    if o.peg_density == PegDensity::Standard {
+        return available;
+    }
+    let (_, d) = peg_size(support_layer(o), o.peg_length.fraction());
+    curved_most(g.area, d, o.peg_density).min(available)
 }
 
 /// Where a backing insert would be cut from, to be looked at in the mold before the cut.
@@ -3142,7 +3524,7 @@ fn insert_calls(o: &Options, cuts: &RunCuts) -> Calls {
     }
     n += sure(cuts.probed);
     let t = support_layer(o);
-    let d = (2.0 * o.peg_length.fraction() * t / 3.0).clamp(1.2, 6.0);
+    let (_, d) = peg_size(t, o.peg_length.fraction());
     let plate = o.support_style == SupportStyle::Plate;
     let mut peg_budget = MAX_PEGS_RUN;
     for g in cuts.support_geom {
@@ -3169,13 +3551,17 @@ fn insert_calls(o: &Options, cuts: &RunCuts) -> Calls {
         n += maybe(2 + usize::from(conformal || (!cuts.by_offset && g.outline.is_empty())));
         // The most pegs: the face's own layout while the run's peg limit is far off. Near it the
         // layout depends on how many pegs the earlier faces really got, so what may be left counts.
-        let available = MAX_PEGS.min(peg_budget);
-        let pegs = if conformal {
+        let most = o.peg_density.most();
+        let available = most.min(peg_budget);
+        let standard = o.peg_density == PegDensity::Standard;
+        let pegs = if !g.is_flat() {
+            curved_pegs(o, g, available)
+        } else if available == most && !(conformal && standard) {
+            peg_layout(g.lo, g.hi, &g.outline, t, o.peg_length.fraction(), o.peg_density, available).0.len()
+        } else if conformal || !standard {
             available
-        } else if available == MAX_PEGS {
-            peg_layout(g.lo, g.hi, &g.outline, t, o.peg_length.fraction(), available).0.len()
         } else {
-            peg_points(g.lo, g.hi, d, MAX_PEGS).len().min(available)
+            peg_points(g.lo, g.hi, d, most).len().min(available)
         };
         peg_budget -= pegs;
         n += maybe(pegs * peg_calls(o));
@@ -3372,7 +3758,7 @@ fn outline_layer(o: &Options, mesh: &Mesh, bounds: &Bounds, calls_left: usize) -
         if o.method == Method::Loft {
             return Err(PluginError::Unsupported(format!(
                 "the smooth / loft layer needs at least {least} host calls here, more than the 256 a run may make, as the part has many separate branches side by side: {}thicken the layer so they merge, or choose Simplified prism{}",
-                if o.outline_density.slabs() > SLABS { "use standard density, " } else { "" },
+                if o.outline_density.slabs() > SLABS { "use standard slab density, " } else { "" },
                 or_offset(o, ", or Exact offset")
             )));
         }
@@ -3436,7 +3822,6 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
         )));
     }
     let count = o.outline_density.slabs();
-    let want_smooth = o.outline_smooth || o.method == Method::Loft;
     let cell = outline::cell(bounds, o.silicone);
     let (slabs, tracks, wider) = match ready {
         Some(layout) => layout,
@@ -3448,15 +3833,10 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
         // loft, then the runs of all tracks are joined.
         let cost = smooth_cost(&tracks, cell);
         if cost > budget.most {
-            let ways = if o.method == Method::Loft {
-                "pick standard density, or choose Stacked outlines without smoothing"
-            } else {
-                "use standard density, turn smoothing off, or choose Simplified prism"
-            };
+            let (_, ways) = budget_ways(o, false, !o.support.is_empty());
             return Err(PluginError::Unsupported(format!(
-                "the smooth {} outline layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}{}",
-                o.outline_density.label(),
-                or_offset(o, ", or use the exact offset")
+                "the smooth {} outline layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}",
+                o.outline_density.label()
             )));
         }
         let n: usize = tracks.iter().map(Vec::len).sum();
@@ -3496,17 +3876,12 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
     let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
     let cost = stepped_cost(&slabs, count);
     if cost > budget.most {
-        let ways = if want_smooth {
-            "use standard density, or choose Simplified prism"
-        } else {
-            "use standard density, or turn smoothing on"
-        };
+        let (_, ways) = budget_ways(o, false, !o.support.is_empty());
         return Err(PluginError::Unsupported(format!(
-            "the {} outline layer needs {} slabs ({} loops), about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}{}",
+            "the {} outline layer needs {} slabs ({} loops), about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}",
             o.outline_density.label(),
             count,
-            loops,
-            or_offset(o, ", or use the exact offset")
+            loops
         )));
     }
     let mut bodies: Vec<String> = Vec::new();
@@ -3720,25 +4095,24 @@ fn estimate_run_calls(o: &Options, cuts: &RunCuts, made: usize, local: &Mesh, bo
 /// option they are shown at. Both refusals give them, so an option a layer method does not take is
 /// never in its list.
 fn budget_ways(o: &Options, by_offset: bool, supported: bool) -> (&'static str, String) {
-    if by_offset {
-        return ("support_faces", "pick fewer supported faces or pegs, use a simpler peg lock or clamped roots, set fewer pieces, turn off doors/keys/lid, or use the exact offset's thinner support options".into());
-    }
-    match o.method {
-        Method::Prism => ("silicone_wall", "turn off doors/keys/lid, pick fewer pieces, or choose Stacked outlines".into()),
-        Method::Loft => ("outline_density", format!("pick standard density, or choose Stacked outlines without smoothing{}", or_offset(o, ", or use the exact offset"))),
-        _ => {
-            let mut w = String::from("use standard density");
-            if o.outline_smooth {
-                w.push_str(", turn smoothing off");
-            }
-            w.push_str(", or use Simplified prism");
-            w.push_str(or_offset(o, ", or use the exact offset"));
-            if supported || o.pegs {
-                w.push_str("; or pick fewer supported faces or pegs");
-            }
-            ("outline_density", w)
-        }
-    }
+    let field = match o.method {
+        _ if by_offset => "support_faces",
+        Method::Prism => "silicone_wall",
+        _ => "outline_density",
+    };
+    let ways = ways_to_save(&Spending {
+        method: (!by_offset).then_some(o.method),
+        on_mesh: o.on_mesh,
+        high_slabs: o.outline_density != OutlineDensity::Standard,
+        smooth: o.outline_smooth,
+        supported,
+        pegs: (supported && o.support_insert && o.pegs).then_some(o.peg_density),
+        costly_pegs: o.peg_lock == PegLock::Both || o.peg_anchor == PegRootMode::Stake,
+        extras: o.keys.is_some() || o.doors || o.lid,
+        // The pieces allowed cost nothing when no door is cut.
+        pieces: if o.doors { o.max_pieces } else { 2 },
+    });
+    (field, ways)
 }
 
 /// The refusal of a run that turns out not to fit once it is under way (`host::limit_calls`): the
@@ -5002,21 +5376,34 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     mold: Some(mold.as_str()),
                 };
                 let pegs = if o.pegs && peg_budget > 0 {
-                    let available = MAX_PEGS.min(peg_budget);
-                    let length = o.peg_length.fraction() * thickness;
-                    let d_peg = (2.0 * length / 3.0).clamp(1.2, 6.0);
-                    let anchors = curved_peg_anchors(part, &mesh, &list, face, pt, d_peg, available)?;
-                    let count = add_pegs_on(&piece, &anchors, thickness, o.peg_lock, o.peg_length.fraction(), &root)?;
-                    peg_budget = peg_budget.saturating_sub(count);
-                    count
+                    let available = o.peg_density.most().min(peg_budget);
+                    let (_, d_peg) = peg_size(thickness, o.peg_length.fraction());
+                    // The curved layout picks from points on the face's mesh, and a flat face has
+                    // too few of those for a density to show: lay it out as a flat run does.
+                    let (anchors, room) = match g.fp.as_ref() {
+                        Some(fp) if o.peg_density != PegDensity::Standard => (
+                            peg_spots(g.lo, g.hi, &g.outline, d_peg, o.peg_density, available).iter().map(|&(u, v)| (fp.at(u, v), fp.n)).collect(),
+                            peg_room(g.lo, g.hi, &g.outline, d_peg, o.peg_density),
+                        ),
+                        _ => curved_peg_anchors(part, &mesh, &list, face, pt, d_peg, o.peg_density, available)?,
+                    };
+                    let name = format!("{kind} {}", k + 1);
+                    notes.extend(peg_limit_note(&name, room, available, o.peg_density));
+                    let made = add_pegs_on(&piece, &anchors, thickness, o.peg_lock, o.peg_length.fraction(), &root)?;
+                    notes.extend(pegs_left_off(&name, &made));
+                    peg_budget = peg_budget.saturating_sub(made.at.len());
+                    made.at
                 } else {
-                    0
+                    if o.pegs {
+                        notes.push(no_pegs_left(&format!("{kind} {}", k + 1)));
+                    }
+                    Vec::new()
                 };
                 // Trim any peg (or the backing face) that grazes the part, so insert and part never
                 // overlap. A thinner backing piece without pegs is already cut from the cavity
                 // outside the part, so only a face or pegs with the insert need this pass.
                 let thinner = thickness_changes && o.support_offset < -0.05;
-                if !thinner || pegs > 0 {
+                if !thinner || !pegs.is_empty() {
                     combine_merge(&piece, json!({"target": piece, "tools": [part], "operation": "cut", "keep_tools": true}))?;
                 }
                 let piece = host::rename(&piece, &format!("{kind} {}", k + 1))?;
@@ -5025,7 +5412,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 insert_list.push(json!({
                     "body": piece, "kind": kind.to_lowercase(), "face": idx,
                     "comes_out": format!("{}{}", if s > 0.0 { "+" } else { "-" }, ["X", "Y", "Z"][a]),
-                    "silicone_mm": plan::round(thickness), "pegs": pegs
+                    "silicone_mm": plan::round(thickness), "pegs": pegs.len(), "peg_spacing_mm": closest(&pegs).map(plan::round)
                 }));
                 insert_boxes.push((local_box(f, plo, phi), "a backing insert is"));
                 insert_bodies.push(piece);
@@ -5047,7 +5434,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             // Both styles take just the real face footprint (the face's outline on the part mesh,
             // not a rectangle round it), so an insert never reaches into neighbouring geometry or
             // overlaps the mold/silicone beyond its face.
-            let available = MAX_PEGS.min(peg_budget);
+            let available = o.peg_density.most().min(peg_budget);
             // Tight follows the real face outline; Plate uses its bounding rectangle.
             let (footprint, fb_lo, fb_hi) = support_insert_footprint(g, o.support_footprint);
             let outline_flat = !by_offset && !g.outline.is_empty();
@@ -5082,29 +5469,37 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let inners = if o.pegs && available > 0 && !by_offset && !outline_flat {
                 // A face with no mesh outline still ends at the stepped layer: find each peg's
                 // real root plane in the mold before placing it.
-                let (points, _, _) = peg_layout(g.lo, g.hi, &g.outline, thickness, o.peg_length.fraction(), available);
+                let (points, _, _) = peg_layout(g.lo, g.hi, &g.outline, thickness, o.peg_length.fraction(), o.peg_density, available);
                 stepped_surface_inners(&mold, fp, &points, thickness, outline_cell)?
             } else {
                 Vec::new()
             };
             let pegs = if o.pegs && available > 0 {
-                add_pegs(&piece, fp, g.lo, g.hi, &g.outline, thickness, o.peg_lock, o.peg_length.fraction(), available, &inners, &root)?
+                let name = format!("{kind} {}", k + 1);
+                let (_, d_peg) = peg_size(thickness, o.peg_length.fraction());
+                notes.extend(peg_limit_note(&name, peg_room(g.lo, g.hi, &g.outline, d_peg, o.peg_density), available, o.peg_density));
+                let made = add_pegs(&piece, fp, g.lo, g.hi, &g.outline, thickness, o.peg_lock, o.peg_length.fraction(), o.peg_density, available, &inners, &root)?;
+                notes.extend(pegs_left_off(&name, &made));
+                made.at
             } else {
-                0
+                if o.pegs {
+                    notes.push(no_pegs_left(&format!("{kind} {}", k + 1)));
+                }
+                Vec::new()
             };
-            peg_budget = peg_budget.saturating_sub(pegs);
+            peg_budget = peg_budget.saturating_sub(pegs.len());
             (piece, lo, hi, pegs)
         } else {
             let (lo, hi) = placed_insert_box(&mesh, face, centre, a, s, thickness, extent_uv, o.door_gap, wmin, wmax);
             let piece = cut_piece(&mold, &mut mold_lumps, lo, hi, o.door_gap, kind)?;
-            (piece, lo, hi, 0)
+            (piece, lo, hi, Vec::new())
         };
         let piece = host::rename(&piece, &format!("{kind} {}", k + 1))?;
         host::colour(&piece, if is_support { SUPPORT_COLOUR } else { INSERT_COLOUR })?;
         insert_list.push(json!({
             "body": piece, "kind": kind.to_lowercase(), "face": idx,
             "comes_out": format!("{}{}", if s > 0.0 { "+" } else { "-" }, ["X", "Y", "Z"][a]),
-            "silicone_mm": plan::round(thickness), "pegs": pegs
+            "silicone_mm": plan::round(thickness), "pegs": pegs.len(), "peg_spacing_mm": closest(&pegs).map(plan::round)
         }));
         insert_boxes.push((local_box(f, lo, hi), if is_support { "a backing insert is" } else { "an insert is" }));
         insert_bodies.push(piece);
@@ -5639,6 +6034,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             "style": if plate_style { "plate" } else { "block" },
             "footprint": if o.support_footprint == SupportFootprint::Plate && (o.support_insert || rectangles) { "plate" } else { "tight" },
             "depth_mm": r(o.support_depth),
+            "peg_density": o.peg_density.label(),
             "peg_root": if o.peg_anchor == PegRootMode::Stake { "stake" } else { "clamped" },
             "finger_notch": o.finger_notch
         }) },
@@ -5688,9 +6084,188 @@ mod tests {
     }
 
     #[test]
+    fn peg_density_sets_the_pitch_and_the_most_pegs_of_an_insert() {
+        let grid = |size: [f64; 2], density: PegDensity| {
+            let at: Vec<[f64; 3]> = peg_spots([0.0, 0.0], size, &[], 2.0, density, density.most()).into_iter().map(|(x, y)| [x, y, 0.0]).collect();
+            (at.len(), closest(&at).unwrap())
+        };
+        // 2 mm pegs on a 24 x 14 face have 20 x 10 for their centres. Sparse, 9 mm apart: 3 x 2.
+        // Standard, 6 mm: 4 x 2. Dense, 5 mm: 5 x 3.
+        assert_eq!(grid([24.0, 14.0], PegDensity::Sparse), (6, 9.0));
+        assert_eq!(grid([24.0, 14.0], PegDensity::Standard), (8, 6.0));
+        assert_eq!(grid([24.0, 14.0], PegDensity::Dense), (15, 5.0));
+        // A big square plate, 100 x 100 for the centres: sparse is one peg in each corner, and
+        // dense the 4 x 4 that fits under 24 (5 x 5 does not), both out to the edges.
+        assert_eq!(grid([104.0, 104.0], PegDensity::Sparse), (4, 100.0));
+        let (n, apart) = grid([104.0, 104.0], PegDensity::Dense);
+        assert!(n == 16 && (apart - 100.0 / 3.0).abs() < 1e-9, "{n} pegs {apart} mm apart");
+    }
+
+    #[test]
+    fn a_denser_setting_never_gives_fewer_pegs_and_none_breaks_its_limit() {
+        for w in (5..200).step_by(3) {
+            for h in (5..200).step_by(3) {
+                let counts = [PegDensity::Sparse, PegDensity::Standard, PegDensity::Dense].map(|density| {
+                    let pts = peg_spots([0.0, 0.0], [w as f64, h as f64], &[], 2.0, density, density.most());
+                    assert!(!pts.is_empty() && pts.len() <= density.most(), "{w} x {h} {density:?}: {}", pts.len());
+                    assert!(pts.iter().all(|&(x, y)| x >= 2.0 - 1e-6 && x <= w as f64 - 2.0 + 1e-6 && y >= 2.0 - 1e-6 && y <= h as f64 - 2.0 + 1e-6));
+                    pts.len()
+                });
+                assert!(counts[0] <= counts[1] && counts[1] <= counts[2], "{w} x {h}: {counts:?}");
+            }
+        }
+    }
+
+    fn circle(r: f64) -> Vec<(f64, f64)> {
+        (0..48).map(|k| (k as f64 * std::f64::consts::TAU / 48.0).sin_cos()).map(|(y, x)| (r * x, r * y)).collect()
+    }
+
+    fn ell(size: f64, arm: f64) -> Vec<(f64, f64)> {
+        vec![(0.0, 0.0), (size, 0.0), (size, arm), (arm, arm), (arm, size), (0.0, size)]
+    }
+
+    #[test]
+    fn sparse_and_dense_pegs_keep_their_spacing_and_stay_off_every_edge() {
+        let d = 2.0;
+        let mut faces: Vec<(String, Vec<Vec<(f64, f64)>>)> = Vec::new();
+        for r in 4..60 {
+            let r = r as f64;
+            faces.push((format!("disc {r}"), vec![circle(r)]));
+            faces.push((format!("ring {r}"), vec![circle(r), circle(0.4 * r)]));
+            faces.push((format!("ell {r}"), vec![ell(2.0 * r, 0.45 * 2.0 * r)]));
+        }
+        for (name, outline) in &faces {
+            let outer = &outline[0];
+            let lo = [0, 1].map(|i| outer.iter().map(|p| [p.0, p.1][i]).fold(f64::INFINITY, f64::min));
+            let hi = [0, 1].map(|i| outer.iter().map(|p| [p.0, p.1][i]).fold(f64::NEG_INFINITY, f64::max));
+            for density in [PegDensity::Sparse, PegDensity::Dense] {
+                for most in [0, 1, 4, density.most()] {
+                    let pts = peg_spots(lo, hi, outline, d, density, most);
+                    assert!(pts.len() <= most, "{name} {density:?}: {} of {most}", pts.len());
+                    for &(u, v) in &pts {
+                        assert!(inside_outline(outline, u, v) && edge_distance(outline, u, v) >= d - 0.01, "{name} {density:?}: ({u}, {v})");
+                    }
+                    let at: Vec<[f64; 3]> = pts.iter().map(|&(x, y)| [x, y, 0.0]).collect();
+                    assert!(closest(&at).is_none_or(|x| x >= density.pitch() * d - 1e-6), "{name} {density:?}: {:?}", closest(&at));
+                }
+            }
+            // A face wide enough for a peg gets some, and dense no fewer than sparse.
+            let [sparse, dense] = [PegDensity::Sparse, PegDensity::Dense].map(|density| peg_spots(lo, hi, outline, d, density, density.most()).len());
+            let wide = match name.split(' ').next() {
+                Some("disc") => hi[0] > 2.1,
+                Some("ring") => 0.6 * hi[0] > 5.0,
+                _ => 0.45 * hi[0] > 5.0,
+            };
+            assert!(!wide || (sparse > 0 && dense >= sparse), "{name}: {sparse} sparse, {dense} dense");
+        }
+    }
+
+    #[test]
+    fn sparse_and_dense_pegs_reach_the_ends_of_a_long_face() {
+        // The footprint read near the middle of a 200 x 20 face stops well short of its ends.
+        let bar = vec![vec![(-100.0, -10.0), (100.0, -10.0), (100.0, 10.0), (-100.0, 10.0)]];
+        for density in [PegDensity::Sparse, PegDensity::Dense] {
+            let pts = peg_spots([-38.0, -10.0], [38.0, 10.0], &bar, 3.0, density, density.most());
+            let reach = pts.iter().map(|p| p.0).fold(0.0, f64::max);
+            assert!(reach > 80.0, "{density:?} reaches {reach}");
+        }
+    }
+
+    #[test]
+    fn the_room_on_a_face_is_counted_at_its_density_and_a_huge_face_is_no_trouble() {
+        // 100 x 100 for the centres: 12 x 12 at 9 mm, 17 x 17 at 6 mm, 21 x 21 at 5 mm.
+        let room = |density| peg_room([0.0, 0.0], [104.0, 104.0], &[], 2.0, density);
+        assert_eq!([room(PegDensity::Sparse), room(PegDensity::Standard), room(PegDensity::Dense)], [144, 289, 441]);
+        // A disc has room for fewer than the square round it.
+        assert!(peg_room([-20.0; 2], [20.0; 2], &[circle(20.0)], 2.0, PegDensity::Dense) < peg_room([-20.0; 2], [20.0; 2], &[], 2.0, PegDensity::Dense));
+        for density in [PegDensity::Sparse, PegDensity::Standard, PegDensity::Dense] {
+            let (lo, hi) = ([0.0; 2], [1e6; 2]);
+            let across = 1e6 / (density.pitch() * 1.2);
+            let room = peg_room(lo, hi, &[], 1.2, density) as f64;
+            assert!((room / (across * across) - 1.0).abs() < 0.1, "{density:?}: {room}");
+            assert!((4..=density.most()).contains(&peg_spots(lo, hi, &[], 1.2, density, density.most()).len()));
+        }
+    }
+
+    #[test]
+    fn a_curved_face_counts_the_pegs_its_area_holds() {
+        // 5 mm apart on 250 mm² is 10 pegs; 9 mm apart, 3. The smallest face still takes one.
+        assert_eq!(curved_room(250.0, 2.0, PegDensity::Dense), 10);
+        assert_eq!(curved_room(250.0, 2.0, PegDensity::Sparse), 3);
+        assert_eq!(curved_room(1.0, 2.0, PegDensity::Dense), 1);
+        // The count before the run leans high: a mesh a little over the real area adds no peg to it.
+        for area in 1..2000 {
+            let area = area as f64;
+            for density in [PegDensity::Sparse, PegDensity::Dense] {
+                assert!(curved_most(area, 2.0, density) >= curved_room(1.04 * area, 2.0, density), "{area}");
+            }
+        }
+        assert!(curved_most(f64::INFINITY, 2.0, PegDensity::Dense) > 40);
+    }
+
+    #[test]
+    fn a_peg_is_two_thirds_as_thick_as_it_is_long_within_its_limits() {
+        let close = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+        assert!(close(peg_size(4.5, 2.0 / 3.0), (3.0, 2.0)));
+        assert!(close(peg_size(3.0, 0.5), (1.5, 1.2)));
+        assert!(close(peg_size(30.0, 0.5), (15.0, 6.0)));
+    }
+
+    #[test]
+    fn a_narrow_ring_gets_a_peg_where_one_fits() {
+        let ring = |r: f64| -> Vec<(f64, f64)> { (0..96).map(|k| (k as f64 * std::f64::consts::TAU / 96.0).sin_cos()).map(|(y, x)| (r * x, r * y)).collect() };
+        for r in 8..=100 {
+            let r = r as f64;
+            for spare in [0.1, 0.25, 0.5] {
+                let outline = [ring(r), ring(r - 4.0 - spare)];
+                for density in [PegDensity::Sparse, PegDensity::Dense] {
+                    let pts = peg_spots([-r; 2], [r; 2], &outline, 2.0, density, density.most());
+                    assert!(!pts.is_empty() && pts.len() <= density.most(), "{r} mm, {spare} to spare, {density:?}: {}", pts.len());
+                    assert!(pts.iter().all(|&(u, v)| inside_outline(&outline, u, v) && edge_distance(&outline, u, v) >= 1.99));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_over_budget_is_only_told_of_settings_it_can_lower() {
+        let base = || Spending { method: Some(Method::Loft), on_mesh: false, high_slabs: false, smooth: false, supported: true, pegs: Some(PegDensity::Dense), costly_pegs: false, extras: false, pieces: 2 };
+        let dense = ways_to_save(&base());
+        assert!(dense.contains("a lower Peg density") && !dense.contains("slab density") && !dense.contains("lid") && !dense.contains("pieces"), "{dense}");
+        let sparse = ways_to_save(&Spending { pegs: Some(PegDensity::Sparse), high_slabs: true, extras: true, pieces: 4, ..base() });
+        assert!(!sparse.contains("lower Peg density") && sparse.contains("turn Retention pegs off") && sparse.contains("standard slab density") && sparse.contains("lid") && sparse.contains("fewer pieces"), "{sparse}");
+        let bare = ways_to_save(&Spending { method: Some(Method::Outline), supported: false, pegs: None, ..base() });
+        assert!(!bare.to_lowercase().contains("peg") && !bare.contains("supported") && bare.contains("Simplified prism"), "{bare}");
+        for method in [Method::Loft, Method::Outline, Method::Auto] {
+            let ways = |on_mesh: bool| ways_to_save(&Spending { method: Some(method), on_mesh, ..base() });
+            assert!(ways(false).contains("exact offset") && !ways(true).contains("exact offset"), "{}", ways(true));
+        }
+        let offset = ways_to_save(&Spending { method: None, costly_pegs: true, ..base() });
+        assert!(!offset.contains("exact offset") && !offset.contains("outlines") && offset.contains("clamped roots"), "{offset}");
+    }
+
+    #[test]
+    fn a_limited_insert_says_which_limit_and_an_unlimited_one_says_nothing() {
+        assert_eq!(peg_limit_note("Support insert 1", 20, 24, PegDensity::Dense), None);
+        assert_eq!(peg_limit_note("Support insert 1", 24, 24, PegDensity::Dense), None);
+        let note = |made, laid, thin| pegs_left_off("Support insert 1", &PegsMade { at: vec![[0.0; 3]; made], laid, thin });
+        assert_eq!(note(12, 12, 0), None);
+        let hole = note(10, 12, 0).unwrap();
+        assert!(hole.contains("10 of 12") && hole.contains("pour hole") && !hole.contains("thin"), "{hole}");
+        let thin = note(0, 12, 12).unwrap();
+        assert!(thin.contains("0 of 12") && thin.contains("too thin") && !thin.contains("pour hole"), "{thin}");
+        let both = note(4, 12, 3).unwrap();
+        assert!(both.contains("pour hole") && both.contains("too thin"), "{both}");
+        let own = peg_limit_note("Support insert 1", 48, 24, PegDensity::Dense).unwrap();
+        assert!(own.contains("about 48") && own.contains("24") && own.contains("one insert"), "{own}");
+        let run = peg_limit_note("Support insert 2", 48, 16, PegDensity::Dense).unwrap();
+        assert!(run.contains("16") && run.contains("40"), "{run}");
+    }
+
+    #[test]
     fn plate_footprint_is_the_bounding_rectangle_of_the_face_outline() {
         let outline = vec![vec![(-1.0, -2.0), (3.0, -2.0), (2.0, 4.0), (-1.0, 3.5)]];
-        let g = SupportGeom { fp: None, lo: [-1.0, -2.0], hi: [3.0, 4.0], outline: outline.clone(), flatten: Vec::new() };
+        let g = SupportGeom { fp: None, lo: [-1.0, -2.0], hi: [3.0, 4.0], area: 24.0, outline: outline.clone(), flatten: Vec::new() };
         let (plate, lo, hi) = support_insert_footprint(&g, SupportFootprint::Plate);
         assert_eq!((lo, hi), ([-1.0, -2.0], [3.0, 4.0]));
         assert_eq!(plate, vec![vec![(-1.0, -2.0), (3.0, -2.0), (3.0, 4.0), (-1.0, 4.0)]]);
@@ -5702,7 +6277,7 @@ mod tests {
     fn the_insert_slab_budget_prices_every_outline_loop_and_region() {
         let fp = Some(FacePlane { c: [0.0; 3], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] });
         let square = |u: f64, v: f64| vec![(u, v), (u + 1.0, v), (u + 1.0, v + 1.0), (u, v + 1.0)];
-        let geom = |outline: Vec<Vec<(f64, f64)>>| SupportGeom { fp, lo: [0.0; 2], hi: [80.0, 5.0], outline, flatten: Vec::new() };
+        let geom = |outline: Vec<Vec<(f64, f64)>>| SupportGeom { fp, lo: [0.0; 2], hi: [80.0, 5.0], area: 1.0, outline, flatten: Vec::new() };
         // One outer loop: sketch create, one line, finish, extrude and history clean-up.
         let single = geom(vec![square(0.0, 0.0)]);
         assert_eq!(support_insert_prism_calls(&single, SupportFootprint::Tight), 5);
@@ -5747,7 +6322,7 @@ mod tests {
         }))
         .unwrap();
         let fp = Some(FacePlane { c: [15.0, 10.0, 10.0], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] });
-        let geom = |outline: Vec<Vec<(f64, f64)>>| SupportGeom { fp, lo: [-15.0, -10.0], hi: [15.0, 10.0], outline, flatten: Vec::new() };
+        let geom = |outline: Vec<Vec<(f64, f64)>>| SupportGeom { fp, lo: [-15.0, -10.0], hi: [15.0, 10.0], area: 1.0, outline, flatten: Vec::new() };
         let single = geom(vec![vec![(-15.0, -10.0), (15.0, -10.0), (15.0, 10.0), (-15.0, 10.0)]]);
         let pins: Vec<_> = (0..12)
             .map(|k| {
@@ -5934,7 +6509,7 @@ mod tests {
                 // The supported faces of the other parts are curved, or backed as if they were, but
                 // for the flat step and slant, the channel's wall and the L block's sides: a loop each,
                 // and only the last face picked is probed.
-                let mut geom = SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], outline: Vec::new(), flatten: Vec::new() };
+                let mut geom = SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], area: 1.0, outline: Vec::new(), flatten: Vec::new() };
                 let mut probed = if o.support_insert && o.support_offset >= 0.0 { faces.len() } else { 0 };
                 if ["step-beside-a-slant.sc", "channel-23-wide.sc", "l-block.sc"].iter().any(|d| case["design"] == *d) {
                     geom.fp = Some(FacePlane { c: [0.0; 3], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] });
@@ -5977,7 +6552,7 @@ mod tests {
         let rect = |x: f64, y: f64| vec![(-x, -y), (x, -y), (x, y), (-x, y)];
         // As `plane_footprint` leaves a face whose corners are all far from its middle.
         let (lo, hi) = ([-11.8; 2], [11.8; 2]);
-        let g = SupportGeom { fp: Some(fp), lo, hi, outline: vec![rect(30.0, 20.0), rect(28.0, 18.0)], flatten: Vec::new() };
+        let g = SupportGeom { fp: Some(fp), lo, hi, area: 1.0, outline: vec![rect(30.0, 20.0), rect(28.0, 18.0)], flatten: Vec::new() };
         let at = flat_backing_points(&fp, &g, SupportFootprint::Tight);
         assert_eq!(at.len(), BACKING_POINTS);
         let count = |on: &dyn Fn([f64; 3], f64) -> bool| at.iter().filter(|((p, _), w)| on(*p, *w)).count() as f64 / at.len() as f64;
@@ -6044,7 +6619,7 @@ mod tests {
     fn a_backing_insert_on_the_open_or_exposed_side_needs_silicone_to_back_and_mold_to_be_cut_from() {
         let (mesh, _, list) = box_part([30.0, 20.0, 10.0]);
         let part = [30.0, 20.0, 10.0];
-        let curved = SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], outline: Vec::new(), flatten: Vec::new() };
+        let curved = SupportGeom { fp: None, lo: [0.0; 2], hi: [0.0; 2], area: 1.0, outline: Vec::new(), flatten: Vec::new() };
         let says = |params: Value, face: usize, with_curved: bool, max: [f64; 3]| {
             let mut geoms = support_geoms(&list, &[face], &mesh, [15.0, 10.0, 5.0]).unwrap();
             if with_curved {
@@ -6082,7 +6657,7 @@ mod tests {
     #[test]
     fn a_face_is_left_unlooked_at_only_when_nothing_can_take_its_mold() {
         let square = |r: f64| vec![(-r, -r), (r, -r), (r, r), (-r, r)];
-        let geom = |outline: Vec<Vec<(f64, f64)>>| SupportGeom { fp: None, lo: [-1.0; 2], hi: [1.0; 2], outline, flatten: Vec::new() };
+        let geom = |outline: Vec<Vec<(f64, f64)>>| SupportGeom { fp: None, lo: [-1.0; 2], hi: [1.0; 2], area: 1.0, outline, flatten: Vec::new() };
         let sure = |params: Value, g: &SupportGeom, conformal: bool, rises: bool| surely_backed(&Options::read(&params).unwrap(), g, conformal, rises, Some(0.0));
         // Pour 10 and two vents of 3 take at most 16 mm across the 141 mm diagonal: 23 % of the face.
         let big = geom(vec![square(50.0)]);
@@ -6170,7 +6745,7 @@ mod tests {
         let plane = |c: [f64; 3], n: [f64; 3], e1: [f64; 3], half: f64| {
             let r = vec![(-half, -30.0), (half, -30.0), (half, 30.0), (-half, 30.0)];
             let fp = FacePlane { c, n, e1, e2: cross(n, e1) };
-            SupportGeom { fp: Some(fp), lo: [-half, -30.0], hi: [half, 30.0], outline: vec![r], flatten: Vec::new() }
+            SupportGeom { fp: Some(fp), lo: [-half, -30.0], hi: [half, 30.0], area: 1.0, outline: vec![r], flatten: Vec::new() }
         };
         let mesh = Mesh::merged(&[
             crate::mesh::tests::cuboid([-13.0, 0.0, -10.0], [35.0, 60.0, 0.0]),
@@ -6205,7 +6780,7 @@ mod tests {
             fp: None,
             lo: [-30.0, -0.5],
             hi: [30.0, 0.5],
-            outline: vec![vec![(-30.0, -0.5), (30.0, -0.5), (30.0, 0.5), (-30.0, 0.5)]],
+            area: 1.0, outline: vec![vec![(-30.0, -0.5), (30.0, -0.5), (30.0, 0.5), (-30.0, 0.5)]],
             flatten: Vec::new(),
         };
         let o = Options::read(&json!({"pour_diameter": 0.1, "vents": 0})).unwrap();
@@ -6260,18 +6835,18 @@ mod tests {
         };
         assert_eq!(
             late(json!({}), true, true),
-            "pick fewer supported faces or pegs, use a simpler peg lock or clamped roots, set fewer pieces, turn off doors/keys/lid, or use the exact offset's thinner support options; or set fewer vents"
+            "pick fewer supported faces, choose a lower Peg density or turn Retention pegs off, turn off doors, keys or the lid, or set fewer pieces; or set fewer vents"
         );
         assert_eq!(
             late(json!({"shell_method": "loft"}), false, true),
-            "pick standard density, or choose Stacked outlines without smoothing, or use the exact offset; or set fewer vents"
+            "choose Stacked outlines without smoothing, use the exact offset, pick fewer supported faces, choose a lower Peg density or turn Retention pegs off, turn off doors, keys or the lid, or set fewer pieces; or set fewer vents"
         );
         assert_eq!(
             late(json!({"shell_method": "outline", "outline_smooth": true}), false, true),
-            "use standard density, turn smoothing off, or use Simplified prism, or use the exact offset; or pick fewer supported faces or pegs; or set fewer vents"
+            "turn smoothing off, use the exact offset, pick fewer supported faces, choose a lower Peg density or turn Retention pegs off, turn off doors, keys or the lid, or set fewer pieces; or set fewer vents"
         );
         // The prism takes no supported faces, so its list has none.
-        let prism = "turn off doors/keys/lid, pick fewer pieces, or choose Stacked outlines";
+        let prism = "choose Stacked outlines, turn off doors, keys or the lid, or set fewer pieces";
         assert_eq!(late(json!({"shell_method": "prism"}), false, false), format!("{prism}; or set fewer vents"));
         // Vents only where the run cuts them: not with none asked for, nor on an open pour side.
         for none in [json!({"vents": 0}), json!({"top": "open"}), json!({"exposed_face": "+Z"})] {
@@ -6389,7 +6964,7 @@ mod tests {
             vec![(-30.0, -20.0), (30.0, -20.0), (30.0, 20.0), (-30.0, 20.0)],
             vec![(-5.0, -5.0), (-5.0, 5.0), (5.0, 5.0), (5.0, -5.0)],
         ];
-        let g = SupportGeom { fp: Some(fp), lo: [-30.0, -20.0], hi: [30.0, 20.0], outline, flatten: Vec::new() };
+        let g = SupportGeom { fp: Some(fp), lo: [-30.0, -20.0], hi: [30.0, 20.0], area: 1.0, outline, flatten: Vec::new() };
         let mut o = Options::read(&json!({"silicone_wall": 4})).unwrap();
         for (footprint, outer) in [(SupportFootprint::Tight, 2400.0), (SupportFootprint::Plate, 61.0 * 41.0)] {
             o.support_footprint = footprint;
@@ -6425,7 +7000,7 @@ mod tests {
             vec![(-500.0, -500.0), (500.0, -500.0), (500.0, 500.0), (-500.0, 500.0)],
             vec![(-100.0, -100.0), (-100.0, -80.0), (-80.0, -80.0), (-80.0, -100.0)],
         ];
-        let g = SupportGeom { fp: Some(fp), lo: [-500.0, -500.0], hi: [500.0, 500.0], outline, flatten: Vec::new() };
+        let g = SupportGeom { fp: Some(fp), lo: [-500.0, -500.0], hi: [500.0, 500.0], area: 1.0, outline, flatten: Vec::new() };
         assert!(plane_tolerance(&mesh) > 1.9, "{}", plane_tolerance(&mesh));
         assert!(raised_tolerance(&mesh) <= 0.05 + 1e-12, "{}", raised_tolerance(&mesh));
         let mut o = Options::read(&json!({"silicone_wall": 4})).unwrap();
@@ -6485,7 +7060,7 @@ mod tests {
 
     #[test]
     fn the_flatten_budget_counts_each_face_and_the_shared_recut_once() {
-        let one = |flatten: Vec<Vec<(f64, f64)>>, fp: Option<FacePlane>| SupportGeom { fp, lo: [0.0; 2], hi: [1.0; 2], outline: Vec::new(), flatten };
+        let one = |flatten: Vec<Vec<(f64, f64)>>, fp: Option<FacePlane>| SupportGeom { fp, lo: [0.0; 2], hi: [1.0; 2], area: 1.0, outline: Vec::new(), flatten };
         let fp = Some(FacePlane { c: [0.0; 3], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] });
         let square = |u: f64, v: f64| vec![(u, v), (u + 1.0, v), (u + 1.0, v + 1.0), (u, v + 1.0)];
         // Nothing to flatten: no calls at all.
@@ -7079,7 +7654,7 @@ mod tests {
     /// A flat face at z = 0 looking up, `outline` its loop, on a part whose mesh is `mesh`.
     fn face_up(outline: Vec<(f64, f64)>) -> (SupportGeom, FacePlane) {
         let fp = FacePlane { c: [0.0; 3], n: [0.0, 0.0, 1.0], e1: [1.0, 0.0, 0.0], e2: [0.0, 1.0, 0.0] };
-        (SupportGeom { fp: Some(fp), lo: [0.0; 2], hi: [40.0; 2], outline: vec![outline], flatten: Vec::new() }, fp)
+        (SupportGeom { fp: Some(fp), lo: [0.0; 2], hi: [40.0; 2], area: 1600.0, outline: vec![outline], flatten: Vec::new() }, fp)
     }
 
     /// The triangles of a box.
