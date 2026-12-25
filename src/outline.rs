@@ -701,7 +701,7 @@ fn is_concave(poly: &[(f64, f64)]) -> bool {
 }
 
 /// Andrew's monotone chain: the convex hull of a set of points, counter-clockwise.
-fn convex_hull(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
+pub(crate) fn convex_hull(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let mut pts = points.to_vec();
     pts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12);

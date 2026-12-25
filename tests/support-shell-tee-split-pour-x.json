@@ -24,13 +24,13 @@
           {
             "name": "Support shell A",
             "pull": "-Y",
-            "volume_mm3": 18224.193,
+            "volume_mm3": 18146.643,
             "shells": 1
           },
           {
             "name": "Support shell B",
             "pull": "+Y",
-            "volume_mm3": 18806.264,
+            "volume_mm3": 18725.478,
             "shells": 1
           }
         ]

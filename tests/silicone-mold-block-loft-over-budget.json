@@ -22,6 +22,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "use standard slab density, choose Stacked outlines without smoothing, use the exact offset"
+    "message": "this mold needs too many commands for one run, more than the 256 it may make: use standard slab density, choose Stacked outlines without smoothing, use the exact offset, pick fewer supported faces, choose a lower Peg density or turn Retention pegs off, use a simpler peg lock or clamped roots, turn off doors, keys or the lid, or set fewer pieces; or set fewer vents. Nothing was changed"
   }
 }

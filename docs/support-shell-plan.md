@@ -119,8 +119,9 @@ pocket as a second body/shell), and the silhouette pocket is one extruded ring o
 After the run, `inspect.measure` reports `kernel.shells` for every piece: the plugin refuses a
 piece that does not have exactly one closed shell and puts `shells: 1` in each reply piece;
 `tools/support_shell_check.py` checks the same on the saved designs. Split pads and keys are
-measured from the assembly's real extent in the pad's own height window (the mesh clipped to
-it) rather than the whole-body bounding box: on a tapering pawn or raw sweep the top
+measured from the assembly's real extent at the pad (the mesh clipped to its window: its own
+height and the rings there in a split across, the whole height in a split along it) rather than
+the whole-body bounding box: on a tapering pawn or raw sweep the top
 key pads used to sit free in the air (3 shells per half), and now overlap the wall at that height
 (1 shell per half). Ribs are outside gusset boxes joined to the outer wall and foot; notches are
 two cylinders through opposite rim walls; split adds external key/bolt pads across the chosen
@@ -154,7 +155,7 @@ noting infill uses less), notes and `host_calls`. The run selects and fits what 
 
 ## Checks and validation
 
-Unit tests (29 in `support_shell::tests` plus a manifest
+Unit tests (44 in `support_shell::tests` plus a manifest
 description regression test): drop-in box, wide-base lock, filled hollow cavity, ring slabs, ribs
 auto thresholds, box split at the centre, off-centre split pads / plane-at-the-end refusal, thin
 fin kept in pocket and silhouette, narrow foot has no stable silhouette seat, split pads anchor
@@ -164,9 +165,16 @@ pots split at every size, a waist and lips that lock, rings that join round a ba
 for each of two prongs or an arch's legs, and none for a post in a tray or a rod in a tube, the
 split check's open cells inside the hole that is cut at any angle, a split off-centre, one in a
 gap narrower than the search step, one the pads have no room for or leave to another axis, what
-a refusal names, and a one-piece rim that comes down below a step.
+a refusal names, a one-piece rim that comes down below a step, pads clear of all the silicone the
+halves of a split along the height pass, pads on the wall of a ring that holds a wider step, loose
+pieces refused, a seat on separate feet and one on large feet judged to better than a grid cell,
+the clearance beside, above and below a pad, pads that slide off past a step further along the pull, the wall that stands for most of a pad's height,
+notches that open the rim of a prism, a taper, a neck on a shoulder, a post near one end, two
+prongs and a thin skewed plate, stay in one wall, go through it and not along it,
+start outside the lower rings and keep off the pads of the split, pads by the asked density, and the note
+on a snug silhouette.
 
-Plugin cases (30 in `tests/support-shell-*.json` on twenty-two cleaned silicone fixtures):
+Plugin cases (43 in `tests/support-shell-*.json` on thirty-four cleaned silicone fixtures):
 
 | Case | What it checks |
 |---|---|
@@ -200,15 +208,28 @@ Plugin cases (30 in `tests/support-shell-*.json` on twenty-two cleaned silicone 
 | `support-shell-tower` | a thin tower on a base: the rim stops where the base still lifts out |
 | `support-shell-arch` | two legs and a bridge: every slab below the bridge is two rings |
 | `support-shell-pin-auto` | a low disc under a pin: `auto` takes Z, the only axis with room for the pads |
+| `support-shell-pins-auto` | four thin pins on a wide base: the pads of the Z split stay outside the base |
+| `support-shell-table-split-z` | a plate on two pins: the pads stay outside the plate the upper half passes |
+| `support-shell-mast-split-z` | a tall tower on a wide base: no pad stands loose in the pocket |
+| `support-shell-ridge-split-x` | a step just under the rim: the key pads reach the wall of the ring that holds it |
+| `support-shell-ridge-split-x-high` | the same at high density: the step is just under the top ring, whose pocket still makes room for it |
+| `support-shell-step-beside` | a step 0.05 mm beside the key pads of a Z split: they keep the clearance |
+| `support-shell-step-below` | a step 0.05 mm under the key pads of an X split: they keep the clearance |
+| `support-shell-posts` | two posts with a gap in the middle of the rim: both notches are cut at a post |
+| `support-shell-mushroom` | a Z split with its key pads up at the rim: the notches are cut beside them |
+| `support-shell-dip-split-x` | a step with a dip where the key pads are: they slide off past the higher step beyond it |
+| `support-shell-ell` | an L with a side wall in the middle of the rim: the notches go through a wall, not along it |
+| `support-shell-feet-silhouette` | three corner feet, the weight over the fourth corner: `stable_seat: false` |
+| `support-shell-prism` | a right-angled prism: both notches go through the wall, also on the sloping side |
 
 `tools/support_shell_check.py` runs the suite into saved designs and checks geometry beyond
 the JSON expectations: inputs keep volume and bbox, shell pieces closed and each exactly one
 shell (`kernel.shells == 1`), full `inspect.interference {}` clean (only the fixture's
 pre-existing silicone/insert peg overlap is allowed), `inspect.clearance` pairs with each shell
-piece have no overlap and at least 0.3 mm gap, floor on the expected base plane, split halves do
+piece have no overlap and at least the asked gap, floor on the expected base plane, split halves do
 not overlap, points above the closed top are outside the shell, and ribbed cases stay one shell
 per piece after the floor is cut away; the halves of every split case also slide off past the
-silicone without touching it, and the silicone of a one-piece shell lifts out. 27 cases are checked.
+silicone without touching it, and the silicone of a one-piece shell lifts out. No other body may be left in the design. 40 cases are checked.
 A separate run cut the floor off the saved designs and measured the remaining wall-to-silicone
 gap with `inspect.clearance`: 0.43-0.73 mm on all 15 original checked cases at 0.3 mm requested
 (the reply's conservative `pocket_gap_max_mm` bound is 1.038 mm for their 0.25 mm grid).
@@ -373,6 +394,34 @@ The technical points on the plan and the thin-fin note were folded into the impl
    for is that of the pads that are on. Refusals say what is in the way on each axis.
 
 New cases: `support-shell-tower`, `support-shell-arch`, `support-shell-pin-auto`.
+
+### After the merge of #77 (issues #78 and #79)
+
+1. **Pads of a split along the height** were placed from the silicone within 4.5 mm of the plane.
+   On a tall shape a ring is higher than that and has the hole of a wide base well above the base,
+   so the pads could see only thin pins and land inside the pocket: a half ran into the base, or
+   the pads stood loose. They are placed from the silicone at every height now, which is what the
+   halves slide past.
+2. **Pads of a split across** had a milder form of it: a pad above a step can lie in a ring made
+   for the wider part under the step, and not reach its wall (the run stopped on an internal
+   error). They start at the wall that stands there for most of the pad's height. A ring's hole
+   makes room for a step just under or over the ring too, so that counts as well.
+3. **Clearance round the pads.** A pad was placed from the silicone within its own width and
+   height, so a step just beside, above or below it could be nearer than the clearance. The pads
+   look one clearance further now. The pads of a split across also clear all the silicone at their
+   height along the pull: a high ring lets a step slide through that a pad beside it would hit.
+4. **Loose pieces.** The largest piece on each side was kept and the rest left in the design
+   without a word. That is refused now.
+5. **`stable_seat`** uses the convex hull of the contact patch, taken from the mesh, not the
+   rectangle round it.
+6. **Finger notches** are laid out on the wall as it is built, not on the whole body's box: from
+   outside every ring in the notch's height into the pocket. They go to the middle of the rim or
+   the nearest place that has a pocket and no pad of the split, which would fill the notch again,
+   and where the notch goes through the wall and not along it (the inside corner of an L, the web
+   of a U).
+   Only cuts that take something off are counted. On `support-shell-pawn-auto` and
+   `support-shell-raw-sweep` neither notch had met the shell.
+7. **The silhouette note** says "sits loosely" only under the 90% at which `auto` calls it loose.
 
 ## Changes from the pre-implementation draft
 

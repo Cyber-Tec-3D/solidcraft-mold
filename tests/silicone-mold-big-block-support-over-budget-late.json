@@ -1,0 +1,35 @@
+{
+  "entry": "silicone-mold",
+  "design": "big-block.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Big block",
+        "index": 0
+      },
+      {
+        "type": "face",
+        "body": "Big block",
+        "index": 1
+      },
+      {
+        "type": "face",
+        "body": "Big block",
+        "index": 2
+      },
+      {
+        "type": "face",
+        "body": "Big block",
+        "index": 3
+      }
+    ],
+    "peg_lock": "both",
+    "max_pieces": 2,
+    "vents": 6
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "this mold needs too many commands for one run, more than the 256 it may make: pick fewer supported faces, choose a lower Peg density or turn Retention pegs off, use a simpler peg lock or clamped roots, or turn off doors, keys or the lid; or set fewer vents. Nothing was changed"
+  }
+}
