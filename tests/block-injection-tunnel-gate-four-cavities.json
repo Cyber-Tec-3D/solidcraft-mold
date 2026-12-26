@@ -1,0 +1,18 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "gate": "tunnel",
+    "cavities": 4
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "cavities": 4,
+        "feed": {
+          "gate": "tunnel"
+        }
+      }
+    }
+  }
+}

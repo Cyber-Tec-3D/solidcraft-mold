@@ -1,0 +1,24 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "gate": "fan"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "feed": {
+          "gate": "fan",
+          "gate_mm": [12, 1, 1.5],
+          "fan_length_mm": 8
+        },
+        "shot": {
+          "feed_cm3": 0.629
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

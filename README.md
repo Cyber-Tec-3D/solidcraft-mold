@@ -147,6 +147,16 @@ The mesh can be in a component, turned or moved any way, and that component can 
 - **The feed**: one cavity is **edge gated** on the side you choose (-X by default; a sprue
   tapered 1.5° a side, a cold-slug well, a round runner and a thin gate), or fed by a **direct
   sprue** into its top. The keys go on the other three sides.
+- **Fan and tunnel gates** (Gate: Fan or Tunnel), with one cavity or several, in place of the
+  plain edge gate. A **fan gate** spreads from the runner's end to a wide, thin slot along the
+  part's side (12 mm wide by default, as thick as the gate, tapering to the runner over the width
+  less the runner's diameter), so a flat or wide part fills evenly from one side. A **tunnel
+  gate** (submarine gate) is a cone from the runner's end down through the core insert, 45° from
+  the opening direction by default (20° to 60°), to the part's side 3 mm under the parting, with
+  a 1.2 mm tip: the part shears it off as it is ejected, so the runner comes away by itself.
+  Refused, with the fix: a tunnel deeper than the part's side under the parting, one whose side
+  steps in, or one that would pass through the part on its way; either with two plain blocks.
+  The reply gives the fan's length or the tunnel's length, and the shot counts their plastic.
 - **Side actions** (slides): where an insert would lock on the part (a hole or a hook in its side),
   a slide is cut out of the inserts: the locked piece and its way out to the mold's side, with a
   body at least 12 mm square outside the part, sitting on the core at the parting. A thin piece

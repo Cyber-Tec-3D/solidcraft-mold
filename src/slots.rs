@@ -30,6 +30,11 @@ pub fn rot(q: u8, (x, y): (f64, f64)) -> (f64, f64) {
 }
 
 impl Slot {
+    /// The part where it is: not turned or moved.
+    pub fn home() -> Slot {
+        Slot { part: 0, turn: 0, mid: (0.0, 0.0), by: (0.0, 0.0), dw: 0.0 }
+    }
+
     pub fn is_home(&self) -> bool {
         self.turn == 0 && self.by == (0.0, 0.0) && self.dw == 0.0
     }

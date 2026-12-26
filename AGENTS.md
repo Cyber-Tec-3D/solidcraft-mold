@@ -23,6 +23,8 @@ No host calls, unit tested natively:
   slivers (`SLIVER_MM3`).
 - `src/slides.rs`: two slides of an injection mold opened in steps, to see whether they or their
   angle pins run into each other.
+- `src/gates.rs` (`fan`, `tunnel`): the injection mold's fan and tunnel gates from numbers
+  (`injection::gate_cut` finds the part's side for them and cuts them in `cut_feed`).
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
 - `src/modular.rs`: a mold box planned from a reusable snap-together kit: the kit's pieces and
