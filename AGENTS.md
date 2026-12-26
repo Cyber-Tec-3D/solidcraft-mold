@@ -53,6 +53,8 @@ No host calls, unit tested natively:
 - `src/pourbox.rs`: the pour box's shape choices and right-handed face-down frame (which side is
   down, which way is up, and local/world box mapping), and `prism_tail_calls` (the prism's
   host-call budget helper).
+- `src/silicone_mold/choices.rs` and `src/silicone_mold/options.rs`: the Silicone Mold dialog's
+  choices, and its settings as read and refused (`Options::read`).
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals; whether a
