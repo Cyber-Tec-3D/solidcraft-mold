@@ -775,8 +775,10 @@ metal. Up is +Z, and the pattern is drawn out of the sand along Z.
   finds one.
 - **Core prints** for one straight round through hole that lies level in the split. They fit the core that
   Sand core makes: the tool leaves a hidden body, *Part for Sand core*, to run it on.
+- **The sand you ask for is what is left** round the finished pattern, on all six sides. The pattern is larger
+  than the part, so the job sheet gives slightly larger numbers to type in Sand frames.
 - **Two loose halves**, with two dowels of different sizes as far apart as they go (page 341), so they close
-  one way only. Or **both halves on a board** that lies between the Sand frames. The frames have locks and
+  one way only, with at least 2 mm of pattern round each hole (our choice). Or **both halves on a board** that lies between the Sand frames. The frames have locks and
   no pins, so the board has a notch for each lock. The board's size comes from the frames' own numbers.
 - The result has a **job sheet**: what to print or mill, how to set Sand frames and Sand core, the sand to
   have ready, the steps in order, and the warnings.
@@ -897,6 +899,9 @@ with the settings and the numbers to expect.
   and round walls: one that leans a little, or is curved another way, keeps its slope and is named. So is one
   that runs into a round that SolidCraft did not make itself (from an imported file). The part may have at
   most 16,384 triangles.
+- A sand pattern can't have a **pocket that opens at the split**, as in a pan or a cover split at its rim: its
+  sand would have to hang from the other half, and the tool refuses that. A pocket that opens away from the
+  split works, if the outside walls do not get wider toward its mouth.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
 - Only the casting mold and the silicone mold make a mesh into a solid. For the other tools, run

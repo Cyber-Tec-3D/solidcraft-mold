@@ -3951,8 +3951,8 @@
             },
             "sand_side": {
               "type": "number",
-              "title": "Sand round the part",
-              "description": "This and the rest of this section must be the same as in Sand Frames.",
+              "title": "Sand round the pattern",
+              "description": "The least sand on each side. The pattern is larger than the part, so Sand Frames needs a little more: the job sheet gives the numbers to type there.",
               "default": 50.8,
               "minimum": 10,
               "maximum": 1000,
@@ -3961,7 +3961,7 @@
             },
             "sand_above": {
               "type": "number",
-              "title": "Sand above the part",
+              "title": "Sand above the pattern",
               "default": 50.8,
               "minimum": 10,
               "maximum": 1000,
@@ -3969,7 +3969,7 @@
             },
             "sand_below": {
               "type": "number",
-              "title": "Sand below the part",
+              "title": "Sand below the pattern",
               "default": 50.8,
               "minimum": 10,
               "maximum": 1000,
@@ -3978,6 +3978,7 @@
             "block_width": {
               "type": "number",
               "title": "Lock block width",
+              "description": "This, the height and the play must be the same as in Sand Frames.",
               "default": 38.1,
               "minimum": 15,
               "maximum": 200,

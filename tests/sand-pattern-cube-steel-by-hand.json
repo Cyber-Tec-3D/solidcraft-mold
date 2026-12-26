@@ -39,6 +39,7 @@
             4.0
           ],
           "hole_depth_mm": 9.0,
+          "least_wall_mm": 2.1,
           "length_mm": 17.0
         },
         "frames": {
@@ -46,16 +47,22 @@
           "drag_board": "1 x 4",
           "height_mm": 12.7,
           "inside_mm": [
-            127.0,
+            133.35,
             158.75
           ],
-          "least_sand_beside_the_pattern_mm": 50.309,
           "round": "Cube",
-          "sand_side_mm": 50.8
+          "sand_above_mm": 51.1,
+          "sand_below_mm": 51.1,
+          "sand_left_mm": {
+            "above": 75.935,
+            "below": 75.935,
+            "side": 53.484
+          },
+          "sand_side_mm": 51.3
         },
         "sand_ready": {
-          "kg": 6.5,
-          "liters_rammed": 4.1
+          "kg": 6.8,
+          "liters_rammed": 4.3
         },
         "checked": {
           "halves_meet_within_mm": 0.0,

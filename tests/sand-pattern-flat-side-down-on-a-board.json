@@ -25,9 +25,15 @@
             165.1,
             158.75
           ],
-          "least_sand_beside_the_pattern_mm": 51.904,
           "round": "Plate",
-          "sand_side_mm": 50.8
+          "sand_above_mm": 51.1,
+          "sand_below_mm": 50.8,
+          "sand_left_mm": {
+            "above": 70.619,
+            "below": 88.9,
+            "side": 51.904
+          },
+          "sand_side_mm": 51.5
         },
         "sand_ready": {
           "kg": 8.4,

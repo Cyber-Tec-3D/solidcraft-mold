@@ -7,9 +7,11 @@
 //! 4. take off the rounds that run into upright walls (SolidCraft can't tilt a wall with a round on it),
 //!    split at the flat parting, tilt the upright walls ([`walls`]), and put the rounds back;
 //! 5. read the halves back: every wall's draft, and that both halves meet at the parting;
-//! 6. as asked, dowel holes and dowels for a loose split pattern, or both halves on the two sides of one
-//!    board that fits the frames of [`crate::flask`], whose own layout gives the board its sizes;
-//! 7. the job sheet.
+//! 6. lay out the frames of [`crate::flask`] with its own layout, with so much more sand set there that the
+//!    sand asked for is left round the finished pattern, and read that back on all six sides;
+//! 7. as asked, dowel holes and dowels for a loose split pattern, placed in the finished halves, or both
+//!    halves on the two sides of one board that fits those frames;
+//! 8. the job sheet.
 //!
 //! Draft is always added metal: a wall keeps its size where it is farthest from the parting, and what it
 //! gains at the parting is the same in both halves, so they still meet there.
@@ -23,7 +25,7 @@ use crate::flask::{self, Fit};
 use crate::host::{self, run, step};
 use crate::invalid;
 use crate::mesh::{Columns, Mesh, cross, dot, sub};
-use crate::plan::{self, Bounds, Frame, LEVEL};
+use crate::plan::{self, Bounds, Frame, Grid, LEVEL};
 use crate::sandcore;
 use crate::survey::{self, Survey};
 use serde_json::{Value, json};
@@ -65,8 +67,8 @@ const DOWEL_SHORT: f64 = 0.5;
 const SECOND_DOWEL: f64 = 2.0 / 3.0;
 /// How far the cope's tongues must still reach into the drag with the board between (mm). Our choice.
 const LEAST_GRIP: f64 = 10.0;
-/// The least sand between the pattern and a frame (mm): the least the frames' dialog takes.
-const LEAST_SAND: f64 = 10.0;
+/// The most sand on a side that the frames' dialog takes (mm).
+const MOST_SAND: f64 = 1000.0;
 /// A place this many times as thick as most of the part is told as thick. Our choice.
 const THICK: f64 = 1.5;
 /// SolidCraft counts bodies that touch along a wall as sharing next to nothing (mm³).
@@ -353,6 +355,8 @@ struct Wall {
     inside: bool,
     /// How far it reaches from the parting, in the drag and in the cope; 0 where it has nothing.
     reach: [f64; 2],
+    /// For a hole that is round all the way: how deep its longest stretch is, from its own opening.
+    hole: Option<f64>,
     /// Why no draft can be added.
     why: Option<String>,
 }
@@ -429,7 +433,7 @@ fn walls(mesh: &Mesh, faces: &[Face], parting: f64, o: &Drafts) -> Vec<Wall> {
     let mut found: Vec<Wall> = Vec::new();
     let mut add = |line: Line, at: V3, why: Option<String>| {
         if !found.iter().any(|w| w.line.same(&line)) {
-            found.push(Wall { line, at, inside: false, reach: [0.0; 2], why });
+            found.push(Wall { line, at, inside: false, reach: [0.0; 2], hole: None, why });
         }
     };
     for f in faces {
@@ -460,10 +464,12 @@ fn walls(mesh: &Mesh, faces: &[Face], parting: f64, o: &Drafts) -> Vec<Wall> {
     // Which wall each triangle is on, and from those how far each wall reaches.
     let on: Vec<Option<usize>> = tris.iter().map(|(c, n, a)| if *a > 0.0 { found.iter().position(|w| w.line.holds(c, *n)) } else { None }).collect();
     let mut largest: Vec<Vec<(f64, V3)>> = vec![Vec::new(); found.len()];
+    let mut spans: Vec<Vec<(f64, f64)>> = vec![Vec::new(); found.len()];
     for ((c, _, area), wall) in tris.iter().zip(&on) {
         let Some(k) = *wall else { continue };
         let (lo, hi) = (c.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min), c.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max));
         let w = &mut found[k];
+        spans[k].push((lo, hi));
         if parting - lo > LEVEL {
             w.reach[0] = w.reach[0].max(parting - lo);
         }
@@ -477,6 +483,12 @@ fn walls(mesh: &Mesh, faces: &[Face], parting: f64, o: &Drafts) -> Vec<Wall> {
         if let Line::Round { r, hollow: true, .. } = w.line {
             w.inside = true;
             gaps[k] = 2.0 * if r > 0.0 { r } else { w.line.place(w.at[2]) };
+            let stretches = stretches(std::mem::take(&mut spans[k]));
+            // The round corner of a pocket is no hole: most of a turn has to be there.
+            let round = TAU * w.line.place(w.at[2]) * stretches.iter().map(|s| s.1 - s.0).sum::<f64>();
+            if largest[k].iter().map(|t| t.0).sum::<f64>() > 0.8 * round {
+                w.hole = stretches.iter().map(|s| s.1 - s.0).reduce(f64::max);
+            }
             continue;
         }
         largest[k].sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -536,6 +548,24 @@ fn walls(mesh: &Mesh, faces: &[Face], parting: f64, o: &Drafts) -> Vec<Wall> {
     found
 }
 
+/// Stretches of height as few as they are: those that meet are one.
+fn stretches(mut all: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (lo, hi) in all {
+        match out.last_mut() {
+            Some(last) if lo <= last.1 + LEVEL => last.1 = last.1.max(hi),
+            _ => out.push((lo, hi)),
+        }
+    }
+    out
+}
+
+/// The round holes deeper than they are wide: a point on each.
+fn deep_holes(walls: &[Wall]) -> Vec<V3> {
+    walls.iter().filter(|w| w.hole.is_some_and(|deep| deep > 2.0 * w.line.place(w.at[2]) + LEVEL)).map(|w| w.at).collect()
+}
+
 /// The triangles of `keep`, in groups that hang together.
 fn groups(mesh: &Mesh, keep: &[usize]) -> Vec<Vec<usize>> {
     fn root(up: &mut [usize], mut i: usize) -> usize {
@@ -564,11 +594,12 @@ fn groups(mesh: &Mesh, keep: &[usize]) -> Vec<Vec<usize>> {
     out.into_iter().map(|g| g.1).collect()
 }
 
-/// The part of a triangle that lies past the parting, up for the cope (`way` 1) and down for the drag (-1).
-fn beyond(t: &[V3; 3], parting: f64, way: f64) -> Vec<V3> {
+/// The part of a triangle (or another flat shape) that lies past the parting, up for the cope (`way` 1) and
+/// down for the drag (-1).
+fn beyond(t: &[V3], parting: f64, way: f64) -> Vec<V3> {
     let mut out = Vec::new();
-    for i in 0..3 {
-        let (a, b) = (t[i], t[(i + 1) % 3]);
+    for i in 0..t.len() {
+        let (a, b) = (t[i], t[(i + 1) % t.len()]);
         let (u, v) = ((a[2] - parting) * way, (b[2] - parting) * way);
         if u >= 0.0 {
             out.push(a);
@@ -591,6 +622,20 @@ fn seen_from_above(c: &[V3]) -> f64 {
 struct Lock {
     at: V3,
     cope: bool,
+    /// It is the floor of a pocket that opens at the parting: the other half's sand could fill that.
+    pocket: bool,
+}
+
+/// Whether the sand between a point in a half and the parting is shut in by the pattern all round: a pocket
+/// that opens at the parting. Looked at just inside the half, in 16 directions.
+fn opens_at_parting(mesh: &Mesh, columns: &Columns, at: V3, parting: f64, way: f64) -> bool {
+    let (lo, hi) = (at[2].min(parting) + LEVEL, at[2].max(parting) - LEVEL);
+    let clear = columns.runs(at[0], at[1]).iter().all(|&(a, b)| b <= lo || hi <= a);
+    clear
+        && (0..16).all(|k| {
+            let (s, c) = (TAU * k as f64 / 16.0).sin_cos();
+            level_hit(mesh, [at[0], at[1], parting + 2.0 * LEVEL * way], [c, s]).is_some()
+        })
 }
 
 /// Where the pattern locks in the sand, parted at `parting`: every face that looks back to the parting. In
@@ -598,6 +643,7 @@ struct Lock {
 /// stands over sand has such a face. The widest first.
 fn locks(mesh: &Mesh, faces: &[Face], parting: f64) -> Vec<Lock> {
     let mut out: Vec<(f64, Lock)> = Vec::new();
+    let columns = Columns::new(mesh);
     for cope in [false, true] {
         let way = if cope { 1.0 } else { -1.0 };
         let hangs: Vec<usize> = (0..mesh.triangles.len())
@@ -627,7 +673,7 @@ fn locks(mesh: &Mesh, faces: &[Face], parting: f64) -> Vec<Lock> {
             }
             let long = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
             if long > 0.0 && area / long > OVERHANG && far > OVERHANG {
-                out.push((area, Lock { at: biggest.1, cope }));
+                out.push((area, Lock { at: biggest.1, cope, pocket: opens_at_parting(mesh, &columns, biggest.1, parting, way) }));
             }
         }
     }
@@ -637,8 +683,9 @@ fn locks(mesh: &Mesh, faces: &[Face], parting: f64) -> Vec<Lock> {
 
 /// Straight walls of a finished half (`way` is 1 for the cope, -1 for the drag) with less than `least`
 /// draft that no face in `faces` accounts for: a curved wall that is no plain cylinder, say. A round side
-/// that rolls over from the parting is none. A point on each.
-fn bare(mesh: &Mesh, faces: &[Face], parting: f64, way: f64, least: f64) -> Vec<V3> {
+/// that rolls over from the parting is none. Nor is a triangle that is only `sag` off a curved face with
+/// draft, as in the first strip of a round on a big part. A point on each.
+fn bare(mesh: &Mesh, faces: &[Face], parting: f64, way: f64, least: f64, sag: f64) -> Vec<V3> {
     let lean = |k: usize| normal(&corners(mesh, mesh.triangles[k])).map(|(n, _)| (n[2] * way).asin());
     let round = |k: usize| {
         let c = corners(mesh, mesh.triangles[k]);
@@ -647,7 +694,9 @@ fn bare(mesh: &Mesh, faces: &[Face], parting: f64, way: f64, least: f64) -> Vec<
     let low: Vec<usize> = (0..mesh.triangles.len())
         .filter(|&k| {
             let c = corners(mesh, mesh.triangles[k]);
-            lean(k).is_some_and(|a| a < least - 1e-3) && c.iter().any(|p| (p[2] - parting) * way > LEVEL) && !round(k)
+            let high = c.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max) - c.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+            // The triangles of an upright wall stand upright exactly, however coarse.
+            lean(k).is_some_and(|a| a < least - 1e-3 && (a.abs() < 1e-4 || a < least - sag / high.max(1e-9))) && c.iter().any(|p| (p[2] - parting) * way > LEVEL) && !round(k)
         })
         .collect();
     let mut out = Vec::new();
@@ -671,31 +720,97 @@ fn bare(mesh: &Mesh, faces: &[Face], parting: f64, way: f64, least: f64) -> Vec<
     out
 }
 
-/// Where the two dowels go, the thicker one first, and how deep into each half; nothing when there is no
-/// room. As far apart as they go: page 341.
-fn dowels(mesh: &Mesh, bounds: Bounds, parting: f64, diameter: f64) -> Option<([(f64, f64); 2], f64)> {
-    let survey = Survey::new(mesh, bounds, GRID);
-    let columns = Columns::new(mesh);
-    let clear = diameter / 2.0 + DOWEL_PLAY + DOWEL_WALL;
+/// How far a place seen from above is from a flat shape seen from above; 0 inside it.
+fn beside(p: (f64, f64), shape: &[V3]) -> f64 {
+    let (mut best, mut left, mut right) = (f64::INFINITY, true, true);
+    for (i, a) in shape.iter().enumerate() {
+        let b = shape[(i + 1) % shape.len()];
+        let (d, q) = ([b[0] - a[0], b[1] - a[1]], [p.0 - a[0], p.1 - a[1]]);
+        let turn = d[0] * q[1] - d[1] * q[0];
+        left &= turn > 0.0;
+        right &= turn < 0.0;
+        let along = ((q[0] * d[0] + q[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-300)).clamp(0.0, 1.0);
+        best = best.min((q[0] - along * d[0]).hypot(q[1] - along * d[1]));
+    }
+    if left || right { 0.0 } else { best }
+}
+
+/// Two dowels for the finished halves.
+#[derive(Debug)]
+struct Dowels {
+    /// The thicker one first.
+    at: [(f64, f64); 2],
+    /// How deep the holes go into each half.
+    deep: f64,
+    /// The least of the pattern round a hole and past its end, as far as [`DOWEL_WALL`] past it (mm).
+    wall: f64,
+}
+
+/// Where the dowels go in the finished halves, the drag's first; nothing when there is no room. As far apart
+/// as they go: page 341. The halves' triangles may be `sag` off their curved faces.
+fn dowels(halves: [&Mesh; 2], bounds: Bounds, parting: f64, diameter: f64, sag: f64) -> Option<Dowels> {
+    let grid = Grid { n: GRID, bounds };
+    let columns = halves.map(Columns::new);
+    let hole = diameter / 2.0 + DOWEL_PLAY;
+    let clear = hole + DOWEL_WALL + sag;
     for deep in [1.5 * diameter, diameter, 0.75 * diameter] {
-        let (lo, hi) = (parting - deep - DOWEL_WALL, parting + deep + DOWEL_WALL);
-        let solid = |u: f64, v: f64| columns.runs(u, v).iter().any(|&(a, b)| a <= lo && hi <= b);
-        let at: Vec<(f64, f64)> = (0..survey.grid.columns())
-            .map(|c| survey.grid.column(c))
-            .filter(|&(u, v)| {
-                solid(u, v)
-                    && (0..16).all(|k| {
-                        let (s, c) = (TAU * k as f64 / 16.0).sin_cos();
-                        solid(u + clear * c, v + clear * s)
-                    })
-            })
-            .collect();
+        let far = deep + DOWEL_WALL + sag;
+        // Every surface of a half, but its flat face at the parting, as far down as the hole needs material:
+        // where none of it is near a place that is solid, all round that place is solid.
+        let mut near: Vec<([f64; 4], Vec<V3>)> = Vec::new();
+        for (mesh, way) in halves.into_iter().zip([-1.0, 1.0]) {
+            for &t in &mesh.triangles {
+                let c = corners(mesh, t);
+                if c.iter().all(|p| (p[2] - parting).abs() < 1e-4) {
+                    continue;
+                }
+                let cut = beyond(&beyond(&c, parting, way), parting + way * far, -way);
+                if !cut.is_empty() {
+                    let over = |i: usize, f: fn(f64, f64) -> f64, from: f64| cut.iter().map(|p| p[i]).fold(from, f);
+                    let (lo, hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                    near.push(([over(0, f64::min, lo), over(0, f64::max, hi), over(1, f64::min, lo), over(1, f64::max, hi)], cut));
+                }
+            }
+        }
+        let solid = |u: f64, v: f64| {
+            let through = |k: usize, lo: f64, hi: f64| columns[k].runs(u, v).iter().any(|&(a, b)| a <= lo && hi <= b);
+            through(0, parting - far, parting - LEVEL) && through(1, parting + LEVEL, parting + far)
+        };
+        let room = |u: f64, v: f64, enough: f64| {
+            let mut least = f64::INFINITY;
+            for ([x0, x1, y0, y1], shape) in &near {
+                let best = least.min(1e9);
+                if u < x0 - best || u > x1 + best || v < y0 - best || v > y1 + best {
+                    continue;
+                }
+                least = least.min(beside((u, v), shape));
+                if least < enough {
+                    break;
+                }
+            }
+            least
+        };
+        let at: Vec<(f64, f64)> = (0..grid.columns()).map(|c| grid.column(c)).filter(|&(u, v)| solid(u, v) && room(u, v, clear) >= clear).collect();
         let two = survey::spread(&at, 2, (bounds.mid(0), bounds.mid(1)), 2.0 * diameter + DOWEL_WALL);
         if let [a, b] = two[..] {
-            return Some(([at[a], at[b]], deep));
+            let at = [at[a], at[b]];
+            let wall = at.map(|(u, v)| room(u, v, 0.0) - hole - sag);
+            return Some(Dowels { at, deep, wall: wall[0].min(wall[1]) });
         }
     }
     None
+}
+
+/// The sand to set in Sand frames, so that `asked` is left beside a pattern that reaches `over` farther than
+/// what the frames are made round: up to a tenth of a millimeter, to type it.
+fn sand_to_set(asked: f64, over: f64) -> f64 {
+    if over < 1e-6 { asked } else { ((asked + over) * 10.0 - 1e-6).ceil() / 10.0 }
+}
+
+/// How far `inner` is inside `outer`, or past it (less than 0): at the sides, below and above.
+fn inside_by(outer: &Bounds, inner: &Bounds) -> [f64; 3] {
+    let side = (0..2).flat_map(|i| [inner.min[i] - outer.min[i], outer.max[i] - inner.max[i]]).fold(f64::INFINITY, f64::min);
+    [side, inner.min[2] - outer.min[2], outer.max[2] - inner.max[2]]
 }
 
 /// The thickest place of the part, how thick it is, and how thick most of it is: at the middle of each
@@ -985,8 +1100,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     let mut core = None;
     let mut vertical = false;
-    // Heights to offer when this one locks: the middle, and a level hole's, which its core would fill.
-    let mut others: Vec<(f64, Option<Shape>)> = vec![(origin[2] + (bounds.mid(2) - origin[2]) * grow, None)];
+    // Heights to offer when this one locks: the middle, a level hole's, which its core would fill, and the
+    // part's two ends.
+    let mut others: Vec<(f64, Option<Shape>)> = vec![(grown([0.0, 0.0, bounds.mid(2)])[2], None)];
     let mut frames_round = part.clone();
     let mut frames_box = bounds;
     if o.prints {
@@ -1020,8 +1136,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             vertical = holes["holes"].as_array().into_iter().flatten().any(|h| h["through"] == true && host::triple(&h["axis"]).is_some_and(|a| unit(a)[2].abs() > 0.999));
         }
     }
-    let lay = flask::layout(o.frames.sizes, frames_box.min, frames_box.max, parting).map_err(|(field, why)| invalid(field, why))?;
-    let fit = lay.fit(0.0);
+    others.extend([min, max].map(|p| (grown(p)[2], None)));
     let grip = o.frames.sizes.block_height - o.board;
     if o.form == Form::Board && grip < LEAST_GRIP {
         return Err(invalid("board_thickness", format!("with a {} mm board between the frames, their locks would hold only {} mm: use a board of at most {} mm, or higher lock blocks here and in Sand frames", o.board, r(grip.max(0.0)), r(o.frames.sizes.block_height - LEAST_GRIP))));
@@ -1033,19 +1148,36 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut faces = faces_of(&work)?;
     let stuck = locks(&mesh, &faces, parting);
     if !stuck.is_empty() {
-        let at: Vec<V3> = stuck.iter().map(|l| on_part(l.at)).collect();
-        let halves = match (stuck.iter().any(|l| l.cope), stuck.iter().any(|l| !l.cope)) {
+        let (pockets, hang): (Vec<&Lock>, Vec<&Lock>) = stuck.iter().partition(|l| l.pocket);
+        let at: Vec<V3> = hang.iter().map(|l| on_part(l.at)).collect();
+        let halves = match (hang.iter().any(|l| l.cope), hang.iter().any(|l| !l.cope)) {
             (true, true) => "both halves",
             (true, false) => "the cope (upper) half",
             _ => "the drag (lower) half",
         };
-        let works = others.iter().find(|(z, hole)| (z - parting).abs() > LEVEL && locks(&without(&mesh, hole.as_ref()), &faces, *z).is_empty());
-        let other = works.map_or("split the pattern at another height (the middle locks too)".to_string(), |(z, hole)| {
+        let tried: Vec<(&(f64, Option<Shape>), Vec<Lock>)> = others.iter().filter(|(z, _)| (z - parting).abs() > LEVEL).map(|t| (t, locks(&without(&mesh, t.1.as_ref()), &faces, t.0))).collect();
+        let works = tried.iter().find(|(_, l)| l.is_empty()).map(|(t, _)| *t);
+        // Rounded down, so that the part's own top is still taken when it is typed.
+        let height = |z: f64| r(((on_part([0.0, 0.0, z])[2] - min[2]) * 1000.0 + 1e-6).floor() / 1000.0);
+        let other = works.map(|(z, hole)| {
             let why = if hole.is_some() { "where the hole lies level in the split and its core forms it" } else { "where nothing hangs over" };
-            format!("set The pattern splits to At a height, {} mm, {why}", r(on_part([0.0, 0.0, *z])[2] - min[2]))
+            format!("set The pattern splits to At a height, {} mm, {why}", height(*z))
         });
+        let pocket = (!pockets.is_empty()).then(|| {
+            let at: Vec<V3> = pockets.iter().map(|l| on_part(l.at)).collect();
+            format!("a pocket opens at the split, near {} (mm, in the design). The sand in it would have to hang from the other half of the mold. Such patterns exist, but this tool does not make them", places(&at))
+        });
+        if let (Some(pocket), true) = (&pocket, hang.is_empty()) {
+            let way = other.map_or("The middle and both ends of the part do not work as the split either. A pocket works here when it opens away from the split and the outside walls do not get wider toward its mouth".to_string(), |o| format!("Way out: {o}"));
+            return Err(invalid("parting", format!("{pocket}. {way}")));
+        }
+        let other = other.unwrap_or_else(|| {
+            let but = tried.iter().find(|(_, l)| l.iter().all(|l| l.pocket)).map_or(String::new(), |(t, _)| format!(". At {} mm only a pocket that opens at the split is in the way, and this tool does not make patterns with one", height(t.0)));
+            format!("split the pattern at another height (the middle and both ends do not work either{but})")
+        });
+        let pocket = pocket.map_or(String::new(), |p| format!(". Also, {p}"));
         return Err(invalid("parting", format!(
-            "the pattern would lock in the sand and tear it when it is drawn: {} of {halves} hang{} over sand, near {} (mm, in the design). Ways out: {other}; turn the part so another side is up; or, for a straight round through hole, turn it so the hole lies level, split the pattern through its middle, and let Sand core form it",
+            "the pattern would lock in the sand and tear it when it is drawn: {} of {halves} hang{} over sand, near {} (mm, in the design). Ways out: {other}; turn the part so another side is up; or, for a straight round through hole, turn it so the hole lies level, split the pattern through its middle, and let Sand core form it{pocket}",
             if at.len() == 1 { "a face".to_string() } else { format!("{} faces", at.len()) }, if at.len() == 1 { "s" } else { "" }, places(&at)
         )));
     }
@@ -1084,7 +1216,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let (mut meet, mut least) = (0.0f64, f64::INFINITY);
     let mut bare_at: Vec<V3> = Vec::new();
     let mut pattern_volume = 0.0;
-    let mut sand_side = f64::INFINITY;
+    let mut finished = Bounds { min: [f64::INFINITY; 3], max: [f64::NEG_INFINITY; 3] };
+    let mut meshes: Vec<Mesh> = Vec::new();
     let mut pieces = 1;
     let mut put_back = 0;
     for h in &halves {
@@ -1107,15 +1240,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         least = least.min(lean);
         let (a, b, volume) = host::solid_box(&h.body)?;
         pattern_volume += volume;
-        for i in 0..2 {
-            sand_side = sand_side.min(a[i] - fit.centre[i] + fit.inside[i] / 2.0).min(fit.centre[i] + fit.inside[i] / 2.0 - b[i]);
+        for i in 0..3 {
+            finished.min[i] = finished.min[i].min(a[i]);
+            finished.max[i] = finished.max[i].max(b[i]);
         }
         let made = true_mesh(&h.body, a, b)?;
         pieces = pieces.max(made.solid_pieces());
         if let Some(l) = locks(&made, &faces, parting).first() {
             return Err(PluginError::Trap(format!("the pattern did not come out right: it locks in the sand near {}", places(&[on_part(l.at)]))));
         }
-        bare_at.extend(bare(&made, &faces, parting, way, angles.outside).into_iter().map(on_part));
+        bare_at.extend(bare(&made, &faces, parting, way, angles.outside, host::meshed_within()).into_iter().map(on_part));
         // Flat walls that lean, but too little: SolidCraft tilts only a wall that is exactly upright.
         for f in &faces {
             if let Shape::Plane { n } = f.shape
@@ -1126,9 +1260,23 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 bare_at.push(on_part(f.point));
             }
         }
+        meshes.push(made);
     }
-    if sand_side < LEAST_SAND {
-        return Err(invalid("sand_side", format!("with its allowances the pattern leaves only {} mm of sand beside it in the frames: ask for more sand round the part, here and in Sand frames", r(sand_side.max(0.0)))));
+
+    // The frames are made round the part, and the pattern is larger: that much more sand is set there.
+    let asked = o.frames.sizes;
+    let over = inside_by(&frames_box, &finished).map(|x| -x);
+    let sizes = flask::Sizes { side: sand_to_set(asked.side, over[0]), below: sand_to_set(asked.below, over[1]), above: sand_to_set(asked.above, over[2]), ..asked };
+    if sizes.side > MOST_SAND {
+        return Err(invalid("sand_side", format!("the pattern reaches {} mm farther out than the part, and Sand frames takes at most {MOST_SAND} mm of sand with that: ask for at most {} mm", r(over[0]), r((MOST_SAND - over[0]).floor()))));
+    }
+    let lay = flask::layout(sizes, frames_box.min, frames_box.max, parting).map_err(|(field, why)| invalid(field, why))?;
+    let fit = lay.fit(0.0);
+    let room = |i: usize, way: f64| fit.centre[i] + way * fit.inside[i] / 2.0;
+    let frames = Bounds { min: [room(0, -1.0), room(1, -1.0), parting - fit.heights[0]], max: [room(0, 1.0), room(1, 1.0), parting + fit.heights[1]] };
+    let sand = inside_by(&frames, &finished);
+    if sand.iter().zip([asked.side, asked.below, asked.above]).any(|(left, asked)| *left < asked - 1e-6) {
+        return Err(PluginError::Trap(format!("the frames did not come out right: the sand beside, below and above the pattern is {:?} mm", sand.map(r))));
     }
     let two = halves.len() == 2;
     if o.form == Form::Loose && pieces > 1 {
@@ -1148,13 +1296,22 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
         print.extend(bodies.iter().map(|b| format!("`{b}`")));
         if two {
-            match dowels(&mesh, Bounds { min: lo, max: hi }, parting, o.dowel) {
-                Some((at, deep)) => {
+            match dowels([&meshes[0], &meshes[1]], Bounds { min: lo, max: hi }, parting, o.dowel, host::meshed_within()) {
+                Some(Dowels { at, deep, wall }) => {
                     let sizes = [o.dowel, o.dowel * SECOND_DOWEL];
+                    let before = [host::solid_box(&bodies[0])?.2, host::solid_box(&bodies[1])?.2];
                     for ((x, y), d) in at.into_iter().zip(sizes) {
                         // Tight in the cope half, which keeps the dowel: page 341.
                         for (body, d, z) in [(&bodies[1], d, parting - 1.0), (&bodies[0], d + 2.0 * DOWEL_PLAY, parting - deep)] {
                             run("solid.cylinder", json!({"diameter": d, "height": deep + 1.0, "base": [x, y, z], "axis": "Z", "operation": "cut", "targets": [body]}))?;
+                        }
+                    }
+                    // A hole that breaks out of the pattern takes less than a whole one.
+                    for ((body, before), play) in bodies.iter().zip(before).zip([DOWEL_PLAY, 0.0]) {
+                        let whole: f64 = sizes.iter().map(|d| TAU / 8.0 * (d + 2.0 * play).powi(2) * deep).sum();
+                        let took = before - host::solid_box(body)?.2;
+                        if (took - whole).abs() > 1e-2 * whole + 1e-6 * before {
+                            return Err(PluginError::Trap(format!("the pattern did not come out right: the dowels' holes in `{body}` take {} mm³ and should take {} mm³", r(took), r(whole))));
                         }
                     }
                     let mut pins = Vec::new();
@@ -1165,7 +1322,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     }
                     let all: Vec<&String> = bodies.iter().chain(&pins).collect();
                     no_overlap(&all)?;
-                    dowel_reply = json!({"bodies": pins, "diameters_mm": sizes.map(r), "length_mm": r(2.0 * (deep - DOWEL_SHORT)), "hole_depth_mm": r(deep), "at": at.map(|(x, y)| [r(x), r(y)])});
+                    dowel_reply = json!({"bodies": pins, "diameters_mm": sizes.map(r), "length_mm": r(2.0 * (deep - DOWEL_SHORT)), "hole_depth_mm": r(deep), "least_wall_mm": r(wall), "at": at.map(|(x, y)| [r(x), r(y)])});
                     bodies.extend(pins);
                 }
                 None => notes.push(format!("no dowels: there is no room at the parting for two holes of {} mm with {DOWEL_WALL} mm round them. Try a thinner dowel, or both halves on a board", o.dowel)),
@@ -1196,10 +1353,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let at: Vec<V3> = named.iter().filter_map(|n| host::triple(&n["at"])).collect();
         notes.insert(0, format!("NO DRAFT on {} of the pattern's walls, near {}: they can tear the sand when you draw the pattern. The list no_draft says why for each. Change them in the part, or sand the pattern there by hand", named.len(), places(&at)));
     }
+    if !machined && (o.allowance > 0.0 || !o.finish.is_empty()) {
+        let (what, fix) = if o.finish.is_empty() { ("you typed extra metal and picked no face for it", "pick the faces in Faces to machine later") } else { ("you picked faces to machine later, and Extra metal on those faces is 0", "type how much") };
+        notes.insert(0, format!("NO EXTRA METAL was added: {what}. If there is something to machine, {fix} and run this again"));
+    }
     if !rounds.is_empty() {
         notes.push(format!("{} rounded faces that ran into upright walls were taken off, and {put_back} edges rounded again after the walls got their draft", rounds.len()));
     }
-    let tall: Vec<V3> = walls.iter().filter_map(|w| match w.line { Line::Round { hollow: true, .. } => { let across = 2.0 * w.line.place(w.at[2]); (w.reach[0] + w.reach[1] > across).then(|| on_part(w.at)) } _ => None }).collect();
+    let tall: Vec<V3> = deep_holes(&walls).into_iter().map(on_part).collect();
     if vertical || !tall.is_empty() {
         let tall = if tall.is_empty() { String::new() } else { format!(" Deeper than wide (our own warning, not a rule from a book), so the sand in it breaks easily: near {}. Leave such a hole out of the part and drill it, or turn the part so it lies level and use Sand core", places(&tall)) };
         notes.push(format!("upright holes get no core print: the sand itself forms them, narrower at the parting by the draft.{tall}"));
@@ -1214,12 +1375,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     notes.push("not made here, because no rule for a small part was found in the sources: the sprue (where you pour), the runner and the gate (the way to the part), and vents. Cut them in the sand by hand".into());
     notes.push(format!("from {BOOK}: the shrinkage (table 10-1, page 303), at least 1 degree of draft (page 304), more inside than outside (page 304), dowels as far apart as they go and of two diameters (page 341). Our own choices: how much more draft inside, the dowels' sizes and play, the board's thickness, and the sand round the pattern"));
 
-    let clear = o.frames.sizes;
     let height = r(parting - frames_box.min[2]);
     let ready = lay.fit(pattern_volume).ready;
     let up = |x: f64| r((x * 10.0 - 1e-6).ceil() / 10.0);
     let sheet = job_sheet(o, &Sheet {
-        print: &print, two, cope: halves.iter().any(|h| h.cope), frames_round: &frames_round, height, fit: &fit, kg: up(ready * o.frames.density), liters: up(ready),
+        sizes, print: &print, two, cope: halves.iter().any(|h| h.cope), frames_round: &frames_round, height, fit: &fit, kg: up(ready * o.frames.density), liters: up(ready),
         dowels: (!dowel_reply.is_null()).then(|| (o.dowel, 2.0 * ((dowel_reply["hole_depth_mm"].as_f64().unwrap_or(0.0)) - DOWEL_SHORT))),
         core: core.as_ref().map(|(_, p, blank)| (blank.as_str(), p.print, p.clearance)),
     });
@@ -1245,7 +1405,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "core": core.as_ref().map(|(hole, p, blank)| json!({"for_sand_core": blank, "hole_mm": r(hole.diameter), "print_length_mm": r(p.print), "print_clearance_mm": p.clearance})),
         "frames": {
             "round": frames_round, "height_mm": parting - frames_box.min[2], "inside_mm": fit.inside.map(r), "drag_board": fit.boards[0], "cope_board": fit.boards[1],
-            "sand_side_mm": clear.side, "least_sand_beside_the_pattern_mm": r(sand_side)
+            "sand_side_mm": sizes.side, "sand_above_mm": sizes.above, "sand_below_mm": sizes.below,
+            "sand_left_mm": {"side": r(sand[0]), "below": r(sand[1]), "above": r(sand[2])}
         },
         "sand_ready": {"kg": up(ready * o.frames.density), "liters_rammed": up(ready)},
         "checked": {"halves_meet_within_mm": if two { json!((meet * 2e4).round() / 1e4) } else { Value::Null }, "least_draft_deg": if least.is_finite() { json!(r(least)) } else { Value::Null }, "locks_in_the_sand": false},
@@ -1294,6 +1455,8 @@ fn no_overlap(bodies: &[&String]) -> Result<(), PluginError> {
 
 /// What the job sheet is written from.
 struct Sheet<'a> {
+    /// What to set in Sand frames.
+    sizes: flask::Sizes,
     print: &'a [String],
     two: bool,
     cope: bool,
@@ -1310,7 +1473,7 @@ struct Sheet<'a> {
 
 fn job_sheet(o: &Options, s: &Sheet) -> Vec<String> {
     let r = plan::round;
-    let sizes = &o.frames.sizes;
+    let sizes = &s.sizes;
     let mut out = vec![
         "WORDS. Pattern: the shape you press into sand; the metal fills the hollow it leaves. Drag: the lower frame of sand. Cope: the upper one. Parting: where they meet. Draft: a slight slope on the walls, so the pattern comes out without tearing the sand.".to_string(),
         format!("MAKE THE PATTERN. Print or mill {}. Do not scale it again: it is already {} % larger than the part, because {} shrinks as it cools. Make it smooth and seal it, so the sand does not stick.", s.print.join(" and "), r(o.shrink * 100.0), o.metal),
@@ -1319,7 +1482,7 @@ fn job_sheet(o: &Options, s: &Sheet) -> Vec<String> {
         out.push(format!("DOWELS. Cut two round pins {} long: {} mm and {} mm thick. Glue them into the cope half. They slide into the drag half. Two sizes, so the halves go together one way only.", length(long), r(d), r(d * SECOND_DOWEL)));
     }
     out.push(format!(
-        "FRAMES. Run Sand frames with {} `{}`, Frames meet: At a height, {} mm. Keep Sand round, above and below at {}, {} and {} mm, the lock blocks at {} x {} mm and the play at {} mm, as here. The inside comes out {} x {} mm.",
+        "FRAMES. Run Sand frames with {} `{}`, Frames meet: At a height, {} mm. Set Sand round, above and below to {}, {} and {} mm: what you asked for here, plus what the pattern is larger than the body you pick there. Keep the lock blocks at {} x {} mm and the play at {} mm, as here. The inside comes out {} x {} mm.",
         if s.core.is_some() { "the hidden body (show it first)" } else { "the part" }, s.frames_round, s.height, r(sizes.side), r(sizes.above), r(sizes.below), r(sizes.block_width), r(sizes.block_height), r(sizes.play), r(s.fit.inside[0]), r(s.fit.inside[1])
     ));
     if let Some((blank, print, clearance)) = s.core {
@@ -1463,7 +1626,7 @@ mod tests {
         let m = Mesh::merged(&[cuboid([0.0; 3], [10.0, 10.0, 30.0]), cuboid([10.0, 0.0, 20.0], [20.0, 10.0, 30.0])]);
         let l = locks(&m, &[], 0.0);
         assert_eq!(l.len(), 1);
-        assert!(l[0].cope && l[0].at[2] == 20.0 && l[0].at[0] > 10.0);
+        assert!(l[0].cope && l[0].at[2] == 20.0 && l[0].at[0] > 10.0 && !l[0].pocket);
         // Parted at the ledge, or at the top, nothing hangs.
         assert!(locks(&m, &[], 20.0).is_empty() && locks(&m, &[], 30.0).is_empty());
         // The same ledge below the parting, looking up.
@@ -1534,22 +1697,114 @@ mod tests {
     #[test]
     fn a_curved_wall_without_numbers_is_named_and_a_rolling_side_is_not() {
         let m = cuboid([0.0; 3], [10.0, 10.0, 20.0]);
-        assert_eq!(bare(&m, &[], 0.0, 1.0, O.outside).len(), 1);
-        assert!(bare(&m, &box_faces([0.0; 3], [10.0, 10.0, 20.0], 1.0), 0.0, 1.0, O.outside).is_empty());
+        assert_eq!(bare(&m, &[], 0.0, 1.0, O.outside, 0.1).len(), 1);
+        assert!(bare(&m, &box_faces([0.0; 3], [10.0, 10.0, 20.0], 1.0), 0.0, 1.0, O.outside, 0.1).is_empty());
+        // Walls 2 mm high that lean 0.5 degrees where 1 is asked: that is 0.02 mm, less than the triangles
+        // may be off, and more than exact triangles are.
+        let mut low = cuboid([0.0; 3], [10.0, 10.0, 2.0]);
+        low.points.iter_mut().filter(|p| p[2] > 0.0).for_each(|p| *p = [5.0 + (p[0] - 5.0) * 0.9965, 5.0 + (p[1] - 5.0) * 0.9965, 2.0]);
+        assert_eq!([bare(&low, &[], 0.0, 1.0, O.outside, 0.1).len(), bare(&low, &[], 0.0, 1.0, O.outside, 0.0).len()], [0, 1]);
     }
 
     #[test]
     fn dowels_go_far_apart_with_material_round_them_or_not_at_all() {
         let (a, b) = ([0.0; 3], [80.0, 30.0, 40.0]);
-        let ([p, q], deep) = dowels(&cuboid(a, b), Bounds { min: a, max: b }, 20.0, 6.0).unwrap();
+        let split = |b: V3| [cuboid(a, [b[0], b[1], 20.0]), cuboid([0.0, 0.0, 20.0], b)];
+        let halves = split(b);
+        let Dowels { at: [p, q], deep, wall } = dowels([&halves[0], &halves[1]], Bounds { min: a, max: b }, 20.0, 6.0, 0.0).unwrap();
         assert_eq!(deep, 9.0);
+        let least = [p, q].iter().flat_map(|&(x, y)| [x, 80.0 - x, y, 30.0 - y]).fold(f64::INFINITY, f64::min);
+        assert!((wall - (least - 3.15)).abs() < 1e-9 && wall >= DOWEL_WALL, "{wall}");
         assert!((p.0 - q.0).hypot(p.1 - q.1) > 60.0);
         for (x, y) in [p, q] {
             assert!(x > 5.0 && x < 75.0 && y > 5.0 && y < 25.0, "{x} {y}");
         }
-        assert!(dowels(&cuboid(a, [9.0, 9.0, 40.0]), Bounds { min: a, max: [9.0, 9.0, 40.0] }, 20.0, 6.0).is_none());
+        let thin = split([9.0, 9.0, 40.0]);
+        assert!(dowels([&thin[0], &thin[1]], Bounds { min: a, max: [9.0, 9.0, 40.0] }, 20.0, 6.0, 0.0).is_none());
         // Turned half round, the thick dowel meets the thin one's hole and does not go in.
         assert!(6.0 > 6.0 * SECOND_DOWEL + 2.0 * DOWEL_PLAY);
+    }
+
+    /// An upright bar with many sides.
+    fn drum(c: [f64; 2], r: f64, z: [f64; 2]) -> Mesh {
+        let n = 64;
+        let on = |k: usize, z: f64| { let a = TAU * (k % n) as f64 / n as f64; [c[0] + r * a.cos(), c[1] + r * a.sin(), z] };
+        let mut m = Mesh { points: vec![[c[0], c[1], z[0]], [c[0], c[1], z[1]]], triangles: Vec::new(), shift: [0.0; 3] };
+        for k in 0..n {
+            m.points.extend([on(k, z[0]), on(k, z[1])]);
+            let (a, b, c, d) = (2 + 2 * k, 3 + 2 * k, 2 + 2 * ((k + 1) % n), 3 + 2 * ((k + 1) % n));
+            m.triangles.extend([[a, c, b], [b, c, d], [0, c, a], [1, b, d]]);
+        }
+        m
+    }
+
+    /// The halves decide, not the part's box or its shape before the rounds: in a round half the corners of
+    /// the box are air, and a hole thinner than the way between two points looked at is still a hole.
+    #[test]
+    fn dowels_keep_their_wall_in_the_finished_halves() {
+        let bounds = Bounds { min: [-30.0, -30.0, -20.0], max: [30.0, 30.0, 20.0] };
+        let round = [drum([0.0; 2], 30.0, [-20.0, 0.0]), drum([0.0; 2], 30.0, [0.0, 20.0])];
+        let d = dowels([&round[0], &round[1]], bounds, 0.0, 6.0, 0.05).unwrap();
+        for (x, y) in d.at {
+            assert!(x.hypot(y) + 3.15 + DOWEL_WALL < 30.0, "{d:?}");
+        }
+        assert!(d.wall >= DOWEL_WALL);
+        // Only the cope is pierced, by a 1 mm hole just where the first dowel went.
+        let (x, y) = d.at[0];
+        let pierced = Mesh::merged(&[round[1].clone(), turned(drum([x + 1.7, y], 0.5, [0.0, 20.0]))]);
+        let e = dowels([&round[0], &pierced], bounds, 0.0, 6.0, 0.05).unwrap();
+        for (u, v) in e.at {
+            assert!((u - x - 1.7).hypot(v - y) - 0.5 > 3.15 + DOWEL_WALL, "{e:?}");
+        }
+    }
+
+    /// What the review of the first version measured: 2.74 mm of sand was left of 10.
+    #[test]
+    fn the_sand_asked_for_is_left_round_the_larger_pattern() {
+        // A block of 60 x 60 x 100, parted at 78, steel, 6.4 mm to machine on its base.
+        let grow = 1.0 + 0.25 / 12.0;
+        let part = Bounds { min: [0.0; 3], max: [60.0, 60.0, 100.0] };
+        let wide = 0.6 + 86.0 * O.outside.tan();
+        let pattern = Bounds { min: [-wide, -wide, 78.0 - 84.4 * grow], max: [60.0 + wide, 60.0 + wide, 78.0 + 22.0 * grow] };
+        let over = inside_by(&part, &pattern).map(|x| -x);
+        assert!((over[1] - 8.158).abs() < 1e-3 && (over[2] - 0.458).abs() < 1e-3, "{over:?}");
+        assert_eq!(sand_to_set(10.0, over[1]), 18.2);
+        assert_eq!([sand_to_set(50.8, 0.0), sand_to_set(50.8, 0.2), sand_to_set(50.8, 0.21)], [50.8, 51.0, 51.1]);
+    }
+
+    /// A round pan, parted at its mouth or turned over: its floor looks back at the parting, but the pan
+    /// shuts the sand in all round.
+    #[test]
+    fn a_pocket_that_opens_at_the_split_is_told_from_an_undercut() {
+        let mut pan = Mesh::merged(&[drum([0.0; 2], 40.0, [0.0, 30.0]), turned(drum([0.0; 2], 36.0, [4.0, 30.0]))]);
+        // Both bars end at the mouth, which is open.
+        let points = pan.points.clone();
+        pan.triangles.retain(|t| t.iter().any(|&i| points[i][2] < 30.0));
+        let l = locks(&pan, &[], 30.0);
+        assert!(l.len() == 1 && l[0].pocket && !l[0].cope, "{l:?}");
+        // The same floor with one side open is a ledge.
+        let ledge = Mesh::merged(&[cuboid([0.0; 3], [40.0, 40.0, 4.0]), cuboid([0.0, 0.0, 4.0], [4.0, 40.0, 30.0])]);
+        assert!(locks(&ledge, &[], 30.0).iter().all(|l| !l.pocket) && !locks(&ledge, &[], 30.0).is_empty());
+    }
+
+    /// 20 mm wide and 5 deep in the top of a 60 mm cube parted at its base; 20 wide through 20; 20 wide and
+    /// 21 deep; and a quarter of a round, the corner of a pocket.
+    #[test]
+    fn a_holes_depth_is_its_own() {
+        let deep = |high: f64, from: f64, quarter: bool| {
+            let mut hole = turned(drum([30.0, 30.0], 10.0, [from, high]));
+            if quarter {
+                let points = hole.points.clone();
+                hole.triangles.retain(|t| t.iter().all(|&i| points[i][0] >= 30.0 && points[i][1] >= 30.0));
+            }
+            let mesh = Mesh::merged(&[cuboid([0.0; 3], [60.0, 60.0, high]), hole]);
+            let wall = Face { name: String::new(), point: [40.0, 30.0, (from + high) / 2.0], shape: Shape::Cylinder { at: [30.0, 30.0, 0.0], axis: [0.0, 0.0, 1.0], r: 10.0 } };
+            let w = walls(&mesh, &[wall], 0.0, &O);
+            assert_eq!(w.len(), 1);
+            deep_holes(&w).len()
+        };
+        assert_eq!([deep(60.0, 55.0, false), deep(20.0, 0.0, false), deep(21.0, 0.0, false), deep(60.0, 20.0, true)], [0, 0, 1, 0]);
+        assert_eq!(stretches(vec![(5.0, 9.0), (0.0, 2.0), (2.0, 3.0), (6.0, 7.0)]), [(0.0, 3.0), (5.0, 9.0)]);
     }
 
     #[test]
@@ -1603,7 +1858,7 @@ mod tests {
         let o = Options::read(&p).unwrap();
         let fit = flask::layout(o.frames.sizes, [0.0; 3], [100.0; 3], 50.0).map_err(|e| e.1).unwrap().fit(0.0);
         let print = ["`Drag pattern`".to_string(), "`Cope pattern`".to_string()];
-        job_sheet(&o, &Sheet { print: &print, two, cope, frames_round: "Pipe", height: 50.0, fit: &fit, kg: 20.0, liters: 12.5, dowels: Some((6.0, 17.0)), core: core.then_some(("Part for Sand core", 50.8, 0.2)) }).join("\n")
+        job_sheet(&o, &Sheet { sizes: flask::Sizes { below: 58.9, ..o.frames.sizes }, print: &print, two, cope, frames_round: "Pipe", height: 50.0, fit: &fit, kg: 20.0, liters: 12.5, dowels: Some((6.0, 17.0)), core: core.then_some(("Part for Sand core", 50.8, 0.2)) }).join("\n")
     }
 
     #[test]
@@ -1617,6 +1872,8 @@ mod tests {
                         from += s[from..].find(word).unwrap_or_else(|| panic!("{word} is missing or out of order: {s}"));
                     }
                     assert_eq!(s.contains("Set the core"), core);
+                    // What to set in Sand frames is more than what was asked for here.
+                    assert!(s.contains("Set Sand round, above and below to 50.8, 50.8 and 58.9 mm"));
                     assert!(s.contains("Nobody has cast") && s.contains("20 kg") && s.contains("gives no pouring temperature"));
                     assert!(!s.contains("°C") && !s.contains("°F"));
                 }

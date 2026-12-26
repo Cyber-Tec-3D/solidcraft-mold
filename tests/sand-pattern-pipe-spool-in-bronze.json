@@ -39,13 +39,8 @@
             4.0
           ],
           "hole_depth_mm": 9.0,
+          "least_wall_mm": 3.376,
           "length_mm": 17.0
-        },
-        "core": {
-          "for_sand_core": "Part for Sand core",
-          "hole_mm": 64.492,
-          "print_clearance_mm": 0.2,
-          "print_length_mm": 64.492
         },
         "frames": {
           "cope_board": "1 x 6",
@@ -55,9 +50,15 @@
             406.4,
             273.05
           ],
-          "least_sand_beside_the_pattern_mm": 52.49,
           "round": "Part for Sand frames",
-          "sand_side_mm": 50.8
+          "sand_above_mm": 50.8,
+          "sand_below_mm": 50.8,
+          "sand_left_mm": {
+            "above": 55.86,
+            "below": 55.86,
+            "side": 52.49
+          },
+          "sand_side_mm": 51.4
         },
         "sand_ready": {
           "kg": 51.4,

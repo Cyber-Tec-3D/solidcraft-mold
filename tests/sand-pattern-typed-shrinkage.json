@@ -24,9 +24,15 @@
             165.1,
             165.1
           ],
-          "least_sand_beside_the_pattern_mm": 51.263,
           "round": "Round corner block",
-          "sand_side_mm": 50.8
+          "sand_above_mm": 51.6,
+          "sand_below_mm": 50.8,
+          "sand_left_mm": {
+            "above": 58.15,
+            "below": 88.9,
+            "side": 51.263
+          },
+          "sand_side_mm": 52.1
         },
         "sand_ready": {
           "kg": 8.6,

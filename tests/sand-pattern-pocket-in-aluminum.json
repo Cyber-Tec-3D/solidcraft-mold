@@ -23,9 +23,15 @@
             165.1,
             165.1
           ],
-          "least_sand_beside_the_pattern_mm": 51.629,
           "round": "Pocket block",
-          "sand_side_mm": 50.8
+          "sand_above_mm": 51.2,
+          "sand_below_mm": 50.8,
+          "sand_left_mm": {
+            "above": 58.509,
+            "below": 88.9,
+            "side": 51.629
+          },
+          "sand_side_mm": 51.8
         },
         "sand_ready": {
           "kg": 8.6,

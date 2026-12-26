@@ -91,16 +91,22 @@
           "drag_board": "1 x 4",
           "height_mm": 0.0,
           "inside_mm": [
-            165.1,
-            165.1
+            171.45,
+            171.45
           ],
-          "least_sand_beside_the_pattern_mm": 50.415,
           "round": "Cup",
-          "sand_side_mm": 50.8
+          "sand_above_mm": 51.8,
+          "sand_below_mm": 50.8,
+          "sand_left_mm": {
+            "above": 68.789,
+            "below": 88.9,
+            "side": 53.59
+          },
+          "sand_side_mm": 52.5
         },
         "sand_ready": {
-          "kg": 11.0,
-          "liters_rammed": 6.9
+          "kg": 11.9,
+          "liters_rammed": 7.4
         },
         "checked": {
           "halves_meet_within_mm": null,

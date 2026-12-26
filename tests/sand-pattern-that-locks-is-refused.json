@@ -6,6 +6,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "(mm, in the design). Ways out: split the pattern at another height (the middle locks too); turn the part so another side is up; or"
+    "message": "(mm, in the design). Ways out: split the pattern at another height (the middle and both ends do not work either); turn the part so another side is up; or"
   }
 }

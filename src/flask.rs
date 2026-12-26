@@ -288,8 +288,9 @@ pub struct Fit {
     pub outer: [f64; 2],
     /// The cope's two tongues where they pass the parting: lower and upper corner in X and Y.
     pub tongues: [([f64; 2], [f64; 2]); 2],
-    /// The boards of the drag and the cope.
+    /// The boards of the drag and the cope, and how high they are.
     pub boards: [&'static str; 2],
+    pub heights: [f64; 2],
     /// Sand to have ready round a pattern of the volume given, rammed, spare included (liters).
     pub ready: f64,
 }
@@ -302,6 +303,7 @@ impl Layout {
             outer: [self.inside[0] / 2.0 + 2.0 * THICKNESS, self.inside[1] / 2.0 + THICKNESS],
             tongues: self.locks().map(|l| ([l.x.0, l.y - l.tongue / 2.0], [l.x.1, l.y + l.tongue / 2.0])),
             boards: [self.drag.0, self.cope.0],
+            heights: [self.drag.1, self.cope.1],
             ready: self.sand(pattern) * (1.0 + SAND_ALLOWANCE / 100.0) / 1e6,
         }
     }

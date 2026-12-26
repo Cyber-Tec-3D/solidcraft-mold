@@ -38,6 +38,7 @@
             4.0
           ],
           "hole_depth_mm": 6.0,
+          "least_wall_mm": 2.175,
           "length_mm": 11.0
         },
         "frames": {
@@ -48,9 +49,15 @@
             133.35,
             158.75
           ],
-          "least_sand_beside_the_pattern_mm": 51.441,
           "round": "Ball",
-          "sand_side_mm": 50.8
+          "sand_above_mm": 51.1,
+          "sand_below_mm": 51.1,
+          "sand_left_mm": {
+            "above": 73.666,
+            "below": 73.666,
+            "side": 51.441
+          },
+          "sand_side_mm": 51.1
         },
         "sand_ready": {
           "kg": 6.8,

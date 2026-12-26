@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Measures what Sand Pattern makes, on parts of tests/, with SolidCraft's own commands.
+"""Measures what Sand Pattern makes, on parts of tests/ and on boxes made here (rounded corners and rims,
+tall and flat ones, split at an end), with SolidCraft's own commands.
 
     python3 tools/sand_pattern_check.py [--cli solidcraft-cli] [--pkg dist/solidcraft-mold] [part ...]
 
@@ -11,8 +12,11 @@ the saved bodies and not from the tool's reply:
 - the pattern's bodies share no volume;
 - draft: every flat, cylindrical or conical wall has its least draft, or is one the reply names;
 - the halves' outlines at the parting are less than 0.01 mm apart;
-- the board: Sand Frames is run as the job sheet says, its cope is lifted by the board, and the board
-  touches neither frame, turned end for end it does;
+- every dowel hole has 2 mm of pattern round it and past its end;
+- the sand: Sand Frames is run as the job sheet says, and on all six sides at least the sand that was
+  asked for lies between the pattern and the frames' inside, bottom and top;
+- the board: the cope of those frames is lifted by the board, and the board touches neither frame, turned
+  end for end it does;
 - the core that Sand Core makes as the job sheet says lies in the prints with its clearance.
 
 Prints one line for each part and ends with an error when one is wrong.
@@ -50,8 +54,59 @@ PARTS = [
     ("plaque", "aluminum", {}),
     ("bar-200-x-20", "brass", {"parting": "middle"}),
 ]
+# Boxes made here: length, width, height, the radius of the upright edges and of the top rim (which makes the
+# tool take all rounds off and put them back).
+SHAPES = {
+    "corners 25 rim 4": (120, 80, 40, 25, 4),
+    "corners 30 rim 4": (120, 80, 40, 30, 4),
+    "corners 15 rim 3": (60, 40, 30, 15, 3),
+    "corners 15": (60, 40, 30, 15, 0),
+    "corners 19 rim 2": (80, 40, 24, 19, 2),
+    "tall": (60, 60, 100, 0, 0),
+    "tall corners 20 rim 5": (60, 60, 100, 20, 5),
+    "tall at its top": (50, 50, 150, 10, 0),
+    "taller": (60, 60, 200, 0, 0),
+    "low block": (60, 60, 38, 0, 0),
+    "low corners 25 rim 3": (60, 60, 38, 25, 3),
+    "flat": (200, 120, 8, 0, 0),
+    "flat corners 30 rim 2": (200, 120, 12, 30, 2),
+    "big": (300, 200, 60, 40, 6),
+}
+
+
+def at_height(h, **more):
+    return {"parting": "height", "parting_height": h, **more}
+
+
+def machined(name, base, mm):
+    x, y, z, *_ = SHAPES[name]
+    return {"finish_faces": [{"type": "face", "body": "Shape", "point": [x / 2, y / 2, 0 if base else z]}], "allowance": mm}
+
+
+PARTS += [
+    ("corners 25 rim 4", "cast-iron", {"parting": "middle"}),
+    ("corners 25 rim 4", "steel", {"parting": "middle"}),
+    ("corners 30 rim 4", "steel", {"parting": "middle"}),
+    ("corners 15 rim 3", "cast-iron", {"parting": "middle"}),
+    ("corners 15", "steel", {"parting": "middle"}),
+    ("corners 19 rim 2", "steel", {"parting": "middle", "dowel_diameter": 4}),
+    ("tall", "steel", at_height(78, sand_below=10, **machined("tall", True, 6.4))),
+    ("tall", "cast-iron", at_height(78, sand_below=10, **machined("tall", True, 3.2))),
+    ("tall corners 20 rim 5", "steel", at_height(60, sand_side=10, sand_above=10, sand_below=10)),
+    ("tall at its top", "steel", at_height(150, sand_below=34, sand_side=25)),
+    ("taller", "cast-iron", at_height(0, sand_above=34, **machined("taller", False, 3.2))),
+    ("low block", "steel", at_height(0, **machined("low block", False, 6.4))),
+    ("low block", "cast-iron", at_height(38, **machined("low block", True, 3.2))),
+    ("low corners 25 rim 3", "steel", {"parting": "middle", "sand_side": 30}),
+    ("flat", "steel", at_height(0, sand_side=10, sand_above=80)),
+    ("flat corners 30 rim 2", "cast-iron", {"parting": "middle", "dowel_diameter": 3}),
+    ("big", "steel", {"parting": "middle", "sand_above": 58, "sand_below": 58}),
+]
 DRAFT, INSIDE = 1.0, 2.0  # degrees, the tool's defaults
 MEET = 0.01
+DOWEL_WALL = 2.0  # mm, the tool's own choice
+SAND = 50.8  # mm, the dialog's default on every side
+FRAME = 19.05  # mm, the frames' boards; the lock blocks on the X ends are as thick again
 
 
 def command(name, **params):
@@ -106,6 +161,52 @@ def off(points, edges):
     return worst
 
 
+def dowel_wall(mesh, way, z, at, diameter, deep):
+    """The pattern left round a dowel's hole in one half, up to DOWEL_WALL past its end: from the hole's own
+    wall to the nearest other surface. Below 0 when the hole breaks out, minus infinity without a hole."""
+    def own(p):
+        return math.hypot(p[0] - at[0], p[1] - at[1]) < diameter / 2 + 0.02 and (p[2] - z) * way < deep + 0.02
+
+    best, found = math.inf, False
+    for t in mesh["triangles"]:
+        c = [mesh["positions"][i] for i in t]
+        if all(abs(p[2] - z) < 1e-4 for p in c):
+            continue
+        if all(own(p) for p in c):
+            found = True
+            continue
+        # What lies between the parting and DOWEL_WALL past the hole's end, seen from above.
+        for level, keep in ((z, way), (z + way * (deep + DOWEL_WALL - 0.02), -way)):
+            cut = []
+            for a, b in zip(c, c[1:] + c[:1]):
+                u, v = (a[2] - level) * keep, (b[2] - level) * keep
+                if u >= 0:
+                    cut.append(a)
+                if u * v < 0:
+                    cut.append([a[k] + (b[k] - a[k]) * u / (u - v) for k in range(3)])
+            c = cut
+        if not c:
+            continue
+        flat = [p[:2] for p in c]
+        sides = list(zip(flat, flat[1:] + flat[:1]))
+        turns = [(b[0] - a[0]) * (at[1] - a[1]) - (b[1] - a[1]) * (at[0] - a[0]) for a, b in sides]
+        best = min(best, 0.0 if min(turns) > 1e-9 or max(turns) < -1e-9 else off([at], sides))
+    return best - diameter / 2 if found else -math.inf
+
+
+def shape(name):
+    """The commands for one of SHAPES."""
+    x, y, z, corner, rim = SHAPES[name]
+    steps = [command("solid.box", length=x, width=y, height=z, corner=[0, 0, 0], body_name="Shape")]
+    if corner:
+        steps.append(command("solid.fillet", edges=[[a, b, z / 2] for a in (0, x) for b in (0, y)], radius=corner))
+    if rim:
+        c = corner * (1 - math.sqrt(0.5))
+        middles = [[x / 2, 0, z], [x / 2, y, z], [0, y / 2, z], [x, y / 2, z]]
+        steps.append(command("solid.fillet", edges=middles + [[a, b, z] for a in (c, x - c) for b in (c, y - c)], radius=rim))
+    return steps
+
+
 def lean(face, way):
     """A wall's draft in degrees along the pull, or None for a face that is no wall with numbers."""
     if face["surface_type"] == "plane":
@@ -131,6 +232,10 @@ def on(face, p):
 
 def check(host, part, metal, settings, folder):
     wrong, design, settings = [], ROOT / "tests" / (part + ".sc"), dict(settings)
+    name, part = part, "-".join([part, metal] + [str(v) for v in settings.values() if not isinstance(v, list)]).replace(" ", "-")
+    if name in SHAPES:
+        design = folder / (part + ".sc")
+        host.run(shape(name), None, design)
     if "turn" in settings:
         bodies = [b["name"] for b in host.run([command("inspect.measure")], design)[0]["bodies"]]
         laid = folder / (part + "-laid.sc")
@@ -177,7 +282,7 @@ def check(host, part, metal, settings, folder):
     low = [min(b["min"][i] for b in boxes) for i in range(3)]
     high = [max(b["max"][i] for b in boxes) for i in range(3)]
     core = reply["core"]
-    tall = (high[2] - low[2]) - (big["bbox"]["max"][2] - big["bbox"]["min"][2])
+    tall = (high[2] - low[2]) - (big["bbox"]["max"][2] - big["bbox"]["min"][2]) - settings.get("allowance", 0) * factor
     if abs(tall) > 1e-3 and not core:
         wrong.append(f"height off by {tall:.4f}")
     reach = max(high[2] - z, z - low[2])
@@ -213,9 +318,24 @@ def check(host, part, metal, settings, folder):
         if apart > MEET:
             wrong.append(f"the halves' outlines are {apart:.4f} mm apart")
 
+    walled = None
+    if reply["dowels"]:
+        for h, m, f in zip(halves, meshes, faces):
+            cope = h.startswith("Cope")
+            for at, d in zip(pins["at"], pins["diameters_mm"]):
+                # The hole as it was made: tight in the cope, with play in the drag.
+                made = [2 * x["cylinder"]["radius"] for x in f["faces"] if x["surface_type"] == "cylinder"
+                        and math.hypot(x["cylinder"]["origin"][0] - at[0], x["cylinder"]["origin"][1] - at[1]) < 0.01]
+                left = dowel_wall(m, 1 if cope else -1, z, at, max(made, default=d), pins["hole_depth_mm"])
+                walled = left if walled is None else min(walled, left)
+        if walled < DOWEL_WALL - 0.02:
+            wrong.append(f"only {walled:.3f} mm of pattern round a dowel's hole")
+
     # The board between the frames, as the job sheet says.
     boarded = folder / (part + "-board.sc")
     frames = {"body": [{"type": "body", "name": reply["frames"]["round"]}], "parting": "height", "parting_height": reply["frames"]["height_mm"]}
+    for k in ("sand_side", "sand_above", "sand_below"):
+        frames[k] = reply["frames"].get(k + "_mm", settings.get(k, SAND))
     replies = host.run([host.tool("sand-pattern", {**params, "form": "board"}), host.tool("sand-frames", frames)], design, boarded)
     board, made = replies[0]["result"], replies[1]["result"]
     thick = 19.05
@@ -227,6 +347,16 @@ def check(host, part, metal, settings, folder):
         command("solid.move", bodies=[plate], axis=[0, 0, 1], angle=180, origin=middle, translate=[0, 0, 0]),
         command("inspect.interference", bodies=[plate, drag, cope]),
     ]
+    boxes = {b["name"]: b["bbox"] for b in host.run([command("inspect.measure")], boarded)[0]["bodies"]}
+    lower, upper, sand = boxes[drag], boxes[cope], {}
+    for i, sides, wood in ((0, ("-X", "+X"), 2 * FRAME), (1, ("-Y", "+Y"), FRAME)):
+        sand[sides[0]] = low[i] - lower["min"][i] - wood
+        sand[sides[1]] = lower["max"][i] - wood - high[i]
+    sand["below"], sand["above"] = low[2] - lower["min"][2], upper["max"][2] - high[2]
+    for side, left in sand.items():
+        asked = settings.get("sand_" + side, SAND) if side in ("below", "above") else settings.get("sand_side", SAND)
+        if left < asked - 1e-3:
+            wrong.append(f"{left:.2f} mm of sand {side}, asked for {asked}")
     out = host.run(fit, boarded)
     shared, turned = (sum(p["volume_mm3"] for p in out[i]["interferences"]) for i in (2, 5))
     if shared > 0.01 or out[2].get("unchecked"):
@@ -250,7 +380,8 @@ def check(host, part, metal, settings, folder):
         rest = body(made[-1], "Core")
         if rest and rest["volume_mm3"] > 1e-2:
             wrong.append(f"{rest['volume_mm3']:.3f} mm3 of the core is outside the prints")
-    line = f"{part:22} {metal:10} x{factor:.5f}  outside {outside:.4f} mm3  height {tall:+.4f}  wider {max(grown):.3f}  walls {walls} least {least:.3f}  named {len(named)}  apart {apart if apart is None else round(apart, 5)}  core {bool(core)}  calls {reply['host_calls']}/{board['host_calls']}"
+    layer = " ".join(f"{k} {v:.1f}" for k, v in sand.items())
+    line = f"{name:22} {metal:10} x{factor:.5f}  dowel wall {walled if walled is None else round(walled, 2)}  sand {layer}  outside {outside:.4f} mm3  height {tall:+.4f}  wider {max(grown):.3f}  walls {walls} least {least:.3f}  named {len(named)}  apart {apart if apart is None else round(apart, 5)}  core {bool(core)}  calls {reply['host_calls']}/{board['host_calls']}"
     return line, wrong
 
 
@@ -264,7 +395,7 @@ def main():
     host = Host(args.cli, args.pkg)
     jobs = [p for p in PARTS if not args.parts or p[0] in args.parts]
     bad = 0
-    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(4) as pool:
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(8) as pool:
         folder = Path(args.keep or tmp)
         folder.mkdir(parents=True, exist_ok=True)
         for (part, *_), job in [(j, pool.submit(check, host, *j, folder)) for j in jobs]:

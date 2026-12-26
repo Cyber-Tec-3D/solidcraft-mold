@@ -55,12 +55,6 @@
         "parting_z": 0.0,
         "walls_with_draft": 7,
         "no_draft": [],
-        "core": {
-          "for_sand_core": "Part for Sand core",
-          "hole_mm": 64.161,
-          "print_clearance_mm": 0.2,
-          "print_length_mm": 64.161
-        },
         "frames": {
           "cope_board": "1 x 6",
           "drag_board": "1 x 6",
@@ -69,9 +63,15 @@
             412.75,
             279.4
           ],
-          "least_sand_beside_the_pattern_mm": 53.082,
           "round": "Part for Sand frames",
-          "sand_side_mm": 50.8
+          "sand_above_mm": 50.8,
+          "sand_below_mm": 50.8,
+          "sand_left_mm": {
+            "above": 53.082,
+            "below": 53.082,
+            "side": 53.082
+          },
+          "sand_side_mm": 51.4
         },
         "sand_ready": {
           "kg": 53.2,
