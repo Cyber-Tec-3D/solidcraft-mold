@@ -146,7 +146,7 @@ pub enum PegDensity {
 impl PegDensity {
     /// Centre to centre, in peg diameters. A flared head is 1.8 diameters across, so dense still
     /// leaves 0.7 of a diameter of silicone between two heads.
-    fn pitch(self) -> f64 {
+    pub(super) fn pitch(self) -> f64 {
         match self {
             PegDensity::Sparse => 4.5,
             PegDensity::Standard => 3.0,
@@ -155,7 +155,7 @@ impl PegDensity {
     }
 
     /// The most pegs on one insert.
-    fn most(self) -> usize {
+    pub(super) fn most(self) -> usize {
         match self {
             PegDensity::Sparse => 6,
             PegDensity::Standard => 12,
@@ -163,7 +163,7 @@ impl PegDensity {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             PegDensity::Sparse => "sparse",
             PegDensity::Standard => "standard",
@@ -244,12 +244,12 @@ pub enum Splits {
 }
 
 /// How many slabs the outline method stacks.
-const SLABS: usize = 20;
+pub(super) const SLABS: usize = 20;
 
 #[derive(Clone, Debug)]
 pub struct Options {
     /// The part is a mesh: [`make`] sets it, so messages leave out the exact offset.
-    on_mesh: bool,
+    pub(super) on_mesh: bool,
     pub method: Method,
     /// Slabs in the stacked-outline layer: standard or high density.
     pub outline_density: OutlineDensity,
