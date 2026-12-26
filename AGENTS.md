@@ -108,13 +108,13 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/sandpattern.rs`: the sand pattern, one entry: the walls and their draft, what locks in the sand, the
   dowels' places and the job sheet are pure and unit tested; `make` takes the frames' sizes from
   `flask::layout` and the core's seat from `sandcore`. `tools/sand_pattern_check.py` measures the finished
-  bodies of 35 patterns (dowel walls, sand on all six sides, draft), with the real frames and core: run it when
-  you change any of the three.
+  bodies of 42 patterns (dowel walls, sand on all six sides, draft), with the real frames and core: run it when
+  you change any of the three. Steps that SolidCraft may refuse go through `host::attempt`.
 - `src/pouring.rs`: the sand pattern's sprue, basin, runner, gates and feeder, for small aluminum parts only:
   every number has its source beside it, or says that it is our choice. Places and refusals are pure and unit
-  tested; `sandpattern::make` builds them. `tools/sand_pouring_check.py` measures the finished bodies of 16
-  patterns (each piece comes out of the sand, the closed mold is one hollow, the pins and the board fit): run
-  it when you change this or the frames' pins.
+  tested; `sandpattern::make` builds them. `tools/sand_pouring_check.py` measures the finished bodies of 22
+  patterns (each piece comes out of the sand, the closed mold is one hollow, the gates stay open with the core
+  in, the pins and the board fit) and 6 refusals: run it when you change this or the frames' pins.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
@@ -134,7 +134,9 @@ calls pass 256; the stepped outlines pick their slabs to leave room for the most
 `host::limit_calls` ends a run that turns out not to fit with the plugin's own message. A case that pins
 `host_calls` needs a row in the unit test that holds every pinned count between the two.
 A failed command ends the run: don't call one to see if it works, and choose anything that can be refused (a mesh's
-fineness) up front.
+fineness: `host::look_before_meshing`) up front. A modelling step is the exception: `host::attempt` adds it with
+`timeline.add`, which gives its error back in the reply, and takes it out again. Decide by that error, and say it
+in the plugin's own words.
 
 ## Set up
 
@@ -156,8 +158,8 @@ python3 tools/check_pipe_spool_set.py                  # the sand casting set: v
 ```
 
 `scripts/test.sh` runs `solidcraft-cli plugin test --require-cases` on every case in `tests/`,
-in batches (the CLI takes at most 256 cases from one package); `scripts/test.sh CLI 200 K/4` runs
-only batch K of 4, as CI does in four jobs side by side. It runs them inside SolidCraft's real plugin sandbox, on the test
+in batches (the CLI takes at most 256 cases from one package); `scripts/test.sh CLI 200 K/5` runs
+only batch K of 5, as CI does in five jobs side by side. It runs them inside SolidCraft's real plugin sandbox, on the test
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open. `tools/slide_check.py` opens a kept injection mold in steps

@@ -328,6 +328,11 @@ pub fn layout(s: Sizes, min: [f64; 3], max: [f64; 3], parting: f64) -> Result<La
     })
 }
 
+/// The widest standard board and how high it is (mm).
+pub fn tallest() -> (&'static str, f64) {
+    BOARDS[BOARDS.len() - 1]
+}
+
 /// What has to fit these frames from outside this file: the sand pattern's board.
 #[derive(Clone, Copy, Debug)]
 pub struct Fit {

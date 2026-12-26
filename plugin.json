@@ -19,7 +19,6 @@
       "body.rename",
       "browser.visibility",
       "component.list",
-      "face.delete",
       "inspect.classify_points",
       "inspect.draft",
       "inspect.holes",
@@ -49,9 +48,7 @@
       "solid.combine",
       "solid.cone",
       "solid.cylinder",
-      "solid.draft",
       "solid.extrude",
-      "solid.fillet",
       "solid.loft",
       "solid.move",
       "solid.offset_face",
@@ -62,6 +59,8 @@
       "solid.split_body",
       "surface.thicken",
       "surface.unstitch",
+      "timeline.add",
+      "timeline.delete",
       "view.fit"
     ],
     "permissions": {

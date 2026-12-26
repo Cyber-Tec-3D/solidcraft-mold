@@ -773,7 +773,9 @@ metal. Up is +Z, and the pattern is drawn out of the sand along Z.
 
 - **Larger for the metal**, because metal shrinks as it cools. Per foot: cast iron 1/8 in, steel 1/4,
   aluminum 5/32, brass and bronze 3/16 (table 10-1, page 303), or type your own. **Extra metal** on the
-  faces you pick, to machine later (0 by default; the dialog gives the amounts of pages 289-290).
+  faces you pick, to machine later (0 by default; the dialog gives the amounts of pages 289-290). Rounds
+  beside such a face go along with it. Where the part is split at the face that gets the metal, the pattern
+  stays one piece with its flat back at the split.
 - **Split** at a flat height: where the part is widest, halfway up, or at a height, as in Sand frames.
 - **Draft**, a slight slope, on every upright flat or round wall: at least 1 degree outside (page 304),
   and 2 inside, as the book asks for more there without a number, so 2 is our choice. It only adds metal,
@@ -925,8 +927,14 @@ with the settings and the numbers to expect.
   sprue, gates or risers, and does not check the core's strength.
 - A sand pattern splits flat and is drawn along Z only. SolidCraft adds draft only to exactly upright flat
   and round walls: one that leans a little, or is curved another way, keeps its slope and is named. So is one
-  that runs into a round that SolidCraft did not make itself (from an imported file). The part may have at
-  most 16,384 triangles.
+  that runs into a round that SolidCraft did not make itself (from an imported file), and one that SolidCraft
+  can't tilt because of what is beside it. The part may have at most 2,000 faces, 3,500 edges and 16,384
+  triangles; a finely curved one is read more coarsely to stay under that.
+- A sand pattern's extra metal goes on flat faces and round walls. It is refused, with the place and what to do,
+  where it would close a gap or a hole or run over a lower step beside the face, on an inside round smaller than
+  the metal is thick, and where SolidCraft can't do it beside slanted or curved faces that run smoothly into each
+  other. On a free-form side, or a round end that is picked without the sides it runs into, that wall gets no
+  draft and is named. A round that no longer fits comes out smaller, and the reply says so.
 - A sand pattern can't have a **pocket that opens at the split**, as in a pan or a cover split at its rim: its
   sand would have to hang from the other half, and the tool refuses that. A pocket that opens away from the
   split works, if the outside walls do not get wider toward its mouth.
