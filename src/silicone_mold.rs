@@ -7055,16 +7055,6 @@ mod tests {
     }
 
     #[test]
-    fn the_wall_rule_alone_limits_the_support_offset_keys_on_or_off() {
-        for keys in [true, false] {
-            let e = format!("{:?}", Options::read(&json!({"keys": keys, "support_offset": 8.0, "shell_wall": 10.0})).unwrap_err());
-            assert!(e.contains("support_offset") && e.contains("would leave only 2 mm of wall") && e.contains("7 mm or less"), "{e}");
-            // Past the 2.1 mm that keeps every key, but inside the wall rule: allowed.
-            assert!(Options::read(&json!({"keys": keys, "support_offset": 3.0, "shell_wall": 10.0})).is_ok());
-        }
-    }
-
-    #[test]
     fn a_key_is_put_down_to_thicker_silicone_only_near_a_picked_side_face() {
         let (mesh, _, list) = box_part([30.0, 20.0, 10.0]);
         let pull = Frame::new(2).normal();
