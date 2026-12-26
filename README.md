@@ -313,6 +313,15 @@ The mesh can be in a component, turned or moved any way, and that component can 
   never breaks into the cavity, the sprue or the runner.
 - **Checks**, read off the inserts as made: undercuts left (where a side action is needed but
   none could be made) and draft.
+- **Threads** on the part (SolidCraft's own threads: a tapped hole, or the Thread command on a
+  shaft or a hole), each with what it needs to come out of the mold, in the notes and the reply's
+  `threads`. A hole's thread along the opening needs an **unscrewing core** (in the core insert, the
+  cavity insert or both, from where the parting crosses it) or a collapsible core; a shaft's along
+  the opening, an unscrewing ring. A shaft's thread across the opening needs nothing when the
+  parting runs through its axis (the halves part off it, as a bottle neck's do); otherwise the note
+  gives the flat parting height that would. A hole's thread across the opening needs a side core
+  that unscrews. A cosmetic tapped hole (not modelled) is molded as its plain drilled hole, to be
+  tapped afterwards. The mold itself is not changed by them.
 
 The curved split is built from sections round the part (up to 36; fewer with many cavities, to
 stay inside what one run may do) and lofts, made into a plain solid so they don't clutter the

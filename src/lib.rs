@@ -66,6 +66,7 @@ mod slides;
 mod slots;
 mod support_shell;
 mod survey;
+mod threads;
 mod two_blocks;
 mod vacuum;
 
