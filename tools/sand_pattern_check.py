@@ -24,6 +24,7 @@ Prints one line for each part and ends with an error when one is wrong.
 import argparse
 import json
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -78,6 +79,10 @@ def at_height(h, **more):
     return {"parting": "height", "parting_height": h, **more}
 
 
+def on_face(body, point, mm):
+    return {"finish_faces": [{"type": "face", "body": body, "point": point}], "allowance": mm}
+
+
 def machined(name, base, mm):
     x, y, z, *_ = SHAPES[name]
     return {"finish_faces": [{"type": "face", "body": "Shape", "point": [x / 2, y / 2, 0 if base else z]}], "allowance": mm}
@@ -101,6 +106,15 @@ PARTS += [
     ("flat", "steel", at_height(0, sand_side=10, sand_above=80)),
     ("flat corners 30 rim 2", "cast-iron", {"parting": "middle", "dowel_diameter": 3}),
     ("big", "steel", {"parting": "middle", "sand_above": 58, "sand_below": 58}),
+    # Rounds at the feet of a rib and of a boss, which do not touch; extra metal on faces with round corners and a
+    # round rim, and on the end that the part is split at; a split at a top that has more than three decimals.
+    ("rib-and-boss", "cast-iron", at_height(0)),
+    ("rib-and-boss", "steel", at_height(0)),
+    ("round-corner-plate", "cast-iron", at_height(0, **on_face("Round corner plate", [60, 40, 20], 3.2))),
+    ("round-corner-plate", "steel", at_height(0, **on_face("Round corner plate", [60, 40, 0], 3.2))),
+    ("round-rim-block-tight", "cast-iron", at_height(0, **on_face("Tight rim block", [50, 35, 40], 3.2))),
+    ("hub-blank", "cast-iron", at_height(0, **on_face("Hub", [0, 0, 0], 3.2))),
+    ("plate-five-sixteenths", "cast-iron", at_height(7.9375)),
 ]
 DRAFT, INSIDE = 1.0, 2.0  # degrees, the tool's defaults
 MEET = 0.01
@@ -247,7 +261,11 @@ def check(host, part, metal, settings, folder):
     loose = folder / (part + "-loose.sc")
     params = {"metal": metal, **settings}
     reply = host.run([host.tool("sand-pattern", params)], design, loose)[0]["result"]
+    # Machined at its split, the pattern stands higher or lower than the part.
+    lift = reply["moved_up_mm"]
     z, halves = reply["parting_z"], [b for b in reply["bodies"] if b.endswith("pattern")]
+    if not reply["core"]:  # the reply rounds it, and the sheet's height does not
+        z = lo[2] + reply["frames"]["height_mm"]
     middle = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, z]
     meshing = lambda t: [command("model.mesh", body=b, tolerance=t) for b in halves]
     for fine in (0.002, 0.004, 0.008, 0.016):
@@ -266,12 +284,13 @@ def check(host, part, metal, settings, folder):
     probe += [
         command("inspect.interference", bodies=reply["bodies"]), command("inspect.measure"),
         command("solid.move", bodies=[reply["part"]], copy=True, body_name="Larger"),
-        command("solid.scale", bodies=["Larger"], factor=factor, origin=middle), command("inspect.measure"), *plugs("Larger"),
+        command("solid.scale", bodies=["Larger"], factor=factor, origin=middle),
+        *([command("solid.move", bodies=["Larger"], translate=[0, 0, lift])] if lift else []), command("inspect.measure"), *plugs("Larger"),
         command("solid.combine", target="Larger", tools=halves, operation="cut", keep_tools=True), command("inspect.measure"),
     ]
     out = host.run(probe, loose)
     n = len(halves)
-    faces, (clash, pieces, _, _, larger), left = out[:n], out[n:n + 5], out[-1]
+    faces, clash, pieces, larger, left = out[:n], out[n], out[n + 1], out[n + 4 + bool(lift)], out[-1]
     body = lambda m, name: next((b for b in m["bodies"] if b["name"] == name), None)
 
     big, rest = body(larger, "Larger"), body(left, "Larger")
@@ -303,7 +322,7 @@ def check(host, part, metal, settings, folder):
             if a is None or hole or abs(face["point"][2] - z) < 1e-6:
                 continue
             walls += 1
-            if a < DRAFT - 1e-4 and not any(on(face, [middle[i] + (p[i] - middle[i]) * factor for i in range(3)]) for p in named):
+            if a < DRAFT - 1e-4 and not any(on(face, [middle[i] + (p[i] - middle[i]) * factor + (lift if i == 2 else 0) for i in range(3)]) for p in named):
                 wrong.append(f"{h}: the wall at {[round(c, 1) for c in face['point']]} has {a:.3f} degrees and is not named")
             elif a >= DRAFT - 1e-4:
                 least = min(least, a)
@@ -331,9 +350,10 @@ def check(host, part, metal, settings, folder):
         if walled < DOWEL_WALL - 0.02:
             wrong.append(f"only {walled:.3f} mm of pattern round a dowel's hole")
 
-    # The board between the frames, as the job sheet says.
+    # The board between the frames, as the job sheet says: the height as it is written there.
+    written = re.search(r"At a height, ([-\d.]+) mm", next(x for x in reply["job_sheet"] if x.startswith("FRAMES")))
     boarded = folder / (part + "-board.sc")
-    frames = {"body": [{"type": "body", "name": reply["frames"]["round"]}], "parting": "height", "parting_height": reply["frames"]["height_mm"]}
+    frames = {"body": [{"type": "body", "name": reply["frames"]["round"]}], "parting": "height", "parting_height": float(written[1])}
     for k in ("sand_side", "sand_above", "sand_below"):
         frames[k] = reply["frames"].get(k + "_mm", settings.get(k, SAND))
     replies = host.run([host.tool("sand-pattern", {**params, "form": "board"}), host.tool("sand-frames", frames)], design, boarded)

@@ -29,6 +29,7 @@ use crate::plan::{self, Bounds, Frame, Grid, LEVEL};
 use crate::sandcore;
 use crate::survey::{self, Survey};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -69,6 +70,11 @@ const SECOND_DOWEL: f64 = 2.0 / 3.0;
 const LEAST_GRIP: f64 = 10.0;
 /// The most sand on a side that the frames' dialog takes (mm).
 const MOST_SAND: f64 = 1000.0;
+/// Extra metal drawn out of a face starts this far inside the part (mm). Without it, SolidCraft can leave the
+/// round corners a hair off true, and then can't make cones of them for the draft.
+const OVERLAP: f64 = 0.1;
+/// The least sand on a side that the dialog takes (mm).
+const LEAST_SAND: f64 = 10.0;
 /// A place this many times as thick as most of the part is told as thick. Our choice.
 const THICK: f64 = 1.5;
 /// SolidCraft counts bodies that touch along a wall as sharing next to nothing (mm³).
@@ -801,10 +807,57 @@ fn dowels(halves: [&Mesh; 2], bounds: Bounds, parting: f64, diameter: f64, sag: 
     None
 }
 
+/// How far up the pattern has to go to bring its end back to the split, when the part is split at that end and
+/// extra metal moved it on. `ends` are the pattern's base and top.
+fn end_moved(part: Bounds, ends: [f64; 2], parting: f64) -> Option<f64> {
+    (0..2).find_map(|i| {
+        let at_end = ([part.min[2], part.max[2]][i] - parting).abs() < LEVEL;
+        let past = (parting - ends[i]) * [1.0, -1.0][i];
+        (at_end && past > LEVEL).then_some(parting - ends[i])
+    })
+}
+
+/// A height above the part's base to type, to six decimals: sizes in 1/64 inch have that many, and frames that meet
+/// a micrometer lower than the pattern is split would run into its board. Rounded down, so that the part's own top
+/// is still taken.
+fn to_type(height: f64) -> f64 {
+    (height * 1e6 + 1e-3).floor() / 1e6
+}
+
 /// The sand to set in Sand frames, so that `asked` is left beside a pattern that reaches `over` farther than
 /// what the frames are made round: up to a tenth of a millimeter, to type it.
 fn sand_to_set(asked: f64, over: f64) -> f64 {
     if over < 1e-6 { asked } else { ((asked + over) * 10.0 - 1e-6).ceil() / 10.0 }
+}
+
+/// A half of the frames that no standard board is high enough for: the part in it, the sand asked for on this
+/// side, and what has to be set in Sand frames for that (mm).
+struct TooTall {
+    name: &'static str,
+    part: f64,
+    asked: f64,
+    set: f64,
+}
+
+impl TooTall {
+    fn say(&self, shrunk: bool, machined: bool) -> String {
+        let r = plan::round;
+        let (board, high) = flask::tallest();
+        let larger = self.set - self.asked;
+        let from = match (shrunk, machined) {
+            (true, true) => "for the shrinkage and the extra metal",
+            (false, true) => "for the extra metal",
+            _ => "for the shrinkage",
+        };
+        let more = if larger > 1e-6 { format!(", and {} mm that the pattern is larger than the part {from}", r(larger)) } else { String::new() };
+        // Less sand is a way out only down to the least that the dialog takes.
+        let most = ((high - self.part - larger) * 10.0 + 1e-6).floor() / 10.0;
+        let less = if most >= LEAST_SAND { format!("ask for at most {} mm of sand there, ", r(most)) } else { format!("Less sand alone is not enough, as this tool takes at least {LEAST_SAND} mm: ") };
+        format!(
+            "the {} needs {} mm of height: {} mm of the part, the {} mm of sand you asked for{more}. The widest standard board, a {board}, gives {} mm. {}split the pattern at another height, or turn the part so it is less tall",
+            self.name, r(self.part + self.set), r(self.part), r(self.asked), r(high), if most >= LEAST_SAND { less.replacen("ask", "Ask", 1) } else { less }
+        )
+    }
 }
 
 /// How far `inner` is inside `outer`, or past it (less than 0): at the sides, below and above.
@@ -929,6 +982,12 @@ fn length(mm: f64) -> String {
     format!("{} mm ({} in)", plan::round(mm), plan::round(mm / 25.4))
 }
 
+/// Whether a round can be put back once it is off: SolidCraft made it, between two faces it names, with one
+/// radius.
+fn can_go_back(f: &Face) -> bool {
+    parents(&f.name).is_some() && matches!(f.shape, Shape::Cylinder { .. } | Shape::Torus { .. } | Shape::Sphere { .. })
+}
+
 /// The rounds that are taken off before the walls are tilted: all of them, as they run into each other,
 /// when one runs into an upright wall. None when any of them could not be put back, or starts at the
 /// parting itself, where the wall below it would be nothing.
@@ -946,15 +1005,247 @@ fn rounds_to_rework(faces: &[Face], parting: f64) -> Vec<Face> {
         return Vec::new();
     }
     let can = |f: &Face| {
-        parents(&f.name).is_some()
+        can_go_back(f)
             && match f.shape {
                 Shape::Cylinder { at, axis, r } => axis[2].abs() > 1e-6 || (at[2] - parting).abs() > 0.1 * r,
                 Shape::Torus { at, axis, minor, .. } => axis[2].abs() < 1.0 - 1e-9 || (at[2] - parting).abs() > 0.1 * minor,
-                Shape::Sphere { .. } => true,
-                _ => false,
+                _ => true,
             }
     };
     if rounds.iter().all(|f| can(f)) { rounds.into_iter().cloned().collect() } else { Vec::new() }
+}
+
+/// An edge of a body: the two faces it lies between, by their places in the list of faces, and its middle.
+#[derive(Clone, Copy, Debug)]
+struct Edge {
+    between: [usize; 2],
+    mid: V3,
+    long: f64,
+}
+
+fn edges_in(reply: &Value, faces: &[Face]) -> Vec<Edge> {
+    let read = |e: &Value| {
+        let two = split_names(e["name"].as_str()?);
+        let place = |name: &str| faces.iter().position(|f| f.name == name);
+        Some(Edge { between: [place(two.first()?)?, place(two.get(1)?)?], mid: host::triple(&e["mid"])?, long: e["length"].as_f64()? })
+    };
+    reply["edges"].as_array().into_iter().flatten().filter_map(read).filter(|e| e.between[0] != e.between[1]).collect()
+}
+
+/// The rounds in groups that hang together, each group by its places in `rounds`. SolidCraft takes off one such
+/// group at a time: asked for several at once, it refuses where one is straight and another runs in a circle.
+fn round_groups(rounds: &[Face], faces: &[Face], edges: &[Edge]) -> Vec<Vec<usize>> {
+    let place = |k: usize| rounds.iter().position(|r| r.name == faces[k].name);
+    let mut group: Vec<usize> = (0..rounds.len()).collect();
+    for e in edges {
+        if let [Some(a), Some(b)] = e.between.map(place) {
+            let (from, to) = (group[a].max(group[b]), group[a].min(group[b]));
+            group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
+        }
+    }
+    (0..rounds.len()).map(|k| (0..rounds.len()).filter(|&i| group[i] == k).collect::<Vec<_>>()).filter(|g| !g.is_empty()).collect()
+}
+
+/// A round under the name it has once `is` stands where its parent `was` stood; none when that is no parent.
+fn with_parent(round: &Face, was: &str, is: &str) -> Option<Face> {
+    let two = parents(&round.name)?;
+    let name = |p: &String| if p == was { is.to_string() } else { p.clone() };
+    two.iter().any(|p| p == was).then(|| Face { name: format!("round:blend({}|{})", name(&two[0]), name(&two[1])), ..round.clone() })
+}
+
+/// The rounds whose edge a body does not have: a point on each. A round between other rounds comes with those,
+/// and one that stands in the list under two names needs only one of them.
+fn lost_rounds(edges: &Value, rounds: &[Face]) -> Vec<V3> {
+    let names: Vec<Vec<&str>> = edges["edges"].as_array().into_iter().flatten().filter_map(|e| Some(split_names(e["name"].as_str()?).into_iter().map(base).collect())).collect();
+    let found = |f: &Face| parents(&f.name).is_none_or(|p| p.iter().any(|x| x.contains(":blend(")) || names.iter().any(|two| p.iter().all(|x| two.contains(&x.as_str()))));
+    rounds.iter().filter(|f| !rounds.iter().any(|g| g.point == f.point && found(g))).map(|f| f.point).collect()
+}
+
+/// How extra metal is put on a face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Add {
+    /// The face moves, and its neighbours follow.
+    Moved,
+    /// Drawn straight out of a flat face whose neighbours all stand square to it. For those that run smoothly
+    /// into each other: a round corner stays a true cylinder, which can still get draft, and a move would make
+    /// it a free-form face.
+    Straight,
+}
+
+/// How far a point is from a triangle.
+fn from_triangle(p: V3, t: &[V3; 3]) -> f64 {
+    let len = |v: V3| dot(v, v).sqrt();
+    if let Some((n, _)) = normal(t)
+        && (0..3).all(|i| dot(cross(sub(t[(i + 1) % 3], t[i]), sub(p, t[i])), n) >= 0.0)
+    {
+        return dot(sub(p, t[0]), n).abs();
+    }
+    (0..3)
+        .map(|i| {
+            let (d, q) = (sub(t[(i + 1) % 3], t[i]), sub(p, t[i]));
+            let k = (dot(q, d) / dot(d, d).max(1e-300)).clamp(0.0, 1.0);
+            len(sub(q, d.map(|x| x * k)))
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The face that a picked point is on, and its triangles. Among faces with no numbers it is the nearest one, with
+/// the triangles of all those that hang together with it.
+fn picked_face(mesh: &Mesh, faces: &[Face], point: V3) -> Option<(usize, Vec<usize>)> {
+    let nearest = |p: V3, of: &[usize]| of.iter().map(|&k| (from_triangle(p, &corners(mesh, mesh.triangles[k])), k)).min_by(|a, b| a.0.total_cmp(&b.0));
+    let all: Vec<usize> = (0..mesh.triangles.len()).collect();
+    let hit = corners(mesh, mesh.triangles[nearest(point, &all)?.1]);
+    let on = |f: &Face, t: &[V3; 3]| t.iter().all(|&p| f.shape.off(f.point, p).is_some_and(|d| d < ON));
+    let mut same: Vec<usize> = (0..faces.len()).filter(|&i| on(&faces[i], &hit)).collect();
+    // Faces on one plane are told apart by where their triangles hang together.
+    let keep: Vec<usize> = if let Some(&k) = same.first() {
+        all.into_iter().filter(|&t| on(&faces[k], &corners(mesh, mesh.triangles[t]))).collect()
+    } else {
+        same = (0..faces.len()).filter(|&i| faces[i].shape == Shape::Other).collect();
+        all.into_iter().filter(|&t| !faces.iter().any(|f| on(f, &corners(mesh, mesh.triangles[t])))).collect()
+    };
+    let patch = groups(mesh, &keep).into_iter().find(|g| g.iter().any(|&k| corners(mesh, mesh.triangles[k]) == hit))?;
+    let face = same.into_iter().min_by(|&a, &b| {
+        let far = |i: usize| nearest(faces[i].point, &patch).map_or(f64::INFINITY, |n| n.0);
+        far(a).total_cmp(&far(b))
+    })?;
+    Some((face, patch))
+}
+
+/// The direction square to a face at a point on it, either way along it: from its own numbers, else from the
+/// nearest triangle that is not on `other`.
+fn square_to(face: &Face, p: V3, other: &Face, mesh: &Mesh) -> Option<V3> {
+    let level = |at: V3, axis: V3| {
+        let d = sub(p, at);
+        unit(sub(d, axis.map(|x| x * dot(d, axis))))
+    };
+    Some(match face.shape {
+        Shape::Plane { n } => n,
+        Shape::Cylinder { at, axis, .. } => level(at, axis),
+        Shape::Cone { apex, axis, half } => {
+            let out = level(apex, axis);
+            [0, 1, 2].map(|i| out[i] * half.cos() - axis[i] * half.sin())
+        }
+        Shape::Sphere { at, .. } => unit(sub(p, at)),
+        Shape::Torus { at, axis, major, .. } => {
+            let out = level(at, axis);
+            unit(sub(p, [0, 1, 2].map(|i| at[i] + major * out[i])))
+        }
+        Shape::Other => {
+            let triangles = mesh.triangles.iter().map(|&t| corners(mesh, t));
+            let beside = triangles.filter(|t| !t.iter().all(|&q| other.shape.off(other.point, q).is_some_and(|d| d < ON)));
+            normal(&beside.min_by(|a, b| from_triangle(p, a).total_cmp(&from_triangle(p, b)))?)?.0
+        }
+    })
+}
+
+/// A place where SolidCraft may well refuse extra metal, and why.
+type Doubt = (V3, &'static str);
+
+/// How to put extra metal on each picked face, and what may be in the way of it there.
+fn ways_to_add(faces: &[Face], edges: &[Edge], mesh: &Mesh, picked: &[usize], extra: f64) -> Vec<(Add, Option<Doubt>)> {
+    const SMOOTHLY: &str = "a picked face or one beside it runs smoothly into a curved face that this tool can't take off and put back";
+    // The cosine between two faces at their edge.
+    let turn = |e: &Edge| {
+        let [a, b] = e.between.map(|k| &faces[k]);
+        match (square_to(a, e.mid, b, mesh), square_to(b, e.mid, a, mesh)) {
+            (Some(n), Some(m)) => dot(n, m).abs(),
+            _ => 1.0,
+        }
+    };
+    let smooth = |e: &Edge| {
+        let least = if e.between.iter().any(|&k| faces[k].shape == Shape::Other) { SMOOTH } else { 1.0 };
+        turn(e) > least.to_radians().cos()
+    };
+    let is_picked = |k: usize| picked.contains(&k);
+    let across = |e: &Edge, k: usize| if e.between[0] == k { Some(e.between[1]) } else { (e.between[1] == k).then_some(e.between[0]) };
+    let mut out = Vec::new();
+    for &k in picked {
+        let round: Vec<(&Edge, usize)> = edges.iter().filter_map(|e| Some((e, across(e, k)?))).collect();
+        let flat = matches!(faces[k].shape, Shape::Plane { .. });
+        // A flat face takes a plain round corner along, one with only flat faces beside it, as a sketch has them.
+        let plain = |j: usize| {
+            flat && matches!(faces[j].shape, Shape::Cylinder { .. }) && !can_go_back(&faces[j]) && edges.iter().filter_map(|e| across(e, j)).all(|i| matches!(faces[i].shape, Shape::Plane { .. }))
+        };
+        if let Some((e, _)) = round.iter().find(|(e, j)| !is_picked(*j) && smooth(e) && !plain(*j)) {
+            out.push((Add::Moved, Some((e.mid, SMOOTHLY))));
+            continue;
+        }
+        let near = |j: usize| !is_picked(j) && round.iter().any(|r| r.1 == j);
+        if let Some(e) = edges.iter().find(|e| e.between.iter().all(|&j| near(j)) && smooth(e)) {
+            let square = flat && round.iter().all(|(e, _)| turn(e) <= 1e-6);
+            out.push(if square { (Add::Straight, None) } else { (Add::Moved, Some((e.mid, SMOOTHLY))) });
+            continue;
+        }
+        // Between neighbours that lean, a face gets narrower as it moves: an edge of it may close to nothing.
+        let least = round.iter().map(|(e, _)| e.long / std::f64::consts::PI).fold(f64::INFINITY, f64::min);
+        let leans = |e: &&(&Edge, usize)| {
+            let c = turn(e.0);
+            !is_picked(e.1) && !smooth(e.0) && c > 1e-6 && 2.0 * extra * c / (1.0 - c * c).sqrt() > least
+        };
+        let narrow = round.iter().find(leans).filter(|_| flat);
+        out.push((Add::Moved, narrow.map(|(e, _)| (e.mid, "a picked face is too narrow for so much extra metal between the slanted faces beside it"))));
+    }
+    out
+}
+
+/// The lowest step beside a flat face, one of those picked: metal as high as that would run over it.
+fn lowest_step(faces: &[Face], edges: &[Edge], mesh: &Mesh, picked: usize, all: &[usize]) -> Option<(f64, V3)> {
+    let Shape::Plane { n } = faces[picked].shape else { return None };
+    let beside = edges.iter().filter(|e| e.between.contains(&picked)).map(|e| (e.between[usize::from(e.between[0] == picked)], e.mid)).filter(|b| !all.contains(&b.0));
+    let mut lowest: Option<(f64, V3)> = None;
+    for (k, mid) in beside {
+        let Some((_, patch)) = picked_face(mesh, faces, faces[k].point) else { continue };
+        let high = patch.iter().flat_map(|&t| corners(mesh, mesh.triangles[t])).map(|p| dot(sub(p, faces[picked].point), n)).fold(0.0, f64::max);
+        if high > ON && lowest.is_none_or(|l| high < l.0) {
+            lowest = Some((high, mid));
+        }
+    }
+    lowest
+}
+
+/// How far a line from `from` goes along `way` before it meets the mesh, and which triangle that is.
+fn first_hit(mesh: &Mesh, from: V3, way: V3) -> Option<(f64, usize)> {
+    let hits = mesh.triangles.iter().enumerate().filter_map(|(k, &t)| {
+        let [a, b, c] = corners(mesh, t);
+        let (u, v, q) = (sub(b, a), sub(c, a), sub(from, a));
+        let h = cross(way, v);
+        let det = dot(u, h);
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let s = cross(q, u);
+        let (x, y, far) = (dot(q, h) / det, dot(way, s) / det, dot(v, s) / det);
+        (x >= -1e-9 && y >= -1e-9 && x + y <= 1.0 + 1e-9 && far > 1e-6).then_some((far, k))
+    });
+    hits.min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// The most extra metal that fits in front of the picked faces, given as their triangles, before it meets
+/// another face: half the way where that one gets metal too. Nothing when there is no end to it.
+fn room_in_front(mesh: &Mesh, patches: &[Vec<usize>]) -> Option<(f64, V3)> {
+    let picked = |k: usize| patches.iter().any(|p| p.contains(&k));
+    let mut least: Option<(f64, V3)> = None;
+    for patch in patches {
+        let mut of: Vec<(f64, V3, V3)> = patch
+            .iter()
+            .filter_map(|&k| {
+                let c = corners(mesh, mesh.triangles[k]);
+                let (n, area) = normal(&c)?;
+                Some((area, [0, 1, 2].map(|i| (c[0][i] + c[1][i] + c[2][i]) / 3.0), n))
+            })
+            .collect();
+        of.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for &(_, p, n) in of.iter().take(64) {
+            if let Some((far, k)) = first_hit(mesh, [0, 1, 2].map(|i| p[i] + 1e-4 * n[i]), n) {
+                let room = if picked(k) { far / 2.0 } else { far };
+                if least.is_none_or(|l| room < l.0) {
+                    least = Some((room, p));
+                }
+            }
+        }
+    }
+    least
 }
 
 /// The edges to round again in a half, by radius, the largest first, and how many of the rounds they are.
@@ -1008,22 +1299,27 @@ fn tilts(faces: &[Face], walls: &[Wall], half: usize, parting: f64, o: &Drafts) 
 
 /// The wall a face of a half is part of.
 fn wall_of<'a>(f: &Face, walls: &'a [Wall]) -> Option<&'a Wall> {
-    walls.iter().find(|w| match (f.shape.clone(), w.line) {
+    walls.iter().find(|w| wall_is(f, w))
+}
+
+fn wall_is(f: &Face, w: &Wall) -> bool {
+    match (f.shape.clone(), w.line) {
         (Shape::Plane { n }, Line::Flat { n: m, d }) => n[2].abs() < 1e-7 && n[0] * m[0] + n[1] * m[1] > 1.0 - 1e-9 && (f.point[0] * m[0] + f.point[1] * m[1] - d).abs() < ON,
         (Shape::Cylinder { at, axis, r }, Line::Round { c, r: s, grow, .. }) => axis[2].abs() > 1.0 - 1e-9 && grow == 0.0 && (at[0] - c[0]).hypot(at[1] - c[1]) < ON && (r - s).abs() < ON,
         (Shape::Cone { apex, axis, half }, Line::Round { c, z, grow, .. }) => {
             axis[2].abs() > 1.0 - 1e-9 && grow != 0.0 && (apex[0] - c[0]).hypot(apex[1] - c[1]) < ON && (apex[2] - z).abs() < ON && (half.tan() * axis[2].signum() - grow).abs() < 1e-6
         }
         _ => false,
-    })
+    }
 }
 
 /// How far a finished half is off, at the parting, from where its tilted walls should meet it (mm), and the
-/// least draft of a wall (degrees). An error names a wall that did not get its draft.
-fn read_back(faces: &[Face], walls: &[Wall], half: usize, parting: f64, o: &Drafts) -> Result<(f64, f64), String> {
+/// least draft of a wall (degrees). An error is a wall that did not get its draft, by its place in `walls`, and
+/// what is wrong with it.
+fn read_back(faces: &[Face], walls: &[Wall], half: usize, parting: f64, o: &Drafts) -> Result<(f64, f64), (usize, String)> {
     let way = if half == 1 { 1.0 } else { -1.0 };
     let (mut off, mut least) = (0.0f64, f64::INFINITY);
-    for w in walls.iter().filter(|w| w.why.is_none() && w.reach[half] > 0.0) {
+    for (k, w) in walls.iter().enumerate().filter(|(_, w)| w.why.is_none() && w.reach[half] > 0.0) {
         let want = w.line.place(parting) + w.gain(o) * if matches!(w.line, Line::Round { hollow: true, .. }) { -1.0 } else { 1.0 };
         let need = if w.inside { o.inside } else { o.outside };
         // The face that stands where the wall should be, and leans as it should or more.
@@ -1043,15 +1339,279 @@ fn read_back(faces: &[Face], walls: &[Wall], half: usize, parting: f64, o: &Draf
             _ => None,
         });
         let Some((d, lean)) = met.min_by(|a, b| a.0.total_cmp(&b.0)) else {
-            return Err(format!("the wall near {} got no draft", places(&[w.at])));
+            return Err((k, format!("the wall near {} got no draft", places(&[w.at]))));
         };
         if d > MEET || lean < need - 1e-5 {
-            return Err(format!("the wall near {} is {} mm off at the parting, with {} degrees of draft", places(&[w.at]), plan::round(d), plan::round(lean.to_degrees())));
+            return Err((k, format!("the wall near {} is {} mm off at the parting, with {} degrees of draft", places(&[w.at]), plan::round(d), plan::round(lean.to_degrees()))));
         }
         off = off.max(d);
         least = least.min(lean.to_degrees());
     }
     Ok((off, least))
+}
+
+/// Takes rounds off a body, one group that hangs together at a time. False when SolidCraft can't: then all are
+/// still there.
+fn take_off(body: &str, rounds: &[Face], faces: &[Face], edges: &[Edge]) -> Result<bool, PluginError> {
+    let mut done = Vec::new();
+    for g in round_groups(rounds, faces, edges) {
+        let points: Vec<V3> = g.iter().map(|&k| rounds[k].point).collect();
+        match host::attempt(json!({"type": "delete_face", "body": body, "faces": points, "grow": true}))? {
+            Ok(made) => done.push(made.feature),
+            Err(_) => {
+                host::take_back(&done)?;
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// What [`put_back`] did.
+#[derive(Default)]
+struct PutBack {
+    /// How many edges got a round.
+    count: usize,
+    /// The radius asked and got, where there was no room for all of it; nothing when SolidCraft doesn't say.
+    smaller: Vec<(f64, Option<f64>)>,
+    /// A point on each round whose edge was not found, or which SolidCraft can't make there.
+    lost: Vec<V3>,
+}
+
+/// The radius in SolidCraft's remark that a round was made smaller.
+fn reduced_to(warning: &str) -> Option<f64> {
+    warning.split_once("reduced to ")?.1.split(' ').next()?.parse().ok()
+}
+
+/// Puts rounds back on a body. Where the radius does not fit, SolidCraft is asked for the largest that does.
+fn put_back(body: &str, rounds: &[Face]) -> Result<PutBack, PluginError> {
+    let edges = run("model.edges", json!({"body": body}))?;
+    let mut out = PutBack { lost: lost_rounds(&edges, rounds), ..PutBack::default() };
+    for (radius, at) in round_picks(&edges, rounds) {
+        let round = json!({"type": "fillet", "body": body, "edges": at, "radius": format!("{radius} mm"), "fit": "reduce", "overflow": "keep_edges", "tangent_chain": true, "turn": "auto"});
+        match host::attempt(round)? {
+            Ok(made) => {
+                out.count += at.len();
+                if let Some(w) = made.warning.filter(|w| w.contains("reduced")) {
+                    out.smaller.push((radius, reduced_to(&w)));
+                }
+            }
+            Err(_) => out.lost.extend(at),
+        }
+    }
+    Ok(out)
+}
+
+/// Tilts the walls of all halves. A wall that SolidCraft can't tilt, or tilts to something else, is named in `walls` with that reason and left
+/// upright in both halves, so that they still meet: then all is done again without it.
+fn add_draft(halves: &[Half], walls: &mut [Wall], parting: f64, origin: V3, o: &Drafts) -> Result<(), PluginError> {
+    const NOT_THERE: &str = "SolidCraft can't tilt it, because of what is beside it";
+    let tilt = |h: &Half, (angle, keeps, at): &(f64, f64, Vec<V3>)| {
+        host::attempt(json!({
+            "type": "draft", "body": h.body, "faces": at, "angle": format!("{angle} deg"), "pull": [0.0, 0.0, h.way()],
+            "neutral": {"type": "custom", "plane": {"origin": [origin[0], origin[1], keeps], "x_dir": [1.0, 0.0, 0.0], "y_dir": [0.0, 1.0, 0.0]}}
+        }))
+    };
+    'again: loop {
+        let mut done: Vec<u64> = Vec::new();
+        for h in halves {
+            let faces = faces_of(&h.body)?;
+            for call in tilts(&faces, walls, usize::from(h.cope), parting, o) {
+                if let Ok(made) = tilt(h, &call)? {
+                    done.push(made.feature);
+                    continue;
+                }
+                // Which of them it is: each by itself, or all when each works alone.
+                let mut bad = Vec::new();
+                if call.2.len() > 1 {
+                    for &p in &call.2 {
+                        match tilt(h, &(call.0, call.1, vec![p]))? {
+                            Ok(made) => host::take_back(&[made.feature])?,
+                            Err(_) => bad.push(p),
+                        }
+                    }
+                }
+                let bad = if bad.is_empty() { call.2 } else { bad };
+                host::take_back(&done)?;
+                for f in faces.iter().filter(|f| bad.contains(&f.point)) {
+                    if let Some(w) = walls.iter_mut().find(|w| wall_is(f, w)) {
+                        w.why = Some(NOT_THERE.into());
+                    }
+                }
+                continue 'again;
+            }
+        }
+        for h in halves {
+            if let Err((k, _)) = read_back(&faces_of(&h.body)?, walls, usize::from(h.cope), parting, o) {
+                host::take_back(&done)?;
+                walls[k].why = Some(NOT_THERE.into());
+                continue 'again;
+            }
+        }
+        return Ok(());
+    }
+}
+
+/// The working copy once it has its extra metal ([`add_metal`]).
+#[derive(Default)]
+struct Machined {
+    /// The rounds that came out smaller, as in [`PutBack`].
+    smaller: Vec<(f64, Option<f64>)>,
+    /// When the rounds are to come off for the draft: the same body without them, and the rounds.
+    bare: Option<(String, Vec<Face>)>,
+}
+
+/// Whether a flat face stands `extra` farther out now. Of any other face this says nothing against it.
+fn there_now(now: &[Face], was: &Face, extra: f64) -> bool {
+    let Shape::Plane { n } = was.shape else { return true };
+    now.iter().any(|f| matches!(f.shape, Shape::Plane { n: m } if dot(m, n) > 1.0 - 1e-9) && (dot(sub(f.point, was.point), n) - extra).abs() < ON)
+}
+
+/// Puts extra metal on the picked faces of the working copy: `extra` mm there, where `typed` is what the user
+/// asked for on the part. Rounds that are in the way come off for it and go back on. When all the `rounds` given
+/// come off for the draft anyway, that is done here, and a second body stays without them: SolidCraft takes
+/// rounds off a body as it was drawn, but not always off one with its faces moved.
+fn add_metal(work: &str, picks: &[V3], extra: f64, typed: f64, rounds: Vec<Face>, on_part: impl Fn(V3) -> V3) -> Result<Machined, PluginError> {
+    let r = plan::round;
+    let refuse = |why: String| Err(invalid("finish_faces", why));
+    let near = |p: V3| places(&[on_part(p)]);
+    const YOURSELF: &str = "Leave that face out of Faces to machine later, or draw the extra metal on the part yourself before you round its edges";
+    let read = || -> Result<_, PluginError> {
+        let (lo, hi, _) = host::solid_box(work)?;
+        let faces = faces_of(work)?;
+        let edges = edges_in(&run("model.edges", json!({"body": work}))?, &faces);
+        Ok((true_mesh(work, lo, hi)?, faces, edges))
+    };
+    // What fits in front of a face, as the user has to type it.
+    let at_most = |room: f64| {
+        let most = ((room - 2.0 * LEVEL) / extra * typed * 10.0).floor() / 10.0;
+        if most > 0.0 { format!("type at most {} mm, or leave that face out", r(most)) } else { "leave that face out".to_string() }
+    };
+    let (mut mesh, mut faces, mut edges) = read()?;
+    let (mut picked, mut points, mut patches): (Vec<usize>, Vec<V3>, Vec<Vec<usize>>) = (Vec::new(), Vec::new(), Vec::new());
+    for &p in picks {
+        match picked_face(&mesh, &faces, p) {
+            // Two free-form faces can count as one here, and the picked point tells them apart.
+            Some((k, patch)) if !picked.contains(&k) || faces[k].shape == Shape::Other => {
+                points.push(if faces[k].shape == Shape::Other { p } else { faces[k].point });
+                picked.push(k);
+                patches.push(patch);
+            }
+            Some(_) => {}
+            None => return refuse(format!("SolidCraft can't tell which face is near {}: pick it again, away from its edges", near(p))),
+        }
+    }
+    if let Some((room, at)) = room_in_front(&mesh, &patches).filter(|x| x.0 <= extra + LEVEL) {
+        return Err(invalid("allowance", format!("there is no room for so much extra metal on the face near {}: it would close the gap or the hole in front of it. Way out: {}", near(at), at_most(room))));
+    }
+    let on_a_round = |f: &Face| format!("so much extra metal can't go on the face near {}. It is a rounded edge: pick only the flat face or the hole beside it, and the round moves with that", near(f.point));
+    for (&k, patch) in picked.iter().zip(&patches) {
+        // Metal inside a hollow round makes its radius smaller.
+        if let Shape::Cylinder { at, axis, r } = faces[k].shape
+            && r <= extra + LEVEL
+            && normal(&corners(&mesh, mesh.triangles[patch[0]])).is_some_and(|(n, _)| {
+                let d = sub(corners(&mesh, mesh.triangles[patch[0]])[0], at);
+                dot(n, sub(d, axis.map(|x| x * dot(d, axis)))) < 0.0
+            })
+        {
+            if can_go_back(&faces[k]) {
+                return refuse(on_a_round(&faces[k]));
+            }
+            return Err(invalid("allowance", format!("the hollow round face near {} has too small a radius for so much extra metal. Way out: {}", near(faces[k].point), at_most(r))));
+        }
+    }
+
+    // A picked round gets the metal itself, so it stays on. It is a round that can come off after that, too.
+    let round = picked.iter().map(|&k| &faces[k]).find(|f| can_go_back(f)).cloned();
+    let mut off = if round.is_none() { rounds } else { Vec::new() };
+    let mut gone = !off.is_empty() && take_off(work, &off, &faces, &edges)?;
+    let for_draft = gone;
+    if !gone {
+        off.clear();
+    }
+    if round.is_none() && !for_draft && ways_to_add(&faces, &edges, &mesh, &picked, extra).iter().any(|w| w.1.is_some()) {
+        // The rounds at the picked faces and at their neighbours, with all that hang together with those.
+        let beside = |of: &[usize]| -> Vec<usize> { edges.iter().filter(|e| e.between.iter().any(|k| of.contains(k))).flat_map(|e| e.between).chain(of.iter().copied()).collect() };
+        let reach = beside(&beside(&picked));
+        let all: Vec<Face> = faces.iter().filter(|f| f.name.contains(":blend(")).cloned().collect();
+        for g in round_groups(&all, &faces, &edges) {
+            let close = g.iter().any(|&i| reach.iter().any(|&k| faces[k].name == all[i].name));
+            if close && g.iter().all(|&i| can_go_back(&all[i])) {
+                off.extend(g.iter().map(|&i| all[i].clone()));
+            }
+        }
+    }
+    if !off.is_empty() {
+        gone = gone || take_off(work, &off, &faces, &edges)?;
+        if !gone {
+            return refuse(format!("SolidCraft can't take off the rounds beside the face near {}, and can't add metal there with them on. {YOURSELF}", near(points[0])));
+        }
+        (mesh, faces, edges) = read()?;
+        picked.clear();
+        for &p in &points {
+            match picked_face(&mesh, &faces, p) {
+                Some((k, _)) => picked.push(k),
+                None => return refuse(format!("SolidCraft can't add metal to the face near {}. {YOURSELF}", near(p))),
+            }
+        }
+    }
+    // With its own rounds on, a face has them beside it, and SolidCraft may well take them along.
+    if round.is_none()
+        && let Some((step, at)) = picked.iter().filter_map(|&k| lowest_step(&faces, &edges, &mesh, k, &picked)).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|s| s.0 <= extra + LEVEL) {
+        return Err(invalid("allowance", format!("beside a picked face, near {}, the part is only {} mm higher: so much extra metal would run over it. Way out: {}, or pick the higher face too", near(at), r(step / extra * typed), at_most(step))));
+    }
+    let ways = ways_to_add(&faces, &edges, &mesh, &picked, extra);
+    let of = |way: Add| (0..picked.len()).filter(|&i| ways[i].0 == way).collect::<Vec<usize>>();
+    let (moved, straight) = (of(Add::Moved), of(Add::Straight));
+    // First the ones that move, while no face has a new name.
+    if !moved.is_empty() {
+        let at: Vec<V3> = moved.iter().map(|&i| points[i]).collect();
+        let made = host::attempt(json!({"type": "offset_face", "body": work, "faces": at, "distance": format!("{extra} mm")}))?;
+        // Where SolidCraft may well refuse it, a face that it did move is looked at too.
+        let doubt = ways.iter().find_map(|w| w.1);
+        let done = made.is_ok() && (doubt.is_none() || {
+            let now = faces_of(work)?;
+            moved.iter().all(|&i| there_now(&now, &faces[picked[i]], extra))
+        });
+        if !done {
+            if let Some(f) = &round {
+                return refuse(on_a_round(f));
+            }
+            if let Some((at, why)) = doubt {
+                return refuse(format!("SolidCraft can't add metal there: near {}, {why}. {YOURSELF}", near(at)));
+            }
+            let at: Vec<V3> = at.into_iter().map(&on_part).collect();
+            return refuse(format!("SolidCraft can't add so much extra metal at the faces near {}, because of the shape beside them. Type less, or leave the face out that is in the way, or draw the extra metal on the part yourself", places(&at)));
+        }
+    }
+    for &i in &straight {
+        run("solid.extrude", json!({"face": points[i], "face_body": work, "start_offset": extra, "direction": "negative", "distance": extra + OVERLAP, "operation": "join", "targets": [work]}))?;
+    }
+    if off.is_empty() {
+        return Ok(Machined::default());
+    }
+    if !straight.is_empty() {
+        // The end of what was drawn out has a name of its own, and the rounds are to go back there.
+        let now = faces_of(work)?;
+        for &i in &straight {
+            let Shape::Plane { n } = faces[picked[i]].shape else { continue };
+            let end = [0, 1, 2].map(|k| points[i][k] + extra * n[k]);
+            let is_new = |f: &&Face| !faces.iter().any(|g| base(&g.name) == base(&f.name));
+            let there = now.iter().filter(is_new).filter(|f| matches!(f.shape, Shape::Plane { n: m } if dot(m, n) > 1.0 - 1e-9) && f.shape.off(f.point, end).is_some_and(|d| d < ON));
+            let far = |f: &Face| dot(sub(f.point, end), sub(f.point, end));
+            if let Some(f) = there.min_by(|a, b| far(a).total_cmp(&far(b))) {
+                // Both names stay: another face can have the old one too.
+                let also: Vec<Face> = off.iter().filter_map(|r| with_parent(r, base(&faces[picked[i]].name), base(&f.name))).collect();
+                off.extend(also);
+            }
+        }
+    }
+    let bare = if for_draft { Some(host::copy(work, "Pattern without rounds")?) } else { None };
+    let PutBack { smaller, lost, .. } = put_back(work, &off)?;
+    if let Some(&p) = lost.first() {
+        return refuse(format!("the round near {} could not be put back beside so much extra metal. {YOURSELF}", near(p)));
+    }
+    Ok(Machined { smaller, bare: bare.map(|b| (b, off)) })
 }
 
 /// A half's body with its box.
@@ -1060,9 +1620,17 @@ struct Half {
     body: String,
 }
 
+impl Half {
+    /// The way it is drawn: up for the cope.
+    fn way(&self) -> f64 {
+        if self.cope { 1.0 } else { -1.0 }
+    }
+}
+
 pub fn make(o: &Options) -> Result<Value, PluginError> {
     let r = plan::round;
     host::limit_calls(PluginError::Unsupported("the part has too many walls of different heights for one run: simplify it".into()));
+    host::look_before_meshing();
     let parts = host::parts(&o.frames.body, false)?;
     let part = &parts[0];
     if let Some((body, _)) = o.finish.iter().find(|f| f.0 != *part) {
@@ -1085,7 +1653,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // About the middle of the frames and the parting, which stay where they are.
     let origin = [bounds.mid(0), bounds.mid(1), parting];
     let grown = |p: V3| [0, 1, 2].map(|i| origin[i] + (p[i] - origin[i]) * grow);
-    let on_part = |p: V3| [0, 1, 2].map(|i| origin[i] + (p[i] - origin[i]) / grow);
+    // How far up the pattern is moved, to bring a machined end back to the split.
+    let lift = Cell::new(0.0);
+    let on_part = |p: V3| [0, 1, 2].map(|i| origin[i] + (p[i] - if i == 2 { lift.get() } else { 0.0 } - origin[i]) / grow);
     let work = host::copy(part, "Pattern in work")?;
     if o.shrink > 0.0 {
         run("solid.scale", json!({"bodies": [work], "factor": grow, "origin": origin}))?;
@@ -1093,10 +1663,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // The metal left for machining shrinks too.
     let extra = o.allowance * grow;
     let machined = extra > 0.0 && !o.finish.is_empty();
+    let mut metal = Machined::default();
     if machined {
         let faces: Vec<V3> = o.finish.iter().map(|f| grown(f.1)).collect();
-        run("solid.offset_face", json!({"body": work, "faces": faces, "distance": extra}))?;
+        let rounds = if o.rounds { rounds_to_rework(&faces_of(&work)?, parting) } else { Vec::new() };
+        metal = add_metal(&work, &faces, extra, o.allowance, rounds, on_part)?;
     }
+    let mut smaller = metal.smaller;
 
     let mut core = None;
     let mut vertical = false;
@@ -1127,6 +1700,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let blank = host::copy(&work, "Part for Sand core")?;
             let far = hi[0] + 2.0 * p.length();
             let seat = sandcore::seat(&p, &hole, [far, origin[1], origin[2]])?;
+            if let Some((bare, _)) = &metal.bare {
+                let seat = host::copy(&seat, "Core seat for the draft")?;
+                run("solid.combine", json!({"target": bare, "tools": [seat], "operation": "join"}))?;
+            }
             run("solid.combine", json!({"target": work, "tools": [seat], "operation": "join"}))?;
             frames_round = host::copy(&work, "Part for Sand frames")?;
             let (lo, hi, _) = host::solid_box(&frames_round)?;
@@ -1143,9 +1720,23 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.3, "Looking for places that lock in the sand")?;
-    let (lo, hi, _) = host::solid_box(&work)?;
-    let mesh = true_mesh(&work, lo, hi)?;
+    let (mut lo, mut hi, _) = host::solid_box(&work)?;
+    let mut mesh = true_mesh(&work, lo, hi)?;
     let mut faces = faces_of(&work)?;
+    // Extra metal on the end that the part is split at would be a thin half of its own. Moved back to the split,
+    // the pattern is one piece with a flat back, and the frames stay as they are made round the part.
+    if let Some(up) = machined.then(|| end_moved(bounds, [lo[2], hi[2]], parting)).flatten()
+        && core.is_none()
+        && locks(&mesh, &faces, parting - up).is_empty()
+    {
+        let bodies: Vec<&String> = std::iter::once(&work).chain(metal.bare.as_ref().map(|b| &b.0)).collect();
+        run("solid.move", json!({"bodies": bodies, "matrix": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, up]]}))?;
+        lift.set(up);
+        lo[2] += up;
+        hi[2] += up;
+        mesh.translate([0.0, 0.0, up]);
+        faces = faces_of(&work)?;
+    }
     let stuck = locks(&mesh, &faces, parting);
     if !stuck.is_empty() {
         let (pockets, hang): (Vec<&Lock>, Vec<&Lock>) = stuck.iter().partition(|l| l.pocket);
@@ -1157,8 +1748,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         };
         let tried: Vec<(&(f64, Option<Shape>), Vec<Lock>)> = others.iter().filter(|(z, _)| (z - parting).abs() > LEVEL).map(|t| (t, locks(&without(&mesh, t.1.as_ref()), &faces, t.0))).collect();
         let works = tried.iter().find(|(_, l)| l.is_empty()).map(|(t, _)| *t);
-        // Rounded down, so that the part's own top is still taken when it is typed.
-        let height = |z: f64| r(((on_part([0.0, 0.0, z])[2] - min[2]) * 1000.0 + 1e-6).floor() / 1000.0);
+        let height = |z: f64| to_type(on_part([0.0, 0.0, z])[2] - min[2]);
         let other = works.map(|(z, hole)| {
             let why = if hole.is_some() { "where the hole lies level in the split and its core forms it" } else { "where nothing hangs over" };
             format!("set The pattern splits to At a height, {} mm, {why}", height(*z))
@@ -1184,16 +1774,28 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     step(0.4, "Finding the walls")?;
     let angles = Drafts { outside: o.draft.to_radians(), inside: o.inside.to_radians() };
-    let rounds = if o.rounds { rounds_to_rework(&faces, parting) } else { Vec::new() };
+    let (mut work, mut rounds) = (work, Vec::new());
+    if let Some((bare, off)) = metal.bare {
+        run("solid.remove", json!({"bodies": [work]}))?;
+        (work, rounds) = (bare, off);
+    } else if o.rounds {
+        rounds = rounds_to_rework(&faces, parting);
+        if !rounds.is_empty() {
+            let edges = edges_in(&run("model.edges", json!({"body": work}))?, &faces);
+            if !take_off(&work, &rounds, &faces, &edges)? {
+                // The walls that they run into get no draft then, and are named.
+                rounds.clear();
+            }
+        }
+    }
     let mesh = if rounds.is_empty() {
         mesh
     } else {
-        run("face.delete", json!({"body": work, "faces": rounds.iter().map(|f| f.point).collect::<Vec<_>>()}))?;
         faces = faces_of(&work)?;
         let (lo, hi, _) = host::solid_box(&work)?;
         true_mesh(&work, lo, hi)?
     };
-    let walls = walls(&mesh, &faces, parting, &angles);
+    let mut walls = walls(&mesh, &faces, parting, &angles);
 
     step(0.5, "Splitting the pattern")?;
     let mut halves: Vec<Half> = Vec::new();
@@ -1219,23 +1821,21 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut finished = Bounds { min: [f64::INFINITY; 3], max: [f64::NEG_INFINITY; 3] };
     let mut meshes: Vec<Mesh> = Vec::new();
     let mut pieces = 1;
-    let mut put_back = 0;
+    let mut rounded = 0;
+    let mut missing: Vec<V3> = Vec::new();
+    add_draft(&halves, &mut walls, parting, origin, &angles)?;
     for h in &halves {
         let half = usize::from(h.cope);
-        let way = if h.cope { 1.0 } else { -1.0 };
-        for (angle, keeps, at) in tilts(&faces_of(&h.body)?, &walls, half, parting, &angles) {
-            run("solid.draft", json!({
-                "body": h.body, "faces": at, "angle": angle, "neutral": {"origin": [origin[0], origin[1], keeps], "normal": [0, 0, 1]}, "pull": [0.0, 0.0, way]
-            }))?;
-        }
+        let way = h.way();
         if !rounds.is_empty() {
-            for (radius, at) in round_picks(&run("model.edges", json!({"body": h.body}))?, &rounds) {
-                put_back += at.len();
-                run("solid.fillet", json!({"body": h.body, "edges": at, "radius": radius}))?;
-            }
+            let back = put_back(&h.body, &rounds)?;
+            rounded += back.count;
+            smaller.extend(back.smaller);
+            // An edge of the other half, or one that a core print covers, is not here: only one that is counts.
+            missing.extend(back.lost.into_iter().filter(|p| !rounds.iter().any(|f| f.point == *p)).map(on_part));
         }
         let faces = faces_of(&h.body)?;
-        let (off, lean) = read_back(&faces, &walls, half, parting, &angles).map_err(|e| PluginError::Trap(format!("the pattern did not come out right: {e}")))?;
+        let (off, lean) = read_back(&faces, &walls, half, parting, &angles).map_err(|(_, e)| PluginError::Trap(format!("the pattern did not come out right: {e}")))?;
         meet = meet.max(off);
         least = least.min(lean);
         let (a, b, volume) = host::solid_box(&h.body)?;
@@ -1270,7 +1870,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if sizes.side > MOST_SAND {
         return Err(invalid("sand_side", format!("the pattern reaches {} mm farther out than the part, and Sand frames takes at most {MOST_SAND} mm of sand with that: ask for at most {} mm", r(over[0]), r((MOST_SAND - over[0]).floor()))));
     }
-    let lay = flask::layout(sizes, frames_box.min, frames_box.max, parting).map_err(|(field, why)| invalid(field, why))?;
+    let lay = flask::layout(sizes, frames_box.min, frames_box.max, parting).map_err(|(field, why)| {
+        let half = match field {
+            "sand_below" => TooTall { name: "drag", part: parting - frames_box.min[2], asked: asked.below, set: sizes.below },
+            "sand_above" => TooTall { name: "cope", part: frames_box.max[2] - parting, asked: asked.above, set: sizes.above },
+            _ => return invalid(field, why),
+        };
+        invalid(field, half.say(o.shrink > 0.0, machined))
+    })?;
     let fit = lay.fit(0.0);
     let room = |i: usize, way: f64| fit.centre[i] + way * fit.inside[i] / 2.0;
     let frames = Bounds { min: [room(0, -1.0), room(1, -1.0), parting - fit.heights[0]], max: [room(0, 1.0), room(1, 1.0), parting + fit.heights[1]] };
@@ -1357,8 +1964,20 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let (what, fix) = if o.finish.is_empty() { ("you typed extra metal and picked no face for it", "pick the faces in Faces to machine later") } else { ("you picked faces to machine later, and Extra metal on those faces is 0", "type how much") };
         notes.insert(0, format!("NO EXTRA METAL was added: {what}. If there is something to machine, {fix} and run this again"));
     }
-    if !rounds.is_empty() {
-        notes.push(format!("{} rounded faces that ran into upright walls were taken off, and {put_back} edges rounded again after the walls got their draft", rounds.len()));
+    // One can stand there under two names.
+    let taken = (0..rounds.len()).filter(|&k| !rounds[..k].iter().any(|f| f.point == rounds[k].point)).count();
+    if taken > 0 {
+        notes.push(format!("{} rounded faces that ran into upright walls were taken off, and {rounded} edges rounded again after the walls got their draft", taken));
+    }
+    for (asked, got) in &smaller {
+        let is = got.map_or("smaller".to_string(), |g| format!("{} mm", r(g)));
+        notes.insert(0, format!("SMALLER ROUND: a round of {} mm no longer fits, and is {is} in the pattern", r(*asked)));
+    }
+    if !missing.is_empty() {
+        notes.insert(0, format!("SHARP EDGE: SolidCraft could not round {} edges again after the walls got their draft, near {}. Round them on the pattern by hand, or run this again with Redo rounds next to walls off", missing.len(), places(&missing)));
+    }
+    if lift.get() != 0.0 {
+        notes.push(format!("the part is split at its {end}, and that {end} gets extra metal: the pattern stands {} mm {} than the part, so that it is one piece with its flat back at the split", r(lift.get().abs()), if lift.get() > 0.0 { "higher" } else { "lower" }, end = if lift.get() > 0.0 { "base" } else { "top" }));
     }
     let tall: Vec<V3> = deep_holes(&walls).into_iter().map(on_part).collect();
     if vertical || !tall.is_empty() {
@@ -1375,7 +1994,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     notes.push("not made here, because no rule for a small part was found in the sources: the sprue (where you pour), the runner and the gate (the way to the part), and vents. Cut them in the sand by hand".into());
     notes.push(format!("from {BOOK}: the shrinkage (table 10-1, page 303), at least 1 degree of draft (page 304), more inside than outside (page 304), dowels as far apart as they go and of two diameters (page 341). Our own choices: how much more draft inside, the dowels' sizes and play, the board's thickness, and the sand round the pattern"));
 
-    let height = r(parting - frames_box.min[2]);
+    let height = to_type(parting - frames_box.min[2]);
     let ready = lay.fit(pattern_volume).ready;
     let up = |x: f64| r((x * 10.0 - 1e-6).ceil() / 10.0);
     let sheet = job_sheet(o, &Sheet {
@@ -1399,12 +2018,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "larger_percent": r(o.shrink * 100.0),
         "machining_mm": if machined { r(o.allowance) } else { 0.0 },
         "parting_z": r(parting),
+        "moved_up_mm": r(lift.get()),
         "walls_with_draft": walls.iter().filter(|w| w.why.is_none()).count(),
         "no_draft": named,
         "dowels": dowel_reply,
         "core": core.as_ref().map(|(hole, p, blank)| json!({"for_sand_core": blank, "hole_mm": r(hole.diameter), "print_length_mm": r(p.print), "print_clearance_mm": p.clearance})),
         "frames": {
-            "round": frames_round, "height_mm": parting - frames_box.min[2], "inside_mm": fit.inside.map(r), "drag_board": fit.boards[0], "cope_board": fit.boards[1],
+            "round": frames_round, "height_mm": height, "inside_mm": fit.inside.map(r), "drag_board": fit.boards[0], "cope_board": fit.boards[1],
             "sand_side_mm": sizes.side, "sand_above_mm": sizes.above, "sand_below_mm": sizes.below,
             "sand_left_mm": {"side": r(sand[0]), "below": r(sand[1]), "above": r(sand[2])}
         },
@@ -1894,5 +2514,124 @@ mod tests {
         let width = |t: ([f64; 2], [f64; 2])| t.1[1] - t.0[1];
         assert!((width(wide) - 50.8).abs() < 1e-9 && (width(narrow) - 25.4).abs() < 1e-9);
         assert!(width(wide) > width(narrow) + 2.0 * play);
+    }
+
+    fn foot_round(name: &str, point: V3) -> Face {
+        Face { name: name.into(), point, shape: Shape::Cylinder { at: point, axis: [0.0, 1.0, 0.0], r: 3.0 } }
+    }
+
+    /// A rib's four foot rounds meet at its corners, and a boss's stands alone: SolidCraft takes them off one
+    /// group at a time.
+    #[test]
+    fn rounds_come_off_in_groups_that_hang_together() {
+        let rounds: Vec<Face> = (0..5).map(|k| foot_round(&format!("F3:blend(F1:+z|F2:{k})"), [k as f64, 0.0, 0.0])).collect();
+        let mut faces = vec![plane("F1:+z", [0.0, 0.0, 1.0], [0.0; 3])];
+        faces.extend(rounds.iter().cloned());
+        let edge = |a: usize, b: usize| Edge { between: [a, b], mid: [0.0; 3], long: 1.0 };
+        let edges = [edge(0, 1), edge(0, 5), edge(3, 4), edge(1, 2), edge(2, 3)];
+        assert_eq!(round_groups(&rounds, &faces, &edges), [vec![0, 1, 2, 3], vec![4]]);
+        // The names of an edge are those of its two faces.
+        let reply = json!({"edges": [
+            {"name": "F1:+z|F3:blend(F1:+z|F2:0)", "mid": [1, 2, 3], "length": 4}, {"name": "F1:+z|F9:gone", "mid": [0, 0, 0], "length": 1}
+        ]});
+        let read = edges_in(&reply, &faces);
+        assert_eq!((read.len(), read[0].between, read[0].mid, read[0].long), (1, [0, 1], [1.0, 2.0, 3.0], 4.0));
+    }
+
+    #[test]
+    fn a_round_that_is_not_back_is_found_under_both_its_names() {
+        let old = foot_round("F3:blend(F1:+z|F1:-x)", [1.0; 3]);
+        let new = with_parent(&old, "F1:+z", "F7:end").unwrap();
+        assert_eq!(parents(&new.name), Some(["F7:end".into(), "F1:-x".into()]));
+        assert!(with_parent(&old, "F1:-y", "F7:end").is_none());
+        let body = |edge: &str| json!({"edges": [{"name": edge, "mid": [0, 0, 0]}]});
+        assert!(lost_rounds(&body("F7:end@F8|F1:-x"), &[old.clone(), new.clone()]).is_empty());
+        assert_eq!(lost_rounds(&body("F1:-y|F1:-x"), &[old, new]).first(), Some(&[1.0; 3]));
+        assert_eq!(reduced_to("the radius is reduced to 2.5 mm, the largest that fits"), Some(2.5));
+        assert_eq!(reduced_to("something else"), None);
+    }
+
+    /// A block of 60 x 40 x 20 with its upright corners as given, and the way metal goes on its top.
+    fn on_top(corner: impl Fn(&str) -> Face, extra: f64, lean: f64) -> (Add, Option<Doubt>) {
+        let (a, b) = ([0.0; 3], [60.0, 40.0, 20.0]);
+        let (c, s) = (f64::cos(lean), f64::sin(lean));
+        let faces = [
+            plane("top", [0.0, 0.0, 1.0], [30.0, 20.0, 20.0]),
+            plane("front", [0.0, -c, s], [30.0, 0.0, 20.0]),
+            plane("right", [c, 0.0, s], [60.0, 20.0, 20.0]),
+            corner("corner"),
+        ];
+        let edge = |i: usize, j: usize, mid: V3, long: f64| Edge { between: [i, j], mid, long };
+        // At 45 degrees round the corner, and where it runs into the front.
+        let at = [55.0 + 5.0 * 0.5f64.sqrt(), 5.0 - 5.0 * 0.5f64.sqrt(), 20.0];
+        let edges = [edge(0, 1, [27.5, 0.0, 20.0], 55.0), edge(0, 2, [60.0, 22.5, 20.0], 35.0), edge(0, 3, at, 7.85), edge(1, 3, [55.0, 0.0, 10.0], 20.0), edge(2, 3, [60.0, 5.0, 10.0], 20.0)];
+        ways_to_add(&faces, &edges, &cuboid(a, b), &[0], extra)[0]
+    }
+
+    #[test]
+    fn metal_is_drawn_straight_out_between_round_corners() {
+        let upright = |name: &str| Face { name: name.into(), point: [58.5, 1.5, 10.0], shape: Shape::Cylinder { at: [55.0, 5.0, 0.0], axis: [0.0, 0.0, 1.0], r: 5.0 } };
+        assert_eq!(on_top(upright, 3.2, 0.0), (Add::Straight, None));
+        // Sharp corners just move.
+        let sharp = |name: &str| plane(name, [0.5f64.sqrt(), -0.5f64.sqrt(), 0.0], [57.0, 3.0, 10.0]);
+        assert_eq!(on_top(sharp, 3.2, 0.0), (Add::Moved, None));
+        // Between slanted faces the shortest edge may close.
+        assert!(on_top(sharp, 3.2, 0.3).1.is_none() && on_top(sharp, 6.4, 0.6).1.is_some());
+        // Slanted, with round corners: tried, and explained when it fails.
+        assert!(matches!(on_top(upright, 3.2, 0.01), (Add::Moved, Some(_))));
+    }
+
+    #[test]
+    fn metal_has_room_or_the_message_says_how_much() {
+        // A slot 10 mm wide in a block: walls at x = 20 and 30.
+        let mesh = Mesh::merged(&[cuboid([0.0; 3], [20.0, 40.0, 20.0]), cuboid([30.0, 0.0, 0.0], [50.0, 40.0, 20.0])]);
+        let faces = [plane("a", [1.0, 0.0, 0.0], [20.0, 20.0, 10.0]), plane("b", [-1.0, 0.0, 0.0], [30.0, 20.0, 10.0]), plane("out", [-1.0, 0.0, 0.0], [0.0, 20.0, 10.0])];
+        let patch = |p: V3| picked_face(&mesh, &faces, p).unwrap();
+        let (a, b, out) = (patch([20.0, 5.0, 5.0]), patch([30.0, 5.0, 5.0]), patch([0.0, 5.0, 5.0]));
+        assert_eq!([a.0, b.0, out.0], [0, 1, 2]);
+        assert!((room_in_front(&mesh, &[a.1.clone()]).unwrap().0 - 10.0).abs() < 1e-3);
+        assert!((room_in_front(&mesh, &[a.1, b.1]).unwrap().0 - 5.0).abs() < 1e-3);
+        assert!(room_in_front(&mesh, &[out.1]).is_none());
+    }
+
+    #[test]
+    fn a_step_beside_a_picked_face_is_measured_unless_it_is_picked_too() {
+        // A plate 10 high with a block 2 higher on it.
+        let mesh = Mesh::merged(&[cuboid([0.0; 3], [50.0, 50.0, 10.0]), cuboid([20.0, 20.0, 10.0], [30.0, 30.0, 12.0])]);
+        let faces = [plane("top", [0.0, 0.0, 1.0], [5.0, 5.0, 10.0]), plane("step", [-1.0, 0.0, 0.0], [20.0, 25.0, 11.0]), plane("side", [-1.0, 0.0, 0.0], [0.0, 25.0, 5.0])];
+        let edges = [Edge { between: [0, 1], mid: [20.0, 25.0, 10.0], long: 10.0 }, Edge { between: [2, 0], mid: [0.0, 25.0, 10.0], long: 50.0 }];
+        assert_eq!(lowest_step(&faces, &edges, &mesh, 0, &[0]), Some((2.0, [20.0, 25.0, 10.0])));
+        assert_eq!(lowest_step(&faces, &edges, &mesh, 0, &[0, 1]), None);
+        let moved = [plane("top", [0.0, 0.0, 1.0], [7.0, 7.0, 11.5])];
+        assert!(there_now(&moved, &faces[0], 1.5) && !there_now(&moved, &faces[0], 3.2));
+    }
+
+    #[test]
+    fn a_pattern_machined_at_its_split_goes_back_to_it() {
+        let part = Bounds { min: [0.0; 3], max: [60.0, 60.0, 40.0] };
+        assert_eq!(end_moved(part, [-3.2, 40.4], 0.0), Some(3.2));
+        assert_eq!(end_moved(part, [0.0, 43.5], 40.0), Some(-3.5));
+        // Metal on the other end only, and a split between the ends.
+        assert_eq!([end_moved(part, [0.0, 43.5], 0.0), end_moved(part, [-3.2, 43.5], 20.0)], [None; 2]);
+    }
+
+    /// 5/16 in was written as 7.938, above the part's top, and Sand frames refused it.
+    #[test]
+    fn a_height_to_type_is_not_above_the_true_one() {
+        assert_eq!([to_type(7.9375), to_type(0.396875), to_type(82.55), to_type(0.0)], [7.9375, 0.396875, 82.55, 0.0]);
+        assert_eq!([to_type(200.0 / 3.0), to_type(82.549999999999)], [66.666666, 82.55]);
+    }
+
+    /// 270 mm, 10 % larger, with the least sand the dialog takes.
+    #[test]
+    fn too_tall_says_what_the_height_is_made_of() {
+        let post = |part: f64| TooTall { name: "cope", part, asked: 10.0, set: 10.0 + part / 10.0 };
+        let says = post(270.0).say(true, false);
+        for part in ["307 mm", "270 mm of the part", "the 10 mm of sand you asked for", "27 mm that the pattern is larger than the part for the shrinkage", "Less sand alone is not enough"] {
+            assert!(says.contains(part), "{part}: {says}");
+        }
+        // Where less sand is enough, it says how much.
+        let says = TooTall { name: "drag", part: 200.0, asked: 100.0, set: 104.0 }.say(true, true);
+        assert!(says.contains("Ask for at most 81.7 mm of sand") && says.contains("for the shrinkage and the extra metal"), "{says}");
     }
 }

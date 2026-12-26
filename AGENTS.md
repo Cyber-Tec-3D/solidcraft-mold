@@ -108,8 +108,8 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/sandpattern.rs`: the sand pattern, one entry: the walls and their draft, what locks in the sand, the
   dowels' places and the job sheet are pure and unit tested; `make` takes the frames' sizes from
   `flask::layout` and the core's seat from `sandcore`. `tools/sand_pattern_check.py` measures the finished
-  bodies of 35 patterns (dowel walls, sand on all six sides, draft), with the real frames and core: run it when
-  you change any of the three.
+  bodies of 42 patterns (dowel walls, sand on all six sides, draft), with the real frames and core: run it when
+  you change any of the three. Steps that SolidCraft may refuse go through `host::attempt`.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
@@ -129,7 +129,9 @@ calls pass 256; the stepped outlines pick their slabs to leave room for the most
 `host::limit_calls` ends a run that turns out not to fit with the plugin's own message. A case that pins
 `host_calls` needs a row in the unit test that holds every pinned count between the two.
 A failed command ends the run: don't call one to see if it works, and choose anything that can be refused (a mesh's
-fineness) up front.
+fineness: `host::look_before_meshing`) up front. A modelling step is the exception: `host::attempt` adds it with
+`timeline.add`, which gives its error back in the reply, and takes it out again. Decide by that error, and say it
+in the plugin's own words.
 
 ## Set up
 

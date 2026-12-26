@@ -1,0 +1,24 @@
+{
+  "entry": "sand-pattern",
+  "design": "plate-low-boss.sc",
+  "params": {
+    "parting": "height",
+    "parting_height": 0,
+    "finish_faces": [
+      {
+        "type": "face",
+        "body": "Low boss plate",
+        "point": [
+          10,
+          40,
+          10
+        ]
+      }
+    ],
+    "allowance": 3.2
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "the part is only 2 mm higher: so much extra metal would run over it. Way out: type at most 1.9 mm"
+  }
+}
