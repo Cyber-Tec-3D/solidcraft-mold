@@ -1,7 +1,10 @@
 # MoldCraft
 
-A SolidCraft plugin that makes molds around a part. Pick the part and one of the tools on the
-**Mold** ribbon tab:
+A SolidCraft plugin that makes molds around a part. Pick the part and one of the tools. On the
+Model tab they sit behind two buttons, **Plastic & resin molds** (injection, mold base, blow,
+vacuum forming, then the poured resin and silicone molds) and **Metal casting** (sand pattern,
+sand core and sand frames), beside **Check the part first**; the Plugins tab and the Plugins menu
+list them too.
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
 - **Injection mold**: an injection mold's core and cavity inserts, with a parting surface that

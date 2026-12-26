@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "description": "Molds round a part: injection inserts, casting, blow, rotocasting shell and support shell, silicone box/mold, modular box, sand frames, core and pattern, pour/vents.",
   "min_host_version": "0.68.0",
   "updates": {
@@ -5012,6 +5012,36 @@
             "name": "Mold",
             "label": "Mold Base"
           }
+        ]
+      }
+    ],
+    "ribbon_groups": [
+      {
+        "label": "Plastic & resin molds",
+        "icon": "assets/icons/injection-mold.svg",
+        "entries": [
+          "injection-mold",
+          "mold-base",
+          "blow-mold",
+          "vacuum-form",
+          "-",
+          "casting-mold",
+          "silicone-mold",
+          "silicone-box",
+          "modular-box",
+          "mold-ports",
+          "support-shell",
+          "shell-mold",
+          "color-amounts"
+        ]
+      },
+      {
+        "label": "Metal casting",
+        "icon": "assets/icons/sand-frames.svg",
+        "entries": [
+          "sand-pattern",
+          "sand-core",
+          "sand-frames"
         ]
       }
     ],

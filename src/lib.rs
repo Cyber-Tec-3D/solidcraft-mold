@@ -177,6 +177,24 @@ mod tests {
         }
     }
 
+    /// The Model tab's two buttons (`ribbon_groups`) hold every tool once, but for the check, which has
+    /// its own button because it is for both. The sand tools stand in the order they are used in.
+    #[test]
+    fn every_tool_is_in_one_ribbon_group() {
+        let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let runtime = &manifest["runtime"];
+        let names = |list: &Value| -> Vec<String> { list.as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect() };
+        let groups = runtime["ribbon_groups"].as_array().unwrap();
+        let mut grouped: Vec<String> = groups.iter().flat_map(|g| names(&g["entries"])).filter(|n| n != "-").collect();
+        let entries = runtime["entries"].as_array().unwrap();
+        let mut tools: Vec<String> = entries.iter().map(|e| e["name"].as_str().unwrap().to_string()).filter(|n| n != "check-part").collect();
+        grouped.sort();
+        tools.sort();
+        assert_eq!(grouped, tools);
+        let metal = groups.iter().find(|g| g["label"] == "Metal casting").unwrap();
+        assert_eq!(names(&metal["entries"]), ["sand-pattern", "sand-core", "sand-frames"]);
+    }
+
     #[test]
     fn the_manifest_summary_and_entry_help_stay_in_their_places() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
