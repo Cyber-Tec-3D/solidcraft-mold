@@ -3246,6 +3246,12 @@
               "minimum": 0.1,
               "x-solidcraft-section": "Checks"
             },
+            "webbing_breakers": {
+              "type": "boolean",
+              "title": "Webbing breakers",
+              "description": "A male plug only: a tapered post in each place the sheet would web, so it is drawn down onto it instead of folding. The formed part gets a dimple there.",
+              "default": false
+            },
             "bed_length": {
               "type": "number",
               "title": "Bed length",

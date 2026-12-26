@@ -652,6 +652,12 @@ the sheet comes from (+Z by default).
   over (undercuts: down-facing on a plug, up-facing in a cavity), with where the largest is.
 - **Webbing**: where the sheet must reach down into a gap deeper than the webbing ratio times its
   width, it may fold into webs; the reply lists the places.
+- **Webbing breakers** (a male plug only, off by default): a tapered post in each webbing place,
+  centred across the gap on its floor, 0.6 of the valley's depth tall, as wide at its foot as half
+  the gap or as the level floor allows (2 mm at least), tapering to 0.4 of that. The sheet is drawn
+  down onto it instead of folding across the gap; the formed part gets a matching dimple there. A
+  vent under a post is left out. A gap with no level floor wide enough is said so in the notes; a
+  female mold is refused (help the sheet into its corners with a plug assist instead).
 - **Bed**: give your former's forming area and most depth, and a mold that doesn't fit is refused
   with both sizes.
 

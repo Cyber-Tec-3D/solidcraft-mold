@@ -55,6 +55,8 @@ pub struct Options {
     pub vents: Option<(f64, f64)>,
     pub min_draft: f64,
     pub web_ratio: f64,
+    /// A webbing breaker (a tapered post) in each webbing place found, on a male plug.
+    pub breakers: bool,
     /// The vacuum former's bed: length, width and most depth; 0 for not checked.
     pub bed: [f64; 3],
     pub hide_part: bool,
@@ -83,6 +85,7 @@ impl Options {
             vents: if flag(p, "vents", true) { Some((positive(p, "vent_diameter", 1.0)?, positive(p, "vent_spacing", 15.0)?)) } else { None },
             min_draft: num(p, "min_draft", 3.0).clamp(0.0, 45.0),
             web_ratio: positive(p, "web_ratio", 1.0)?,
+            breakers: flag(p, "webbing_breakers", false),
             bed: [num(p, "bed_length", 0.0).max(0.0), num(p, "bed_width", 0.0).max(0.0), num(p, "bed_depth", 0.0).max(0.0)],
             hide_part: flag(p, "hide_part", true),
         };
@@ -340,6 +343,84 @@ pub fn fits_bed(size: [f64; 3], bed: [f64; 3]) -> Result<(), String> {
     Ok(())
 }
 
+/// A webbing breaker: a tapered post standing on the valley floor where the sheet would web, so
+/// the sheet is drawn down onto it instead of folding across the gap. The formed part gets a
+/// matching dimple there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Breaker {
+    /// The webbing place it is for.
+    pub from: (f64, f64),
+    pub u: f64,
+    pub v: f64,
+    /// The floor it stands on, and how tall it is above it.
+    pub floor: f64,
+    pub height: f64,
+    pub base_d: f64,
+    pub top_d: f64,
+}
+
+/// The narrowest post worth making.
+pub const THINNEST_BREAKER: f64 = 2.0;
+
+/// A breaker for each webbing place: 0.6 of the valley's depth tall, as wide at its foot as half
+/// the gap or as the level floor round it allows (narrowed a cell at a time), tapering to 0.4 of
+/// that. The places with no level floor wide enough are returned apart.
+pub fn breakers(m: &Map, webs: &[Web]) -> (Vec<Breaker>, Vec<Web>) {
+    let (mut made, mut none) = (Vec::new(), Vec::new());
+    for w in webs {
+        let orig = *w;
+        let i = (((w.u - m.min[0]) / m.cell).floor().max(0.0) as usize).min(m.n[0] - 1);
+        let j = (((w.v - m.min[1]) / m.cell).floor().max(0.0) as usize).min(m.n[1] - 1);
+        let floor = m.at(i, j);
+        // The middle of the floor across the gap: its narrower way, u or v, from the place found
+        // (the valley's first low cell).
+        let on = |a: isize, b: isize| a >= 0 && b >= 0 && a < m.n[0] as isize && b < m.n[1] as isize && m.at(a as usize, b as usize) <= floor + 0.3;
+        let span = |du: isize, dv: isize| {
+            let (mut lo, mut hi) = (0isize, 0isize);
+            while on(i as isize + du * (lo - 1), j as isize + dv * (lo - 1)) {
+                lo -= 1;
+            }
+            while on(i as isize + du * (hi + 1), j as isize + dv * (hi + 1)) {
+                hi += 1;
+            }
+            (lo, hi)
+        };
+        let (su, sv) = (span(1, 0), span(0, 1));
+        let (ci, cj) = if su.1 - su.0 <= sv.1 - sv.0 {
+            (i as f64 + (su.0 + su.1) as f64 / 2.0, j as f64)
+        } else {
+            (i as f64, j as f64 + (sv.0 + sv.1) as f64 / 2.0)
+        };
+        let w = &Web { u: m.min[0] + (ci + 0.5) * m.cell, v: m.min[1] + (cj + 0.5) * m.cell, ..*w };
+        let (i, j) = (ci.round() as usize, cj.round() as usize);
+        // Every cell under the foot is on the floor (within 0.3 mm).
+        let fits = |d: f64| {
+            let reach = (d / 2.0 / m.cell).ceil() as isize + 1;
+            (-reach..=reach).all(|di| {
+                (-reach..=reach).all(|dj| {
+                    let (a, b) = (i as isize + di, j as isize + dj);
+                    if a < 0 || b < 0 || a >= m.n[0] as isize || b >= m.n[1] as isize {
+                        return false;
+                    }
+                    let (cu, cv) = m.place(a as usize, b as usize);
+                    let near = ((cu - w.u).abs() - m.cell / 2.0).max(0.0).hypot(((cv - w.v).abs() - m.cell / 2.0).max(0.0));
+                    near > d / 2.0 || m.at(a as usize, b as usize) <= floor + 0.3
+                })
+            })
+        };
+        let mut d = w.gap / 2.0;
+        while d >= THINNEST_BREAKER && !fits(d) {
+            d -= m.cell;
+        }
+        if d < THINNEST_BREAKER {
+            none.push(orig);
+            continue;
+        }
+        made.push(Breaker { from: (orig.u, orig.v), u: w.u, v: w.v, floor, height: 0.6 * w.depth, base_d: d, top_d: (0.4 * d).max(1.0) });
+    }
+    (made, none)
+}
+
 /// A female mold cut round a part with faces that look up below its rim (a pocket in its top, a
 /// step) leaves pieces of the block standing loose in the cavity: refused, with where, unless
 /// they are specks (removed).
@@ -422,6 +503,15 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         None => Vec::new(),
     };
     let webs = webbing(&map, o.web_ratio, 25.0, 3);
+    if o.breakers && o.kind == Kind::Female {
+        return Err(invalid("webbing_breakers", "webbing breakers stand on a male plug: on a female mold, help the sheet into deep corners with a plug assist instead, or turn them off"));
+    }
+    let (posts, no_room) = if o.breakers { breakers(&map, &webs) } else { (Vec::new(), Vec::new()) };
+    // A vent under a post would be shut by it.
+    let vents: Vec<(f64, f64, f64)> = vents
+        .into_iter()
+        .filter(|&(u, v, _)| posts.iter().all(|k| (u - k.u).hypot(v - k.v) > k.base_d / 2.0 + o.vents.map_or(0.0, |x| x.0)))
+        .collect();
     let dr = draft(&local, o.min_draft, o.kind, lb.min[2], lb.max[2]);
 
     step(0.4, "Making the mold")?;
@@ -435,6 +525,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     run("solid.combine", json!({"target": mold, "tools": [shape], "operation": operation}))?;
     if o.kind == Kind::Female {
         loose(&mold)?;
+    }
+    for k in &posts {
+        // Its foot 0.3 mm into the floor, so it joins the plug.
+        run("solid.cone", json!({
+            "radius": k.base_d / 2.0, "top_radius": k.top_d / 2.0, "height": k.height + 0.3, "base": f.world(k.u, k.v, k.floor - 0.3),
+            "axis": f.axis_name(), "operation": "join", "targets": [mold]
+        }))?;
     }
 
     step(0.7, "Drilling the vents")?;
@@ -476,11 +573,22 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         ));
     }
     for web in &webs {
+        if o.breakers && posts.iter().any(|k| k.from == (web.u, web.v)) {
+            continue;
+        }
+        let tail = if o.breakers && no_room.contains(web) { "there is no level floor there wide enough for a breaker: widen the gap, or make it shallower" } else { "widen the gap, make it shallower, or add a webbing breaker" };
         notes.push(format!(
-            "near {} the sheet must reach {} mm down into a gap about {} mm wide: it may fold into webs there; widen the gap, make it shallower, or add a webbing breaker",
+            "near {} the sheet must reach {} mm down into a gap about {} mm wide: it may fold into webs there; {tail}",
             w([web.u, web.v, level]),
             plan::round(web.depth),
             plan::round(web.gap)
+        ));
+    }
+    if !posts.is_empty() {
+        notes.push(format!(
+            "{} webbing breaker{} (a tapered post where the sheet would web): the formed part gets a matching dimple there; cut it off, or keep it if it does no harm",
+            posts.len(),
+            if posts.len() == 1 { "" } else { "s" }
         ));
     }
     if let Some((d, _)) = o.vents {
@@ -519,6 +627,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             "undercut_at": fmt(dr.under_at),
         },
         "webbing": webs.iter().map(|x| json!({"at": f.world(x.u, x.v, level).map(plan::round), "depth_mm": plan::round(x.depth), "gap_mm": plan::round(x.gap)})).collect::<Vec<_>>(),
+        "breakers": posts.iter().map(|k| json!({
+            "at": f.world(k.u, k.v, k.floor).map(plan::round), "height_mm": plan::round(k.height),
+            "diameter_mm": [plan::round(k.base_d), plan::round(k.top_d)]
+        })).collect::<Vec<_>>(),
         "bed": if o.bed.iter().any(|&x| x > 0.0) { json!({"fits": true, "bed_mm": o.bed.map(plan::round)}) } else { Value::Null },
         "shrink_percent": o.shrink,
         "notes": notes,
@@ -599,6 +711,37 @@ mod tests {
         let far = two(40.0);
         let b = Bounds { min: [0.0, 0.0, -10.0], max: [100.0, 60.0, 20.0] };
         assert!(webbing(&surface(&far, &b, 1.0, Kind::Male, 0.0), 1.0, 10.0, 5).is_empty());
+    }
+
+    #[test]
+    fn a_breaker_stands_in_the_gap_on_its_floor() {
+        // Two towers 20 high, 10 mm apart.
+        let two = |u: f64, v: f64| {
+            if (0.0..60.0).contains(&v) && ((10.0..20.0).contains(&u) || (30.0..40.0).contains(&u)) { vec![(0.0, 20.0)] } else { Vec::new() }
+        };
+        let b = Bounds { min: [0.0, -10.0, -10.0], max: [60.0, 70.0, 20.0] };
+        let m = surface(&two, &b, 1.0, Kind::Male, 0.0);
+        let webs = webbing(&m, 1.0, 10.0, 3);
+        assert!(!webs.is_empty());
+        let (made, none) = breakers(&m, &webs);
+        assert!(none.is_empty(), "{webs:?} {none:?}");
+        for k in &made {
+            assert!(k.u > 20.0 && k.u < 30.0, "{k:?}");
+            assert_eq!(k.floor, 0.0);
+            assert!((k.height - 12.0).abs() < 1e-9);
+            // Half the gap at most, and its foot clear of both towers.
+            assert!(k.base_d <= 5.5 + 1e-9 && k.base_d >= THINNEST_BREAKER);
+            assert!(k.u - k.base_d / 2.0 >= 20.0 && k.u + k.base_d / 2.0 <= 30.0);
+            assert!((k.top_d - (0.4 * k.base_d).max(1.0)).abs() < 1e-9);
+        }
+        // A gap too narrow for a post: none.
+        let tight = |u: f64, v: f64| {
+            if (0.0..60.0).contains(&v) && ((10.0..20.0).contains(&u) || (22.0..32.0).contains(&u)) { vec![(0.0, 20.0)] } else { Vec::new() }
+        };
+        let m = surface(&tight, &b, 1.0, Kind::Male, 0.0);
+        let webs = webbing(&m, 1.0, 10.0, 3);
+        let (made, none) = breakers(&m, &webs);
+        assert!(made.is_empty() && !none.is_empty());
     }
 
     #[test]
