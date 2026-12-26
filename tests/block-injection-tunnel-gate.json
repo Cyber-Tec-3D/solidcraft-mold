@@ -1,0 +1,28 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "gate": "tunnel"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "feed": {
+          "gate": "tunnel",
+          "tunnel": {
+            "tip_diameter_mm": 1.2,
+            "angle_deg": 45,
+            "depth_mm": 3,
+            "length_mm": 4.543
+          }
+        },
+        "shot": {
+          "feed_cm3": 0.56
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

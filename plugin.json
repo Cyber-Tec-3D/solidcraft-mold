@@ -739,12 +739,20 @@
             "gate": {
               "type": "string",
               "title": "Gate",
-              "description": "Edge: a sprue down beside the part, a runner along the parting surface and a thin gate into the part's side (-u). Direct: the sprue straight down into the part's top.",
+              "description": "Edge: a sprue down beside the part, a runner along the parting surface and a thin gate into the part's side (-u). Fan: the same, the gate spreading wide and thin along the side, for flat or wide parts. Tunnel: a cone from the runner down through the core to the part's side under the parting, sheared off as the part is ejected. Direct: the sprue straight down into the part's top.",
               "default": "edge",
               "oneOf": [
                 {
                   "const": "edge",
                   "title": "Edge gate, with a runner"
+                },
+                {
+                  "const": "fan",
+                  "title": "Fan gate, with a runner"
+                },
+                {
+                  "const": "tunnel",
+                  "title": "Tunnel gate under the parting, with a runner"
                 },
                 {
                   "const": "direct",
@@ -790,7 +798,7 @@
               ],
               "x-solidcraft-visible-when": {
                 "field": "gate",
-                "eq": "edge"
+                "in": ["edge", "fan", "tunnel"]
               }
             },
             "sprue_diameter": {
@@ -809,7 +817,7 @@
               "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "gate",
-                "eq": "edge"
+                "in": ["edge", "fan", "tunnel"]
               }
             },
             "runner_length": {
@@ -820,7 +828,7 @@
               "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "gate",
-                "eq": "edge"
+                "in": ["edge", "fan", "tunnel"]
               }
             },
             "gate_width": {
@@ -831,7 +839,7 @@
               "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "gate",
-                "eq": "edge"
+                "in": ["edge"]
               }
             },
             "gate_thickness": {
@@ -843,7 +851,56 @@
               "unit": "mm",
               "x-solidcraft-visible-when": {
                 "field": "gate",
-                "eq": "edge"
+                "in": ["edge", "fan"]
+              }
+            },
+            "fan_width": {
+              "type": "number",
+              "title": "Fan gate width",
+              "description": "Along the part's side; it tapers to the runner over about the same length.",
+              "default": 12,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "gate",
+                "eq": "fan"
+              }
+            },
+            "tunnel_tip": {
+              "type": "number",
+              "title": "Tunnel gate tip",
+              "description": "The diameter where it meets the part.",
+              "default": 1.2,
+              "minimum": 0.3,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "gate",
+                "eq": "tunnel"
+              }
+            },
+            "tunnel_angle": {
+              "type": "number",
+              "title": "Tunnel gate angle",
+              "description": "From the opening direction, 20° to 60°.",
+              "default": 45,
+              "minimum": 20,
+              "maximum": 60,
+              "unit": "deg",
+              "x-solidcraft-visible-when": {
+                "field": "gate",
+                "eq": "tunnel"
+              }
+            },
+            "tunnel_depth": {
+              "type": "number",
+              "title": "Tunnel gate depth",
+              "description": "How far under the parting it meets the part's side.",
+              "default": 3,
+              "minimum": 0.5,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "gate",
+                "eq": "tunnel"
               }
             },
             "ejectors": {

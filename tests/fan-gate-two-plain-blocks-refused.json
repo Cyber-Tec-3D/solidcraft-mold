@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "gate": "fan",
+    "two_blocks": true
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "two plain blocks can't have a direct, fan or tunnel gate"
+  }
+}

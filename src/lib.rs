@@ -37,6 +37,7 @@ mod color;
 mod conformal;
 mod core_block;
 mod features;
+mod gates;
 mod flask;
 mod host;
 mod holder;

@@ -30,6 +30,7 @@ use crate::check::{self, Asked, Check, Kind, Own, Undercuts};
 use crate::look;
 use crate::craft::plugin::types::PluginError;
 use crate::features;
+use crate::gates;
 use crate::core_block;
 use crate::holder;
 use crate::insert;
@@ -106,6 +107,19 @@ const EJECTOR_COLOUR: &str = "#6c7a89";
 pub enum Gate {
     Edge,
     Direct,
+    /// A fan gate this wide at the part.
+    Fan(f64),
+    /// A tunnel gate: its tip's diameter, its angle from the opening direction (degrees), and how
+    /// far under the parting it meets the part.
+    Tunnel { tip: f64, angle: f64, depth: f64 },
+}
+
+/// What one gate is cut as.
+enum GateCut {
+    /// A slot from (u0, v0) to (u1, v1), as thick as the gate.
+    Block(f64, f64, f64, f64),
+    Fan(gates::Fan),
+    Tunnel(gates::Tunnel),
 }
 
 /// A press frame: the inserts' size across, and the press's seats on the cavity insert's top.
@@ -193,7 +207,7 @@ fn plain(p: &Value, mut o: Options) -> Result<Options, PluginError> {
         ("core_block", o.core_block.is_some(), "a changeable core"),
         ("cooling_kind", o.conformal.is_some(), "conformal cooling (they are sawn and drilled, not printed)"),
         ("cavities", o.cavities > 1, "more than one cavity"),
-        ("gate", o.gate == Gate::Direct, "a direct gate"),
+        ("gate", o.gate != Gate::Edge, "a direct, fan or tunnel gate (their feed is in the parting, with an edge gate)"),
     ] {
         if asked {
             return Err(invalid(field, format!("two plain blocks can't have {what}: change that, or turn off Two plain blocks")));
@@ -222,7 +236,15 @@ impl Options {
         let gate = match p.get("gate").and_then(Value::as_str).unwrap_or("edge") {
             "edge" => Gate::Edge,
             "direct" => Gate::Direct,
-            other => return Err(invalid("gate", format!("`{other}` is not edge or direct"))),
+            "fan" => Gate::Fan(positive(p, "fan_width", 12.0)?),
+            "tunnel" => {
+                let angle = num(p, "tunnel_angle", 45.0);
+                if !(20.0..=60.0).contains(&angle) {
+                    return Err(invalid("tunnel_angle", "between 20° and 60° from the opening direction"));
+                }
+                Gate::Tunnel { tip: positive(p, "tunnel_tip", 1.2)?, angle, depth: positive(p, "tunnel_depth", 3.0)? }
+            }
+            other => return Err(invalid("gate", format!("`{other}` is not edge, fan, tunnel or direct"))),
         };
         let ejectors = p.get("ejectors").and_then(Value::as_u64).unwrap_or(4);
         if ejectors > 12 {
@@ -755,7 +777,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Some(b) if b.screw > 0.0 => 16 + 2 * o.bolts.map_or(0, |_| 4),
         _ => 0,
     };
-    let mut base_calls = 90 + if o.conformal.is_some() { CONFORMAL_CALLS } else { 0 } + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 }
+    let mut base_calls = 90 + if o.conformal.is_some() { CONFORMAL_CALLS } else { 0 } + if matches!(o.gate, Gate::Fan(_)) { 3 * n } else { 0 } + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 }
         + o.core_block.as_ref().map_or(0, |(_, _, v)| core_block::CALLS + v.len() * (core_block::CALLS_PER_VARIANT + per_cavity_pins));
     let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
     let least = if n > 1 { 16 } else { 20 };
@@ -1893,7 +1915,7 @@ struct FeedPlan {
     radii: (f64, f64),
     /// Runners (round, at `height`), and gates: (u, v) box corners, from the part's edge out.
     runners: Vec<Run>,
-    gates: Vec<(f64, f64, f64, f64)>,
+    gates: Vec<GateCut>,
     flow: Vec<f64>,
     /// The direct sprue's start (w) instead of runners and gates.
     direct: Option<f64>,
@@ -1921,7 +1943,11 @@ fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_b
         return Ok(FeedPlan { sprue: at, height: start, radii: (r_top, r_bottom), runners: Vec::new(), gates: Vec::new(), flow: vec![0.0], direct: Some(start), reach: none(at) });
     }
     let r_bottom = (r_top + rise * taper).max(o.runner / 2.0 + 0.5);
-    let gw = o.gate_width / 2.0;
+    let gw = match o.gate {
+        Gate::Fan(width) => width / 2.0,
+        Gate::Tunnel { .. } => o.runner / 2.0,
+        _ => o.gate_width / 2.0,
+    };
     if lay.count() == 1 {
         // Out from the gate side at the part's middle, from where the parting height meets it.
         let way = o.gate_side;
@@ -1931,11 +1957,9 @@ fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_b
         let edge = side_edge(local, a, across, h, sg > 0.0).ok_or_else(|| {
             PluginError::Unsupported("the parting surface does not meet the part's middle on its gate side, so an edge gate there would feed nothing: use a direct gate, another gate side, or another parting".into())
         })?;
-        let outer = edge + sg * LAND;
+        let (cut, outer) = gate_cut(o, local, &Slot::home(), a, sg, edge, across, h, gw)?;
         let sprue_along = outer + sg * o.runner_length;
         let sprue = at(sprue_along, across);
-        let (g0, g1) = (outer.min(edge - sg * 0.5), outer.max(edge - sg * 0.5));
-        let (gate_lo, gate_hi) = (at(g0, across - gw), at(g1, across + gw));
         let w = r_bottom.max(gw);
         let (r0, r1) = (sprue_along.min(edge) - if sg < 0.0 { r_bottom } else { 0.0 }, sprue_along.max(edge) + if sg > 0.0 { r_bottom } else { 0.0 });
         let (lo, hi) = (at(r0, across - w), at(r1, across + w));
@@ -1945,7 +1969,7 @@ fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_b
             height: h,
             radii: (r_top, r_bottom),
             runners: vec![Run { from: sprue, to: at(outer - sg * 0.5, across) }],
-            gates: vec![(gate_lo.0, gate_lo.1, gate_hi.0, gate_hi.1)],
+            gates: vec![cut],
             flow: vec![o.runner_length],
             direct: None,
             reach,
@@ -1954,6 +1978,7 @@ fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_b
     // Several: each gated on its -v side in the mold, at its middle across, where its own
     // parting height (the level, less how far it was raised) meets its side.
     let mut gates_outer: Vec<(f64, f64)> = Vec::with_capacity(slots.len());
+    let mut cuts: Vec<GateCut> = Vec::with_capacity(slots.len());
     let mut low: Vec<f64> = Vec::with_capacity(slots.len());
     for (s, cb) in slots.iter().zip(cavity_bounds) {
         let p = &parts[s.part];
@@ -1968,13 +1993,17 @@ fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_b
         {
             return Err(PluginError::Unsupported("a part's gate side is too far in for its gate to reach from the pocket round it".into()));
         }
-        gates_outer.push((gu, gv - LAND));
+        // The same gate worked out in the mold, from the -v side; a tunnel's wall under the
+        // parting is found on the part and brought across.
+        let (cut, outer) = gate_cut(o, &p.local, s, 1, -1.0, gv, gu, h, gw)?;
+        cuts.push(cut);
+        gates_outer.push((gu, outer));
         low.push(cb.min[1]);
     }
     let fd = layout::feed(lay, &gates_outer, &low, POCKET, o.runner);
     let mut runners = fd.runners.clone();
     runners.extend(fd.branches.iter().map(|b| Run { from: b.from, to: (b.to.0, b.to.1 + 0.5) }));
-    let gates: Vec<(f64, f64, f64, f64)> = gates_outer.iter().map(|&(u, v)| (u - gw, v, u + gw, v + LAND + 0.5)).collect();
+    let gates = cuts;
     let mut reach = none(fd.sprue);
     for r in &runners {
         for p in [r.from, r.to] {
@@ -1983,6 +2012,55 @@ fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_b
     }
     reach = union(&reach, &Bounds { min: [fd.sprue.0 - r_bottom, fd.sprue.1 - r_bottom, h], max: [fd.sprue.0 + r_bottom, fd.sprue.1 + r_bottom, h] });
     Ok(FeedPlan { sprue: fd.sprue, height: h, radii: (r_top, r_bottom), runners, gates, flow: fd.flow, direct: None, reach })
+}
+
+/// One cavity's gate, worked out in the mold along `axis` and `sign` (the way out of the part to
+/// the runner) from the part's side at `edge` where the parting `h` meets it: what to cut, and
+/// where the runner meets it (along the way).
+#[allow(clippy::too_many_arguments)]
+fn gate_cut(o: &Options, local: &Mesh, slot: &Slot, axis: usize, sign: f64, edge: f64, across: f64, h: f64, gw: f64) -> Result<(GateCut, f64), PluginError> {
+    let at = |along: f64, across: f64| gates::uv(axis, along, across);
+    match o.gate {
+        Gate::Fan(width) => {
+            let fan = gates::fan(axis, sign, edge, across, width, o.runner, LAND);
+            let outer = fan.outer;
+            Ok((GateCut::Fan(fan), outer))
+        }
+        Gate::Tunnel { tip, angle, depth } => {
+            // The part's side `depth` under the parting, on the part as it lies (the slot turns it).
+            let (mu, mv) = at(edge, across);
+            let (pu, pv) = slot.to_part(mu, mv);
+            let way = slot.way_to_part(Way { axis, sign });
+            let p_across = if way.axis == 0 { pv } else { pu };
+            let wall_part = side_edge(local, way.axis, p_across, h - slot.dw - depth, way.sign > 0.0).ok_or_else(|| {
+                invalid("tunnel_depth", "the part has no side there that deep under the parting for a tunnel gate: make the depth smaller, or use an edge gate")
+            })?;
+            let (wu, wv) = slot.to_mold(if way.axis == 0 { wall_part } else { p_across }, if way.axis == 0 { p_across } else { wall_part });
+            let wall = if axis == 0 { wu } else { wv };
+            if (wall - edge) * sign > depth {
+                return Err(invalid("tunnel_depth", "the part's side steps in under the parting, so a tunnel gate there would be long and thin: make the depth smaller, or use an edge gate"));
+            }
+            let t = gates::tunnel(axis, sign, wall, across, h, depth, angle, tip, o.runner);
+            // The cone must reach the part only at its tip: nothing of the part on the way.
+            let columns = Columns::new(local);
+            let tol = 1e-3;
+            for q in t.line(24, 0.85) {
+                let (qu, qv) = slot.to_part(q[0], q[1]);
+                let w = q[2] - slot.dw;
+                if columns.runs(qu, qv).iter().any(|&(a, b)| w > a - tol && w < b + tol) {
+                    return Err(invalid("gate", "a tunnel gate here would pass through the part before reaching its side: use another gate side, a smaller angle, or an edge gate"));
+                }
+            }
+            let outer = t.outer;
+            Ok((GateCut::Tunnel(t), outer))
+        }
+        _ => {
+            let outer = edge + sign * LAND;
+            let (g0, g1) = (outer.min(edge - sign * 0.5), outer.max(edge - sign * 0.5));
+            let (lo, hi) = (at(g0, across - gw), at(g1, across + gw));
+            Ok((GateCut::Block(lo.0.min(hi.0), lo.1.min(hi.1), lo.0.max(hi.0), lo.1.max(hi.1)), outer))
+        }
+    }
 }
 
 /// Cuts the planned feed: the tapered sprue from the block's top, the cold-slug well under it,
@@ -2034,13 +2112,45 @@ fn cut_feed(mold: &str, o: &Options, plan: &FeedPlan, blk: &Bounds) -> Result<Fe
         volume += layout::rod(o.runner, len);
         area += o.runner * len;
     }
-    for &(u0, v0, u1, v1) in &plan.gates {
-        let a = f.world(u0, v0, h - o.gate_thickness / 2.0);
-        let b = f.world(u1, v1, h + o.gate_thickness / 2.0);
-        let gate = host::block([0, 1, 2].map(|i| a[i].min(b[i])), [0, 1, 2].map(|i| a[i].max(b[i])), "Gate")?;
-        host::cut(mold, &[&gate])?;
-        volume += (u1 - u0) * (v1 - v0) * o.gate_thickness;
-        area += (u1 - u0) * (v1 - v0);
+    for (k, cut) in plan.gates.iter().enumerate() {
+        match cut {
+            &GateCut::Block(u0, v0, u1, v1) => {
+                let a = f.world(u0, v0, h - o.gate_thickness / 2.0);
+                let b = f.world(u1, v1, h + o.gate_thickness / 2.0);
+                let gate = host::block([0, 1, 2].map(|i| a[i].min(b[i])), [0, 1, 2].map(|i| a[i].max(b[i])), "Gate")?;
+                host::cut(mold, &[&gate])?;
+                volume += (u1 - u0) * (v1 - v0) * o.gate_thickness;
+                area += (u1 - u0) * (v1 - v0);
+            }
+            GateCut::Fan(fan) => {
+                // The sketch's normal (x across y) is +w or -w: start it on the side it extrudes from.
+                let (xd, yd, wd) = (f.world(1.0, 0.0, 0.0), f.world(0.0, 1.0, 0.0), f.world(0.0, 0.0, 1.0));
+                let up = crate::mesh::dot(crate::mesh::cross(xd, yd), wd) > 0.0;
+                let start = if up { h - o.gate_thickness / 2.0 } else { h + o.gate_thickness / 2.0 };
+                let reply = run("sketch.create", json!({
+                    "plane": {"origin": f.world(0.0, 0.0, start), "x_dir": xd, "y_dir": yd},
+                    "name": format!("Fan gate {}", k + 1)
+                }))?;
+                let points: Vec<[f64; 2]> = fan.outline.iter().map(|&(u, v)| [u, v]).collect();
+                run("sketch.line", json!({"points": points, "closed": true}))?;
+                run("sketch.finish", json!({}))?;
+                let made = run("solid.extrude", json!({"sketch": reply["sketch"], "distance": o.gate_thickness, "operation": "new", "body_name": "Fan gate"}))?;
+                let gate = host::created(&made, "solid.extrude")?;
+                host::cut(mold, &[&gate])?;
+                volume += fan.area * o.gate_thickness;
+                area += fan.area;
+            }
+            GateCut::Tunnel(t) => {
+                let axis = [0, 1, 2].map(|i| t.to[i] - t.from[i]);
+                let axis = f.world(axis[0], axis[1], axis[2]);
+                run("solid.cone", json!({
+                    "radius": t.radii.0, "top_radius": t.radii.1, "height": t.length(), "base": f.world(t.from[0], t.from[1], t.from[2]),
+                    "axis": axis, "operation": "cut", "targets": [mold]
+                }))?;
+                volume += t.volume();
+                area += PI * t.radii.1 * t.radii.1;
+            }
+        }
     }
     let spread = plan.flow.iter().copied().fold(f64::NEG_INFINITY, f64::max) - plan.flow.iter().copied().fold(f64::INFINITY, f64::min);
     Ok(Fed {
@@ -2048,9 +2158,22 @@ fn cut_feed(mold: &str, o: &Options, plan: &FeedPlan, blk: &Bounds) -> Result<Fe
         volume,
         area,
         reply: json!({
-            "gate": "edge", "sprue_at": f.world(su, sv, top).map(r), "sprue_diameter_top": r(2.0 * r_top),
+            "gate": match o.gate { Gate::Fan(_) => "fan", Gate::Tunnel { .. } => "tunnel", _ => "edge" },
+            "sprue_at": f.world(su, sv, top).map(r), "sprue_diameter_top": r(2.0 * r_top),
             "sprue_diameter_bottom": r(2.0 * r_bottom), "runner_diameter": o.runner,
-            "gate_mm": [o.gate_width, o.gate_thickness, LAND],
+            "gate_mm": match o.gate {
+                Gate::Fan(width) => json!([width, o.gate_thickness, LAND]),
+                Gate::Tunnel { .. } => Value::Null,
+                _ => json!([o.gate_width, o.gate_thickness, LAND]),
+            },
+            "fan_length_mm": match o.gate { Gate::Fan(width) => json!(r(gates::fan_length(width, o.runner))), _ => Value::Null },
+            "tunnel": match o.gate {
+                Gate::Tunnel { tip, angle, depth } => json!({
+                    "tip_diameter_mm": tip, "angle_deg": angle, "depth_mm": depth,
+                    "length_mm": plan.gates.iter().find_map(|g| if let GateCut::Tunnel(t) = g { Some(r(t.length())) } else { None })
+                }),
+                _ => Value::Null,
+            },
             "flow_mm": plan.flow.iter().map(|x| r(*x)).collect::<Vec<_>>(),
             "balanced": spread < 0.5,
         }),
