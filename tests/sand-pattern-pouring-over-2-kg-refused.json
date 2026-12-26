@@ -11,6 +11,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "the part weighs about 2.8 kg in aluminum"
+    "message": "the part weighs about 2.66 kg in aluminum"
   }
 }

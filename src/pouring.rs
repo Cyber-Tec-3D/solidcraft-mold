@@ -30,6 +30,8 @@ type V3 = [f64; 3];
 const RATIO: f64 = 3.0;
 /// The feeder touches the casting over at least this many times the place's thickness: page 101.
 const CONTACT: f64 = 1.5;
+/// The feeder is at least this many times as high as it is wide: page 100.
+const TALL: f64 = 1.5;
 /// The heaviest part (g) that a number was found for: a 2 kg block, one founder's practice,
 /// https://youtu.be/y1wPdnriau4?t=498.
 const HEAVIEST: f64 = 2000.0;
@@ -191,13 +193,14 @@ impl Options {
     }
 }
 
-/// Refuses a part whose casting is heavier than any that a number was found for.
+/// Refuses a part that is heavier than any that a number was found for. The volume is the part's own: the casting
+/// shrinks to it.
 pub fn small_enough(o: &Options, volume_mm3: f64) -> Result<(), PluginError> {
     let grams = volume_mm3 / 1000.0 * ALUMINUM;
     if o.any() && grams > HEAVIEST {
         return Err(invalid(o.first(), format!(
             "the part weighs about {} kg in aluminum, and this tool has numbers for the sprue, basin, runner, gates and feeder only for small parts, up to {} kg (the heaviest that one was found for: one founder's practice): turn them off, and ask somebody who casts parts of this size",
-            plan::round((grams / 100.0).round() / 10.0), HEAVIEST / 1000.0
+            plan::round((grams / 10.0).ceil() / 100.0), HEAVIEST / 1000.0
         )));
     }
     Ok(())
@@ -223,9 +226,40 @@ impl Rect {
     fn round(at: [f64; 2], r: f64) -> Rect {
         Rect { min: at.map(|x| x - r), max: at.map(|x| x + r) }
     }
+    /// How far a point is outside: 0 when it is not.
+    fn to(&self, p: [f64; 2]) -> f64 {
+        let out = |i: usize| (self.min[i] - p[i]).max(p[i] - self.max[i]).max(0.0);
+        out(0).hypot(out(1))
+    }
     /// How far two are apart: less than 0 when they overlap.
     fn apart(&self, other: &Rect) -> f64 {
         (0..2).map(|i| (self.min[i] - other.max[i]).max(other.min[i] - self.max[i])).fold(f64::NEG_INFINITY, f64::max)
+    }
+}
+
+/// A core print on the pattern, seen from above: its middle line and its radius. The core fills it, so no metal
+/// gets through it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Print {
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+    pub r: f64,
+}
+
+impl Print {
+    /// How far it is from a rectangle, to half a mm: 0 when they meet.
+    fn apart(&self, rect: &Rect) -> f64 {
+        let way = [self.to[0] - self.from[0], self.to[1] - self.from[1]];
+        let long = way[0].hypot(way[1]);
+        let (a, n) = (way.map(|w| w / long), [long.ceil() as usize, (2.0 * self.r).ceil() as usize]);
+        let mut least = f64::INFINITY;
+        for i in 0..=n[0] {
+            for k in 0..=n[1] {
+                let (t, s) = (long * i as f64 / n[0] as f64, self.r * (2.0 * k as f64 / n[1] as f64 - 1.0));
+                least = least.min(rect.to([self.from[0] + t * a[0] - s * a[1], self.from[1] + t * a[1] + s * a[0]]));
+            }
+        }
+        least
     }
 }
 
@@ -266,15 +300,75 @@ pub struct Pattern<'a> {
     pub drag: Option<&'a Mesh>,
     pub cope: Option<&'a Mesh>,
     pub bounds: Bounds,
+    /// The same without the core prints: the gates are spread over this.
+    pub part: Bounds,
+    pub prints: Vec<Print>,
     pub parting: f64,
 }
 
+/// Each side, and its name in the dialog.
+const SIDES: [((usize, f64), &str); 4] = [((1, -1.0), "Front (-Y)"), ((1, 1.0), "Back (+Y)"), ((0, -1.0), "Left (-X)"), ((0, 1.0), "Right (+X)")];
+
+/// From along a side (u) and out from its `edge` (v) to the design.
+fn on_side((axis, sign): (usize, f64), edge: f64, u: [f64; 2], v: [f64; 2]) -> Rect {
+    let mut r = Rect { min: [0.0; 2], max: [0.0; 2] };
+    (r.min[1 - axis], r.max[1 - axis]) = (u[0], u[1]);
+    let w = v.map(|v| edge + sign * v);
+    (r.min[axis], r.max[axis]) = (w[0].min(w[1]), w[0].max(w[1]));
+    r
+}
+
 impl Pattern<'_> {
+    fn edge(&self, (axis, sign): (usize, f64)) -> f64 {
+        if sign > 0.0 { self.bounds.max[axis] } else { self.bounds.min[axis] }
+    }
+
+    /// The middle of gate `i` of `n` along the side.
+    fn gate_mid(&self, o: &Options, n: usize, i: usize) -> f64 {
+        let k = 1 - o.side.0;
+        self.part.mid(k) + (i as f64 - (n.max(1) - 1) as f64 / 2.0) * self.part.size(k) / n.max(1) as f64
+    }
+
+    /// The gates on the side asked for. `None` when one comes nearer than [`LEAST_SAND`] to a core print: the core
+    /// would close it, or the sand between them would break.
+    fn gates(&self, o: &Options, draft: f64) -> Result<Option<Vec<Rect>>, PluginError> {
+        let (n, wide) = (o.gates, o.gate_wide(draft));
+        if n > 1 && self.part.size(1 - o.side.0) / (n as f64) < wide + LEAST_SAND {
+            return Err(invalid("gates", format!("{n} gates of {} mm do not fit side by side on this side of the pattern: use fewer or narrower ones, or another side", plan::round(wide))));
+        }
+        let clear = |g: &Rect| self.prints.iter().all(|p| p.apart(g) >= LEAST_SAND);
+        let mut all = Vec::new();
+        for u in (0..n).map(|i| self.gate_mid(o, n, i)) {
+            let gate = |end: f64| on_side(o.side, self.edge(o.side), [u - wide / 2.0, u + wide / 2.0], [end, o.gate_length + o.runner_wide(draft)]);
+            // First as far as the pattern's outermost: a print there is no wall to look for.
+            if !clear(&gate(0.0)) {
+                return Ok(None);
+            }
+            let g = gate(self.gate_end(o, u, wide)?);
+            if !clear(&g) {
+                return Ok(None);
+            }
+            all.push(g);
+        }
+        Ok(Some(all))
+    }
+
+    /// Why the gates can't be on the side asked for, with the sides where they can.
+    fn gate_meets_print(&self, o: &Options, draft: f64) -> PluginError {
+        let work: Vec<&str> = SIDES.iter().filter(|s| s.0 != o.side && matches!(self.gates(&Options { side: s.0, ..*o }, draft), Ok(Some(_)))).map(|s| s.1).collect();
+        let fix = if work.is_empty() {
+            "No other side has room for these gates either: use narrower ones, or 0 gates, and cut them in the sand by hand clear of the core".to_string()
+        } else {
+            format!("On which side: choose {}", work.join(" or "))
+        };
+        invalid("gate_side", format!("on this side a gate would meet a core print, or leave less than {LEAST_SAND} mm of sand to it. The core lies in that print and would close the gate, so the part would not fill. {fix}"))
+    }
+
     /// How far into the pattern a gate at `u` along the side goes, from the pattern's outermost: past the
     /// wall in the cope, or over the flat back of a pattern that is in the drag alone.
     fn gate_end(&self, o: &Options, u: f64, width: f64) -> Result<f64, PluginError> {
         let (axis, sign) = o.side;
-        let edge = if sign > 0.0 { self.bounds.max[axis] } else { self.bounds.min[axis] };
+        let edge = self.edge(o.side);
         let world = |u: f64, v: f64, z: f64| { let mut p = [0.0, 0.0, z]; p[axis] = edge + sign * v; p[1 - axis] = u; p };
         let mut inward = [0.0; 2];
         inward[axis] = -sign;
@@ -371,33 +465,20 @@ impl Pattern<'_> {
         if !o.sprue && !o.runner {
             return Ok(out);
         }
-        let (axis, sign) = o.side;
-        let (lo, hi) = (self.bounds.min[1 - axis], self.bounds.max[1 - axis]);
-        let edge = if sign > 0.0 { self.bounds.max[axis] } else { self.bounds.min[axis] };
-        // From along the side (u) and out from it (v) to the design.
-        let rect = |u: [f64; 2], v: [f64; 2]| {
-            let mut r = Rect { min: [0.0; 2], max: [0.0; 2] };
-            (r.min[1 - axis], r.max[1 - axis]) = (u[0], u[1]);
-            let w = v.map(|v| edge + sign * v);
-            (r.min[axis], r.max[axis]) = (w[0].min(w[1]), w[0].max(w[1]));
-            r
-        };
+        let rect = |u: [f64; 2], v: [f64; 2]| on_side(o.side, self.edge(o.side), u, v);
         let (runner, gate) = (o.runner_wide(draft), o.gate_wide(draft));
         if o.runner && o.sprue && runner < o.foot + 2.0 * ROUND_FOOT {
             return Err(invalid("runner_width", format!("too narrow for the sprue's foot: use at least {} mm, or 0", plan::round(o.foot + 2.0 * ROUND_FOOT))));
         }
         let n = if o.runner { o.gates } else { 0 };
-        let pitch = ((hi - lo) / n.max(1) as f64).min(hi - lo);
-        if n > 1 && pitch < gate + LEAST_SAND {
-            return Err(invalid("gates", format!("{n} gates of {} mm do not fit side by side on this side of the pattern: use fewer or narrower ones, or another side", plan::round(gate))));
-        }
-        let mid = |i: usize| (lo + hi) / 2.0 + (i as f64 - (n.max(1) - 1) as f64 / 2.0) * pitch;
-        for i in 0..n {
-            let end = self.gate_end(o, mid(i), gate)?;
-            out.gates.push(rect([mid(i) - gate / 2.0, mid(i) + gate / 2.0], [end, o.gate_length + runner]));
+        let mid = |i: usize| self.gate_mid(o, n, i);
+        if n > 0 {
+            out.gates = self.gates(o, draft)?.ok_or_else(|| self.gate_meets_print(o, draft))?;
         }
         let half = if n > 0 { gate / 2.0 } else { 0.0 };
-        let mut sprue = [mid(0) - half - LEAD, o.gate_length + runner / 2.0];
+        // Without a runner nothing ties it to a distance, so a wide one stands farther off.
+        let off = o.gate_length + runner / 2.0;
+        let mut sprue = [mid(0) - half - LEAD, if o.runner { off } else { off.max(LEAST_SAND + o.top / 2.0) }];
         // The ledge round the sprue, and the pool beyond it, as long as it is wide.
         let ledge = o.top / 2.0 + EDGE + FLAT;
         let basin = |sprue: [f64; 2]| {
@@ -441,15 +522,25 @@ impl Layout {
     pub fn check(&self, o: &Options, pattern: &Bounds, parting: f64, top: f64) -> Result<(), PluginError> {
         let r = plan::round;
         let high = top - parting;
+        let over = Rect { min: [pattern.min[0], pattern.min[1]], max: [pattern.max[0], pattern.max[1]] };
         if let (Some(b), Some((_, all))) = (o.basin, self.basin) {
             let left = high - b.depth + b.ridge;
             if left < LEAST_SPRUE {
                 return Err(invalid("basin_depth", format!("the cope is {} mm high, which leaves only {} mm of sprue under the basin: make the basin at most {} mm deep, or ask for more sand above", r(high), r(left), r(b.depth - LEAST_SPRUE + left))));
             }
             let below = top - b.depth - pattern.max[2];
-            let over = Rect { min: [pattern.min[0], pattern.min[1]], max: [pattern.max[0], pattern.max[1]] };
             if all.apart(&over) < LEAST_SAND - 1e-6 && below < LEAST_SAND {
                 return Err(invalid("basin_depth", format!("the basin's floor would be only {} mm above the pattern's top, and it reaches over it: ask for more sand above, a longer gate, or a shallower basin", r(below))));
+            }
+        }
+        if let Some(at) = self.sprue {
+            // It gets wider going up, so it is nearest at the pattern's top.
+            let long = high - o.basin.map_or(0.0, |b| b.depth - b.ridge);
+            let up = ((pattern.max[2] - parting) / long).clamp(0.0, 1.0);
+            let left = Rect::round(at, (o.foot + (o.top - o.foot) * up) / 2.0).apart(&over);
+            if left < LEAST_SAND - 1e-6 {
+                let longer = ((o.gate_length + LEAST_SAND - left) * 10.0 - 1e-6).ceil() / 10.0;
+                return Err(invalid("gate_length", format!("only {} mm of sand would be left between the sprue and the pattern, and the least is {LEAST_SAND} mm: use at least {} mm from the pattern to the runner, or a narrower sprue", r(left.max(0.0)), r(longer))));
             }
         }
         if let Some(f) = self.foot {
@@ -465,10 +556,10 @@ impl Layout {
     /// The runner in the drag, and the gates in the cope, as bodies at the parting.
     pub fn feed(&self, o: &Options, parting: f64) -> Result<(Option<String>, Vec<String>), PluginError> {
         let runner = match self.runner {
-            Some(r) => Some(block(r, [parting - o.runner_depth, parting], true, self.draft, "Runner in work")?),
+            Some(r) => Some(block(r, [parting - o.runner_depth, parting], true, self.draft, ("runner_width", "Runner in work"))?),
             None => None,
         };
-        let gates = self.gates.iter().map(|&g| block(g, [parting, parting + o.gate_thick], false, self.draft, "Gate in work")).collect::<Result<_, _>>()?;
+        let gates = self.gates.iter().map(|&g| block(g, [parting, parting + o.gate_thick], false, self.draft, ("gate_width", "Gate in work"))).collect::<Result<_, _>>()?;
         Ok((runner, gates))
     }
 
@@ -484,7 +575,7 @@ impl Layout {
         let reply = run("solid.cone", json!({"radius": foot, "top_radius": grown, "height": ledge + more - parting, "base": [x, y, parting], "axis": "Z", "body_name": name}))?;
         let body = host::created(&reply, "solid.cone")?;
         if let (Some(b), Some((pool, all))) = (o.basin, self.basin) {
-            let upper = block(all, [ledge, top], true, self.draft, "Basin in work")?;
+            let upper = block(all, [ledge, top], true, self.draft, ("basin_width", "Basin in work"))?;
             // The pool starts inside the ledge's block, a hair narrower than that is there.
             let inset = (top - ledge - NECK) * self.draft.tan() + 0.2;
             let (axis, _) = o.side;
@@ -493,9 +584,12 @@ impl Layout {
                 deep.min[i] += inset;
                 deep.max[i] -= if i == axis { inset } else { 0.0 };
             }
-            let lower = block(deep, [top - b.depth, ledge + NECK], true, self.draft, "Pool in work")?;
+            let lower = block(deep, [top - b.depth, ledge + NECK], true, self.draft, ("basin_width", "Pool in work"))?;
             run("solid.combine", json!({"target": body, "tools": [upper, lower], "operation": "join"}))?;
-            run("solid.fillet", json!({"body": body, "edges": [[x + wide, y, ledge]], "radius": EDGE}))?;
+            let round = json!({"type": "fillet", "body": body, "edges": [[x + wide, y, ledge]], "radius": format!("{EDGE} mm"), "fit": "reduce", "overflow": "keep_edges", "tangent_chain": true, "turn": "auto"});
+            if !host::attempt(round)?.is_ok_and(|m| !m.warning.is_some_and(|w| w.contains("reduced"))) {
+                return Err(invalid("basin_width", format!("SolidCraft can't make the round edge of {EDGE} mm from the ridge into the sprue: use a wider basin, or a narrower sprue top")));
+            }
         }
         if let Some(long) = peg {
             run("solid.cylinder", json!({"diameter": self.sprue_peg(o), "height": long + NECK, "base": [x, y, parting - long], "axis": "Z", "operation": "join", "targets": [body]}))?;
@@ -596,8 +690,9 @@ impl Layout {
         }
         if let Some(f) = self.foot {
             out.push(format!(
-                "the feeder stands on the thickest place, about {} mm thick (one founder's practice: https://youtu.be/XrIK-8stoiE?t=1084), is {} mm across and touches the pattern over {} mm. The manual asks for a contact of at least 1 1/2 times the thickness (page 101) and a height of 1 1/2 times the diameter (page 100); this one is {} mm high{}",
+                "the feeder stands on the thickest place, about {} mm thick (one founder's practice: https://youtu.be/XrIK-8stoiE?t=1084), is {} mm across and touches the pattern over {} mm. The manual asks for a contact of at least 1 1/2 times the thickness (page 101) and a height of 1 1/2 times the diameter (page 100); this one is {} mm high{}{}",
                 r((f.thick * 10.0).round() / 10.0), r(f.diameter), r(f.contact), r((high_over(f, high) * 10.0).round() / 10.0),
+                if high_over(f, high) < TALL * f.diameter - 0.1 { format!(". IT IS LOWER THAN THAT, which asks for {} mm: ask for more sand above, or it can run empty before the place has set", r((TALL * f.diameter * 10.0).round() / 10.0)) } else { String::new() },
                 if f.contact < CONTACT * f.thick - 0.1 { ". IT TOUCHES LESS THAN THAT, because the pattern's top is no wider there or the diameter you typed is smaller: the place can still end up hollow" } else { "" }
             ));
             if !f.peg {
@@ -620,12 +715,18 @@ fn section(width: f64, high: f64, draft: f64) -> f64 {
 
 /// A block between two heights whose four sides slope: it keeps its size at the top (and is drawn up, or lies
 /// in the drag), or at the bottom.
-fn block(r: Rect, z: [f64; 2], keeps_top: bool, draft: f64, name: &str) -> Result<String, PluginError> {
+fn block(r: Rect, z: [f64; 2], keeps_top: bool, draft: f64, (field, name): (&str, &str)) -> Result<String, PluginError> {
     let body = host::block([r.min[0], r.min[1], z[0]], [r.max[0], r.max[1], z[1]], name)?;
     let (x, y, m) = ((r.min[0] + r.max[0]) / 2.0, (r.min[1] + r.max[1]) / 2.0, (z[0] + z[1]) / 2.0);
     let sides = [[r.min[0], y, m], [r.max[0], y, m], [x, r.min[1], m], [x, r.max[1], m]];
     let (keeps, way) = if keeps_top { (z[1], -1.0) } else { (z[0], 1.0) };
-    run("solid.draft", json!({"body": body, "faces": sides, "angle": draft.to_degrees(), "neutral": {"origin": [x, y, keeps], "normal": [0, 0, 1]}, "pull": [0.0, 0.0, way]}))?;
+    let tilted = host::attempt(json!({
+        "type": "draft", "body": body, "faces": sides, "angle": format!("{} deg", draft.to_degrees()), "pull": [0.0, 0.0, way],
+        "neutral": {"type": "custom", "plane": {"origin": [x, y, keeps], "x_dir": [1.0, 0.0, 0.0], "y_dir": [0.0, 1.0, 0.0]}}
+    }))?;
+    if tilted.is_err() {
+        return Err(invalid(field, format!("SolidCraft can't slope its sides by the draft of {} degrees: make it wider or less deep, or use less draft", plan::round(draft.to_degrees()))));
+    }
     Ok(body)
 }
 
@@ -663,7 +764,8 @@ mod tests {
         let o = read(all()).unwrap();
         // 2 kg of aluminum is 741 cm³.
         assert!(small_enough(&o, 740e3).is_ok());
-        assert!(refused(small_enough(&o, 742e3)).1.contains("only for small parts, up to 2 kg"));
+        let why = refused(small_enough(&o, 742e3)).1;
+        assert!(why.contains("only for small parts, up to 2 kg") && why.contains("about 2.01 kg"), "{why}");
         assert!(small_enough(&read(json!({})).unwrap(), 9e9).is_ok());
         for bad in [json!({"sprue": true, "sprue_top": 8}), json!({"sprue": true, "basin_ridge": 26}), json!({"sprue": true, "basin_width": 20}), json!({"gates": 5}), json!({"gate_side": "up"}), json!({"runner_width": 2})] {
             assert!(read(bad.clone()).is_err(), "{bad}");
@@ -689,7 +791,8 @@ mod tests {
         [cuboid([0.0, 0.0, -10.0], [100.0, 60.0, 0.0]), Mesh::merged(&[cuboid([0.0; 3], [100.0, 60.0, 10.0]), boss])]
     }
     fn on(halves: &[Mesh; 2]) -> Pattern<'_> {
-        Pattern { drag: Some(&halves[0]), cope: Some(&halves[1]), bounds: Bounds { min: [0.0, 0.0, -10.0], max: [100.0, 60.0, 30.0] }, parting: 0.0 }
+        let bounds = Bounds { min: [0.0, 0.0, -10.0], max: [100.0, 60.0, 30.0] };
+        Pattern { drag: Some(&halves[0]), cope: Some(&halves[1]), bounds, part: bounds, prints: Vec::new(), parting: 0.0 }
     }
     const BOSS: [(f64, V3); 3] = [(20.0, [5.0, 5.0, 0.0]), (30.0, [41.0, 21.0, 15.0]), (30.0, [50.0, 30.0, 15.0])];
 
@@ -728,7 +831,8 @@ mod tests {
         assert!(field == "gate_thickness" && why.contains("at most 9.9 mm"), "{why}");
         assert!(on(&halves).layout(&with(json!({"runner": true, "gate_thickness": 9.9})), 88.9, DRAFT, &[], &[]).is_ok());
         // Only the drag half: the gate lies on its back.
-        let flat = Pattern { cope: None, bounds: Bounds { min: [0.0, 0.0, -10.0], max: [100.0, 60.0, 0.0] }, ..on(&halves) };
+        let low = Bounds { min: [0.0, 0.0, -10.0], max: [100.0, 60.0, 0.0] };
+        let flat = Pattern { cope: None, bounds: low, part: low, ..on(&halves) };
         let l = flat.layout(&with(json!({"runner": true})), 88.9, DRAFT, &[], &[]).unwrap();
         assert!((l.gates[0].max[1] - LAP).abs() < 1e-6, "{:?}", l.gates);
         // A gate wider than the side has no wall at its corners, and three of them have no room.
@@ -772,6 +876,63 @@ mod tests {
         assert!(check(json!({"feeder": true}), 88.9).is_ok());
     }
 
+    /// A block 80 x 50, 30 high in each half, with prints 51 mm long for a bore of 30 mm along Y through its middle.
+    /// The core closes a gate at a print, and a print is no place to spread gates over.
+    #[test]
+    fn a_gate_keeps_clear_of_the_core_prints() {
+        let half = |z: [f64; 2]| {
+            let prints = [[-51.0, 0.5], [49.5, 101.0]].map(|y| cuboid([25.0, y[0], z[0] / 2.0], [55.0, y[1], z[1] / 2.0]));
+            Mesh::merged(&[cuboid([0.0, 0.0, z[0]], [80.0, 50.0, z[1]]), prints[0].clone(), prints[1].clone()])
+        };
+        let halves = [half([-30.0, 0.0]), half([0.0, 30.0])];
+        let across = |x: f64, r: f64| vec![Print { from: [x, -51.0], to: [x, 0.0], r }, Print { from: [x, 50.0], to: [x, 101.0], r }];
+        let pattern = |prints: Vec<Print>| Pattern {
+            drag: Some(&halves[0]),
+            cope: Some(&halves[1]),
+            bounds: Bounds { min: [0.0, -51.0, -30.0], max: [80.0, 101.0, 30.0] },
+            part: Bounds { min: [0.0, 0.0, -30.0], max: [80.0, 50.0, 30.0] },
+            prints,
+            parting: 0.0,
+        };
+        let lay = |p: Value, prints: Vec<Print>| pattern(prints).layout(&read(p).unwrap(), 88.9, DRAFT, &[], &[]);
+        for side in ["front", "back"] {
+            let (field, why) = refused(lay(json!({"runner": true, "gate_side": side}), across(40.0, 15.0)));
+            assert!(field == "gate_side" && why.ends_with("choose Left (-X) or Right (+X)"), "{why}");
+        }
+        for side in ["left", "right"] {
+            for gates in [1, 2] {
+                let l = lay(json!({"runner": true, "gate_side": side, "gates": gates, "gate_width": 12}), across(40.0, 15.0)).unwrap();
+                assert!(l.gates.len() == gates && l.gates.iter().all(|g| g.min[1] > 0.0 && g.max[1] < 50.0), "{:?}", l.gates);
+            }
+        }
+        // A gate from 34 to 46, with 9 mm of sand to a print beside it.
+        assert!(lay(json!({"runner": true, "gate_width": 12}), across(60.0, 5.0)).is_err());
+        assert_eq!(Print { from: [0.0, 0.0], to: [0.0, 10.0], r: 5.0 }.apart(&Rect { min: [9.0, 2.0], max: [12.0, 4.0] }), 4.0);
+        // A gate wider than the other sides leaves none.
+        let why = refused(lay(json!({"runner": true, "gate_width": 70}), across(40.0, 15.0))).1;
+        assert!(why.contains("No other side"), "{why}");
+    }
+
+    /// 10 mm of sand is the least between the sprue and a pattern that reaches up beside it.
+    #[test]
+    fn a_wide_sprue_keeps_its_sand_to_a_tall_pattern() {
+        let tall = [cuboid([0.0, 0.0, -1.0], [60.0, 60.0, 0.0]), cuboid([0.0; 3], [60.0; 3])];
+        let bounds = Bounds { min: [0.0, 0.0, -1.0], max: [60.0; 3] };
+        let pattern = Pattern { drag: Some(&tall[0]), cope: Some(&tall[1]), bounds, part: bounds, prints: Vec::new(), parting: 0.0 };
+        let check = |p: Value| {
+            let o = read(p).unwrap();
+            pattern.layout(&o, 88.9, DRAFT, &[], &[]).unwrap().check(&o, &bounds, 0.0, 88.9)
+        };
+        let with = |length: f64| json!({"sprue": true, "basin": false, "runner": true, "sprue_top": 40, "gate_length": length});
+        let (field, why) = refused(check(with(10.0)));
+        assert_eq!(field, "gate_length");
+        let least: f64 = why.split("use at least ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+        assert!(check(with(least)).is_ok() && check(with(least - 0.2)).is_err(), "{why}");
+        // Without a runner it moves away by itself.
+        assert!(check(json!({"sprue": true, "basin": false, "sprue_top": 40, "gate_length": 10})).is_ok());
+        assert!(check(json!({"sprue": true, "basin": false, "runner": true})).is_ok());
+    }
+
     /// Each number says where it comes from, and nothing promises a casting or a temperature.
     #[test]
     fn the_notes_name_the_source_of_each_number() {
@@ -783,5 +944,8 @@ mod tests {
             assert!(s.contains(word), "{word}: {s}");
         }
         assert!(!s.contains("°"));
+        // 45 mm across asks for 67.5 mm of height, and its foot is 30 mm over the parting.
+        assert!(!s.contains("LOWER THAN THAT"));
+        assert!(l.notes(&o, 97.0).join("\n").contains("LOWER THAN THAT, which asks for 67.5 mm"));
     }
 }

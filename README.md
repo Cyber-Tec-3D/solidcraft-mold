@@ -790,7 +790,8 @@ metal. Up is +Z, and the pattern is drawn out of the sand along Z.
 - **Two loose halves**, with two dowels of different sizes as far apart as they go (page 341), so they close
   one way only, with at least 2 mm of pattern round each hole (our choice). Or **both halves on a board** that lies between the Sand frames.
   The board has a notch for each of the frames' locks, or, for frames with **two pins**, one round hole and one
-  slot. The board's size comes from the frames' own numbers.
+  slot. The board's size comes from the frames' own numbers. Pins do not stop a board that lies wrong side up,
+  so this one has a **D** cut in its drag side: that side goes to the drag.
 - The result has a **job sheet**: what to print or mill, how to set Sand frames and Sand core, the sand to
   have ready, the steps in order (vents, a trial closing, blow out, look down the sprue, close), where thin
   sand between two faces needs a vent, and the warnings.
@@ -808,9 +809,10 @@ Manual*, NAVSHIPS 250-0334 (1958), [this part of it](https://legacy.maritime.org
 | **Basin** on the sprue, with a low ridge before it | 32 mm wide, 30 mm deep, ridge 7.5 mm above the floor | [one founder](https://youtu.be/m6W71s-cd_0?t=504); its length is our choice |
 | **Runner** in the drag, below the gates and past the last one | 3 times the sprue foot's cross-section | below and past: [one founder](https://youtu.be/99n1fDkBEPw?t=279); 1:3:3: manual, page 96; 12 mm deep, 25 mm past: our choice |
 | **Gates** in the cope, 0 to 4, on the side you pick | together 3 times the sprue foot's | manual, page 96; 6 mm thick, 20 mm long: our choice |
-| **Feeder** on the thickest place, a loose piece | 1 1/2 times as wide as the place is thick | [place](https://youtu.be/XrIK-8stoiE?t=1084): one founder; width: manual, page 101 |
+| **Feeder** on the thickest place, a loose piece | 1 1/2 times as wide as the place is thick | [place](https://youtu.be/XrIK-8stoiE?t=1084): one founder; width: manual, page 101. The result says when it is lower than 1 1/2 times its width (page 100) |
 
-Runner and gates need the board, which holds them in place. Leave more sand round them: the job sheet gives the
+Runner and gates need the board, which holds them in place. A side where a gate would meet a **core print** is
+refused, because the core would close the gate; the tool names the sides that work. Leave more sand round them: the job sheet gives the
 sand to set in Sand frames, with a hidden body, *Part for Sand frames*, that is as wide as all of it.
 
 The other pages are those of the US Navy course *Patternmaker 3 & 2*, NAVTRA 10578-C (1973). **Not made:**

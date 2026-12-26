@@ -37,7 +37,7 @@
           "least_draft_deg": 1.0,
           "locks_in_the_sand": false
         },
-        "host_calls": 37
+        "host_calls": 45
       }
     },
     "model": {
@@ -49,7 +49,7 @@
         },
         {
           "name": "Pattern board",
-          "volume_mm3": 927660.023
+          "volume_mm3": 927045.508
         }
       ]
     }

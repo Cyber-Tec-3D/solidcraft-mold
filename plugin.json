@@ -3526,7 +3526,7 @@
             "pin_diameter": {
               "type": "number",
               "title": "Thicker pin",
-              "description": "12 mm is one founder's practice. The pin in the slot is two thirds as thick, so the frames close one way only.",
+              "description": "12 mm is one founder's practice. The pin in the slot is two thirds as thick, so the cope does not close turned end for end.",
               "default": 12,
               "minimum": 5,
               "maximum": 30,
@@ -4069,7 +4069,7 @@
               "type": "string",
               "title": "On which side",
               "default": "front",
-              "description": "Choose a side that you machine later: the gates are sawn off there. The sprue stands on this side too.",
+              "description": "Choose a side that you machine later: the gates are sawn off there. The sprue stands on this side too. Not a side where a core comes out: the core would close the gate.",
               "oneOf": [
                 {
                   "const": "front",
@@ -4169,7 +4169,7 @@
             "gate_length": {
               "type": "number",
               "title": "Pattern to runner",
-              "description": "The gates' length, and how far the sprue stands off. Our choice.",
+              "description": "The gates' length, and how far the sprue stands off, with at least 10 mm of sand to it. Our choice.",
               "default": 20,
               "minimum": 10,
               "maximum": 200,
@@ -4223,7 +4223,7 @@
             "align": {
               "type": "string",
               "title": "Frames line up by",
-              "description": "The same as in Sand Frames. For locks the pattern board has two notches; for pins it has a round hole and a slot.",
+              "description": "The same as in Sand Frames. For locks the pattern board has two notches; for pins it has a round hole, a slot, and a D on its drag side.",
               "default": "locks",
               "oneOf": [
                 {

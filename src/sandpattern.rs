@@ -1680,7 +1680,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     step(0.0, "Reading the part")?;
     let (min, max, part_volume) = host::solid_box(part)?;
-    pouring::small_enough(&o.pour, part_volume * (1.0 + o.shrink).powi(3))?;
+    pouring::small_enough(&o.pour, part_volume)?;
     let bounds = Bounds { min, max };
     let mesh = host::part_mesh(part, min, max)?;
     let survey = Survey::new(&mesh, bounds, GRID);
@@ -1712,6 +1712,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut smaller = metal.smaller;
 
     let mut core = None;
+    // The pattern's box without the prints, and the prints from above.
+    let mut unprinted = None;
+    let mut prints: Vec<pouring::Print> = Vec::new();
     let mut vertical = false;
     // Heights to offer when this one locks: the middle, a level hole's, which its core would fill, and the
     // part's two ends.
@@ -1737,6 +1740,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 let fix = if hole.axis[2].abs() > 1e-6 { "turn the part so the hole lies level".to_string() } else { format!("set The pattern splits to At a height, {} mm", r(on_part(hole.start)[2] - min[2])) };
                 return Err(invalid("hole_face", format!("the core has to lie in the parting, and this hole's middle does not: {fix}")));
             }
+            unprinted = Some(Bounds { min: lo, max: hi });
+            let print = |a: f64, b: f64| {
+                let at = |t: f64| [0, 1].map(|i| hole.start[i] + t * hole.axis[i]);
+                pouring::Print { from: at(a), to: at(b), r: p.r + p.clearance }
+            };
+            let out = p.print + p.clearance;
+            prints = vec![print(-out, 0.0), print(hole.depth, hole.depth + out)];
             let blank = host::copy(&work, "Part for Sand core")?;
             let far = hi[0] + 2.0 * p.length();
             let seat = sandcore::seat(&p, &hole, [far, origin[1], origin[2]])?;
@@ -1754,9 +1764,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
     }
     others.extend([min, max].map(|p| (grown(p)[2], None)));
-    let grip = o.frames.sizes.block_height - o.board;
+    let grip = o.frames.sizes.reach() - o.board;
     if o.form == Form::Board && grip < LEAST_GRIP {
-        return Err(invalid("board_thickness", format!("with a {} mm board between the frames, their {} would hold only {} mm: use a board of at most {} mm, or higher lock blocks here and in Sand frames", o.board, if o.frames.sizes.pin.is_some() { "pins" } else { "locks" }, r(grip.max(0.0)), r(o.frames.sizes.block_height - LEAST_GRIP))));
+        return Err(invalid("board_thickness", format!("with a {} mm board between the frames, their {} would hold only {} mm: use a board of at most {} mm, or higher lock blocks here and in Sand frames", o.board, if o.frames.sizes.pin.is_some() { "pins" } else { "locks" }, r(grip.max(0.0)), r(o.frames.sizes.reach() - LEAST_GRIP))));
     }
 
     step(0.3, "Looking for places that lock in the sand")?;
@@ -1912,7 +1922,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             *t = (t.0 * grow, grown(t.1));
         }
         let half = |cope: bool| halves.iter().position(|h| h.cope == cope).map(|i| &meshes[i]);
-        let pattern = pouring::Pattern { drag: half(false), cope: half(true), bounds: finished, parting };
+        let pattern = pouring::Pattern { drag: half(false), cope: half(true), bounds: finished, part: unprinted.unwrap_or(finished), prints, parting };
         let dowels: Vec<([f64; 2], f64, f64)> = pins.iter().flat_map(|d| d.at.into_iter().zip([o.dowel, o.dowel * SECOND_DOWEL]).map(|((x, y), t)| ([x, y], t, parting + d.deep))).collect();
         // How high the cope is hangs on heights alone, which these pieces do not change.
         let over = inside_by(&frames_box, &finished).map(|x| -x);
@@ -2189,7 +2199,8 @@ fn liquid(metal: &str) -> Option<f64> {
 /// Both halves (or the one there is) on the two sides of a flat board between the frames, as one body: the
 /// cope's half is lifted by the board's thickness, straight up. The board reaches as far as the frames do
 /// and has a notch for each of the cope's tongues, with the locks' own play, so it goes in one way only. For
-/// frames with pins it has a round hole and a slot instead, as the cope has. `extra` are more pieces of the
+/// frames with pins it has a round hole and a slot instead, as the cope has. Two pins let it lie wrong side up
+/// wherever they are, so a D is cut in its drag side, over the end boards where no sand is. `extra` are more pieces of the
 /// pattern and whether each is on the cope's side; all of them together are `pattern` mm³.
 fn board(o: &Options, fit: &Fit, halves: &[Half], extra: &[(String, bool)], parting: f64, pattern: f64) -> Result<String, PluginError> {
     let ([cx, cy], [x, y], play) = (fit.centre, fit.outer, o.frames.sizes.play);
@@ -2202,6 +2213,15 @@ fn board(o: &Options, fit: &Fit, halves: &[Half], extra: &[(String, bool)], part
         run("solid.box", json!({
             "length": long, "width": wide, "height": o.board + 2.0, "corner": [x1 - long / 2.0, y1 - wide / 2.0, parting - 1.0], "operation": "cut", "targets": [name]
         }))?;
+        // Beside the block that the slot is in.
+        let (strokes, area) = flask::drag_mark([x1, (y1 + o.frames.sizes.block_width / 2.0 + cy + y) / 2.0]);
+        let deep = flask::MARK_DEPTH.min(o.board / 3.0);
+        volume -= area * deep;
+        for (a, b) in strokes {
+            run("solid.box", json!({
+                "length": b[0] - a[0], "width": b[1] - a[1], "height": deep + 1.0, "corner": [a[0], a[1], parting - 1.0], "operation": "cut", "targets": [name]
+            }))?;
+        }
     }
     for (a, b) in fit.tongues.into_iter().filter(|_| fit.pins.is_none()) {
         // From the inner side of the tongue out past the board's end.
@@ -2304,7 +2324,7 @@ fn job_sheet(o: &Options, s: &Sheet) -> Vec<String> {
     let cope_side = "Set the cope frame on it, the letters C and D on the same side.";
     if o.form == Form::Board {
         steps.push(if sizes.pin.is_some() {
-            "Lay the cope frame upside down. Put the board on it, the drag side of the pattern up, its round hole over the round hole and its slot over the slot. Set the drag frame on it upside down, the letters on the same side: its two pins go through the board into the cope.".into()
+            "Lay the cope frame upside down. Put the board on it, the side with the D up, its round hole over the round hole and its slot over the slot. The pins do not stop the board from lying wrong side up: the D tells. Set the drag frame on it upside down, the letters on the same side: its two pins go through the board into the cope.".into()
         } else {
             "Lay the cope frame upside down, so its lock tongues point up. Put the board on it: the notches go over the tongues, one way only, with the drag side of the pattern up. Set the drag frame on it upside down, the letters on the same side.".to_string()
         });
@@ -2712,7 +2732,7 @@ mod tests {
     #[test]
     fn the_job_sheet_names_the_pouring_patterns() {
         let s = sheet(json!({"form": "board", "metal": "aluminum", "sprue": true, "runner": true, "feeder": true, "align": "pins"}), true, true, false);
-        for word in ["its peg in the small hole", "Stand the feeder pattern", "draw the sprue pattern and the feeder pattern straight up", "Look at the runner and the gates", "Choose Two pins, 12 mm thick", "its two pins go through the board"] {
+        for word in ["its peg in the small hole", "Stand the feeder pattern", "draw the sprue pattern and the feeder pattern straight up", "Look at the runner and the gates", "Choose Two pins, 12 mm thick", "the side with the D up", "its two pins go through the board"] {
             assert!(s.contains(word), "{word}: {s}");
         }
         assert!(!s.contains("round stick") && !s.contains("lock tongues") && !s.contains("Cut the runner"));

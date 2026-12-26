@@ -65,7 +65,7 @@ const PIN_SHORT: f64 = 1.0;
 const MARK_HEIGHT: f64 = INCH;
 const MARK_WIDTH: f64 = 0.7 * INCH;
 const MARK_STROKE: f64 = 0.2 * INCH;
-const MARK_DEPTH: f64 = 0.1 * THICKNESS;
+pub const MARK_DEPTH: f64 = 0.1 * THICKNESS;
 
 const GRID: usize = 32;
 const MAX_GROOVES: u64 = 6;
@@ -98,6 +98,12 @@ impl Sizes {
     /// pass outside the drag's blocks.
     fn lock_offset(&self) -> f64 {
         LOCK_OFFSET.min(NARROW_TONGUE * self.block_width)
+    }
+
+    /// How far what lines the frames up reaches into each frame from where they meet: a pin is shorter than its
+    /// holes.
+    pub fn reach(&self) -> f64 {
+        self.block_height - if self.pin.is_some() { PIN_SHORT } else { 0.0 }
     }
 
     fn wide_tongue(&self) -> f64 {
@@ -400,7 +406,7 @@ impl Layout {
 
     /// The pins' lower end and length.
     fn pin_reach(&self) -> (f64, f64) {
-        (self.parting - self.s.block_height + PIN_SHORT, 2.0 * (self.s.block_height - PIN_SHORT))
+        (self.parting - self.s.reach(), 2.0 * self.s.reach())
     }
 
     /// The pins' round holes: the frame, the middle, the height each starts at and its diameter. Each goes
@@ -574,6 +580,13 @@ fn mark(half: Half) -> Vec<([f64; 2], [f64; 2])> {
         strokes.push(([w - s, s / 2.0], [w, h - s / 2.0]));
     }
     strokes
+}
+
+/// The D for something flat that lies between the frames, seen from below, where the drag is: its strokes round
+/// `middle`, 25.4 mm along X and 17.8 along Y, and its area.
+pub fn drag_mark(middle: [f64; 2]) -> (Vec<([f64; 2], [f64; 2])>, f64) {
+    let at = |p: [f64; 2]| [middle[0] + p[1] - MARK_HEIGHT / 2.0, middle[1] + p[0] - MARK_WIDTH / 2.0];
+    (mark(Half::Drag).into_iter().map(|(a, b)| (at(a), at(b))).collect(), mark_area(Half::Drag))
 }
 
 /// The area of a frame's letter, its strokes' overlaps counted once.
@@ -957,6 +970,9 @@ mod tests {
         let blocks: f64 = l.cut_list()[4..].iter().map(|c| c.count as f64 * c.size.iter().product::<f64>()).sum();
         close(blocks, 18.0 * IN3);
         assert!(l.lock_note().contains("quarter turn") && !l.widened);
+        close(l.s.reach(), 49.8);
+        close(l.pin_reach().1, 2.0 * 49.8);
+        close(sizes().reach(), 50.8);
         // Turned end for end the thick pin meets the slot, which is narrower.
         assert!(p.diameter[0] > p.slot[1]);
         let most = |r: Refusal| (r.0, r.1.split("at most ").nth(1).unwrap().split(' ').next().unwrap().parse::<f64>().unwrap());
