@@ -108,7 +108,7 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/sandpattern.rs`: the sand pattern, one entry: the walls and their draft, what locks in the sand, the
   dowels' places and the job sheet are pure and unit tested; `make` takes the frames' sizes from
   `flask::layout` and the core's seat from `sandcore`. `tools/sand_pattern_check.py` measures the finished
-  bodies of 42 patterns (dowel walls, sand on all six sides, draft), with the real frames and core: run it when
+  bodies of 50 patterns (dowel walls, sand on all six sides, draft), with the real frames and core: run it when
   you change any of the three. Steps that SolidCraft may refuse go through `host::attempt`.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch

@@ -1189,19 +1189,48 @@ fn ways_to_add(faces: &[Face], edges: &[Edge], mesh: &Mesh, picked: &[usize], ex
     out
 }
 
-/// The lowest step beside a flat face, one of those picked: metal as high as that would run over it.
-fn lowest_step(faces: &[Face], edges: &[Edge], mesh: &Mesh, picked: usize, all: &[usize]) -> Option<(f64, V3)> {
-    let Shape::Plane { n } = faces[picked].shape else { return None };
-    let beside = edges.iter().filter(|e| e.between.contains(&picked)).map(|e| (e.between[usize::from(e.between[0] == picked)], e.mid)).filter(|b| !all.contains(&b.0));
-    let mut lowest: Option<(f64, V3)> = None;
-    for (k, mid) in beside {
-        let Some((_, patch)) = picked_face(mesh, faces, faces[k].point) else { continue };
-        let high = patch.iter().flat_map(|&t| corners(mesh, mesh.triangles[t])).map(|p| dot(sub(p, faces[picked].point), n)).fold(0.0, f64::max);
-        if high > ON && lowest.is_none_or(|l| high < l.0) {
-            lowest = Some((high, mid));
+/// A low step beside picked flat faces: the metal on them would be higher than it.
+struct LowStep {
+    high: f64,
+    /// On the edge where the lowest one starts.
+    at: V3,
+    /// A point on the flat top of each.
+    tops: Vec<V3>,
+}
+
+/// The steps beside the picked flat faces that are at most `extra` high. One counts only when it ends in a flat top
+/// that is not picked: a chamfer or a round at the foot of something higher is no step, and metal runs up on it.
+fn low_steps(faces: &[Face], edges: &[Edge], mesh: &Mesh, picked: &[usize], extra: f64) -> Option<LowStep> {
+    let beside = |k: usize| edges.iter().filter(move |e| e.between.contains(&k)).map(move |e| (e.between[usize::from(e.between[0] == k)], e.mid));
+    let mut out: Option<LowStep> = None;
+    for &k in picked {
+        let Shape::Plane { n } = faces[k].shape else { continue };
+        let up = |p: V3| dot(sub(p, faces[k].point), n);
+        for (side, at) in beside(k).filter(|b| !picked.contains(&b.0)) {
+            let Some((_, patch)) = picked_face(mesh, faces, faces[side].point) else { continue };
+            let high = patch.iter().flat_map(|&t| corners(mesh, mesh.triangles[t])).map(up).fold(0.0, f64::max);
+            if high <= ON || high > extra + LEVEL {
+                continue;
+            }
+            let is_top = |j: usize| !picked.contains(&j) && matches!(faces[j].shape, Shape::Plane { n: m } if dot(m, n) > 1.0 - 1e-9) && (up(faces[j].point) - high).abs() < ON;
+            for (top, _) in beside(side).filter(|b| is_top(b.0)) {
+                let low = out.get_or_insert(LowStep { high, at, tops: Vec::new() });
+                if high < low.high {
+                    (low.high, low.at) = (high, at);
+                }
+                if !low.tops.contains(&faces[top].point) {
+                    low.tops.push(faces[top].point);
+                }
+            }
         }
     }
-    lowest
+    out
+}
+
+/// The most extra metal to type, a little less than what fits in `room`, where `typed` came to `extra` on the pattern.
+fn at_most(room: f64, extra: f64, typed: f64) -> Option<f64> {
+    let most = ((room - 2.0 * LEVEL) / extra * typed * 10.0).floor() / 10.0;
+    (most > 0.0).then_some(most)
 }
 
 /// How far a line from `from` goes along `way` before it meets the mesh, and which triangle that is.
@@ -1482,11 +1511,6 @@ fn add_metal(work: &str, picks: &[V3], extra: f64, typed: f64, rounds: Vec<Face>
         let edges = edges_in(&run("model.edges", json!({"body": work}))?, &faces);
         Ok((true_mesh(work, lo, hi)?, faces, edges))
     };
-    // What fits in front of a face, as the user has to type it.
-    let at_most = |room: f64| {
-        let most = ((room - 2.0 * LEVEL) / extra * typed * 10.0).floor() / 10.0;
-        if most > 0.0 { format!("type at most {} mm, or leave that face out", r(most)) } else { "leave that face out".to_string() }
-    };
     let (mut mesh, mut faces, mut edges) = read()?;
     let (mut picked, mut points, mut patches): (Vec<usize>, Vec<V3>, Vec<Vec<usize>>) = (Vec::new(), Vec::new(), Vec::new());
     for &p in picks {
@@ -1501,8 +1525,8 @@ fn add_metal(work: &str, picks: &[V3], extra: f64, typed: f64, rounds: Vec<Face>
             None => return refuse(format!("SolidCraft can't tell which face is near {}: pick it again, away from its edges", near(p))),
         }
     }
-    if let Some((room, at)) = room_in_front(&mesh, &patches).filter(|x| x.0 <= extra + LEVEL) {
-        return Err(invalid("allowance", format!("there is no room for so much extra metal on the face near {}: it would close the gap or the hole in front of it. Way out: {}", near(at), at_most(room))));
+    if let Some((_, at)) = room_in_front(&mesh, &patches).filter(|x| x.0 <= extra + LEVEL) {
+        return Err(invalid("allowance", format!("there is no room for so much extra metal on the face near {}: it would close the gap or the hole in front of it. Way out: leave that face out", near(at))));
     }
     let on_a_round = |f: &Face| format!("so much extra metal can't go on the face near {}. It is a rounded edge: pick only the flat face or the hole beside it, and the round moves with that", near(f.point));
     for (&k, patch) in picked.iter().zip(&patches) {
@@ -1517,7 +1541,8 @@ fn add_metal(work: &str, picks: &[V3], extra: f64, typed: f64, rounds: Vec<Face>
             if can_go_back(&faces[k]) {
                 return refuse(on_a_round(&faces[k]));
             }
-            return Err(invalid("allowance", format!("the hollow round face near {} has too small a radius for so much extra metal. Way out: {}", near(faces[k].point), at_most(r))));
+            let less = at_most(r, extra, typed).map_or(String::new(), |most| format!("type at most {} mm, or ", plan::round(most)));
+            return Err(invalid("allowance", format!("the hollow round face near {} has too small a radius for so much extra metal. Way out: {less}leave that face out", near(faces[k].point))));
         }
     }
 
@@ -1555,18 +1580,14 @@ fn add_metal(work: &str, picks: &[V3], extra: f64, typed: f64, rounds: Vec<Face>
             }
         }
     }
-    // With its own rounds on, a face has them beside it, and SolidCraft may well take them along.
-    if round.is_none()
-        && let Some((step, at)) = picked.iter().filter_map(|&k| lowest_step(&faces, &edges, &mesh, k, &picked)).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|s| s.0 <= extra + LEVEL) {
-        return Err(invalid("allowance", format!("beside a picked face, near {}, the part is only {} mm higher: so much extra metal would run over it. Way out: {}, or pick the higher face too", near(at), r(step / extra * typed), at_most(step))));
-    }
     let ways = ways_to_add(&faces, &edges, &mesh, &picked, extra);
     let of = |way: Add| (0..picked.len()).filter(|&i| ways[i].0 == way).collect::<Vec<usize>>();
     let (moved, straight) = (of(Add::Moved), of(Add::Straight));
+    let offset = |at: &[V3], by: f64| host::attempt(json!({"type": "offset_face", "body": work, "faces": at, "distance": format!("{by} mm")}));
     // First the ones that move, while no face has a new name.
     if !moved.is_empty() {
         let at: Vec<V3> = moved.iter().map(|&i| points[i]).collect();
-        let made = host::attempt(json!({"type": "offset_face", "body": work, "faces": at, "distance": format!("{extra} mm")}))?;
+        let made = offset(&at, extra)?;
         // Where SolidCraft may well refuse it, a face that it did move is looked at too.
         let doubt = ways.iter().find_map(|w| w.1);
         let done = made.is_ok() && (doubt.is_none() || {
@@ -1577,15 +1598,57 @@ fn add_metal(work: &str, picks: &[V3], extra: f64, typed: f64, rounds: Vec<Face>
             if let Some(f) = &round {
                 return refuse(on_a_round(f));
             }
+            if let Ok(made) = &made {
+                host::take_back(&[made.feature])?;
+            }
+            // Each way out is tried before it is offered.
+            let works = |at: &[V3], by: f64| -> Result<bool, PluginError> {
+                let Ok(made) = offset(at, by)? else { return Ok(false) };
+                host::take_back(&[made.feature])?;
+                Ok(true)
+            };
+            if let Some(low) = low_steps(&faces, &edges, &mesh, &picked, extra) {
+                let mut ways = Vec::new();
+                if works(&[at.clone(), low.tops.clone()].concat(), extra)? {
+                    ways.push(if low.tops.len() == 1 { "pick the top of that step too".to_string() } else { format!("pick the tops of the low steps too, near {}", places(&low.tops.iter().map(|&p| on_part(p)).collect::<Vec<_>>())) });
+                }
+                if let Some(most) = at_most(low.high, extra, typed)
+                    && works(&at, most / typed * extra)?
+                {
+                    ways.push(format!("type at most {} mm", r(most)));
+                }
+                if !ways.is_empty() {
+                    ways.push("leave the lower face out".into());
+                    return Err(invalid("allowance", format!("beside a picked face, near {}, there is a step only {} mm high: so much extra metal would run over it. Ways out: {}", near(low.at), r(low.high / extra * typed), ways.join("; or "))));
+                }
+            }
             if let Some((at, why)) = doubt {
                 return refuse(format!("SolidCraft can't add metal there: near {}, {why}. {YOURSELF}", near(at)));
             }
+            let mut less = String::new();
+            for part in [0.5, 0.25, 0.125] {
+                if let Some(most) = at_most(extra * part, extra, typed)
+                    && works(&at, most / typed * extra)?
+                {
+                    less = format!("Type {} mm or less, or ", r(most));
+                    break;
+                }
+            }
             let at: Vec<V3> = at.into_iter().map(&on_part).collect();
-            return refuse(format!("SolidCraft can't add so much extra metal at the faces near {}, because of the shape beside them. Type less, or leave the face out that is in the way, or draw the extra metal on the part yourself", places(&at)));
+            let leave = if less.is_empty() { "Leave" } else { "leave" };
+            return refuse(format!("SolidCraft can't add so much extra metal at the faces near {}, because of the shape beside them. {less}{leave} the face out that is in the way, or draw the extra metal on the part yourself", places(&at)));
         }
     }
     for &i in &straight {
-        run("solid.extrude", json!({"face": points[i], "face_body": work, "start_offset": extra, "direction": "negative", "distance": extra + OVERLAP, "operation": "join", "targets": [work]}))?;
+        let drawn = run("solid.extrude", json!({"face": points[i], "face_body": work, "start_offset": extra, "direction": "negative", "distance": extra + OVERLAP, "operation": "new"}))?;
+        let metal = drawn["created_bodies"][0].as_str().ok_or_else(|| PluginError::Trap("solid.extrude did not say which body it made".into()))?;
+        // Where SolidCraft can't join it, as on a fluted outline, the face moves after all.
+        if host::attempt(json!({"type": "combine", "target": work, "tools": [metal], "operation": "join"}))?.is_err() {
+            run("solid.remove", json!({"bodies": [metal]}))?;
+            if offset(&[points[i]], extra)?.is_err() {
+                return refuse(format!("SolidCraft can't add so much extra metal at the face near {}, because of the shape beside it. {YOURSELF}", near(points[i])));
+            }
+        }
     }
     if off.is_empty() {
         return Ok(Machined::default());
@@ -2595,13 +2658,26 @@ mod tests {
     }
 
     #[test]
-    fn a_step_beside_a_picked_face_is_measured_unless_it_is_picked_too() {
-        // A plate 10 high with a block 2 higher on it.
+    fn a_low_step_ends_in_a_flat_top_that_is_not_picked() {
+        // A plate 10 high with a block 2 higher on it: its top, the block's side and top, and the plate's side.
         let mesh = Mesh::merged(&[cuboid([0.0; 3], [50.0, 50.0, 10.0]), cuboid([20.0, 20.0, 10.0], [30.0, 30.0, 12.0])]);
-        let faces = [plane("top", [0.0, 0.0, 1.0], [5.0, 5.0, 10.0]), plane("step", [-1.0, 0.0, 0.0], [20.0, 25.0, 11.0]), plane("side", [-1.0, 0.0, 0.0], [0.0, 25.0, 5.0])];
-        let edges = [Edge { between: [0, 1], mid: [20.0, 25.0, 10.0], long: 10.0 }, Edge { between: [2, 0], mid: [0.0, 25.0, 10.0], long: 50.0 }];
-        assert_eq!(lowest_step(&faces, &edges, &mesh, 0, &[0]), Some((2.0, [20.0, 25.0, 10.0])));
-        assert_eq!(lowest_step(&faces, &edges, &mesh, 0, &[0, 1]), None);
+        let mut faces = vec![
+            plane("top", [0.0, 0.0, 1.0], [5.0, 5.0, 10.0]),
+            plane("step", [-1.0, 0.0, 0.0], [20.0, 25.0, 11.0]),
+            plane("block", [0.0, 0.0, 1.0], [25.0, 25.0, 12.0]),
+            plane("side", [-1.0, 0.0, 0.0], [0.0, 25.0, 5.0]),
+        ];
+        let edge = |between, mid| Edge { between, mid, long: 10.0 };
+        let edges = [edge([0, 1], [20.0, 25.0, 10.0]), edge([2, 1], [20.0, 25.0, 12.0]), edge([3, 0], [0.0, 25.0, 10.0])];
+        let low = low_steps(&faces, &edges, &mesh, &[0], 3.2).unwrap();
+        assert_eq!((low.high, low.at, low.tops), (2.0, [20.0, 25.0, 10.0], vec![[25.0, 25.0, 12.0]]));
+        // Its top is picked too; the metal is lower than it; it is a chamfer that something higher stands on.
+        assert!(low_steps(&faces, &edges, &mesh, &[0, 2], 3.2).is_none());
+        assert!(low_steps(&faces, &edges, &mesh, &[0], 1.5).is_none());
+        faces[2] = plane("boss", [-1.0, 0.0, 0.0], [21.0, 25.0, 20.0]);
+        assert!(low_steps(&faces, &edges, &mesh, &[0], 3.2).is_none());
+        // What there is to type is a little less than the step, on the part and not on the larger pattern.
+        assert_eq!([at_most(2.0, 3.2, 3.2), at_most(2.02, 3.232, 3.2), at_most(0.1, 3.2, 3.2)], [Some(1.9), Some(1.9), None]);
         let moved = [plane("top", [0.0, 0.0, 1.0], [7.0, 7.0, 11.5])];
         assert!(there_now(&moved, &faces[0], 1.5) && !there_now(&moved, &faces[0], 3.2));
     }

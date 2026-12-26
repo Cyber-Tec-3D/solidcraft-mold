@@ -903,9 +903,9 @@ with the settings and the numbers to expect.
   can't tilt because of what is beside it. The part may have at most 2,000 faces, 3,500 edges and 16,384
   triangles; a finely curved one is read more coarsely to stay under that.
 - A sand pattern's extra metal goes on flat faces and round walls. It is refused, with the place and what to do,
-  where it would close a gap or a hole or run over a lower step beside the face, on an inside round smaller than
-  the metal is thick, and where SolidCraft can't do it beside slanted or curved faces that run smoothly into each
-  other. On a free-form side, or a round end that is picked without the sides it runs into, that wall gets no
+  where it would close a gap or a hole or run over a low step beside the face whose top is not picked too, on an
+  inside round smaller than the metal is thick, and where SolidCraft can't do it beside slanted or curved faces
+  that run smoothly into each other. On a free-form side, or a round end that is picked without the sides it runs into, that wall gets no
   draft and is named. A round that no longer fits comes out smaller, and the reply says so.
 - A sand pattern can't have a **pocket that opens at the split**, as in a pan or a cover split at its rim: its
   sand would have to hang from the other half, and the tool refuses that. A pocket that opens away from the
