@@ -1,0 +1,24 @@
+{
+  "entry": "vacuum-form",
+  "design": "vacuum-form-parts.sc",
+  "params": {
+    "body": ["Twin towers"],
+    "webbing_breakers": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "breakers": [
+          {"at": [132, -14.667, 5], "diameter_mm": [2, 1], "height_mm": 15},
+          {"at": [132, 10.667, 5], "diameter_mm": [2, 1], "height_mm": 15}
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 274025.5
+      }
+    }
+  }
+}

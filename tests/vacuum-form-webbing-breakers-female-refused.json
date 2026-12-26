@@ -1,0 +1,13 @@
+{
+  "entry": "vacuum-form",
+  "design": "vacuum-form-parts.sc",
+  "params": {
+    "body": ["Twin towers"],
+    "kind": "female",
+    "webbing_breakers": true
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "webbing breakers stand on a male plug"
+  }
+}

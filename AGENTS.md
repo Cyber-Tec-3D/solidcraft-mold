@@ -41,8 +41,8 @@ No host calls, unit tested natively:
   its distance from the part (`injection::conformal_cooling` pipes it and checks the cut).
 - `src/core_block.rs` (`plan`, `screw_places`): the changeable core's block, flange, pocket and
   screws (`make` cuts them and the variants' blocks).
-- `src/vacuum.rs` (`surface`, `vent_places`, `webbing`, `draft`, `fits_bed`): the vacuum form's
-  height map of the forming surface, its vents, webbing places, draft check and bed check (`make`
+- `src/vacuum.rs` (`surface`, `vent_places`, `webbing`, `breakers`, `draft`, `fits_bed`): the vacuum form's
+  height map of the forming surface, its vents, webbing places and breakers, draft check and bed check (`make`
   builds the plug or mold and drills the vents).
 - `src/outline.rs`: the stacked-outline silicone layer from the part's mesh (slabs, outer
   outlines, simplification, and the projected-prism outlines for the pour box, with `close_gaps`
