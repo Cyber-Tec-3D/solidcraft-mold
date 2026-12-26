@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Molds round a part: injection inserts, casting, blow, rotocasting shell and support shell, silicone box/mold, modular box, sand frames, core and pattern, pour/vents.",
   "min_host_version": "0.68.0",
   "updates": {
@@ -1089,7 +1089,7 @@
             "block_vent_depth": {
               "type": "number",
               "title": "Vent depth",
-              "description": "Opposite the gate, so the air gets out. Too deep, and the plastic runs out too: see your plastic's data. 0 for none.",
+              "description": "Opposite the gate, so the air gets out. Too deep, and the plastic runs out too: see your plastic's data. 0.02 mm is our own starting value, not a maker's. 0 for none.",
               "default": 0.02,
               "minimum": 0,
               "maximum": 1,
