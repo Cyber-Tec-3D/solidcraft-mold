@@ -288,6 +288,19 @@ The mesh can be in a component, turned or moved any way, and that component can 
   spread them.
 - **Cooling channels** in both inserts, **shrink allowance** (0.5% by default), **alignment keys**
   and **bolt holes**.
+- **Conformal cooling** (Cooling kind: Conformal), for 3D-printed inserts: instead of straight
+  drilled holes, one channel in each insert that follows the part at the distance given (10 mm
+  from the part's surface to the channel's middle by default). Seen from above it runs to and fro
+  across the part in rows, a row either side of the sprue, turning straight across past the part;
+  along a row it keeps the distance from the part's top (cavity insert) or underside (core
+  insert), never nearer the parting or the insert's back than half its diameter and 2 mm, and
+  never steeper than 45°. Both ends come out of the insert's side (and on through a mold base's A
+  and B plates) for the water. The reply gives each channel's length and the ports. It can't be
+  drilled, so it is for printed inserts only; it takes one part in one cavity, and is refused,
+  with the fix, with side actions or lifters the part needs, a changeable core, two plain blocks,
+  an insert too thin or too narrow for it, or a distance under half the diameter and 1.5 mm. The
+  plugin checks that the channel took only steel (its volume is all cut from the insert), so it
+  never breaks into the cavity, the sprue or the runner.
 - **Checks**, read off the inserts as made: undercuts left (where a side action is needed but
   none could be made) and draft.
 

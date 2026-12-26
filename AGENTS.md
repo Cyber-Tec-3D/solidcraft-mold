@@ -36,6 +36,9 @@ No host calls, unit tested natively:
   parting, and their sizes to saw and drill (`cut` cuts them, `refuse_undercuts` checks the part).
 - `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and
   screw places for inserts in a press frame (`make` cuts them).
+- `src/conformal.rs` (`Heights`, `rows`, `rows_round`, `path`): the injection mold's conformal
+  cooling channel for printed inserts: the part's height map, the rows, and the path that keeps
+  its distance from the part (`injection::conformal_cooling` pipes it and checks the cut).
 - `src/core_block.rs` (`plan`, `screw_places`): the changeable core's block, flange, pocket and
   screws (`make` cuts them and the variants' blocks).
 - `src/vacuum.rs` (`surface`, `vent_places`, `webbing`, `draft`, `fits_bed`): the vacuum form's

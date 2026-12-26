@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "acorn.sc",
+  "params": {
+    "cooling_kind": "conformal",
+    "two_blocks": true
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "two plain blocks can't have conformal cooling"
+  }
+}
