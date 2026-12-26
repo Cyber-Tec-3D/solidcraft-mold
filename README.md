@@ -19,6 +19,8 @@ A SolidCraft plugin that makes molds around a part. Pick the part and one of the
   holes where air is trapped, a draft and undercut check, webbing warnings and a bed-size check.
 - **Sand frames**: the two wooden frames (cope and drag) for casting in sand, with the cut list and
   how much sand to have ready.
+- **Sand pattern**: what you press into the sand: the part made larger for its metal, with draft, split
+  or on a board that fits the frames, with core prints and a job sheet.
 - **Sand core**: the loose sand core that forms a hole in a metal casting, and the two-half box to
   make it in.
 - **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
@@ -754,6 +756,36 @@ the hole.
   (1.6 g/cm³ by default, our choice), and a **job sheet** with the steps and the safety lines. The help
   page, [Sand cores: which binder](docs/sand-core-binder.md), has the sources.
 
+## Sand pattern
+
+What you press into the sand to leave the shape that the metal fills. Pick the finished part and the
+metal. Up is +Z, and the pattern is drawn out of the sand along Z.
+
+![A split pattern with its dowels and core prints, and both halves on one board between the Sand frames](docs/sand-pattern.png)
+
+- **Larger for the metal**, because metal shrinks as it cools. Per foot: cast iron 1/8 in, steel 1/4,
+  aluminum 5/32, brass and bronze 3/16 (table 10-1, page 303), or type your own. **Extra metal** on the
+  faces you pick, to machine later (0 by default; the dialog gives the amounts of pages 289-290).
+- **Split** at a flat height: where the part is widest, halfway up, or at a height, as in Sand frames.
+- **Draft**, a slight slope, on every upright flat or round wall: at least 1 degree outside (page 304),
+  and 2 inside, as the book asks for more there without a number, so 2 is our choice. It only adds metal,
+  and both halves grow the same at the split. Rounds next to such walls come off and go back on. A wall
+  that can't get draft is **named, with the reason**.
+- **A shape that locks in the sand is refused**, with the places, and a height that works if the tool
+  finds one.
+- **Core prints** for one straight round through hole that lies level in the split. They fit the core that
+  Sand core makes: the tool leaves a hidden body, *Part for Sand core*, to run it on.
+- **Two loose halves**, with two dowels of different sizes as far apart as they go (page 341), so they close
+  one way only. Or **both halves on a board** that lies between the Sand frames. The frames have locks and
+  no pins, so the board has a notch for each lock. The board's size comes from the frames' own numbers.
+- The result has a **job sheet**: what to print or mill, how to set Sand frames and Sand core, the sand to
+  have ready, the steps in order, and the warnings.
+
+The pages are those of the US Navy course *Patternmaker 3 & 2*, NAVTRA 10578-C (1973). **Not made:**
+sprue, runner, gates, risers and vents. No rule for a small part was found for them, so they are cut in the
+sand by hand; the result names a place that is much thicker than the rest, which may need a riser. It gives
+no pouring temperature. **Nobody has cast from one of these patterns yet.**
+
 ## Shell mold
 
 For **cold rotocasting**: a measured charge of resin goes into the closed shell, which is turned until
@@ -818,7 +850,8 @@ tab (or **Plugins › MoldCraft**).
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
 `solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
-`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.shell-mold` and
+`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`,
+`solidcraft-mold.sand-pattern`, `solidcraft-mold.shell-mold` and
 `solidcraft-mold.check-part`; their fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
@@ -860,6 +893,10 @@ with the settings and the numbers to expect.
   going in the wrong way.
 - The sand core adds no shrink allowance: scale the part first if the metal needs one. It makes no
   sprue, gates or risers, and does not check the core's strength.
+- A sand pattern splits flat and is drawn along Z only. SolidCraft adds draft only to exactly upright flat
+  and round walls: one that leans a little, or is curved another way, keeps its slope and is named. So is one
+  that runs into a round that SolidCraft did not make itself (from an imported file). The part may have at
+  most 16,384 triangles.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
 - Only the casting mold and the silicone mold make a mesh into a solid. For the other tools, run

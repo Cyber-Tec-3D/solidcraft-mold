@@ -1,0 +1,35 @@
+{
+  "entry": "sand-pattern",
+  "design": "block.sc",
+  "params": {
+    "parting": "middle",
+    "sand_side": 10,
+    "metal": "other",
+    "shrink": 10,
+    "finish_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "point": [
+          15,
+          0,
+          5
+        ]
+      },
+      {
+        "type": "face",
+        "body": "Block",
+        "point": [
+          15,
+          20,
+          5
+        ]
+      }
+    ],
+    "allowance": 25
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "of sand beside it in the frames: ask for more sand round the part, here and in Sand frames"
+  }
+}

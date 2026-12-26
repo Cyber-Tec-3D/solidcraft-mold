@@ -58,6 +58,7 @@ mod pourbox;
 mod press;
 mod ring;
 mod sandcore;
+mod sandpattern;
 mod shell;
 mod shell_charge;
 mod silicone;
@@ -101,6 +102,7 @@ fn make(entry: &str, params: &Value) -> Result<Value, PluginError> {
         "vacuum-form" => vacuum::make(&vacuum::Options::read(params)?),
         "sand-frames" => flask::make(&flask::Options::read(params)?),
         "sand-core" => sandcore::make(&sandcore::Options::read(params)?),
+        "sand-pattern" => sandpattern::make(&sandpattern::Options::read(params)?),
         "shell-mold" => shell::make(&shell::Options::read(params)?),
         "color-amounts" => color::make(&color::Options::read(params)?),
         _ => Err(invalid("entry", format!("no entry `{entry}`"))),
@@ -125,7 +127,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 14);
+        assert_eq!(entries.len(), 15);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -148,6 +150,7 @@ mod tests {
                 "vacuum-form" => format!("{:?}", vacuum::Options::read(p)),
                 "sand-frames" => format!("{:?}", flask::Options::read(p)),
                 "sand-core" => format!("{:?}", sandcore::Options::read(p)),
+                "sand-pattern" => format!("{:?}", sandpattern::Options::read(p)),
                 "shell-mold" => format!("{:?}", shell::Options::read(p)),
                 "color-amounts" => format!("{:?}", color::Options::read(p)),
                 other => panic!("no entry `{other}` in the test"),

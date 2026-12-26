@@ -105,6 +105,10 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
   checks on the hole are pure and unit tested; `make` builds the bodies and checks their volumes.
+- `src/sandpattern.rs`: the sand pattern, one entry: the walls and their draft, what locks in the sand, the
+  dowels' places and the job sheet are pure and unit tested; `make` takes the frames' sizes from
+  `flask::layout` and the core's seat from `sandcore`. `tools/sand_pattern_check.py` measures the result on 18
+  parts, with the real frames and core: run it when you change any of the three.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
