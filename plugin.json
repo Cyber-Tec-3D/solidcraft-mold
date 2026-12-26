@@ -27,6 +27,7 @@
       "mesh.convert",
       "model.faces",
       "model.mesh",
+      "model.threads",
       "occurrence.properties",
       "plugin.grants",
       "plugin.last_failure",

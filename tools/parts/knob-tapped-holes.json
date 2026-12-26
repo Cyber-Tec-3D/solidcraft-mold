@@ -1,0 +1,5 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":30,"width":20,"height":12,"corner":[0,0,0],"operation":"new","body_name":"Knob"}},
+ {"command":"solid.hole","params":{"position":[10,10,0],"thread":"M8","modeled":true,"depth":9,"direction":[0,0,1]}},
+ {"command":"solid.hole","params":{"position":[22,10,0],"thread":"M5","depth":8,"direction":[0,0,1]}}
+]}

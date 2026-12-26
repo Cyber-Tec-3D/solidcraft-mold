@@ -25,6 +25,9 @@ No host calls, unit tested natively:
   angle pins run into each other.
 - `src/gates.rs` (`fan`, `tunnel`): the injection mold's fan and tunnel gates from numbers
   (`injection::gate_cut` finds the part's side for them and cuts them in `cut_feed`).
+- `src/threads.rs` (`Thread::read`, `judge`, `note`): what each of the injection molded part's
+  threads needs to come out of the mold (`injection::threads_needs` reads `model.threads` and
+  `inspect.holes` and maps them into the mold).
 - `src/slots.rs`: where each cavity goes (which part, turned, moved), and mapping points and
   ways between the part and the mold.
 - `src/modular.rs`: a mold box planned from a reusable snap-together kit: the kit's pieces and

@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "knob-tapped-holes.sc",
+  "params": {
+    "parting": "widest"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "threads": [
+          {"designation": "M8", "internal": true, "modeled": true, "needs": "unscrewing core", "slant_deg": 0},
+          {"designation": "M5", "internal": true, "modeled": false, "needs": "molded plain (cosmetic thread)", "slant_deg": 0}
+        ]
+      }
+    }
+  }
+}

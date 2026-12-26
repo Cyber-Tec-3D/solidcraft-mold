@@ -1,0 +1,14 @@
+{
+  "entry": "injection-mold",
+  "design": "shaft-threaded-lying.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "threads": [
+          {"designation": "M12", "internal": false, "needs": "nothing: split by the parting", "slant_deg": 90}
+        ]
+      }
+    }
+  }
+}

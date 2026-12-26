@@ -1,0 +1,4 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"radius":6,"height":30,"base":[0,0,6],"axis":"X","operation":"new","body_name":"Shaft"}},
+ {"command":"solid.thread","params":{"face":[15,0,12],"designation":"M12"}}
+]}

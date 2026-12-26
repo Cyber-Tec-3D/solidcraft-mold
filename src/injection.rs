@@ -44,6 +44,7 @@ use crate::press;
 use crate::slides::{self, Box3};
 use crate::slots::Slot;
 use crate::survey::{self, Survey};
+use crate::threads;
 use crate::two_blocks;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -479,6 +480,44 @@ impl Surface {
     }
 }
 
+/// The parts' threads (SolidCraft's list of them), each judged where its cavity is (the first
+/// cavity of its part), with a note each; the holes' list is asked only when a part has a thread
+/// in a hole, to see whether it is modelled.
+fn threads_needs(f: Frame, names: &[String], all: &[Value], slots: &[Slot], surface: &Surface, notes: &mut Vec<String>) -> Result<Value, PluginError> {
+    let mut out = Vec::new();
+    for (k, name) in names.iter().enumerate() {
+        let mine: Vec<&Value> = all.iter().filter(|t| t["body"].as_str() == Some(name)).collect();
+        let Some(slot) = slots.iter().find(|s| s.part == k) else { continue };
+        if mine.is_empty() {
+            continue;
+        }
+        let to_mold = |p: [f64; 3]| {
+            let l = f.local(p);
+            let (u, v) = slot.to_mold(l[0], l[1]);
+            [u, v, l[2] + slot.dw]
+        };
+        let mut holes: Vec<(String, [f64; 3], bool)> = Vec::new();
+        if mine.iter().any(|t| t["internal"] == true) {
+            let reply = run("inspect.holes", json!({"body": name}))?;
+            for h in reply["holes"].as_array().into_iter().flatten() {
+                let (Some(d), Some(c)) = (h["thread"]["designation"].as_str(), h["center"].as_array()) else { continue };
+                let c: Vec<f64> = c.iter().filter_map(Value::as_f64).collect();
+                if c.len() == 3 {
+                    holes.push((d.to_string(), to_mold([c[0], c[1], c[2]]), h["thread"]["modeled"] == true));
+                }
+            }
+        }
+        for t in mine {
+            let Some(th) = threads::Thread::read(t, &holes, &to_mold) else { continue };
+            let verdict = threads::judge(&th, &|u, v| surface.at(u, v));
+            let note = threads::note(&th, &verdict, &plan::round);
+            notes.push(if names.len() > 1 { format!("{name}: {note}") } else { note });
+            out.push(threads::reply(&th, &verdict));
+        }
+    }
+    Ok(if out.is_empty() { Value::Null } else { json!(out) })
+}
+
 /// Where the part's side is on a line along u (axis 0) or v (axis 1) at the other coordinate
 /// `across` and height `w`: its lowest crossing (the -u or -v side) or, `high`, its highest.
 fn side_edge(local: &Mesh, axis: usize, across: f64, w: f64, high: bool) -> Option<f64> {
@@ -777,7 +816,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Some(b) if b.screw > 0.0 => 16 + 2 * o.bolts.map_or(0, |_| 4),
         _ => 0,
     };
-    let mut base_calls = 90 + if o.conformal.is_some() { CONFORMAL_CALLS } else { 0 } + if matches!(o.gate, Gate::Fan(_)) { 3 * n } else { 0 } + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 }
+    // The parts' threads, read now so the holes' lists asked later are counted (the list itself
+    // comes from RESERVE: it changes no other count).
+    let listed_threads: Vec<Value> = run("model.threads", json!({}))?["threads"].as_array().cloned().unwrap_or_default();
+    let thread_calls = names.iter().filter(|n| listed_threads.iter().any(|t| t["body"].as_str() == Some(n.as_str()) && t["internal"] == true)).count();
+    let mut base_calls = 90 + thread_calls + if o.conformal.is_some() { CONFORMAL_CALLS } else { 0 } + if matches!(o.gate, Gate::Fan(_)) { 3 * n } else { 0 } + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 }
         + o.core_block.as_ref().map_or(0, |(_, _, v)| core_block::CALLS + v.len() * (core_block::CALLS_PER_VARIANT + per_cavity_pins));
     let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
     let least = if n > 1 { 16 } else { 20 };
@@ -965,6 +1008,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         None if n == 1 => Surface::Follow { outlines, slots: slots.clone(), pockets: Vec::new(), level: base_height },
         None => Surface::Follow { outlines, slots: slots.clone(), pockets: cavity_bounds.iter().map(|b| grown_across(b, POCKET)).collect(), level: base_height },
     };
+
+    // The part's threads: what each needs to come out of the mold (it changes nothing).
+    let thread_reply = threads_needs(f, &names, &listed_threads, &slots, &surface, &mut notes)?;
 
     // The feed's plan (its geometry is cut once the block is there).
     let feeding = match o.two_blocks {
@@ -1698,6 +1744,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         },
         "draft": draft_reply,
         "undercuts": undercut_reply,
+        "threads": thread_reply,
         "notes": notes,
     });
     // (Laid out for printing, the cavity insert is no longer where it was cut.)
