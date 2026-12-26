@@ -110,6 +110,11 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
   `flask::layout` and the core's seat from `sandcore`. `tools/sand_pattern_check.py` measures the finished
   bodies of 35 patterns (dowel walls, sand on all six sides, draft), with the real frames and core: run it when
   you change any of the three.
+- `src/pouring.rs`: the sand pattern's sprue, basin, runner, gates and feeder, for small aluminum parts only:
+  every number has its source beside it, or says that it is our choice. Places and refusals are pure and unit
+  tested; `sandpattern::make` builds them. `tools/sand_pouring_check.py` measures the finished bodies of 16
+  patterns (each piece comes out of the sand, the closed mold is one hollow, the pins and the board fit): run
+  it when you change this or the frames' pins.
 
 A failed command ends the run on SolidCraft 0.68.0: the plugin never sees the error, so it cannot catch
 it, retry or reword it. (Unreleased host work, #25682, will hand the error back to the plugin; do not
