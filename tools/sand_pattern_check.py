@@ -112,6 +112,8 @@ PARTS += [
     ("rib-and-boss", "steel", at_height(0)),
     ("round-corner-plate", "cast-iron", at_height(0, **on_face("Round corner plate", [60, 40, 20], mm=3.2))),
     ("round-corner-plate", "steel", at_height(0, **on_face("Round corner plate", [60, 40, 0], mm=3.2))),
+    # A low boss on such a plate, its top picked too, as the refusal without that says.
+    ("round-corner-low-boss", "cast-iron", at_height(0, **on_face("Round corner low boss", [10, 40, 12], [60, 40, 14], mm=3.2))),
     ("round-rim-block-tight", "cast-iron", at_height(0, **on_face("Tight rim block", [50, 35, 40], mm=3.2))),
     ("hub-blank", "cast-iron", at_height(0, **on_face("Hub", [0, 0, 0], mm=3.2))),
     ("plate-five-sixteenths", "cast-iron", at_height(7.9375)),
