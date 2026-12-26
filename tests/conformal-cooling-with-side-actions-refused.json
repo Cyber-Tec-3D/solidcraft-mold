@@ -1,0 +1,11 @@
+{
+  "entry": "injection-mold",
+  "design": "box-side-window.sc",
+  "params": {
+    "cooling_kind": "conformal"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "which would cut through a conformal channel"
+  }
+}

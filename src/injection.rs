@@ -139,6 +139,8 @@ pub struct Options {
     pub ejectors: usize,
     pub ejector_diameter: f64,
     pub cooling: Option<f64>,
+    /// Conformal cooling for printed inserts instead of straight lines: its distance from the part.
+    pub conformal: Option<f64>,
     pub side_actions: bool,
     /// Turn cavities so their side actions can leave by the layout's outer sides.
     pub turn: bool,
@@ -189,6 +191,7 @@ fn plain(p: &Value, mut o: Options) -> Result<Options, PluginError> {
         ("press_frame", o.press.is_some(), "a press frame or a holder"),
         ("insert", o.insert.is_some(), "an insert to mold round"),
         ("core_block", o.core_block.is_some(), "a changeable core"),
+        ("cooling_kind", o.conformal.is_some(), "conformal cooling (they are sawn and drilled, not printed)"),
         ("cavities", o.cavities > 1, "more than one cavity"),
         ("gate", o.gate == Gate::Direct, "a direct gate"),
     ] {
@@ -202,7 +205,7 @@ fn plain(p: &Value, mut o: Options) -> Result<Options, PluginError> {
     }
     o.two_blocks = Some(two_blocks::Choice { pins: o.keys, vent: (vent > 0.0).then_some(vent) });
     o.flat = o.flat.or(Some((Parting::Widest, None)));
-    (o.ejectors, o.cooling, o.bolts, o.keys, o.side_actions, o.lifters) = (0, None, None, None, false, None);
+    (o.ejectors, o.cooling, o.conformal, o.bolts, o.keys, o.side_actions, o.lifters) = (0, None, None, None, None, false, None);
     Ok(o)
 }
 
@@ -361,6 +364,11 @@ impl Options {
             ejectors: ejectors as usize,
             ejector_diameter: positive(p, "ejector_diameter", 3.0)?,
             cooling: if flag(p, "cooling", true) { Some(positive(p, "cooling_diameter", 6.0)?) } else { None },
+            conformal: match (flag(p, "cooling", true), p.get("cooling_kind").and_then(Value::as_str).unwrap_or("straight")) {
+                (_, "straight") | (false, _) => None,
+                (true, "conformal") => Some(positive(p, "conformal_offset", 10.0)?),
+                (_, other) => return Err(invalid("cooling_kind", format!("`{other}` is not straight or conformal"))),
+            },
             side_actions: flag(p, "side_actions", true),
             turn: flag(p, "turn_cavities", true),
             base: if flag(p, "mold_base", false) {
@@ -606,6 +614,19 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             return Err(invalid("cavities", "insert molding has one cavity, loaded by hand: leave Cavities at 1"));
         }
     }
+    if let (Some(offset), Some(d)) = (o.conformal, o.cooling)
+        && offset < d / 2.0 + 1.5
+    {
+        return Err(invalid("conformal_offset", format!("at least {} mm, so 1.5 mm of insert is left between the channel and the part", plan::round(d / 2.0 + 1.5))));
+    }
+    if o.conformal.is_some() {
+        if family || o.cavities > 1 {
+            return Err(invalid("cooling_kind", "conformal cooling is for one part in one cavity: pick one part and leave Cavities at 1, or use straight cooling"));
+        }
+        if o.core_block.is_some() {
+            return Err(invalid("cooling_kind", "a changeable core would cut through the conformal channel: use straight cooling, or no changeable core"));
+        }
+    }
     if let Some((_, region, variants)) = &o.core_block {
         if family || o.cavities > 1 {
             return Err(invalid("core_block", "a changeable core is for one part in one cavity: pick one part and leave Cavities at 1"));
@@ -676,6 +697,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         })
         .collect();
     let likely_locked = probes.iter().any(|p| !p.2.is_empty());
+    if likely_locked && o.conformal.is_some() && (o.side_actions || o.lifters.is_some()) {
+        return Err(invalid("cooling_kind", "the part has undercuts for side actions or lifters, which would cut through a conformal channel: use straight cooling, or turn off Side actions and Lifters"));
+    }
 
     // Turned cavities: with several, each is turned (a quarter turn at a time) so its undercuts'
     // side actions can leave by the layout's outer sides, if a turn lets more of them out and
@@ -731,7 +755,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         Some(b) if b.screw > 0.0 => 16 + 2 * o.bolts.map_or(0, |_| 4),
         _ => 0,
     };
-    let mut base_calls = 90 + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 }
+    let mut base_calls = 90 + if o.conformal.is_some() { CONFORMAL_CALLS } else { 0 } + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 }
         + o.core_block.as_ref().map_or(0, |(_, _, v)| core_block::CALLS + v.len() * (core_block::CALLS_PER_VARIANT + per_cavity_pins));
     let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
     let least = if n > 1 { 16 } else { 20 };
@@ -1027,8 +1051,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     step(0.4, "Cutting the cooling channels and bolt holes")?;
     let mut cooling_lines: Vec<f64> = Vec::new();
-    if let Some(d) = o.cooling {
-        cooling_lines = cooling(&mold, o, d, &all, &blk, &cavity_bounds, fed.sprue, plates.as_ref(), &mut notes)?;
+    let mut conformal_reply = Value::Null;
+    let mut conformal_ports: Vec<(f64, f64, f64)> = Vec::new();
+    match (o.cooling, o.conformal) {
+        (Some(d), Some(offset)) => {
+            (cooling_lines, conformal_ports, conformal_reply) = conformal_cooling(&mold, o, d, offset, &blk, &parts[0], &slots[0], &cavity_bounds[0], fed.sprue, &surface, plates.as_ref(), &mut notes)?;
+        }
+        (Some(d), None) => cooling_lines = cooling(&mold, o, d, &all, &blk, &cavity_bounds, fed.sprue, plates.as_ref(), &mut notes)?,
+        _ => {}
     }
     // Bolts at the corners and keys mid-side, in from the block's edges by half the wall left
     // round the layout, but never so near an edge that they break through it; any that would
@@ -1434,6 +1464,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 Surface::Follow { level, .. } => *level,
             };
             let cooling: Vec<(f64, f64, f64)> = match o.cooling {
+                Some(_) if o.conformal.is_some() => conformal_ports.clone(),
                 Some(d) if !cooling_lines.is_empty() => {
                     let gap = d.max(8.0);
                     cooling_lines.iter().flat_map(|&v| [(v, all.max[2] + gap, d), (v, all.min[2] - gap, d)]).collect()
@@ -1629,7 +1660,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "shrink_percent": o.shrink,
         "feed": fed.reply,
         "ejector_pins": pins,
-        "cooling_channels": cooling_lines.len() + channels.len(),
+        "cooling_channels": if conformal_reply.is_null() { cooling_lines.len() + channels.len() } else { 2 },
+        "conformal_cooling": conformal_reply,
         "side_actions": sliders,
         "mold_base": base_reply,
         "press": press_reply,
@@ -2070,6 +2102,118 @@ fn cooling(mold: &str, o: &Options, d: f64, all: &Bounds, blk: &Bounds, cavities
         }
     }
     Ok(lines)
+}
+
+/// Steps for the conformal channels: a measure before, a path and a pipe for each (4 calls
+/// each), a measure of both, the cut, a measure after, and the ports on through a mold base's
+/// A and B plates.
+const CONFORMAL_CALLS: usize = 14;
+
+/// Conformal cooling for printed inserts (see [`conformal`]): one channel in each insert of one
+/// cavity, following the part `offset` from it, in from the insert's -u side and out again. The
+/// rows' v (which the ejector pins keep off), the ports (v, w, diameter) for a holder, and the
+/// reply.
+#[allow(clippy::too_many_arguments)]
+fn conformal_cooling(mold: &str, o: &Options, d: f64, offset: f64, blk: &Bounds, part: &Part, slot: &Slot, cav: &Bounds, sprue: (f64, f64), surface: &Surface, plates: Option<&Plates>, notes: &mut Vec<String>) -> Result<(Vec<f64>, Vec<(f64, f64, f64)>, Value), PluginError> {
+    use crate::conformal::{self, Heights, Limits, Side};
+    let f = o.frame;
+    let step_mm = (0.75 * d).max(2.5);
+    let pitch = 2.5 * d;
+    // The rows turn straight across, the offset past the part.
+    let u_range = (cav.min[0] - offset, cav.max[0] + offset);
+    let edge = d / 2.0 + 2.0;
+    let short = (blk.min[0] + edge - u_range.0).max(u_range.1 + edge - blk.max[0]);
+    if short > 0.0 {
+        return Err(invalid("wall", format!("no room beside the part for the conformal channel to turn: make the wall {} mm thicker, or the offset smaller", plan::round((short * 10.0).ceil() / 10.0))));
+    }
+    let sprue_r = o.sprue.max(o.runner) / 2.0 + 1.0;
+    let keep = sprue_r + d / 2.0 + 1.5;
+    let columns = Columns::new(&part.local);
+    let area = cav.grown(offset + step_mm + 2.0);
+    let cell = (area.size(0) * area.size(1) / 40_000.0).sqrt().max(1.0);
+    let runs = |u: f64, v: f64| -> Vec<(f64, f64)> {
+        let (pu, pv) = slot.to_part(u, v);
+        columns.runs(pu, pv).into_iter().map(|(a, b)| (a + slot.dw, b + slot.dw)).collect()
+    };
+    let parting = |u: f64, v: f64| surface.at(u, v);
+    let heights = [Heights::read(&runs, &area, cell, Side::Cavity), Heights::read(&runs, &area, cell, Side::Core)];
+    let plan_at = |row_vs: &[f64]| -> Result<Vec<Vec<[f64; 3]>>, PluginError> {
+        [Side::Cavity, Side::Core]
+            .into_iter()
+            .zip(&heights)
+            .map(|(side, h)| {
+                let limits = Limits { side, diameter: d, offset, step: step_mm, insert: *blk, u_range, parting: &parting };
+                conformal::path(h, row_vs, &limits).map_err(|e| invalid("conformal_offset", e))
+            })
+            .collect()
+    };
+    // The sprue comes down through the cavity insert: the channel keeps off it. A sprue over the
+    // part (gated from the -u or +u side, or straight in) has a row either side of it.
+    let row_vs = if (cav.min[1]..=cav.max[1]).contains(&sprue.1) {
+        conformal::rows_round(sprue.1, (cav.min[1], cav.max[1]), pitch.max(2.0 * keep + 1.0))
+    } else {
+        conformal::rows((cav.min[1], cav.max[1]), pitch, &[])
+    };
+    if row_vs.iter().any(|&v| v < blk.min[1] + edge || v > blk.max[1] - edge) {
+        return Err(invalid("wall", "no room in the insert for the conformal channel's rows either side of the sprue: make the wall thicker, or use straight cooling"));
+    }
+    let paths = plan_at(&row_vs)?;
+    if conformal::passes_near(&paths[0], sprue, (f64::NEG_INFINITY, f64::INFINITY)) <= keep {
+        return Err(invalid("cooling_kind", "the conformal channel would run into the sprue here: move the gate to another side, or use straight cooling"));
+    }
+
+    let before = host::measured(mold)?["volume_mm3"].as_f64().unwrap_or(0.0);
+    let mut channels = Vec::new();
+    for (pts, name) in paths.iter().zip(["Cavity cooling path", "Core cooling path"]) {
+        let sketch = run("sketch.create3d", json!({"name": name}))?;
+        let sketch_name = sketch["name"].as_str().unwrap_or(name).to_string();
+        let world: Vec<[f64; 3]> = pts.iter().map(|p| f.world(p[0], p[1], p[2])).collect();
+        let lines = run("sketch.line3d", json!({"points": world}))?;
+        let curves: Vec<Value> = lines["curves"].as_array().cloned().unwrap_or_default();
+        run("sketch.finish", json!({}))?;
+        if curves.len() + 1 != world.len() {
+            return Err(PluginError::Trap(format!("the conformal channel's path came out as {} lines, not {}", curves.len(), world.len() - 1)));
+        }
+        let body = format!("{name} channel");
+        let made = run("solid.pipe", json!({"path_sketch": sketch_name, "path": curves, "diameter": d, "operation": "new", "body_name": body}))?;
+        channels.push(made["created_bodies"].get(0).and_then(Value::as_str).unwrap_or(&body).to_string());
+    }
+    let measured = run("inspect.measure", json!({"bodies": channels}))?;
+    let piped: f64 = (0..2).map(|k| measured["bodies"][k]["volume_mm3"].as_f64().unwrap_or(0.0)).sum();
+    run("solid.combine", json!({"target": mold, "tools": channels, "operation": "cut"}))?;
+    let after = host::measured(mold)?["volume_mm3"].as_f64().unwrap_or(0.0);
+    // Each channel's two ends stand 1 mm out of the block; the rest must all have been steel.
+    let expected = piped - 4.0 * PI * d * d / 4.0;
+    if before - after < expected - (0.002 * expected + 1.0) {
+        return Err(invalid("conformal_offset", "the conformal channel would break into the cavity, the sprue or the runner: make the offset larger, or use straight cooling"));
+    }
+
+    // The ports: where each channel comes out of its insert.
+    let mut ports = Vec::new();
+    for (pts, plate) in paths.iter().zip([plates.map(|p| p.a.as_str()), plates.map(|p| p.b.as_str())]) {
+        for end in [pts[0], pts[pts.len() - 1]] {
+            ports.push((end[1], end[2], d));
+            if let (Some(p), Some(plate)) = (plates, plate) {
+                let pb = p.plan.plate(if plate == p.a { "A plate" } else { "B plate" }).bounds;
+                let (u0, u1) = if end[0] < blk.mid(0) { (pb.min[0] - 1.0, blk.min[0] + 1.0) } else { (blk.max[0] - 1.0, pb.max[0] + 1.0) };
+                run("solid.cylinder", json!({
+                    "diameter": d, "height": u1 - u0, "base": f.world(u0, end[1], end[2]), "axis": f.u_axis(),
+                    "operation": "cut", "targets": [plate]
+                }))?;
+            }
+        }
+    }
+    let lengths: Vec<f64> = paths.iter().map(|p| plan::round(conformal::length(p))).collect();
+    notes.push(format!(
+        "conformal cooling {} mm from the part, {} rows: for 3D-printed inserts only (it can't be drilled); print them with the channel's ends open and clear any support out of them",
+        plan::round(offset),
+        row_vs.len()
+    ));
+    let reply = json!({
+        "kind": "conformal", "diameter_mm": d, "offset_mm": offset, "rows": row_vs.len(), "length_mm": lengths,
+        "ports": paths.iter().flat_map(|p| [p[0], p[p.len() - 1]]).map(|e| f.world(if e[0] < blk.mid(0) { blk.min[0] } else { blk.max[0] }, e[1], e[2]).map(plan::round)).collect::<Vec<_>>()
+    });
+    Ok((row_vs, ports, reply))
 }
 
 /// Ejector pin holes from the bottom of the core insert up to each part's underside: where the

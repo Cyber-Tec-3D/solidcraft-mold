@@ -36,9 +36,11 @@
       "plugin.tools",
       "select.set",
       "sketch.create",
+      "sketch.create3d",
       "sketch.finish",
       "sketch.inspect",
       "sketch.line",
+      "sketch.line3d",
       "sketch.project",
       "solid.box",
       "solid.combine",
@@ -48,6 +50,7 @@
       "solid.loft",
       "solid.move",
       "solid.offset_face",
+      "solid.pipe",
       "solid.remove",
       "solid.scale",
       "solid.sphere",
@@ -874,6 +877,38 @@
               "x-solidcraft-enabled-when": {
                 "field": "cooling",
                 "eq": true
+              }
+            },
+            "cooling_kind": {
+              "type": "string",
+              "title": "Cooling kind",
+              "description": "Straight drilled holes, or one channel in each insert that follows the part at a set distance (for 3D-printed inserts: it can't be drilled). Conformal takes one part in one cavity, without side actions, lifters or a changeable core.",
+              "default": "straight",
+              "oneOf": [
+                {
+                  "const": "straight",
+                  "title": "Straight"
+                },
+                {
+                  "const": "conformal",
+                  "title": "Conformal (printed inserts)"
+                }
+              ],
+              "x-solidcraft-enabled-when": {
+                "field": "cooling",
+                "eq": true
+              }
+            },
+            "conformal_offset": {
+              "type": "number",
+              "title": "Channel distance from the part",
+              "description": "From the part's surface to the channel's middle.",
+              "default": 10,
+              "minimum": 3,
+              "unit": "mm",
+              "x-solidcraft-enabled-when": {
+                "field": "cooling_kind",
+                "eq": "conformal"
               }
             },
             "side_actions": {

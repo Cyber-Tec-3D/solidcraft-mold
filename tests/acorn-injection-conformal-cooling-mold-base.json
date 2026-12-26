@@ -1,0 +1,18 @@
+{
+  "entry": "injection-mold",
+  "design": "acorn.sc",
+  "params": {
+    "cooling_kind": "conformal",
+    "mold_base": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "cooling_channels": 2,
+        "conformal_cooling": {
+          "rows": 2
+        }
+      }
+    }
+  }
+}
