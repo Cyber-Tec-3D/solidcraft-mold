@@ -22,7 +22,7 @@
 //! take, and the stacked outlines on meshes, tight hollow curves, the shapes `offset_guard` knows
 //! and heavy B-reps (more than `AUTO_OFFSET_MAX_FACES` faces); the prism is only built when picked.
 
-use crate::casting::{self, flag, num, positive};
+use crate::casting;
 use crate::check::{self, Asked, Check, Kind, Own};
 use crate::craft::plugin::types::PluginError;
 use crate::features;
@@ -35,7 +35,7 @@ use crate::keepout;
 use crate::layout::{self, Way};
 use crate::mesh::{Columns, Mesh};
 use crate::outline;
-use crate::plan::{self, Bounds, Frame, Parting};
+use crate::plan::{self, Bounds, Frame};
 use crate::ports::{self, Direction, End};
 use crate::ring::{self, point_segment_distance, triangle_distance};
 use crate::survey::Survey;

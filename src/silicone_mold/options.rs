@@ -1,10 +1,20 @@
 //! The Silicone Mold's settings, read from the dialog.
 
-use super::*;
+use super::{
+    BACKING_MM, MAX_VENTS, Method, OutlineDensity, PegDensity, PegLength, PegLock, PegRootMode, Second, Splits, SupportFootprint,
+    SupportStyle,
+};
+use crate::casting::{self, flag, num, positive};
+use crate::craft::plugin::types::PluginError;
+use crate::host;
+use crate::invalid;
+use crate::plan::{self, Frame, Parting};
+use crate::ports::{Direction, End};
+use serde_json::Value;
 
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// The part is a mesh: [`make`] sets it, so messages leave out the exact offset.
+    /// The part is a mesh: [`super::make`] sets it, so messages leave out the exact offset.
     pub(super) on_mesh: bool,
     pub method: Method,
     /// Slabs in the stacked-outline layer: standard or high density.
@@ -361,7 +371,8 @@ impl Options {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::Options;
+    use serde_json::json;
 
     #[test]
     fn the_wall_rule_alone_limits_the_support_offset_keys_on_or_off() {
