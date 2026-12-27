@@ -25,6 +25,8 @@ fi
 cp -R tests "dist/$id/"
 # Files plugin.json refers to, such as icons, go in assets/ and ship in the zip.
 if [ -d assets ]; then cp -R assets "dist/$id/"; fi
+# The licenses of the code we use have to go with every copy.
+cp THIRD_PARTY_NOTICES.md "dist/$id/"
 (cd "dist/$id" && zip -qr "../$id.zip" . -x 'tests/*')
 
 # In GitHub Actions, later steps read the id from PLUGIN_ID.
