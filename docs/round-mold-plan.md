@@ -29,9 +29,17 @@ stay inside a run's 256 host calls.
 ## Refused before anything is made
 
 - Faces that would hold a jacket sector or the plug (undercuts, side holes, a recess in the open face).
+- A hollow that gets narrower on the plug's way out, added up over its whole depth: a lean too small to count as an
+  undercut still locks a rigid plug in set concrete.
 - An outside too far from round for a radius to stay inside the wall.
 - Pieces too big for the printer at 16 sectors, upright and lying on the face of a joint, or bolts with no room.
 - Flanges so thick that they end short of the bolts and dowels through them.
+
+## Where the numbers come from
+
+- Bolt holes: ISO 273, medium. Bolt lengths: two washers and a nut, to the next 5 mm.
+- Our choice, not tried in a pour yet: 2 degrees of lean let by on the outside, 0.3 mm of closing in let by over the
+  plug, under 0.5 degrees counted as no draft, and the wall, flange and dowel sizes given at first.
 
 ## Ways not taken
 

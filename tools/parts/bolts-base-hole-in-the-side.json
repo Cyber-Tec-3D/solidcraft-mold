@@ -1,0 +1,6 @@
+{"commands":[
+ {"command":"solid.box","params":{"corner":[0,0,0],"length":60,"width":30,"height":60,"body_name":"Mold top"}},
+ {"command":"solid.box","params":{"corner":[0,30,0],"length":60,"width":30,"height":60,"body_name":"Mold bottom"}},
+ {"command":"solid.cylinder","params":{"diameter":10,"height":20,"base":[30,30,45],"operation":"cut","targets":["Mold top"]}},
+ {"command":"solid.cylinder","params":{"diameter":10,"height":20,"base":[30,30,45],"operation":"cut","targets":["Mold bottom"]}}
+]}

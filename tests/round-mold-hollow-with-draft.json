@@ -1,0 +1,21 @@
+{
+  "entry": "round-mold",
+  "design": "round-bowl-with-draft.sc",
+  "params": {
+    "printer_width": 600,
+    "printer_depth": 600,
+    "printer_height": 400
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "notes": [
+          "turn the mold over to pour: the plate goes down, and the open face (-Z) up",
+          "the bolts stick out under the plate: stand the mold on blocks",
+          "seal the joints between the jacket's sectors, and between jacket and plate, with tape, clay or a thin bead of sealant: a runny mix leaks through them",
+          "print the jacket and the plate with the side away from the open face down (+Z): the ring and the plate then lie flat on the bed, and the plug stands up"
+        ]
+      }
+    }
+  }
+}

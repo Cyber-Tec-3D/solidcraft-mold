@@ -37,6 +37,13 @@ const LEAN: f64 = 2.0;
 /// Less than this much of the part holding a piece is the triangles' roughness, mm².
 const HELD: f64 = 1.0;
 
+/// How much narrower a hollow may get on the plug's way out, mm: a print's own play (our choice). A rigid plug
+/// in set concrete gives no more, however little the wall leans.
+const PLUG_PLAY: f64 = 0.3;
+
+/// A wall nearer to straight than this has no draft to speak of, degrees (our choice).
+const DRAFT: f64 = 0.5;
+
 const JACKET_COLOUR: &str = "#c9d3dd";
 const PLATE_COLOUR: &str = "#8fb3d1";
 
@@ -90,11 +97,18 @@ pub struct Slice {
     pub outer: f64,
 }
 
+/// One height's rays from the axis, evenly round: how far out each meets the part's surface, in order.
+pub struct Ring {
+    pub w: f64,
+    ways: Vec<(f64, f64)>,
+    at: Vec<Vec<f64>>,
+}
+
 /// Slices the part at `levels` heights from 0 to `height` and looks along `rays` rays in each.
-pub fn profile(mesh: &Mesh, height: f64, levels: usize, rays: usize) -> Vec<Slice> {
+pub fn rings(mesh: &Mesh, height: f64, levels: usize, rays: usize) -> Vec<Ring> {
     // A small offset keeps the rays off the points of parts that are straight with the axes.
     let ways: Vec<(f64, f64)> = (0..rays).map(|i| ((i as f64 + 0.137) * TAU / rays as f64).sin_cos()).map(|(s, c)| (c, s)).collect();
-    let mut slices = Vec::new();
+    let mut rings = Vec::new();
     for k in 0..levels {
         let w = height * (k as f64 + 0.5) / levels as f64 + height * 3.7e-6;
         let mut cuts: Vec<([f64; 2], [f64; 2])> = Vec::new();
@@ -115,7 +129,7 @@ pub fn profile(mesh: &Mesh, height: f64, levels: usize, rays: usize) -> Vec<Slic
                 cuts.push((a, b));
             }
         }
-        let mut slice: Option<Slice> = None;
+        let mut ring = Ring { w, ways: ways.clone(), at: Vec::with_capacity(rays) };
         for d in &ways {
             let mut at: Vec<f64> = cuts
                 .iter()
@@ -132,11 +146,24 @@ pub fn profile(mesh: &Mesh, height: f64, levels: usize, rays: usize) -> Vec<Slic
                 .collect();
             at.sort_by(f64::total_cmp);
             at.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
+            ring.at.push(at);
+        }
+        rings.push(ring);
+    }
+    rings
+}
+
+/// The part's outermost wall at each height where there is one.
+pub fn profile(rings: &[Ring]) -> Vec<Slice> {
+    let mut slices = Vec::new();
+    for ring in rings {
+        let mut slice: Option<Slice> = None;
+        for at in &ring.at {
             // In and out by turns, ending outside: the outermost wall is the last two, or runs from
             // the axis when there is only one.
             let Some(&outer) = at.last() else { continue };
             let inner = if at.len() > 1 { at[at.len() - 2] } else { 0.0 };
-            slice = Some(slice.map_or(Slice { w, inner, outer }, |s| Slice { w, inner: s.inner.max(inner), outer: s.outer.min(outer) }));
+            slice = Some(slice.map_or(Slice { w: ring.w, inner, outer }, |s| Slice { inner: s.inner.max(inner), outer: s.outer.min(outer), ..s }));
         }
         slices.extend(slice);
     }
@@ -197,6 +224,58 @@ fn split_at(bands: &[Band], w: f64) -> f64 {
     bands.iter().find(|b| w < b.top).or(bands.last()).map_or(0.0, |b| b.r)
 }
 
+/// How far, mm, the part closes in over the plug on its way out (+w), and where most: the plug fills the gaps inside
+/// `bands`, and whatever of the part lies over a gap further on is in its way. Adds up a wall that leans too little
+/// for [`Faces`] to count. Two rays side by side have to meet it, so that one grazing an edge doesn't.
+pub fn closes_in(rings: &[Ring], bands: &[Band], end: f64) -> (f64, [f64; 3]) {
+    let mut most = (0.0, [0.0; 3]);
+    let rays = rings.first().map_or(0, |r| r.at.len());
+    // The gaps passed so far along each ray, apart and in order.
+    let mut passed: Vec<Vec<(f64, f64)>> = vec![Vec::new(); rays];
+    for ring in rings.iter().filter(|r| r.w < end) {
+        let split = split_at(bands, ring.w);
+        let mut over = vec![(0.0_f64, 0.0_f64); rays];
+        for (k, at) in ring.at.iter().enumerate() {
+            // From the axis out, in the part and out of it by turns, ending outside.
+            let mut edges = Vec::with_capacity(at.len() + 1);
+            edges.push(0.0);
+            edges.extend(at);
+            let solid_first = at.len() % 2 == 1;
+            for (i, e) in edges.windows(2).enumerate() {
+                if (i % 2 == 0) == solid_first {
+                    for g in &passed[k] {
+                        let (a, b) = (e[0].max(g.0), e[1].min(g.1));
+                        if b - a > over[k].0 {
+                            over[k] = (b - a, (a + b) / 2.0);
+                        }
+                    }
+                }
+            }
+            for (i, e) in edges.windows(2).enumerate() {
+                if (i % 2 == 0) != solid_first && e[0] < split {
+                    let mut gap = (e[0], e[1].min(split));
+                    passed[k].retain(|g| {
+                        let apart = g.1 < gap.0 || g.0 > gap.1;
+                        if !apart {
+                            gap = (gap.0.min(g.0), gap.1.max(g.1));
+                        }
+                        apart
+                    });
+                    passed[k].push(gap);
+                }
+            }
+        }
+        for k in 0..rays {
+            let both = over[k].0.min(over[(k + 1) % rays].0);
+            if both > most.0 {
+                let (d, r) = (ring.ways[k], over[k].1);
+                most = (both, [r * d.0, r * d.1, ring.w]);
+            }
+        }
+    }
+    most
+}
+
 /// How much of the part holds a piece on, mm², and the middle of the largest face that does.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Held {
@@ -241,6 +320,9 @@ pub struct Faces {
     pub plug: Held,
     /// How near the open face the plug comes.
     pub plug_low: f64,
+    /// The walls the plug slides along, mm², and how much of them has no draft.
+    pub walls: f64,
+    pub straight: f64,
     /// The sine of the lean let by.
     lean: f64,
 }
@@ -248,7 +330,7 @@ pub struct Faces {
 impl Faces {
     /// `facet` is half the angle, degrees, between neighbouring triangles round a curved wall.
     pub fn new(mesh: &Mesh, bands: &[Band], end: f64, facet: f64) -> Faces {
-        let mut f = Faces { outside: Vec::new(), plug: Held::default(), plug_low: end, lean: (LEAN + facet).to_radians().sin() };
+        let mut f = Faces { outside: Vec::new(), plug: Held::default(), plug_low: end, walls: 0.0, straight: 0.0, lean: (LEAN + facet).to_radians().sin() };
         for t in &mesh.triangles {
             let p = t.map(|i| mesh.points[i]);
             // The open face itself has no mold on it.
@@ -269,10 +351,21 @@ impl Faces {
                 if n[2] < -f.lean {
                     f.plug.add(len / 2.0, mid);
                 }
+                if mid[2] < end && n[2].abs() < 0.7 {
+                    f.walls += len / 2.0;
+                    if n[2] < DRAFT.to_radians().sin() {
+                        f.straight += len / 2.0;
+                    }
+                }
                 f.plug_low = p.iter().fold(f.plug_low, |a, q| a.min(q[2]));
             }
         }
         f
+    }
+
+    /// Whether set concrete would grip the plug: a good part of the walls it slides along has no draft.
+    pub fn grips(&self) -> bool {
+        self.straight > 100.0 * HELD && self.straight > 0.2 * self.walls
     }
 
     /// What holds the jacket on when it is cut into `sectors` from `first` degrees round, each leaving
@@ -663,7 +756,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     step(0.1, "Finding where the mold comes apart")?;
     let end = height - rim(&local, height);
-    let slices = profile(&local, height, ((height / 0.5).ceil() as usize).clamp(40, 160), 120);
+    let rings = rings(&local, height, ((height / 0.5).ceil() as usize).clamp(40, 160), 120);
+    let slices = profile(&rings);
     let bands = bands(&slices, end, sag + 0.5).map_err(PluginError::Unsupported)?;
     let facet = (1.0 - (sag / reach).min(1.0)).acos().to_degrees();
     let faces = Faces::new(&local, &bands, end, facet);
@@ -673,6 +767,15 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             "the plate and its plug would not lift out: {} mm² of the part leans over them{}. Take out that undercut, hole or recess, or check Pour side",
             round(faces.plug.area),
             place(&faces.plug)
+        )));
+    }
+    // The triangles may be `sag` off the true wall either way.
+    let (tight, at) = closes_in(&rings, &bands, end);
+    if tight > PLUG_PLAY + sag {
+        let at = seat.world(at).map(round);
+        return Err(PluginError::Unsupported(format!(
+            "the plate and its plug would not lift out: the hollow gets {} mm narrower on the plug's way out, near ({}, {}, {}), and what you pour sets round it. Make the hollow straight, or wider toward its open end, or check Pour side",
+            round(tight), at[0], at[1], at[2]
         )));
     }
     let sizes = Sizes {
@@ -840,6 +943,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if o.bolt > 0.0 {
         notes.push("the bolts stick out under the plate: stand the mold on blocks".into());
     }
+    notes.push("seal the joints between the jacket's sectors, and between jacket and plate, with tape, clay or a thin bead of sealant: a runny mix leaks through them".into());
+    if faces.grips() {
+        notes.push("the hollow's walls have no draft, so what you pour grips the plug as it sets: use plenty of release agent and draw the plate off evenly. A hollow a degree or two wider toward its open end lets go far more easily".into());
+    }
+    if !lying {
+        notes.push(format!("print the jacket and the plate with the side away from the open face down ({}): the ring and the plate then lie flat on the bed, and the plug stands up", side((o.open.0, !o.open.1))));
+    }
     if o.dowel > 0.0 && drilled.joint_dowels.is_empty() {
         notes.push("the jacket's joints have no room for a dowel: line them up by the part before you tighten".into());
     }
@@ -920,7 +1030,7 @@ mod tests {
     const BIG: Room = Room { x: 1000.0, y: 1000.0, z: 1000.0 };
 
     fn read(m: &Mesh, height: f64) -> (Vec<Band>, Faces) {
-        let b = bands(&profile(m, height, 80, 90), height - RIM, 1.0).unwrap();
+        let b = bands(&profile(&rings(m, height, 80, 90)), height - RIM, 1.0).unwrap();
         let f = Faces::new(m, &b, height - RIM, 360.0 / 96.0 / 2.0);
         (b, f)
     }
@@ -980,7 +1090,7 @@ mod tests {
                 m.triangles.extend(quad);
             }
         }
-        assert!(bands(&profile(&m, 30.0, 40, 90), 29.5, 1.0).unwrap_err().contains("not round enough"));
+        assert!(bands(&profile(&rings(&m, 30.0, 40, 90)), 29.5, 1.0).unwrap_err().contains("not round enough"));
     }
 
     #[test]
@@ -991,6 +1101,43 @@ mod tests {
         // A recess in the open face.
         let (_, f) = read(&turned(&[(0.0, 4.0), (30.0, 4.0), (30.0, 0.0), (80.0, 0.0), (80.0, 80.0), (70.0, 80.0), (70.0, 10.0), (0.0, 10.0)], 96), 80.0);
         assert!(f.plug.holds() && f.plug.at.unwrap()[2] == 4.0, "{:?}", f.plug);
+    }
+
+    /// How far a turned part 80 high closes in over its plug.
+    fn closing(outline: &[(f64, f64)]) -> (f64, [f64; 3]) {
+        let m = turned(outline, 96);
+        let r = rings(&m, 80.0, 160, 120);
+        closes_in(&r, &bands(&profile(&r), 79.5, 1.0).unwrap(), 79.5)
+    }
+
+    #[test]
+    fn a_plug_is_locked_in_by_a_wall_that_leans_a_little_all_the_way() {
+        // The hollow is `r` out at its floor and `to` at its open end, 70 further on.
+        let bowl = |r: f64, to: f64| [(0.0, 0.0), (80.0, 0.0), (80.0, 80.0), (to, 80.0), (r, 10.0), (0.0, 10.0)];
+        let (tight, at) = closing(&bowl(70.0, 64.0));
+        assert!((tight - 6.0).abs() < 0.15 && at[2] > 78.0 && at[0].hypot(at[1]) > 60.0, "{tight} {at:?}");
+        // 4.9 degrees is let by as a lean, on the coarse facets of a mesh.
+        let m = turned(&bowl(70.0, 64.0), 48);
+        let b = bands(&profile(&rings(&m, 80.0, 80, 90)), 79.5, 1.0).unwrap();
+        assert!(!Faces::new(&m, &b, 79.5, 360.0 / 48.0 / 2.0).plug.holds());
+        // Half a degree over the whole depth is too much as well; straight and wider are fine.
+        assert!(closing(&bowl(70.0, 69.4)).0 > 0.5);
+        assert!(closing(&BOWL).0 < 1e-6 && closing(&bowl(64.0, 70.0)).0 < 1e-6);
+    }
+
+    #[test]
+    fn a_post_in_the_hollow_that_widens_locks_the_plug_too() {
+        let post = |to: f64| closing(&[(0.0, 0.0), (80.0, 0.0), (80.0, 80.0), (70.0, 80.0), (70.0, 10.0), (20.0, 10.0), (to, 60.0), (0.0, 60.0)]).0;
+        assert!((post(23.0) - 3.0).abs() < 0.1, "{}", post(23.0));
+        assert!(post(20.0) < 1e-6 && post(18.0) < 1e-6);
+    }
+
+    #[test]
+    fn a_hollow_without_draft_is_known_to_grip() {
+        let grips = |to: f64| read(&turned(&[(0.0, 0.0), (80.0, 0.0), (80.0, 80.0), (to, 80.0), (64.0, 10.0), (0.0, 10.0)], 96), 80.0).1.grips();
+        assert!(grips(64.0) && !grips(70.0));
+        // A solid part has no plug.
+        assert!(!read(&turned(&[(0.0, 0.0), (60.0, 0.0), (60.0, 80.0), (0.0, 80.0)], 96), 80.0).1.grips());
     }
 
     #[test]

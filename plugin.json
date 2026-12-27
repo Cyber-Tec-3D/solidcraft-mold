@@ -5020,7 +5020,7 @@
         "input_schema": {
           "x-solidcraft-icon": "assets/icons/round-mold.svg",
           "type": "object",
-          "description": "A printed, bolted mold for a round part poured through one open face (concrete, plaster): a jacket in sectors that pull off sideways, and a plate with the plug, each piece sized to the printer.",
+          "description": "A printed, bolted mold for a round part poured through one open face (concrete, plaster): a jacket in sectors that pull off sideways, and a plate with the plug, each piece sized to the printer. Not for molten metal; a big pour of resin can get hot enough to soften the print.",
           "x-solidcraft-field-order": "declared",
           "x-solidcraft-sections": "collapsible",
           "x-solidcraft-submit-label": "Make Mold",
@@ -5229,7 +5229,7 @@
         "input_schema": {
           "x-solidcraft-icon": "assets/icons/bolts-base.svg",
           "type": "object",
-          "description": "For a finished mold in two halves (Silicone Mold, Casting Mold): lugs to bolt the halves together, a base plate the mold sits in and bolts to, and holes for rods.",
+          "description": "For a finished mold in two halves (Silicone Mold, Casting Mold): lugs to bolt the halves together, a base plate the mold sits in and bolts to, and holes for rods. It changes the halves themselves; one undo takes it all back.",
           "x-solidcraft-field-order": "declared",
           "x-solidcraft-sections": "collapsible",
           "x-solidcraft-submit-label": "Add",
@@ -5368,7 +5368,7 @@
               "type": "number",
               "title": "Base thickness",
               "description": "The bolt heads sink into it.",
-              "default": 10,
+              "default": 12,
               "minimum": 2,
               "maximum": 60,
               "unit": "mm",

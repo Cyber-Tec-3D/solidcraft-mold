@@ -37,6 +37,9 @@ const GROOVE: (f64, f64) = (1.8, 1.4);
 /// The most rods a run makes room for.
 const MOST_RODS: usize = 8;
 
+/// How far the mold's faces may be apart at an opening and still be only a joint between two pieces, mm.
+const JOINT: f64 = 0.8;
+
 const BASE_COLOUR: &str = "#8fb3d1";
 
 /// One axis and the way along it.
@@ -165,6 +168,43 @@ fn breaks_in(halves: &[Side; 2], way: Way, face: f64, rod: &Rod) -> bool {
     round > 0 && round < 24
 }
 
+/// Whether the mold has an opening at a side, such as a pour hole or a vent: a place on it with no wall there and
+/// no other piece, wider than the joint between two pieces. `halves` are those that reach the side, each with its
+/// box, and `others` the boxes of the pieces and the silicone.
+fn opening(halves: &[(&Side, &Box3)], way: Way, face: f64, others: &[Box3]) -> bool {
+    let (i, j) = ((way.axis + 1) % 3, (way.axis + 2) % 3);
+    let flush: Vec<&Box3> = others.iter().filter(|b| (way.end(b) - face).abs() < 0.05).collect();
+    let within = |b: &Box3, p: [f64; 3], by: f64| [i, j].iter().all(|&k| p[k] > b.0[k] + by && p[k] < b.1[k] - by);
+    let bare = |p: [f64; 3]| {
+        !flush.iter().any(|b| within(b, p, 0.0))
+            && !halves.iter().any(|(h, _)| {
+                let q = h.frame.local(p);
+                let runs = h.columns.runs(q[0], q[1]);
+                let run = if way.sign > 0.0 { runs.last() } else { runs.first() };
+                run.is_some_and(|r| (if way.sign > 0.0 { r.1 } else { r.0 } - face).abs() < 0.05)
+            })
+    };
+    halves.iter().any(|(_, b)| {
+        let steps = |k: usize| ((b.1[k] - b.0[k]).ceil() as usize).clamp(1, 150);
+        let at = |k: usize, n: usize| b.0[k] + (b.1[k] - b.0[k]) * (n as f64 + 0.5) / steps(k) as f64;
+        (0..steps(i)).any(|m| {
+            (0..steps(j)).any(|n| {
+                let mut p = [face; 3];
+                (p[i], p[j]) = (at(i, m), at(j, n));
+                // Off the mold's own edges, and open all round.
+                within(b, p, JOINT + 0.2)
+                    && bare(p)
+                    && [(JOINT, 0.0), (-JOINT, 0.0), (0.0, JOINT), (0.0, -JOINT)].iter().all(|d| {
+                        let mut q = p;
+                        q[i] += d.0;
+                        q[j] += d.1;
+                        bare(q)
+                    })
+            })
+        })
+    })
+}
+
 /// Up to `count` places for something `wide` between `lo` and `hi`, evenly spread, each moved within its own
 /// share to where `free` lets it stand.
 pub fn places(lo: f64, hi: f64, wide: f64, count: usize, free: &dyn Fn(f64) -> bool) -> Vec<f64> {
@@ -239,6 +279,16 @@ fn per_side(length: f64, lug: &Lug, asked: usize) -> usize {
         0 => ((length / 80.0).ceil() as usize + 1).min(5),
         n => n,
     }
+}
+
+/// The room a bolt's head takes with its washer under it, mm: an M6 washer is 1.8 at the most.
+fn head(bolt: f64) -> f64 {
+    bolt + 2.0
+}
+
+/// Whether two halves have lugs from an earlier run: only those stand [`SHY`] back from the parting, on both.
+fn has_lugs(meshes: &[Mesh; 2], seam: &Seam, into: &[Way; 2]) -> bool {
+    (0..2).all(|h| flat_at(&meshes[h], seam.axis, into[h].at(seam.at, SHY)) > 20.0)
 }
 
 /// A sealing ridge's middle line round the silicone, halfway to the mold's outside; None where the mold is
@@ -368,14 +418,14 @@ impl Options {
             bolt,
             per_side: count as usize,
             bases,
-            thick: positive(p, "base_thickness", 10.0)?,
+            thick: positive(p, "base_thickness", 12.0)?,
             rim: positive(p, "rim_height", 6.0)?,
             seal: flag(p, "seal", true),
         };
         if o.bolt == 0.0 && o.bases.is_empty() && o.part.is_empty() {
             return Err(invalid("bolt", "nothing to make: choose bolts, a base, or a part with holes for rods"));
         }
-        let least = if o.bolt > 0.0 { o.bolt + 0.5 + 3.0 } else { 2.0 };
+        let least = if o.bolt > 0.0 { head(o.bolt) + 3.0 } else { 2.0 };
         if !o.bases.is_empty() && o.thick < least {
             return Err(invalid("base_thickness", format!("make the base {} mm or thicker, so the bolt heads sink into it", round(least))));
         }
@@ -494,7 +544,7 @@ fn gap(foot: &Box3, side: Way, out: Way, rim: f64, low: f64, past: f64, along: u
 /// How low above a base's floor the rim has to go for a bolt's head, nut and washer on a lug whose seat is `seat`
 /// above the floor; None where they clear the rim. Below 0 it goes into the plate's edge.
 fn head_gap(seat: f64, rim: f64, bolt: f64) -> Option<f64> {
-    let low = seat - bolt - 1.5;
+    let low = seat - head(bolt);
     (low < rim + 0.5).then_some(low)
 }
 
@@ -565,6 +615,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let bx = [boxes[halves[0]], boxes[halves[1]]];
     let whole = around(&bx[0], &bx[1]);
     let into = [seam.first_low, !seam.first_low].map(|low| Way { axis: seam.axis, sign: if low { -1.0 } else { 1.0 } });
+    if has_lugs(&meshes, &seam, &into) {
+        return Err(invalid("bodies", "these halves have lugs from this tool already, which it would take for the mold's own outside: undo that run, then ask for the bolts, the bases and the rods all in one"));
+    }
     let depth = [0, 1].map(|h| (into[h].end(&bx[h]) - seam.at).abs());
 
     // The bases' sides, and the halves that reach them.
@@ -790,7 +843,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
         for f in &mine {
             holes.push(drill(up, f.4, side.at(floor, -1.0), side.at(floor, o.thick + 1.0), lug.hole)?);
-            holes.push(drill(up, f.4, side.at(floor, o.thick - o.bolt - 0.5), side.at(floor, o.thick + 1.0), lug.seat)?);
+            holes.push(drill(up, f.4, side.at(floor, o.thick - head(o.bolt)), side.at(floor, o.thick + 1.0), lug.seat)?);
         }
         join(&body, &ears)?;
         join(&pocket, &notches)?;
@@ -823,6 +876,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             } else if short > 0.05 && short < 4.0 {
                 notes.push(format!("the silicone stops {} mm short of the {} base: pack that gap, or the silicone sags into it", round(short), side.name()));
             }
+        }
+        let there: Vec<(&Side, &Box3)> = on.iter().map(|&h| (&sides[side.axis][h], &bx[h])).collect();
+        let others: Vec<Box3> = (0..all.len()).filter(|k| !halves.contains(k)).map(|k| boxes[k]).collect();
+        if opening(&there, *side, floor, &others) {
+            notes.push(format!("the {} base covers an opening in the mold, such as a pour hole or a vent: leave that base off while you pour through it", side.name()));
         }
         for r in rod_list.0.iter().filter(|r| r.axis == up) {
             holes.push(drill(up, r.at, side.at(floor, -1.0), side.at(floor, o.thick + 1.0), r.d + 0.3)?);
@@ -891,6 +949,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if bases.iter().any(|b| b.1) {
         notes.push("put a thin bead of plasticine or sealant in the groove before you bolt the base on".into());
     }
+    if !rod_reply.is_empty() {
+        notes.push("coat the rods with release agent before you pour, and pull them out before you open the mold".into());
+        if silicone.is_none() && named("Silicone") {
+            notes.push("the rods' holes go through the mold only: pick `Silicone` under Silicone as well to have them cut through it".into());
+        }
+    }
     let mut no_rod = Vec::new();
     if rod_list.1 > 0 {
         no_rod.push(format!("{} of the part's holes got no rod: only plain round holes of 2 mm or more, not threaded, straight through along X, Y or Z, clear of each other's rods, at most {MOST_RODS}", rod_list.1));
@@ -898,7 +962,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if crossed > 0 {
         no_rod.push(format!("{crossed} of the part's holes got no rod: it would come out across a pour hole, a vent or a door. Move that opening, or leave that hole to the mold"));
     }
-    let sunk = o.thick - o.bolt - 0.5;
+    let sunk = o.thick - head(o.bolt);
     let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     let mut did = Vec::new();
     if !seam_lugs.is_empty() {
@@ -1082,9 +1146,9 @@ mod tests {
 
     #[test]
     fn the_rim_gives_way_where_a_head_or_a_rod_needs_it() {
-        // M4 on a half 10 thick: the seat is 4 up, and a head with its washer takes 5.5.
-        assert_eq!(head_gap(4.0, 3.0, 4.0), Some(-1.5));
-        assert_eq!((head_gap(9.0, 3.0, 4.0), head_gap(9.0, 6.0, 4.0)), (None, Some(3.5)));
+        // M4 on a half 10 thick: the seat is 4 up, and a head with its washer takes 6.
+        assert_eq!(head_gap(4.0, 3.0, 4.0), Some(-2.0));
+        assert_eq!((head_gap(9.5, 3.0, 4.0), head_gap(9.5, 6.0, 4.0)), (None, Some(3.5)));
         let foot = ([0.0; 3], [100.0, 60.0, 10.0]);
         let (down, right) = (Way { axis: 2, sign: -1.0 }, Way { axis: 0, sign: 1.0 });
         // Through the rim, not into the pocket's floor under the mold.
@@ -1104,7 +1168,46 @@ mod tests {
     }
 
     #[test]
+    fn lugs_from_an_earlier_run_are_known_by_their_gap() {
+        let [low, high] = halves();
+        let into = [Way { axis: 0, sign: -1.0 }, Way { axis: 0, sign: 1.0 }];
+        let seam = seam(&low, &high).unwrap();
+        assert!(!has_lugs(&[low.clone(), high.clone()], &seam, &into));
+        let lug = |x0: f64, x1: f64| cuboid([x0, -14.0, 20.0], [x1, 1.0, 35.0]);
+        let with = [Mesh::merged(&[low, lug(-6.0, -0.1)]), Mesh::merged(&[high.clone(), lug(0.1, 6.0)])];
+        assert!(has_lugs(&with, &seam, &into));
+        // One half alone is something of the mold's own.
+        assert!(!has_lugs(&[with[0].clone(), high], &seam, &into));
+    }
+
+    #[test]
+    fn an_opening_under_a_base_is_found_and_a_joint_is_not() {
+        let f = Frame::new(2);
+        // A plate 40 x 20 x 10 with a hole 4 x 4 from x 10, and what is beyond x = 40.3 is a door.
+        let holed = Mesh::merged(&[
+            cuboid([0.0, 0.0, 0.0], [10.0, 20.0, 10.0]),
+            cuboid([14.0, 0.0, 0.0], [40.0, 20.0, 10.0]),
+            cuboid([10.0, 0.0, 0.0], [14.0, 8.0, 10.0]),
+            cuboid([10.0, 12.0, 0.0], [14.0, 20.0, 10.0]),
+        ])
+        .local(f);
+        let whole = cuboid([0.0, 0.0, 0.0], [40.0, 20.0, 10.0]).local(f);
+        let up = Way { axis: 2, sign: 1.0 };
+        let foot = ([0.0; 3], [40.0, 20.0, 10.0]);
+        let found = |m: &Mesh, foot: &Box3, others: &[Box3]| opening(&[(&Side::new(m, f), foot)], up, 10.0, others);
+        assert!(found(&holed, &foot, &[]) && !found(&whole, &foot, &[]));
+        // Silicone that comes out there fills it; silicone that stops short doesn't.
+        assert!(!found(&holed, &foot, &[([5.0, 5.0, 2.0], [20.0, 15.0, 10.0])]));
+        assert!(found(&holed, &foot, &[([5.0, 5.0, 2.0], [20.0, 15.0, 7.0])]));
+        // A door beside it, with 0.3 between.
+        assert!(!found(&whole, &([0.0; 3], [60.0, 20.0, 10.0]), &[([40.3, 0.0, 0.0], [60.0, 20.0, 10.0])]));
+    }
+
+    #[test]
     fn the_base_is_thick_enough_to_sink_its_bolts() {
+        // M6: a head and its washer take 8, with 3 under them; the thickness given at first is enough.
+        assert!(Options::read(&json!({"base_thickness": 10.9, "bolt": "M6"})).is_err());
+        assert!(Options::read(&json!({"bolt": "M6"})).is_ok());
         assert!(Options::read(&json!({"base_thickness": 5})).is_err());
         assert!(Options::read(&json!({"base_thickness": 5, "bolt": "none"})).is_ok());
         assert!(Options::read(&json!({"bolt": "none", "bases": "none"})).is_err());

@@ -23,6 +23,13 @@ square to the axes.
 - **Holes for rods** in line with the part's plain round through holes, one for holes as wide in one line, unless one would
   break into a pour hole, vent or door, or run into another rod.
 
+## Where the numbers come from
+
+- Bolt holes: ISO 273, medium. A head's room is the bolt's size, as a socket head is as high as its bolt is wide, and
+  2 mm for the washer (1.8 at the most for M6).
+- Our choice, not tried in a pour yet: the lugs' sizes, the rim, the ridge (1.2 wide, 1 high) and its groove
+  (1.8 wide, 1.4 deep), the 0.3 mm of play round the mold's foot, and 3 mm of base under the heads.
+
 ## Left for later
 
 Bolts for three or more pieces parted twice, slanted rods, a pad that fills an open top up to the silicone.

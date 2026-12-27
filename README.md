@@ -546,7 +546,8 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   with registration keys.
 - **Doors**: where a half would lock on the part (a hole or a hook in its side), a separate piece
   pulls out sideways, cut from the half with a small **gap**; up to **most pieces** (2 to 8,
-  default 6) with the halves.
+  default 6) with the halves. Where only silicone gets into the undercut, there is no rigid mold to make a door
+  from: it is left out, and the reply says so.
 - **Exposed face**: leave one side of the part (bottom, top, left, right, front or back) uncovered: the
   mold stops at the part's face there, with no silicone or wall beyond it, so the part comes out that
   way. A **base/floor** option adds a fused floor slab over the exposed side (thickness set; side
@@ -898,11 +899,13 @@ For a finished mold in two halves, from **Silicone Mold** or **Casting Mold**. *
 - **Holes for rods**, when you pick the part: one in line with each plain round hole straight through it,
   through the mold, the silicone and the base. Threaded holes get none. Holes as wide in one line share a rod. Holes whose rods would run into each other
   get none, and the reply says so. A rod holds the part in place while the silicone cures, and
-  forms the hole in the casting.
+  forms the hole in the casting. Coat it with release agent, and pull it before you open the mold.
 
 Leave **Mold pieces** empty to take `Mold top` and `Mold bottom` with their doors and inserts, and
 `Silicone`. Add any pour holes and vents first, and lay the halves out for printing afterwards: they have to
-be closed. The reply gives the bolts' and rods' numbers and lengths. Run it once per mold.
+be closed. The reply gives the bolts' and rods' numbers and lengths. It changes the halves themselves, in one undo
+step. Run it once per mold, for everything you want: a second run is refused. When a base covers a pour hole or
+a vent, the reply says so: leave that base off while you pour.
 
 It works on more than silicone molds: a casting mold with a thinner wall or steel core pins, a pour box split in
 two, a sand core's box. [Where else they fit](docs/reusable-features.md) goes through every tool.
@@ -928,7 +931,10 @@ flat face of a joint, and says so: those want supports in the hollow. Bolt and d
 many bolts, how long, and how much the mold holds.
 
 To pour, turn the mold over so that the plate is down. The bolts stick out under it: stand it on blocks.
-Take the jacket off first, then lift the plug out. Use a release agent.
+Seal the joints from outside with tape, clay or a thin bead of sealant. Take the jacket off first, then lift the
+plug out. Use a release agent: a hollow with straight walls grips the plug, and the reply says when yours has them.
+
+**Not for molten metal**: the mold is printed plastic. A big pour of resin can get hot enough to soften it too.
 
 Some parts are refused before anything is made: a part whose outside or hollow would hold a piece on
 (the message says where), one with a hole through its side, a mesh (run Convert Mesh first), and one too shallow for the bolts through its
@@ -1024,7 +1030,8 @@ with the settings and the numbers to expect.
 - The round mold is cut from one round block, so a part that flares out gets a thick jacket at its narrow
   end. It adds no draft or shrink allowance, doesn't check that the wall holds the weight of the pour, and
   has no core pins for side holes. The plate isn't cut into rings, so a very big one can still be too
-  big for the printer. Undercuts that lean less than about 2° (more on coarse curves) are let by.
+  big for the printer. On the outside, undercuts that lean less than about 2° (more on coarse curves) are let by;
+  the hollow may get 0.3 mm narrower on the plug's way out (more on coarse curves).
 - Print check looks at the size only, not at overhangs or how the slicer places supports, and takes
   the bed as a rectangle. It doesn't try leaning a piece on an edge. A piece with more than 16,384
   faces is checked by its outer box, so turning it aslant is not tried; the reply says so.

@@ -1,0 +1,4 @@
+{"commands":[
+ {"command":"solid.cylinder","params":{"radius":80,"height":80,"base":[100,50,20],"body_name":"Bowl"}},
+ {"command":"solid.cone","params":{"radius":70,"top_radius":64,"height":70,"base":[100,50,30],"operation":"cut","targets":["Bowl"]}}
+]}

@@ -4,7 +4,7 @@ MoldCraft has one tool for each kind of mold, and most of them solve something t
 lists every feature that isn't tied to one kind of mold: what it does, which tools have it, where else it would
 help, and the code to reuse. Read it before you add something to a tool.
 
-It covers the fifteen tools in 0.22.1, and three that aren't released: **Print Check**, **Round Mold** and
+It covers the sixteen tools in 0.23.0, and three that aren't released: **Print Check**, **Round Mold** and
 **Bolts & Base**, which came out of the [Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) work.
 
 - [Which tool has what](#which-tool-has-what)
@@ -33,6 +33,7 @@ From each tool's dialog and code. **Yes**: it has it. **-**: it doesn't, and mig
 | Vacuum Form | | | Yes | Yes | Yes | | | |
 | Sand Frames | Locks | Screw holes | | - | - | | | Sand |
 | Sand Core | Yes | Yes | - | | | | | Sand, binder |
+| Sand Pattern | Dowels | | Yes, by the metal | Yes | Adds the draft | | | |
 | Shell Mold | Yes | Yes | - | Yes | Yes | - | Yes | Resin |
 | Round Mold | Dowels | Yes | - | Yes, per piece | | More pieces | - | Pour volume |
 
@@ -108,7 +109,7 @@ makes plates without a part, so they aren't in this table.
 
 | Feature | Has it | Could use it | Code |
 |---|---|---|---|
-| **Shrink allowance** about the part's middle | Casting, Injection, Blow, Vacuum Form | Shell Mold, Sand Core, Silicone Box and Silicone Mold (the casting shrinks) | `casting::shrink`, `prepare` |
+| **Shrink allowance** about the part's middle | Casting, Injection, Blow, Vacuum Form, Sand Pattern (by the metal) | Shell Mold, Sand Core, Silicone Box and Silicone Mold (the casting shrinks) | `casting::shrink`, `prepare` |
 | **Grow a part evenly**, with a second way when SolidCraft refuses | Silicone Mold | **Shell Mold**, which stops with a raw error on such parts | `silicone_mold::grown_by_outline`, `outline::layer_slabs` |
 | **Know what the round offset refuses** before asking for it | Silicone Mold | **Shell Mold**, for the parts that end it with a raw error | `offset_guard::refused`, `least_layer` |
 | **The part's shadow, grown** | Silicone Box, Silicone Mold, Support Shell | Casting Mold: a block that follows the part saves plastic | `outline::prism_box`, `prism` |
@@ -135,10 +136,11 @@ makes plates without a part, so they aren't in this table.
 | **How much to mix** | Silicone tools, Shell Mold, Sand Core, Sand Frames | **Casting Mold**: it has the cavity's volume but never says it | `casting::Prepared::volume`, `color::pour_volume` |
 | **Extra for the cup**, and for several pieces | Color Amounts, Sand Core, Sand Frames | The silicone tools, Shell Mold, Casting Mold | `color::pour_volume` |
 | **Color and filler amounts**, with sources | Color Amounts | Casting Mold, Shell Mold | `color::mica_grams`, `metal_mix` |
-| **A job sheet** with steps and safety lines | Sand Core, Color Amounts | All, for one guided tool (#8) | `binder::sheet`, `color::sheet` |
+| **A job sheet** with steps and safety lines | Sand Core, Sand Pattern, Color Amounts | All, for one guided tool (#8) | `binder::sheet`, `color::sheet` |
 | **Resin for an even wall** | Shell Mold | The weight of any hollow casting | `shell_charge::charge` |
 | **How much silicone the corners waste** | Modular Box | **Silicone Box**: say when Projected prism or fillers pay | `modular::corner_ml` |
 | **Bolt list with lengths** | Bolts & Base, Round Mold | All tools with bolts | `round_mold::bolt_length` |
+| **Add the draft** to upright walls, with their rounds taken off and put back | Sand Pattern | **Round Mold**: its plug, where the hollow is straight; Casting Mold | `sandpattern::walls`, `add_draft` |
 | **How much of the part has too little draft** | Injection, Shell, Vacuum Form | **Casting Mold** only colors it, though the README says it tells you how much | `features::draft_report` |
 | **Webbing places**, and posts that prevent it | Vacuum Form | | `vacuum::webbing`, `breakers` |
 | **Which threads need an unscrewing core** | Injection Mold | **Casting Mold**, Shell Mold: a thread across the opening locks there too | `threads::judge`, `note` |
@@ -148,9 +150,10 @@ makes plates without a part, so they aren't in this table.
 
 | Feature | Has it | Could use it | Code |
 |---|---|---|---|
-| **Read back what was made**: volume, overlap, openings | Sand Frames, Sand Core; Support Shell checks for one closed piece | **Every tool**. It catches a cut that took nothing | `flask::read_back`, `sandcore::volumes`, `host::boxes_and_shells` |
+| **Read back what was made**: volume, overlap, openings | Sand Frames, Sand Core, Sand Pattern; Support Shell checks for one closed piece | **Every tool**. It catches a cut that took nothing | `flask::read_back`, `sandcore::volumes`, `host::boxes_and_shells` |
 | **Loose pieces after a cut** | Injection, Vacuum Form, Silicone Mold, Round Mold; Support Shell since #83 | Casting Mold, Shell Mold, Blow Mold | One shared report: see #98 |
 | **Count the calls first**, and refuse in plain words | Silicone Mold, Round Mold, Bolts & Base | Injection Mold, Silicone Box, Support Shell, which count by hand | `host::limit_calls`, `silicone_mold::Calls` |
+| **Try a step SolidCraft may refuse**, and go another way when it does | Sand Pattern | Any tool that ends with SolidCraft's own error | `host::attempt`, `take_back` |
 | **Limits that name a size that works** | Shell Mold, Sand Core, Injection's holder | All refusals | `shell_charge::charge`, `holder::up`, `sandcore::least_print` |
 
 ## Tool by tool: what each has to give, and what it could take
@@ -171,6 +174,7 @@ The most useful one or two of each. The tables above have the rest.
 | Sand Frames | Reading back what it made, the cut list | A bottom board |
 | Check the Part | Moldability's findings in plain words | The part in a moved component, which it refuses |
 | Sand Core | Reading a round hole, limits that name a size that works | Shrink allowance |
+| Sand Pattern | Adding draft, steps it can take back | Laying its halves out to print |
 | Shell Mold | The resin for an even wall | The second way to grow a part, then a fill hole |
 | Color Amounts | Amounts for several pieces, with extra and sources | A closed hollow in the part |
 | Pour & Vents | Holes in a mold that is already there | The check for holes that meet |
@@ -296,11 +300,12 @@ Split in two, it has nothing to hold its halves together: until now you tape or 
   base with a rim for the kit's walls would fix that. Its walls are four bodies, not two halves, so Bolts & Base
   can't read it.
 
-#### Vacuum Form and Sand Frames
+#### Vacuum Form, Sand Frames and Sand Pattern
 
 - **Vacuum Form**: check a plug with Print Check. **Needs code: splitting** a plug that is too big.
 - **Sand Frames** are cut from boards, so printed lugs don't suit them. Metal can lift the cope: clamp or
   weight it, as that tool says. **Needs code: a bottom board** cut to the drag's size.
+- **Sand Pattern** has its own dowels and board. Check its pieces with Print Check.
 
 ## For the code: what to reuse
 

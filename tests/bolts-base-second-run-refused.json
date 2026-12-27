@@ -1,0 +1,11 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-has-lugs.sc",
+  "params": {
+    "bolt": "none"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "these halves have lugs from this tool already"
+  }
+}
