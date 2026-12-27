@@ -1,0 +1,17 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "pour_at": [
+      [
+        -3,
+        10,
+        0
+      ]
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "is not over the part"
+  }
+}
