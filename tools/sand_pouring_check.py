@@ -49,6 +49,7 @@ CASES = {
     "cylinder right": ("cylinder", {**ALL, "gate_side": "right", "basin": False}),
     "rounded block": ("round-corner-block", {**ALL, **MIDDLE}),
     "l-block": ("l-block", {**ALL, **PINS}),
+    "gate beside a leg": ("l-plate-long-leg", {**ALL, "parting": "height", "parting_height": 0}),
     "thin block": ("block", {**ALL, **MIDDLE, "gate_thickness": 3, "gates": 2, "gate_width": 4}),
     "plate three gates": ("flat corners 30 rim 2", {**ALL, "parting": "height", "parting_height": 3, "gates": 3}),
     "in the drag": ("low block", {**ALL, "parting": "height", "parting_height": 38}),

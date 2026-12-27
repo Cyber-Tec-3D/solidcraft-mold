@@ -50,6 +50,8 @@ const LAP: f64 = 10.0;
 const INTO: f64 = 0.5;
 /// The least of the pattern's wall above a gate.
 const ABOVE_GATE: f64 = 0.1;
+/// A gate that goes on so far past the nearest wall in front of it, to one behind it, is named in the notes.
+const PAST_WALL: f64 = 5.0;
 /// The round edge from the ridge into the sprue, and what is flat round it.
 const EDGE: f64 = 3.0;
 const FLAT: f64 = 2.0;
@@ -283,11 +285,25 @@ pub struct Foot {
     pub on_cope: bool,
 }
 
+/// Where a gate is only partly in front of a wall: beside the wall it goes on to one behind it, and metal fills the
+/// room between.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Recess {
+    /// Its middle, seen from above.
+    at: [f64; 2],
+    /// How far it goes on, and how much metal that is (mm³).
+    deep: f64,
+    volume: f64,
+}
+
 /// Everything seen from above, before the frames and their height are known.
 #[derive(Clone, Debug)]
 pub struct Layout {
     pub runner: Option<Rect>,
     pub gates: Vec<Rect>,
+    recesses: Vec<Recess>,
+    /// With recesses: the sides where these gates have none.
+    better: Vec<&'static str>,
     pub sprue: Option<[f64; 2]>,
     /// The pool of the basin and all of it, at its top.
     basin: Option<(Rect, Rect)>,
@@ -364,6 +380,52 @@ impl Pattern<'_> {
         invalid("gate_side", format!("on this side a gate would meet a core print, or leave less than {LEAST_SAND} mm of sand to it. The core lies in that print and would close the gate, so the part would not fill. {fix}"))
     }
 
+    /// The heights that a gate's wall is looked for at, and how far the gate goes on past it.
+    fn gate_wall(&self, o: &Options) -> (Vec<f64>, f64) {
+        if self.cope.is_some() { (vec![self.parting + 0.2, self.parting + o.gate_thick - 0.2], INTO) } else { (vec![self.parting - 0.2], LAP) }
+    }
+
+    /// The recess that a gate from [`Pattern::gates`] fills beside the wall nearest to the runner, when it is
+    /// deeper than [`PAST_WALL`].
+    fn recess(&self, o: &Options, gate: &Rect) -> Option<Recess> {
+        let mesh = self.cope.or(self.drag)?;
+        let ((axis, sign), edge) = (o.side, self.edge(o.side));
+        let k = 1 - axis;
+        let (heights, more) = self.gate_wall(o);
+        let mut inward = [0.0; 2];
+        inward[axis] = -sign;
+        let last = sign * (edge - if sign > 0.0 { gate.min[axis] } else { gate.max[axis] }) - more;
+        // A place without a wall is open as far as the gate goes.
+        let wall = |u: f64, z: f64| {
+            let mut from = [0.0, 0.0, z];
+            (from[axis], from[k]) = (edge + sign, u);
+            level_hit(mesh, from, inward).map_or(last, |hit| (hit - 1.0).min(last))
+        };
+        let n = (gate.max[k] - gate.min[k]).ceil().max(1.0);
+        let step = (gate.max[k] - gate.min[k]) / n;
+        // The middles of strips across the gate, and its two edges, which have no width and only tell the depth.
+        let strips = (0..n as usize).map(|i| (gate.min[k] + (i as f64 + 0.5) * step, step));
+        let across: Vec<(f64, f64)> = [(gate.min[k], 0.0)].into_iter().chain(strips).chain([(gate.max[k], 0.0)]).collect();
+        let walls: Vec<Vec<(f64, f64, f64)>> = heights.iter().map(|&z| across.iter().map(|&(u, w)| (u, w, wall(u, z))).collect()).collect();
+        // The side of a ball or a cylinder is no recess: it only curves away, and the gate's end follows it.
+        let ledge = walls.windows(2).any(|w| w[0].iter().zip(&w[1]).any(|(a, b)| (a.2 - b.2).abs() > PAST_WALL));
+        if !ledge && walls.iter().all(|w| curves_away(w)) {
+            return None;
+        }
+        let places = walls.concat();
+        let near = places.iter().map(|p| p.2).fold(f64::INFINITY, f64::min);
+        let deep = last - near;
+        if deep <= PAST_WALL {
+            return None;
+        }
+        let area: f64 = places.iter().map(|p| p.1 * (p.2 - near)).sum();
+        let weight: f64 = places.iter().map(|p| p.2 - near).sum();
+        let mut at = [0.0; 2];
+        at[k] = places.iter().map(|p| p.0 * (p.2 - near)).sum::<f64>() / weight;
+        at[axis] = edge - sign * (near + deep / 2.0);
+        Some(Recess { at, deep, volume: area * o.gate_thick / heights.len() as f64 })
+    }
+
     /// How far into the pattern a gate at `u` along the side goes, from the pattern's outermost: past the
     /// wall in the cope, or over the flat back of a pattern that is in the drag alone.
     fn gate_end(&self, o: &Options, u: f64, width: f64) -> Result<f64, PluginError> {
@@ -374,11 +436,8 @@ impl Pattern<'_> {
         inward[axis] = -sign;
         let along = [u - width / 2.0, u, u + width / 2.0];
         let nothing = || invalid("gate_side", format!("the pattern has no wall for a gate on that side near {}: choose another side, or fewer or narrower gates", plan::round(u)));
-        let (mesh, heights, more) = match (self.cope, self.drag) {
-            (Some(m), _) => (m, vec![self.parting + 0.2, self.parting + o.gate_thick - 0.2], INTO),
-            (None, Some(m)) => (m, vec![self.parting - 0.2], LAP),
-            _ => return Err(nothing()),
-        };
+        let mesh = self.cope.or(self.drag).ok_or_else(nothing)?;
+        let (heights, more) = self.gate_wall(o);
         let columns = Columns::new(mesh);
         // Low first: a wall that is not as high as the gate is told by its height.
         let reach = |z: f64| along.iter().map(|&u| level_hit(mesh, world(u, 1.0, z), inward)).try_fold(0.0f64, |far, hit| Some(far.max(hit? - 1.0)));
@@ -461,7 +520,7 @@ impl Pattern<'_> {
     /// diameter and top.
     pub fn layout(&self, o: &Options, high: f64, draft: f64, thick: &[(f64, V3)], dowels: &[([f64; 2], f64, f64)]) -> Result<Layout, PluginError> {
         let foot = if o.feeder { Some(self.feeder(o, thick, dowels)?) } else { None };
-        let mut out = Layout { runner: None, gates: Vec::new(), sprue: None, basin: None, foot, draft };
+        let mut out = Layout { runner: None, gates: Vec::new(), recesses: Vec::new(), better: Vec::new(), sprue: None, basin: None, foot, draft };
         if !o.sprue && !o.runner {
             return Ok(out);
         }
@@ -474,6 +533,11 @@ impl Pattern<'_> {
         let mid = |i: usize| self.gate_mid(o, n, i);
         if n > 0 {
             out.gates = self.gates(o, draft)?.ok_or_else(|| self.gate_meets_print(o, draft))?;
+            out.recesses = out.gates.iter().filter_map(|g| self.recess(o, g)).collect();
+            if !out.recesses.is_empty() {
+                let clean = |o: &Options| matches!(self.gates(o, draft), Ok(Some(all)) if all.iter().all(|g| self.recess(o, g).is_none()));
+                out.better = SIDES.iter().filter(|s| s.0 != o.side && clean(&Options { side: s.0, ..*o })).map(|s| s.1).collect();
+            }
         }
         let half = if n > 0 { gate / 2.0 } else { 0.0 };
         // Without a runner nothing ties it to a distance, so a wide one stands farther off.
@@ -661,7 +725,8 @@ impl Layout {
             "sprue": self.sprue.map(|at| json!({"at": at.map(r), "foot_mm": o.foot, "top_mm": o.top, "foot_mm2": r(disc(o.foot))})),
             "basin": o.basin.filter(|_| self.sprue.is_some()).map(|b| json!({"width_mm": b.width, "depth_mm": b.depth, "ridge_mm": b.ridge})),
             "runner": self.runner.map(|_| json!({"width_mm": r(o.runner_wide(self.draft)), "depth_mm": o.runner_depth, "section_mm2": r(section(o.runner_wide(self.draft), o.runner_depth, self.draft)), "past_the_last_gate_mm": o.past})),
-            "gates": (!self.gates.is_empty()).then(|| json!({"count": self.gates.len(), "width_mm": r(o.gate_wide(self.draft)), "thickness_mm": o.gate_thick, "section_mm2": r(self.gates.len() as f64 * section(o.gate_wide(self.draft), o.gate_thick, self.draft))})),
+            "gates": (!self.gates.is_empty()).then(|| json!({"count": self.gates.len(), "width_mm": r(o.gate_wide(self.draft)), "thickness_mm": o.gate_thick, "section_mm2": r(self.gates.len() as f64 * section(o.gate_wide(self.draft), o.gate_thick, self.draft)),
+                "recesses": self.recesses.iter().map(|q| json!({"at": q.at.map(r), "deep_mm": r(q.deep), "volume_mm3": r(q.volume)})).collect::<Vec<_>>(), "sides_without": self.better})),
             "feeder": self.foot.map(|f| json!({"at": f.at.map(r), "diameter_mm": r(f.diameter), "touches_mm": r(f.contact), "place_is_thick_mm": r(f.thick), "peg": f.peg})),
             "metal_height_mm": r(high),
         })
@@ -688,6 +753,14 @@ impl Layout {
                 r(areas[0].round()), r(areas[1].round()), r(areas[2].round())
             ));
         }
+        if !self.recesses.is_empty() {
+            let places: Vec<String> = self.recesses.iter().map(|q| format!("near ({}, {}) it goes on for {} mm, about {} cm³ of metal", r(q.at[0].round()), r(q.at[1].round()), r(q.deep.round()), r((q.volume / 100.0).round() / 10.0))).collect();
+            let fix = if self.better.is_empty() { "No other side is free of this: try a narrower gate".to_string() } else { format!("On which side: choose {}, or try a narrower gate", self.better.join(" or ")) };
+            out.push(format!(
+                "A GATE IS ONLY PARTLY IN FRONT OF THE NEAREST WALL. Beside it the gate goes on to the wall behind, and metal fills the room between: {}. You can't saw that off straight along the part's side. {fix}",
+                places.join("; ")
+            ));
+        }
         if let Some(f) = self.foot {
             out.push(format!(
                 "the feeder stands on the thickest place, about {} mm thick (one founder's practice: https://youtu.be/XrIK-8stoiE?t=1084), is {} mm across and touches the pattern over {} mm. The manual asks for a contact of at least 1 1/2 times the thickness (page 101) and a height of 1 1/2 times the diameter (page 100); this one is {} mm high{}{}",
@@ -701,6 +774,12 @@ impl Layout {
         }
         out
     }
+}
+
+/// Whether a wall, as (along, width, how far off) in order along it, bends only away on both sides, as a round one.
+fn curves_away(wall: &[(f64, f64, f64)]) -> bool {
+    let slopes: Vec<f64> = wall.windows(2).map(|w| (w[1].2 - w[0].2) / (w[1].0 - w[0].0)).collect();
+    slopes.windows(2).all(|s| s[1] > s[0] - 0.1)
 }
 
 /// `high` counts from the parting; the feeder starts at its foot.
@@ -911,6 +990,56 @@ mod tests {
         // A gate wider than the other sides leaves none.
         let why = refused(lay(json!({"runner": true, "gate_width": 70}), across(40.0, 15.0))).1;
         assert!(why.contains("No other side"), "{why}");
+    }
+
+    /// An L from above, a box 80 x 60 less its corner from x 31 and up to y 39, 15 mm high in each half, and the same
+    /// as a U with a second leg from x 62. The gate is 25.3 mm wide with its middle at x 40.
+    #[test]
+    fn a_gate_that_fills_a_recess_beside_a_wall_is_named_with_the_sides_that_are_clean() {
+        let half = |z: [f64; 2], u: bool| {
+            let mut all = vec![cuboid([0.0, 39.0, z[0]], [80.0, 60.0, z[1]]), cuboid([0.0, 0.0, z[0]], [31.0, 39.0, z[1]])];
+            if u {
+                all.push(cuboid([62.0, 0.0, z[0]], [80.0, 39.0, z[1]]));
+            }
+            Mesh::merged(&all)
+        };
+        let bounds = Bounds { min: [0.0, 0.0, -15.0], max: [80.0, 60.0, 15.0] };
+        let lay = |u: bool, cope: bool, p: Value| {
+            let halves = [half([-15.0, 0.0], u), half([0.0, 15.0], u)];
+            let pattern = Pattern { drag: Some(&halves[0]), cope: cope.then_some(&halves[1]), bounds, part: bounds, prints: Vec::new(), parting: 0.0 };
+            let o = read(p).unwrap();
+            let l = pattern.layout(&o, 88.9, DRAFT, &[], &[]).unwrap();
+            (l.notes(&o, 88.9).join("\n"), l)
+        };
+        for cope in [true, false] {
+            let (said, l) = lay(false, cope, json!({"runner": true}));
+            let (gate, q) = (l.gates[0], l.recesses[0]);
+            // From the leg's side at x 31 to the gate's edge, 39 mm deep and 6 high.
+            let by_hand = (gate.max[0] - 31.0) * 39.0 * 6.0;
+            assert!((q.deep - 39.0).abs() < 1e-6 && (q.volume - by_hand).abs() < 39.0 * 6.0, "{q:?} {by_hand}");
+            assert!(q.at[0] > 31.0 && q.at[0] < gate.max[0] && (q.at[1] - 19.5).abs() < 1e-6, "{q:?}");
+            assert!(said.contains("ONLY PARTLY IN FRONT") && said.contains("39 mm") && said.contains("choose Back (+Y) or Left (-X)"), "{said}");
+            assert_eq!(lay(false, cope, json!({"runner": true, "gate_side": "right"})).1.recesses.len(), 1);
+            for side in ["back", "left"] {
+                assert!(!lay(false, cope, json!({"runner": true, "gate_side": side})).0.contains("PARTLY"), "{side}");
+            }
+            // All of it is in front of the wall behind.
+            assert!(lay(false, cope, json!({"runner": true, "gate_width": 17})).1.recesses.is_empty());
+            // Two gates along both legs, with their middles at 20 and 60.
+            assert_eq!(lay(true, cope, json!({"runner": true, "gates": 2, "gate_width": 24})).1.recesses.len(), 2);
+        }
+    }
+
+    /// Flat and round walls only bend away; a step, a notch and a boss in front of a wall do not.
+    #[test]
+    fn a_round_side_is_no_recess() {
+        let wall = |f: &dyn Fn(f64) -> f64| (0..=24).map(|i| i as f64 - 12.0).map(|u| (u, 1.0, f(u))).collect::<Vec<_>>();
+        for away in [&(|_| 3.0) as &dyn Fn(f64) -> f64, &|u| 0.4 * u, &|u| 15.0 - (225.0 - u * u).sqrt()] {
+            assert!(curves_away(&wall(away)));
+        }
+        for recess in [&(|u| if u < 0.0 { 0.0 } else { 20.0 }) as &dyn Fn(f64) -> f64, &|u| 12.0 - u.abs(), &|u| if u.abs() < 5.0 { 0.0 } else { 20.0 }] {
+            assert!(!curves_away(&wall(recess)));
+        }
     }
 
     /// 10 mm of sand is the least between the sprue and a pattern that reaches up beside it.

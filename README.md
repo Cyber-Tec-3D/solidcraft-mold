@@ -817,7 +817,9 @@ Manual*, NAVSHIPS 250-0334 (1958), [this part of it](https://legacy.maritime.org
 | **Feeder** on the thickest place, a loose piece | 1 1/2 times as wide as the place is thick | [place](https://youtu.be/XrIK-8stoiE?t=1084): one founder; width: manual, page 101. The result says when it is lower than 1 1/2 times its width (page 100) |
 
 Runner and gates need the board, which holds them in place. A side where a gate would meet a **core print** is
-refused, because the core would close the gate; the tool names the sides that work. Leave more sand round them: the job sheet gives the
+refused, because the core would close the gate; the tool names the sides that work. A gate that is only
+partly in front of a wall also fills the recess beside it: the result says where, how much metal that is, and which
+sides are free of it. Leave more sand round them: the job sheet gives the
 sand to set in Sand frames, with a hidden body, *Part for Sand frames*, that is as wide as all of it.
 
 The other pages are those of the US Navy course *Patternmaker 3 & 2*, NAVTRA 10578-C (1973). **Not made:**
