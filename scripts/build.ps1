@@ -13,13 +13,22 @@ Remove-Item -Recurse -Force $package, "$package.zip" -ErrorAction SilentlyContin
 New-Item -ItemType Directory -Force $package | Out-Null
 wasm-tools component new target/wasm32-unknown-unknown/release/plugin.wasm -o (Join-Path $package plugin.wasm)
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-# The package's plugin.json without the indentation, which is a third of the file: SolidCraft
-# refuses a manifest over 128 KiB. Each line's leading spaces and the line breaks go; JSON
-# strings never hold a raw line break, so no text changes. plugin.json in the repo stays as it is.
-$utf8 = New-Object System.Text.UTF8Encoding $false
-$lines = [System.IO.File]::ReadAllLines((Resolve-Path plugin.json), $utf8)
-$compact = ($lines | ForEach-Object { $_.TrimStart() }) -join ''
-[System.IO.File]::WriteAllText((Join-Path (Resolve-Path $package) plugin.json), $compact, $utf8)
+# The package's plugin.json without the indentation, and with the fields several tools repeat
+# shared once ("$defs", by tools\compact_manifest.py, as scripts/build.sh does): SolidCraft
+# refuses a manifest over 128 KiB. Without Python, only the indentation goes: each line's
+# leading spaces and the line breaks (JSON strings never hold a raw line break, so no text
+# changes). plugin.json in the repo stays as it is.
+$python = Get-Command python3, python -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($python) {
+    & $python.Source tools/compact_manifest.py plugin.json (Join-Path $package plugin.json)
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+    Write-Warning 'No Python: the package keeps every field in full, so it is bigger than CI''s'
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    $lines = [System.IO.File]::ReadAllLines((Resolve-Path plugin.json), $utf8)
+    $compact = ($lines | ForEach-Object { $_.TrimStart() }) -join ''
+    [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $package) plugin.json), $compact, $utf8)
+}
 $size = (Get-Item (Join-Path $package plugin.json)).Length
 Write-Output "plugin.json in the package: $size bytes (SolidCraft takes 131072 at most)"
 Copy-Item -Recurse tests $package
