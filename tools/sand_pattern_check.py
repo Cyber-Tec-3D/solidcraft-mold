@@ -79,8 +79,8 @@ def at_height(h, **more):
     return {"parting": "height", "parting_height": h, **more}
 
 
-def on_face(body, point, mm):
-    return {"finish_faces": [{"type": "face", "body": body, "point": point}], "allowance": mm}
+def on_face(body, *points, mm):
+    return {"finish_faces": [{"type": "face", "body": body, "point": p} for p in points], "allowance": mm}
 
 
 def machined(name, base, mm):
@@ -110,12 +110,23 @@ PARTS += [
     # round rim, and on the end that the part is split at; a split at a top that has more than three decimals.
     ("rib-and-boss", "cast-iron", at_height(0)),
     ("rib-and-boss", "steel", at_height(0)),
-    ("round-corner-plate", "cast-iron", at_height(0, **on_face("Round corner plate", [60, 40, 20], 3.2))),
-    ("round-corner-plate", "steel", at_height(0, **on_face("Round corner plate", [60, 40, 0], 3.2))),
-    ("round-rim-block-tight", "cast-iron", at_height(0, **on_face("Tight rim block", [50, 35, 40], 3.2))),
-    ("hub-blank", "cast-iron", at_height(0, **on_face("Hub", [0, 0, 0], 3.2))),
+    ("round-corner-plate", "cast-iron", at_height(0, **on_face("Round corner plate", [60, 40, 20], mm=3.2))),
+    ("round-corner-plate", "steel", at_height(0, **on_face("Round corner plate", [60, 40, 0], mm=3.2))),
+    # A low boss on such a plate, its top picked too, as the refusal without that says.
+    ("round-corner-low-boss", "cast-iron", at_height(0, **on_face("Round corner low boss", [10, 40, 12], [60, 40, 14], mm=3.2))),
+    ("round-rim-block-tight", "cast-iron", at_height(0, **on_face("Tight rim block", [50, 35, 40], mm=3.2))),
+    ("hub-blank", "cast-iron", at_height(0, **on_face("Hub", [0, 0, 0], mm=3.2))),
     ("plate-five-sixteenths", "cast-iron", at_height(7.9375)),
 ]
+# Extra metal beside something low, in both amounts: a raised face and end pads picked with what is round them, and
+# a chamfer and an imported round at the foot of a boss.
+for metal, mm in (("cast-iron", 3.2), ("aluminum", 1.6)):
+    PARTS += [
+        ("raised-face-flange", metal, at_height(0, **on_face("Flange", [35, 0, 21.6], [60, 0, 20], mm=mm))),
+        ("plate-end-pads", metal, at_height(0, **on_face("Pad plate", [10, 40, 14], [110, 40, 14], [60, 40, 12], mm=mm))),
+        ("boss-chamfered-foot", metal, at_height(0, **on_face("Chamfered foot", [10, 40, 12], [60, 40, 42], mm=mm))),
+        ("boss-foot-round-imported", metal, at_height(0, **on_face("Imported boss", [10, 40, 12], [60, 40, 42], mm=mm))),
+    ]
 DRAFT, INSIDE = 1.0, 2.0  # degrees, the tool's defaults
 MEET = 0.01
 DOWEL_WALL = 2.0  # mm, the tool's own choice
