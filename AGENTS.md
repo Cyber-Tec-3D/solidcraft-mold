@@ -183,8 +183,13 @@ change that file (`plugin test` installs only this plugin, so CI sees only the c
 ## The manifest's size
 
 SolidCraft refuses a `plugin.json` over 128 KiB. The build writes the package's copy without its
-indentation (`scripts/build.sh` says its size, and warns over 90%); the repo's copy stays
-indented to read and edit. Keep field descriptions to what someone filling the dialog needs.
+indentation, and with each field that several tools repeat written once in a top-level `$defs`
+that the tools' fields name with `"$ref"` and change beside it (`tools/compact_manifest.py`;
+SolidCraft 0.68.0 inlines them as it loads the manifest, and the tool stops the build unless its
+copy expands back to `plugin.json` exactly). `scripts/build.sh` says the size, and warns over 90%;
+`scripts\build.ps1` does the same with Python, and without it keeps every field in full. The repo's
+copy stays indented and whole to read and edit: write each field out in full there, never a
+`$ref`. Keep field descriptions to what someone filling the dialog needs.
 
 ## Rules
 
