@@ -18,6 +18,8 @@ pub struct Options {
     pub(super) on_mesh: bool,
     /// SolidCraft refused the exact offset of the part, or got it wrong, earlier in this run (set by `make`).
     pub(super) offset_refused: bool,
+    /// SolidCraft refused to cut with the smooth layer earlier in this run (set by `make`).
+    pub(super) smooth_refused: bool,
     pub method: Method,
     /// Slabs in the stacked-outline layer: standard or high density.
     pub outline_density: OutlineDensity,
@@ -355,6 +357,7 @@ impl Options {
             parting_face,
             on_mesh: false,
             offset_refused: false,
+            smooth_refused: false,
             open_top,
             lid: open_top && flag(p, "lid", false),
             pour: positive(p, "pour_diameter", 10.0)?,

@@ -440,7 +440,7 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
   are filled), which works on any part; **smooth /
   loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host calls
-  than a step layer: 122 against 131 at standard density on the 30 x 20 x 10 block, 174 against 191
+  than a step layer: 124 against 131 at standard density on the 30 x 20 x 10 block, 176 against 191
   at high density). Where the outline splits or joins (legs under a body), each loop is lofted by
   itself, with a step at that height. It refuses before editing when the outlines cannot be lofted
   within tolerance (one too slender or notched to sample without cutting into the layer, or a change
@@ -476,10 +476,13 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   that lies inside them all, else each loop's own centroid, or at equal arc length round its
   perimeter when the centroid rays do not hold (a sweep corner, tabs, notches); each ring is aligned
   to the one below, every vertex and chord is checked against the raw slab loop, and the ring is
-  lightly smoothed while those checks pass; when an outline is too slender or notched to sample
+  lightly smoothed while those checks pass. Points the outlines are straight through are then left out, as
+  SolidCraft's time goes by the faces they make, and what is left is checked again. When an outline is too slender or notched to sample
   without cutting into the layer, or the shape changes too sharply between slabs, it falls back to
   the steps with a note (the fallback keeps the loft-padded slabs, so it is at least as thick as a
-  straight stacked layer).
+  straight stacked layer). Where SolidCraft refuses to loft some bands, those are steps; where it refuses the
+  whole smooth layer, all of it is. The reply says so. A slightly different silicone thickness mostly takes the
+  smoothing.
 - **A mesh** (an STL, OBJ or 3MF inserted in the design) can be the part, within the limits of the
   casting mold's: the mold is cut with a copy made into a solid, and the mesh stays as it is. It has
   no faces to pick for support or inserts: for those run Convert Mesh first.
@@ -617,7 +620,7 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   (with a funnel) and air vents after the mold exists, along any world side, at picked sketch or face
   points, through any bodies picked (mold pieces, silicone, ...), either down to a picked part with a
   margin or through the picked bodies plus 1 mm. It shares the same hole cutter as the silicone mold.
-- The outline method works from the part's mesh, so at most 16,384 triangles, and takes 30 to 60
+- The outline method works from the part's mesh, so at most 16,384 triangles, and takes 10 to 40
   seconds on a part like a corner sweep. The offset seldom takes a part made from a mesh, and is
   refused for a mesh that has more than 100 faces as a solid. SolidCraft's offset can also fail on a
   thin-walled part: the 40 x 30 x 12 mm lid with 2 mm walls in `tests/lid.sc` fails at the default 5 mm layer. Automatic builds that

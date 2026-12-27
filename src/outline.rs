@@ -167,7 +167,11 @@ fn layers_with_pad(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize, pad: f64,
     let nx = ((bounds.size(0) + 2.0 * extent(bounds, r)) / c).ceil() as usize + 1;
     let ny = ((bounds.size(1) + 2.0 * extent(bounds, r)) / c).ceil() as usize + 1;
     let runs = material_runs(mesh, u0, v0, c, nx, ny);
-    let near = near_offsets(reach, c);
+    // Nearest first, as those mostly settle it; and only the cells that some material is within reach of.
+    let mut near = near_offsets(reach, c);
+    near.sort_by_key(|&(di, dj, _)| di * di + dj * dj);
+    let material: Vec<bool> = runs.iter().map(|r| !r.is_empty()).collect();
+    let reached = occupied_within(&material, nx, ny, &near);
     let (w_lo, w_hi) = (bounds.min[2] - r, bounds.max[2] + r);
     let dz = (w_hi - w_lo) / count.max(1) as f64;
     let any_material = runs.iter().any(|r| !r.is_empty());
@@ -179,10 +183,12 @@ fn layers_with_pad(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize, pad: f64,
         if any_material {
             for i in 0..nx as i64 {
                 for j in 0..ny as i64 {
-                    occupied[i as usize * ny + j as usize] = near.iter().any(|&(di, dj, h)| {
-                        let (a, b) = (i + di, j + dj);
-                        a >= 0 && b >= 0 && (a as usize) < nx && (b as usize) < ny && runs[a as usize * ny + b as usize].iter().any(|&(lo, hi)| lo <= z1 + h && hi >= z0 - h)
-                    });
+                    let at = i as usize * ny + j as usize;
+                    occupied[at] = reached[at]
+                        && near.iter().any(|&(di, dj, h)| {
+                            let (a, b) = (i + di, j + dj);
+                            a >= 0 && b >= 0 && (a as usize) < nx && (b as usize) < ny && runs[a as usize * ny + b as usize].iter().any(|&(lo, hi)| lo <= z1 + h && hi >= z0 - h)
+                        });
                 }
             }
         }
@@ -636,6 +642,7 @@ fn sample_rings(polys: &[Vec<(f64, f64)>], raw: &[Vec<(f64, f64)>], bounds: &Bou
     let max_jump = 20.0 * cell;
     let centre = (bounds.mid(0), bounds.mid(1));
     let concave = polys.iter().any(|p| is_concave(p));
+    let (around, slabs): (Vec<Rows>, Vec<Rows>) = (polys.iter().map(|p| Rows::new(p)).collect(), raw.iter().map(|p| Rows::new(p)).collect());
     let validate = |mut rings: Vec<Vec<(f64, f64)>>| -> Option<Vec<Vec<(f64, f64)>>> {
         if rings.len() != polys.len() {
             return None;
@@ -645,11 +652,6 @@ fn sample_rings(polys: &[Vec<(f64, f64)>], raw: &[Vec<(f64, f64)>], bounds: &Bou
             return None;
         }
         align_rings(&mut rings);
-        for (k, ring) in rings.iter().enumerate() {
-            if ring_cut(ring, &polys[k]) > tol {
-                return None;
-            }
-        }
         for k in 1..rings.len() {
             let mut far = 0.0f64;
             for j in 0..m {
@@ -660,10 +662,13 @@ fn sample_rings(polys: &[Vec<(f64, f64)>], raw: &[Vec<(f64, f64)>], bounds: &Bou
                 return None;
             }
         }
-        for (j, raw) in raw.iter().enumerate() {
+        if rings.iter().zip(&around).any(|(ring, poly)| poly.cut_by(ring, tol)) {
+            return None;
+        }
+        for (j, slab) in slabs.iter().enumerate() {
             for part in [0.25, 0.5, 0.75] {
                 let between: Vec<(f64, f64)> = rings[j].iter().zip(&rings[j + 1]).map(|(p, q)| (p.0 + (q.0 - p.0) * part, p.1 + (q.1 - p.1) * part)).collect();
-                if ring_cut(&between, raw) > tol {
+                if slab.cut_by(&between, tol) {
                     return None;
                 }
             }
@@ -713,7 +718,67 @@ fn sample_rings(polys: &[Vec<(f64, f64)>], raw: &[Vec<(f64, f64)>], bounds: &Bou
             break;
         }
     }
+    // Every point is a face in each loft, and SolidCraft's time goes by the faces: leave out those the rings
+    // are straight through. Rings of too many points still are thinned harder.
+    let thinner = |rings: &[Vec<(f64, f64)>], parts: &[f64]| {
+        parts.iter().find_map(|part| {
+            let fewer = settle_rings(thin_rings(rings, part * cell), SETTLE_CELLS * cell);
+            (fewer[0].len() < rings[0].len()).then_some(fewer).and_then(&validate)
+        })
+    };
+    let thin = thinner(&loops, &THIN_CELLS);
+    if thin.as_ref().unwrap_or(&loops)[0].len() > samples && let Some(coarse) = thinner(&loops, &COARSE_CELLS) {
+        return Some(coarse);
+    }
+    if thin.is_some() {
+        return thin;
+    }
     Some(loops)
+}
+
+/// How far a ring may move, in cells, where points are left out of it: the first that the checks let by.
+const THIN_CELLS: [f64; 3] = [0.5, 0.25, 0.12];
+/// The same for rings that would keep more points than were asked for: SolidCraft is slow with those, and
+/// `silicone_mold` lofts them one gap at a time.
+const COARSE_CELLS: [f64; 2] = [0.9, 0.7];
+
+/// Points of neighbouring rings nearer to each other than this, in cells, stand straight above each other.
+const SETTLE_CELLS: f64 = 0.15;
+
+/// Rings whose points take the place of the one below where they are within `near` of it. The loft's faces there
+/// are upright and lie in one plane from band to band. SolidCraft joins faces that are only almost in one plane
+/// into one with an edge off by as much, and refuses the body later.
+fn settle_rings(mut rings: Vec<Vec<(f64, f64)>>, near: f64) -> Vec<Vec<(f64, f64)>> {
+    for k in 1..rings.len() {
+        let (below, ring) = rings.split_at_mut(k);
+        for (q, p) in ring[0].iter_mut().zip(&below[k - 1]) {
+            if (q.0 - p.0).hypot(q.1 - p.1) < near {
+                *q = *p;
+            }
+        }
+    }
+    rings
+}
+
+/// Paired rings less the points that every one of them is straight through, within `tol`: Douglas-Peucker on all
+/// of them together, so that they stay paired. Eight points, evenly apart, are always kept.
+fn thin_rings(rings: &[Vec<(f64, f64)>], tol: f64) -> Vec<Vec<(f64, f64)>> {
+    let n = rings[0].len();
+    let off = |a: usize, b: usize, k: usize| rings.iter().map(|r| segment_distance(r[k], r[a], r[b % n])).fold(0.0, f64::max);
+    let mut keep = vec![false; n];
+    let ends: Vec<usize> = (0..=8).map(|k| k * n / 8).collect();
+    let mut spans: Vec<(usize, usize)> = ends.windows(2).map(|e| (e[0], e[1])).collect();
+    for &(a, _) in &spans {
+        keep[a] = true;
+    }
+    while let Some((a, b)) = spans.pop() {
+        let far = (a + 1..b).map(|k| (k, off(a, b, k))).max_by(|x, y| x.1.total_cmp(&y.1));
+        if let Some((k, d)) = far && d > tol {
+            keep[k] = true;
+            spans.extend([(a, k), (k, b)]);
+        }
+    }
+    rings.iter().map(|r| r.iter().zip(&keep).filter_map(|(p, &k)| k.then_some(*p)).collect()).collect()
 }
 
 /// Rotates every ring to the cyclic shift that pairs its points best with the ring before it, so a
@@ -745,16 +810,60 @@ fn align_rings(rings: &mut [Vec<(f64, f64)>]) {
     }
 }
 
-/// The deepest a ring cuts inside the raw loop `poly`: its chords and its own vertices (0 when
-/// they stay outside or on the raw loop).
-fn ring_cut(ring: &[(f64, f64)], poly: &[(f64, f64)]) -> f64 {
-    let mut worst = chord_cut(ring, poly);
-    for &p in ring {
-        if point_in_polygon(p, poly) {
-            worst = worst.max(distance_to_polygon(p, poly));
+/// A loop's edges by the rows of y they pass, to look only at those near a point.
+struct Rows<'a> {
+    poly: &'a [(f64, f64)],
+    from: f64,
+    high: f64,
+    rows: Vec<Vec<u32>>,
+}
+
+impl<'a> Rows<'a> {
+    fn new(poly: &'a [(f64, f64)]) -> Rows<'a> {
+        let (lo, hi) = poly.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
+        let count = (poly.len() / 2).clamp(1, 512);
+        let mut out = Rows { poly, from: lo, high: ((hi - lo) / count as f64).max(1e-9), rows: vec![Vec::new(); count] };
+        for k in 0..poly.len() {
+            let (a, b) = out.edge(k);
+            for row in out.row(a.1.min(b.1))..=out.row(a.1.max(b.1)) {
+                out.rows[row].push(k as u32);
+            }
         }
+        out
     }
-    worst
+    fn edge(&self, k: usize) -> ((f64, f64), (f64, f64)) {
+        (self.poly[k], self.poly[(k + 1) % self.poly.len()])
+    }
+    /// The row `y` is in, or the nearest one.
+    fn row(&self, y: f64) -> usize {
+        (((y - self.from) / self.high).max(0.0) as usize).min(self.rows.len() - 1)
+    }
+    /// Whether a point is inside the loop and more than `tol` from its outline.
+    fn deep(&self, p: (f64, f64), tol: f64) -> bool {
+        let inside = self.rows[self.row(p.1)].iter().filter(|&&k| {
+            let (a, b) = self.edge(k as usize);
+            (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0
+        });
+        inside.count() % 2 == 1
+            && !(self.row(p.1 - tol)..=self.row(p.1 + tol)).any(|r| {
+                self.rows[r].iter().any(|&k| {
+                    let (a, b) = self.edge(k as usize);
+                    segment_distance(p, a, b) <= tol
+                })
+            })
+    }
+    /// Whether a ring cuts more than `tol` inside the loop, with a corner or along a chord. A chord is looked at
+    /// every half millimetre or so, and at its quarters.
+    fn cut_by(&self, ring: &[(f64, f64)], tol: f64) -> bool {
+        (0..ring.len()).any(|j| {
+            let (a, b) = (ring[j], ring[(j + 1) % ring.len()]);
+            let parts = (2.0 * (b.0 - a.0).hypot(b.1 - a.1)).ceil().clamp(4.0, 400.0);
+            (0..parts as usize).any(|i| {
+                let t = i as f64 / parts;
+                self.deep((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t), tol)
+            })
+        })
+    }
 }
 
 /// One closed ring smoothed by `passes` cycles of a 1-2-1 (binomial) filter, which removes the
@@ -777,26 +886,6 @@ fn smooth_ring(ring: &[(f64, f64)], passes: usize) -> Vec<(f64, f64)> {
         cur = next;
     }
     cur
-}
-
-/// The deepest a chord of `ring` cuts inside the raw loop `poly` (0 when every chord stays outside
-/// or on the raw loop).
-fn chord_cut(ring: &[(f64, f64)], poly: &[(f64, f64)]) -> f64 {
-    let m = ring.len();
-    let mut worst = 0.0f64;
-    for j in 0..m {
-        let (a, b) = (ring[j], ring[(j + 1) % m]);
-        // Quarters of a short chord, and every half millimetre or so of a long one.
-        let parts = (2.0 * (b.0 - a.0).hypot(b.1 - a.1)).ceil().clamp(4.0, 32.0) as usize;
-        for i in 1..parts {
-            let t = i as f64 / parts as f64;
-            let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-            if point_in_polygon(p, poly) {
-                worst = worst.max(distance_to_polygon(p, poly));
-            }
-        }
-    }
-    worst
 }
 
 /// Ray casting: is `p` inside the closed polygon `poly`?
@@ -822,13 +911,16 @@ fn distance_to_polygon(p: (f64, f64), poly: &[(f64, f64)]) -> f64 {
     let n = poly.len();
     let mut best = f64::INFINITY;
     for k in 0..n {
-        let (a, b) = (poly[k], poly[(k + 1) % n]);
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l2 = dx * dx + dy * dy;
-        let t = if l2 > 1e-18 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-        best = best.min((p.0 - (a.0 + dx * t)).hypot(p.1 - (a.1 + dy * t)));
+        best = best.min(segment_distance(p, poly[k], poly[(k + 1) % n]));
     }
     best
+}
+
+fn segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 1e-18 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    (p.0 - (a.0 + dx * t)).hypot(p.1 - (a.1 + dy * t))
 }
 
 /// True when the loop is meaningfully concave: its convex hull is larger than the loop by more
@@ -1175,6 +1267,38 @@ fn dp(p: &[Vertex], a: usize, b: usize, tol: f64, keep: &mut [bool]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The deepest a chord of `ring` cuts inside the raw loop `poly` (0 when every chord stays outside
+    /// or on the raw loop).
+    fn chord_cut(ring: &[(f64, f64)], poly: &[(f64, f64)]) -> f64 {
+        let m = ring.len();
+        let mut worst = 0.0f64;
+        for j in 0..m {
+            let (a, b) = (ring[j], ring[(j + 1) % m]);
+            // Quarters of a short chord, and every half millimetre or so of a long one.
+            let parts = (2.0 * (b.0 - a.0).hypot(b.1 - a.1)).ceil().clamp(4.0, 400.0) as usize;
+            for i in 1..parts {
+                let t = i as f64 / parts as f64;
+                let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                if point_in_polygon(p, poly) {
+                    worst = worst.max(distance_to_polygon(p, poly));
+                }
+            }
+        }
+        worst
+    }
+
+    /// The deepest a ring cuts inside the raw loop `poly`: its chords and its own vertices (0 when
+    /// they stay outside or on the raw loop).
+    fn ring_cut(ring: &[(f64, f64)], poly: &[(f64, f64)]) -> f64 {
+        let mut worst = chord_cut(ring, poly);
+        for &p in ring {
+            if point_in_polygon(p, poly) {
+                worst = worst.max(distance_to_polygon(p, poly));
+            }
+        }
+        worst
+    }
     use crate::mesh::tests::cuboid;
 
     fn polygon_area(l: &[(f64, f64)]) -> f64 {
@@ -1697,7 +1821,7 @@ mod tests {
         assert_eq!(sec.len(), s.len() + 1);
         assert!((sec[0].0 - s[0].w0).abs() < 1e-12 && (sec[sec.len() - 1].0 - s[5].w1).abs() < 1e-12);
         for (_, loop_) in sec {
-            assert!(loop_.len() >= 32, "smooth ring has {} points", loop_.len());
+            assert!((8..=32).contains(&loop_.len()) && loop_.len() == sec[0].1.len(), "smooth ring has {} points", loop_.len());
             // Counter-clockwise around the middle, every point outside the part's footprint.
             assert!(signed_area(loop_) > 0.0);
             let c = (bounds.mid(0), bounds.mid(1));
@@ -1721,7 +1845,7 @@ mod tests {
         let sec = rings_of(&s, &bounds, 24).expect("perimeter sampling gives sections");
         assert_eq!(sec.len(), s.len());
         for ring in &sec {
-            assert!((24..=96).contains(&ring.len()), "perimeter ring of {} points", ring.len());
+            assert!((8..=96).contains(&ring.len()) && ring_cut(ring, &poly) <= 0.5, "perimeter ring of {} points", ring.len());
             assert!(signed_area(ring) > 0.0);
             assert!(ring.iter().any(|&p| p.0.hypot(p.1) < 1e-9), "the lowest-left corner is sampled");
         }
@@ -1739,7 +1863,7 @@ mod tests {
         let sec = rings_of(&s, &bounds, 24).expect("centroid fallback gives sections");
         assert_eq!(sec.len(), s.len());
         for ring in &sec {
-            assert!((24..=96).contains(&ring.len()));
+            assert!((8..=96).contains(&ring.len()) && ring_cut(ring, &oriented(&loop_)) <= 0.5);
             assert!(signed_area(ring) > 0.0);
         }
     }
@@ -1869,6 +1993,52 @@ mod tests {
         assert!((ring_cut(&ring, &raw) - 0.01).abs() < 1e-9);
         assert_eq!(ring_cut(&raw, &raw), 0.0, "the raw loop itself cuts nothing");
         assert!(!point_in_polygon((0.0, 0.0), &[]));
+    }
+
+    #[test]
+    fn a_cut_is_found_with_the_near_edges_alone() {
+        // A star with 40 points, and rings that cut into it by a little more or less than is let by.
+        let star: Vec<(f64, f64)> = (0..80).map(|k| ((k as f64 / 80.0 * std::f64::consts::TAU).sin_cos(), if k % 2 == 0 { 30.0 } else { 24.0 })).map(|((s, c), r)| (r * c, r * s)).collect();
+        let rows = Rows::new(&star);
+        let (mut cut, mut clear) = (0, 0);
+        for n in [3, 8, 17, 60] {
+            for size in 0..40 {
+                let r = 20.0 + size as f64 * 0.4;
+                let ring: Vec<(f64, f64)> = (0..n).map(|k| (k as f64 / n as f64 * std::f64::consts::TAU + 0.1).sin_cos()).map(|(s, c)| (r * c + 1.0, r * s)).collect();
+                let deepest = ring_cut(&ring, &star);
+                for tol in [0.0, 0.3, 1.5] {
+                    assert_eq!(rows.cut_by(&ring, tol), deepest > tol, "{n} points at {r}, {tol} let by: {deepest}");
+                    if deepest > tol { cut += 1 } else { clear += 1 }
+                }
+            }
+        }
+        assert!(cut > 50 && clear > 50, "{cut} {clear}");
+    }
+
+    #[test]
+    fn rings_lose_only_the_points_they_all_are_straight_through() {
+        // A 40 x 20 rectangle with a point each mm, and the same with a dent of 1 mm in one side.
+        let side = |a: (f64, f64), b: (f64, f64), n: usize| (0..n).map(move |k| (a.0 + (b.0 - a.0) * k as f64 / n as f64, a.1 + (b.1 - a.1) * k as f64 / n as f64));
+        let flat: Vec<(f64, f64)> = side((0.0, 0.0), (40.0, 0.0), 40).chain(side((40.0, 0.0), (40.0, 20.0), 20)).chain(side((40.0, 20.0), (0.0, 20.0), 40)).chain(side((0.0, 20.0), (0.0, 0.0), 20)).collect();
+        let mut dented = flat.clone();
+        dented[22].1 = 1.0;
+        let thin = thin_rings(&[flat.clone(), flat.clone()], 0.3);
+        // The corners, and the eight that are always kept (two of them corners).
+        assert!(thin[0].len() <= 12 && thin[0] == thin[1], "{thin:?}");
+        assert!([(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)].iter().all(|p| thin[0].contains(p)), "{thin:?}");
+        // The dent is kept in both, so that they stay paired.
+        let thin = thin_rings(&[flat.clone(), dented.clone()], 0.3);
+        let at = thin[1].iter().position(|&p| p == (22.0, 1.0)).expect("the dent");
+        assert!(thin[0].len() == thin[1].len() && thin[0][at] == (22.0, 0.0), "{thin:?}");
+        // No ring moves by more than was asked.
+        assert!(dented.iter().all(|&p| distance_to_polygon(p, &thin[1]) <= 0.3 + 1e-9));
+    }
+
+    #[test]
+    fn points_almost_above_each_other_are_put_right_above() {
+        let ring = |by: f64| vec![(0.0 + by, 0.0), (10.0, 0.0), (10.0, 10.0)];
+        let settled = settle_rings(vec![ring(0.0), ring(0.05), ring(0.09), ring(0.5)], 0.1);
+        assert_eq!(settled, [ring(0.0), ring(0.0), ring(0.0), ring(0.5)]);
     }
 
     #[test]

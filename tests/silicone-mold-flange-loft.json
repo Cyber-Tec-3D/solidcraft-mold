@@ -9,14 +9,14 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Mold top and Mold bottom round Flange on a shaft, with a 4 mm silicone layer (110.122 ml, about 134 g to mix).",
+        "summary": "Made Mold top and Mold bottom round Flange on a shaft, with a 4 mm silicone layer (109.079 ml, about 132 g to mix).",
         "shell_method": "loft",
         "outline": {
           "density": "standard",
           "slabs": 20,
           "smooth": true
         },
-        "host_calls": 126
+        "host_calls": 128
       }
     },
     "model": {

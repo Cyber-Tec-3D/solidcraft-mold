@@ -54,12 +54,12 @@
         {
           "name": "Mold top",
           "closed": true,
-          "volume_mm3": 110232.608
+          "volume_mm3": 110232.87984484165
         },
         {
           "name": "Silicone",
           "closed": true,
-          "volume_mm3": 42582.377
+          "volume_mm3": 42581.94014978988
         },
         {
           "name": "Support insert 1",
@@ -69,7 +69,7 @@
         {
           "name": "Mold bottom",
           "closed": true,
-          "volume_mm3": 79643.501
+          "volume_mm3": 79643.66589309934
         }
       ],
       "total": {

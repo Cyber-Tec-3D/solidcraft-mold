@@ -10,14 +10,14 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Mold top and Mold bottom round Two legs, with a 4 mm silicone layer (15.836 ml, about 20 g to mix).",
+        "summary": "Made Mold top and Mold bottom round Two legs, with a 4 mm silicone layer (15.757 ml, about 20 g to mix).",
         "shell_method": "loft",
         "outline": {
           "density": "standard",
           "slabs": 20,
           "smooth": true
         },
-        "host_calls": 175
+        "host_calls": 177
       }
     },
     "model": {
