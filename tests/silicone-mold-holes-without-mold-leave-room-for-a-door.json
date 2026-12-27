@@ -1,0 +1,23 @@
+{
+  "entry": "silicone-mold",
+  "design": "block-open-hole-and-side-hole.sc",
+  "params": {
+    "pull": "Z",
+    "parting": "middle",
+    "exposed_face": "+X",
+    "max_pieces": 3
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "doors": [
+          {
+            "body": "Door 1",
+            "kind": "door",
+            "in": "top half"
+          }
+        ]
+      }
+    }
+  }
+}

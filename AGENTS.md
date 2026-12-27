@@ -78,7 +78,8 @@ No host calls, unit tested natively:
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals; whether a
   backing insert has mold behind it, which keys are placed, what the notes about separate pieces of
-  silicone say, and the run's host calls). `tools/pr3a_check.py` probes the designs that a set of its
+  silicone say, where the mother mold is looked for in an undercut and on its way out (`way_out_points`,
+  `deepest_points`; `mold_in_the_way` asks the host, counted in `door_calls`), and the run's host calls). `tools/pr3a_check.py` probes the designs that a set of its
   cases saves (holes open into silicone, insert thickness, keys, interference), which the cases' own
   numbers can't show: run it with `--pkg dist/solidcraft-mold` when you change these, and keep its case
   list in step with the fixtures.
