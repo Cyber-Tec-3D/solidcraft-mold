@@ -10,7 +10,7 @@
     "reply": {
       "result": {
         "summary": "Made Mold top and Mold bottom round Drafted fin, with a 4 mm silicone layer (38.64 ml, about 47 g to mix).",
-        "host_calls": 140,
+        "host_calls": 138,
         "shell_method": "loft",
         "outline": {
           "density": "standard",

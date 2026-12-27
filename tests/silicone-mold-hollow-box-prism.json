@@ -11,7 +11,7 @@
     "reply": {
       "result": {
         "shell_method": "prism",
-        "host_calls": 38,
+        "host_calls": 36,
         "outline": null,
         "silicone": {
           "body": "Silicone",

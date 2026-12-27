@@ -16,6 +16,8 @@ use serde_json::Value;
 pub struct Options {
     /// The part is a mesh: [`super::make`] sets it, so messages leave out the exact offset.
     pub(super) on_mesh: bool,
+    /// SolidCraft refused the exact offset of the part, or got it wrong, earlier in this run (set by `make`).
+    pub(super) offset_refused: bool,
     pub method: Method,
     /// Slabs in the stacked-outline layer: standard or high density.
     pub outline_density: OutlineDensity,
@@ -352,6 +354,7 @@ impl Options {
             parting,
             parting_face,
             on_mesh: false,
+            offset_refused: false,
             open_top,
             lid: open_top && flag(p, "lid", false),
             pour: positive(p, "pour_diameter", 10.0)?,

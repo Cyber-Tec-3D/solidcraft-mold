@@ -85,7 +85,8 @@ No host calls, unit tested natively:
   list in step with the fixtures.
 - `src/offset_guard.rs`: which parts SolidCraft's round offset refuses, told from their faces and
   mesh before it is asked, and the least silicone a right offset leaves (the silicone mold's
-  Automatic layer).
+  Automatic layer). One it doesn't foresee is caught by `offset_cut` (`host::attempt`): Automatic then
+  begins again with outlines. A door SolidCraft can't cut is tried twice and then left out (`try_piece`).
 - `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
 - `src/mold_table.rs`: the mold maker's pasted tables for the mold base: cells, column names, a row by its
   name, how many clamping screws its columns mean, the thicknesses in stock.

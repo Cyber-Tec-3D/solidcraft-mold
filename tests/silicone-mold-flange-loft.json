@@ -16,7 +16,7 @@
           "slabs": 20,
           "smooth": true
         },
-        "host_calls": 128
+        "host_calls": 126
       }
     },
     "model": {

@@ -184,6 +184,58 @@ fn with_faces_moved(mesh: &Mesh, faces: &[Vec<usize>], by: f64) -> Mesh {
     Mesh { points, triangles: mesh.triangles.clone(), shift: mesh.shift }
 }
 
+/// The triangles of the flat face at `point` whose way out is `normal`: those joined to the nearest one in its own
+/// plane. Closer than [`curved_patch`], which lets by as much as a coarse mesh of a curve strays, so that the walls
+/// of a low step or a small chamfer beside the face are not taken for it.
+fn flat_patch(mesh: &Mesh, point: [f64; 3], normal: [f64; 3]) -> Vec<usize> {
+    let corners = |t: usize| mesh.triangles[t].map(|i| mesh.points[i]);
+    let level = |p: [f64; 3]| dot(p, normal);
+    let along: Vec<usize> = (0..mesh.triangles.len())
+        .filter(|&t| {
+            let [a, b, c] = corners(t);
+            unit(cross([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - a[i]))).is_some_and(|n| dot(n, normal).abs() > 0.9999)
+        })
+        .collect();
+    let Some(&first) = along.iter().min_by(|&&s, &&t| triangle_distance(point, &corners(s)).total_cmp(&triangle_distance(point, &corners(t)))) else { return Vec::new() };
+    let at = level(corners(first)[0]);
+    let place = |p: [f64; 3]| p.map(|x| (x * 1e5).round() as i64);
+    let mut by_corner: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::new();
+    for &t in along.iter().filter(|&&t| corners(t).iter().all(|&p| (level(p) - at).abs() < 5e-3)) {
+        for p in corners(t) {
+            by_corner.entry(place(p)).or_default().push(t);
+        }
+    }
+    let mut seen = std::collections::HashSet::from([first]);
+    let mut patch = vec![first];
+    let mut next = 0;
+    while next < patch.len() {
+        for p in corners(patch[next]) {
+            // Each corner's triangles are taken once.
+            for t in by_corner.remove(&place(p)).unwrap_or_default() {
+                if seen.insert(t) {
+                    patch.push(t);
+                }
+            }
+        }
+        next += 1;
+    }
+    patch
+}
+
+/// The triangles of each of the faces `picked` from `list`, for [`with_faces_moved`]. A face with none is left out.
+fn faces_to_move(mesh: &Mesh, list: &[Value], picked: &[usize]) -> Vec<Vec<usize>> {
+    picked
+        .iter()
+        .filter_map(|&i| {
+            let point = host::triple(&list[i]["point"])?;
+            match curve_kind(&list[i])? {
+                CurveKind::Plane { normal, .. } => Some(flat_patch(mesh, point, normal)).filter(|p| !p.is_empty()),
+                _ => curved_patch(mesh, list.len(), &list[i], point).map(|(_, _, patch)| patch),
+            }
+        })
+        .collect()
+}
+
 /// Whether every one of `points` lies within `reach` of the `triangles`: a key whose failed probe
 /// points all do was taken by the silicone over those faces, and by nothing else.
 fn all_within(points: &[[f64; 3]], triangles: &[[[f64; 3]; 3]], reach: f64) -> bool {
@@ -271,20 +323,109 @@ fn mold_combine(mold: &str, lumps: &mut bool, args: Value) -> Result<bool, Plugi
     Ok(split_in_earnest(mold, &reply))
 }
 
-/// The offset cut of the mother mold when the silicone over some faces is to be thicker or thinner
-/// than the layer: the cut is made with a copy of the part whose picked faces are moved by the
-/// offset (in for less, out for more), so the whole copy's offset by the layer leaves exactly the
-/// asked thickness over them. Gives what `mold_combine` does.
-fn cut_with_support(o: &Options, mold: &str, lumps: &mut bool, part: &str, list: &[Value], picked: &[usize]) -> Result<bool, PluginError> {
-    if picked.len() >= list.len() {
-        return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
+/// A cut or an intersection of `target` that SolidCraft may refuse: a refused `solid.combine` ends the run, and
+/// [`host::attempt`] gives the reason back and leaves the design as it was. `feature` is what a combine takes in the
+/// timeline (lengths as texts with their unit), without its type and target. What it splits off is
+/// found with [`lumps_of`].
+fn try_combine(target: &str, mut feature: Value) -> Result<Result<(), String>, PluginError> {
+    feature["type"] = json!("combine");
+    feature["target"] = json!(target);
+    Ok(host::attempt(feature)?.map(|_| ()))
+}
+
+/// The lumps a [`try_combine`] split off `target`, to join back as [`combine_merge`] does. That step's reply
+/// doesn't say, so they are found in `names`, the bodies there are now: SolidCraft numbers the lumps after their
+/// body. `before` are the bodies from before the run.
+fn lumps_of(target: &str, names: &[String], before: &[String]) -> Vec<String> {
+    let lump = format!("{target} (");
+    names.iter().filter(|n| n.starts_with(&lump) && !before.contains(n)).cloned().collect()
+}
+
+/// Why SolidCraft can't make an exact offset, in its own words: to decide by, not to show.
+#[derive(Debug, PartialEq)]
+enum NoOffset {
+    /// It can't grow the part.
+    Part(String),
+    /// It can't move the supported faces of the copy that it is to grow.
+    Faces,
+}
+
+/// The mother mold cut by the part grown by the layer. Where the silicone over some faces is to be thicker or
+/// thinner than the layer (`changed`: the part's faces and the picked ones), the cut is made with a copy of the
+/// part whose picked faces are moved by the difference (in for less, out for more), so the whole copy's offset by
+/// the layer leaves exactly the asked thickness over them. Gives what [`mold_combine`] does, or why SolidCraft
+/// can't: then only the mold's block is left to take away.
+fn offset_cut(o: &Options, mold: &str, lumps: &mut bool, part: &str, changed: Option<(&[Value], &[usize])>, before: &[String]) -> Result<Result<bool, NoOffset>, PluginError> {
+    let offset_by = |tool: &str| json!({"tools": [tool], "operation": "cut", "keep_tools": true, "offset": format!("{} mm", o.silicone), "offset_edges": "round"});
+    let mut copy = None;
+    if let Some((list, picked)) = changed {
+        if picked.len() >= list.len() {
+            return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
+        }
+        let points = support_face_points(list, picked)?;
+        // Moving a face of a detailed part can take SolidCraft minutes (0.74.0), and the offset after it mostly fails
+        // on such a part whatever its flat faces do: that is told in a second by the part as it is.
+        if list.len() > AUTO_OFFSET_MAX_FACES {
+            let mut first = offset_by(part);
+            (first["type"], first["target"]) = (json!("combine"), json!(mold));
+            match host::attempt(first)? {
+                Ok(made) => host::take_back(&[made.feature])?,
+                Err(why) => return Ok(Err(NoOffset::Part(why))),
+            }
+        }
+        let tool = host::copy(part, "Support tool")?;
+        if host::attempt(json!({"type": "offset_face", "body": tool, "faces": points, "distance": format!("{} mm", o.support_offset)}))?.is_err() {
+            run("solid.remove", json!({"bodies": [tool]}))?;
+            return Ok(Err(NoOffset::Faces));
+        }
+        copy = Some(tool);
     }
-    let points = support_face_points(list, picked)?;
-    let tool = host::copy(part, "Support tool")?;
-    run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_offset}))?;
-    let split = mold_combine(mold, lumps, json!({"target": mold, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
-    run("solid.remove", json!({"bodies": [tool]}))?;
-    Ok(split)
+    let tool = copy.as_deref().unwrap_or(part);
+    let cut = try_combine(mold, offset_by(tool))?;
+    if let Some(tool) = &copy {
+        run("solid.remove", json!({"bodies": [tool]}))?;
+    }
+    if let Err(why) = cut {
+        return Ok(Err(NoOffset::Part(why)));
+    }
+    let new = lumps_of(mold, &host::names()?, before);
+    if new.is_empty() {
+        return Ok(Ok(false));
+    }
+    *lumps = true;
+    let bodies: Vec<&str> = std::iter::once(mold).chain(new.iter().map(String::as_str)).collect();
+    let m = run("inspect.measure", json!({"bodies": bodies, "summary": true}))?;
+    let more_than_specks = m["bodies"].as_array().into_iter().flatten().filter(|b| b["volume_mm3"].as_f64().is_none_or(|v| v >= layout::DEBRIS_MM3)).count();
+    merge_created(mold, &json!({"created_bodies": new}))?;
+    Ok(Ok(more_than_specks > 1))
+}
+
+/// What to say when SolidCraft can't make the exact offset. `follows`: a curved supported face, which no other
+/// layer takes.
+fn offset_refusal(named: &str, o: &Options, why: &NoOffset, follows: bool) -> String {
+    let (what, thinner) = match why {
+        NoOffset::Faces => (
+            format!("Exact offset can't change the silicone by {} mm over the supported faces of `{named}`: the faces beside them can't be stretched that far", plan::round(o.support_offset)),
+            None,
+        ),
+        NoOffset::Part(why) => {
+            // The most it could do, where it says so.
+            let most = why.split("largest wall that works is ").nth(1).and_then(|t| t.split(|c: char| c != '.' && !c.is_ascii_digit()).next()?.trim_end_matches('.').parse::<f64>().ok());
+            let because = match most {
+                Some(_) => "part of it curves too tightly for that",
+                None => "its shape is too complex for that",
+            };
+            // Under 2 mm, silicone is no mold.
+            let thinner = most.map(|m| (m * 10.0).floor() / 10.0).filter(|m| *m >= 2.0 && *m < o.silicone);
+            (format!("Exact offset can't wrap `{named}` in {} mm of silicone: {because}", plan::round(o.silicone)), thinner)
+        }
+    };
+    let or = thinner.map_or(String::new(), |m| format!(", or make the silicone {m} mm or thinner"));
+    if follows {
+        format!("{what}. Support on a curved face needs Exact offset, so clear Faces needing solid support or pick flat faces, and set Silicone layer built by to Automatic{or}")
+    } else {
+        format!("{what}. Set Silicone layer built by to Automatic or Stacked outlines, which take this kind of part{or}")
+    }
 }
 
 /// Points on the picked faces, for `solid.offset_face`.
@@ -524,6 +665,42 @@ fn plane_tolerance(mesh: &Mesh) -> f64 {
 /// absorb its tessellation): a 1 mm boss on a 1 m face must still count as rising.
 fn raised_tolerance(mesh: &Mesh) -> f64 {
     plane_tolerance(mesh).min(0.05)
+}
+
+/// A door or loose insert the tool puts in by itself: [`cut_piece`], or `None` when SolidCraft can't cut it. Then the
+/// mold is as it was. The second try moves the box's sides a little, off whatever they ran along, and cuts the
+/// pocket with a plain bigger box, which has no offset to fail.
+fn try_piece(mold: &str, lumps: &mut bool, lo: [f64; 3], hi: [f64; 3], gap: f64, name: &str, before: &[String]) -> Result<Option<String>, PluginError> {
+    for second in [false, true] {
+        let nudge = if second { 0.07 } else { 0.0 };
+        let grown = |by: f64| host::block(lo.map(|x| x - by), hi.map(|x| x + by), "Piece box");
+        let boxed = grown(-nudge)?;
+        let piece = host::copy(mold, name)?;
+        if try_combine(&piece, json!({"tools": [boxed], "operation": "intersect", "keep_tools": true}))?.is_ok() {
+            let (tool, offset) = if second { (grown(gap - nudge)?, None) } else { (boxed.clone(), Some(format!("{gap} mm"))) };
+            let mut cut = json!({"tools": [tool], "operation": "cut"});
+            if let Some(by) = offset {
+                cut["offset"] = json!(by);
+            }
+            if try_combine(mold, cut)?.is_ok() {
+                if second {
+                    run("solid.remove", json!({"bodies": [boxed]}))?;
+                }
+                let names = host::names()?;
+                for target in [&piece, mold] {
+                    let new = lumps_of(target, &names, before);
+                    *lumps |= target == mold && !new.is_empty();
+                    merge_created(target, &json!({"created_bodies": new}))?;
+                }
+                return Ok(Some(piece));
+            }
+            if second {
+                run("solid.remove", json!({"bodies": [tool]}))?;
+            }
+        }
+        run("solid.remove", json!({"bodies": [piece, boxed]}))?;
+    }
+    Ok(None)
 }
 
 /// The boundary loops of the flat face of the part lying in `fp`'s plane, taken from the part's
@@ -2005,6 +2182,9 @@ struct PegsMade {
 /// Says that some of an insert's pegs were left off, and why.
 fn pegs_left_off(insert: &str, pegs: &PegsMade) -> Option<String> {
     let (made, laid) = (pegs.at.len(), pegs.laid);
+    if laid == 0 {
+        return Some(format!("{insert} has no retention pegs, as its face has no clear spot wide enough for one: glue it to the silicone, or set Peg length to Short or use thinner silicone over that face, which both make the pegs smaller"));
+    }
     if made >= laid {
         return None;
     }
@@ -2593,7 +2773,8 @@ fn curved_peg_anchors(
 /// What a run spends host calls on. `method` is `None` for the exact offset.
 struct Spending {
     method: Option<Method>,
-    on_mesh: bool,
+    /// The exact offset is no way out ([`offset_no_help`]).
+    no_offset: bool,
     high_slabs: bool,
     smooth: bool,
     supported: bool,
@@ -2621,8 +2802,7 @@ fn ways_to_save(s: &Spending) -> String {
                 ways.push("use Simplified prism");
             }
         }
-        // The offset seldom takes a mesh.
-        if !s.on_mesh {
+        if !s.no_offset {
             ways.push("use the exact offset");
         }
     }
@@ -3017,11 +3197,21 @@ fn door_regions(o: &Options, survey: &Survey, undercuts: &[plan::Undercut], inse
     Some((locked, regions, most))
 }
 
+/// What to say of the undercuts that no door or loose insert can free, near `places`.
+fn stuck_note(places: &[[f64; 3]]) -> Option<String> {
+    let near = places.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>().join(", ");
+    let (undercuts, them) = match places.len() {
+        0 => return None,
+        1 => ("an undercut", "it"),
+        _ => ("undercuts", "them"),
+    };
+    Some(format!("the rigid mold may catch on {undercuts} near {near}, and nothing can free {them}: the part is in the way sideways and along the opening. Try another Opens along or Parting, or cut the mold away there by hand"))
+}
+
 /// Host calls the door loop takes: its step, a look for mold at each place that locks, then for each door or loose
-/// insert a box, a copy, an intersection and a cut (each with a join if it splits), a rename and a colour. A place
-/// that nothing can free gets none.
+/// insert a box, a copy, an intersection and a cut, a look at the bodies (and a join for each that is split), a rename and a colour. A place that nothing can free gets none.
 fn door_calls(doors: Option<(usize, usize)>) -> Calls {
-    doors.map_or(sure(0), |(places, most)| sure(1) + maybe(1) * places + maybe(8) * places.min(most))
+    doors.map_or(sure(0), |(places, most)| sure(1) + maybe(1) * places + maybe(9) * places.min(most))
 }
 
 /// Host calls the pour side takes: the picked points' sketches (one read each, for the pour point
@@ -3129,27 +3319,23 @@ fn insert_calls(o: &Options, cuts: &RunCuts) -> Calls {
     n
 }
 
-/// Whether a stacked layer's outlines are read from a copy of the part with its supported faces
-/// moved, which is only made after the budget check.
+/// Whether a stacked layer's outlines are read from the part's triangles with its supported faces moved.
 fn shifted_outlines(o: &Options, cuts: &RunCuts) -> bool {
     !cuts.by_offset && !cuts.support_geom.is_empty() && o.support_offset.abs() > 0.05
 }
 
-/// Host calls between the budget check and the layer: the mold's block, and the copy the outlines
-/// are read from (copy, move its faces, size, two calls for its mesh, and two more when it is in a
-/// component).
-fn before_layer_calls(o: &Options, cuts: &RunCuts) -> Calls {
-    sure(1) + if shifted_outlines(o, cuts) { sure(5) + maybe(2) } else { sure(0) }
-}
+/// Host calls between the budget check and the layer: the mold's block.
+const BEFORE_LAYER: usize = 1;
 
 /// Host calls the exact offset layer takes, to the finished silicone body.
 fn offset_layer_calls(o: &Options, cuts: &RunCuts) -> Calls {
     let changing = !cuts.support_geom.is_empty() && o.support_offset.abs() > 0.05;
-    // The cut, with a join if it splits.
-    let mut n = sure(1) + maybe(1);
+    // The cut and a look at its bodies, which are measured and joined if it splits.
+    let mut n = sure(2) + maybe(2);
     if changing && !cuts.conformal() {
-        // It is made with a copy: copy, move its faces, remove the copy.
-        n += sure(3);
+        // It is made with a copy: copy, move its faces, remove the copy. A detailed part is tried as it is first,
+        // which is then taken back.
+        n += sure(3) + maybe(2);
     } else if changing && o.support_offset > 0.05 {
         // Per face: copy, unstitch, thicken, cut (with a join), and the insert's tool.
         n += (sure(4 + usize::from(o.support_insert)) + maybe(1)) * cuts.support_geom.len();
@@ -3174,15 +3360,11 @@ fn outline_tail_reserve(o: &Options, cuts: &RunCuts) -> Calls {
     let mut tail = sure(0);
     if !cuts.by_offset {
         // The mold cut by the layer (with a join if it splits), a step, the layer cut by the part
-        // (with a measure and a join), and its rename.
-        tail += sure(1) + maybe(1) + sure(1) + sure(1) + maybe(2) + sure(1);
+        // (with a measure and a join), and its name if that was taken.
+        tail += sure(1) + maybe(1) + sure(1) + sure(1) + maybe(2) + maybe(1);
         if o.exposed.is_some() {
             // The box the layer is kept inside, and that intersection with its measure and join.
             tail += sure(2) + maybe(2);
-        }
-        if shifted_outlines(o, cuts) {
-            // The shifted copy is removed.
-            tail += sure(1);
         }
         tail += flatten_run_calls(cuts.support_geom);
     }
@@ -3194,10 +3376,10 @@ fn outline_tail_reserve(o: &Options, cuts: &RunCuts) -> Calls {
     // The step before the pour hole.
     tail += sure(1) + port_calls(o, cuts);
     tail += insert_calls(o, cuts);
-    // The silicone's volume and a step. Then the split, the pieces' sizes and two names, unless the
-    // parting is at an exposed face with no floor: that mold can be one piece.
+    // The silicone's volume and a step. Then the split, the pieces' sizes, the bottom's name and the top's if that
+    // was taken, unless the parting is at an exposed face with no floor: that mold can be one piece.
     let halves = o.floor.is_some() || o.exposed.is_none_or(|(axis, _)| axis != o.frame.w);
-    tail += sure(2) + sure_if(halves, 4);
+    tail += sure(2) + sure_if(halves, 3) + maybe(1);
     tail += door_calls(cuts.doors);
     if o.keys.is_some() {
         // Step, two probes, and a bump and a socket for each of up to three keys.
@@ -3228,7 +3410,7 @@ fn outline_tail_reserve(o: &Options, cuts: &RunCuts) -> Calls {
 /// picked to fit the first, so a run seldom comes near the limit; only a layer over the second is
 /// refused. The estimate and the layer itself both use these numbers, so they pick the same slabs.
 fn layer_budget(o: &Options, cuts: &RunCuts, made: usize) -> Calls {
-    let rest = sure(made) + before_layer_calls(o, cuts) + outline_tail_reserve(o, cuts);
+    let rest = sure(made) + sure(BEFORE_LAYER) + outline_tail_reserve(o, cuts);
     Calls { least: host::MAX_CALLS.saturating_sub(rest.most), most: host::MAX_CALLS.saturating_sub(rest.least) }
 }
 
@@ -3293,9 +3475,15 @@ fn lofts_cost(sections: usize, runs: usize) -> usize {
     4 * sections + runs + usize::from(runs > 1) + 1
 }
 
-/// The advice to use the exact offset, left out for a mesh, which it seldom takes.
+/// Whether the exact offset is no way out for a run that builds another layer: it seldom takes a mesh, and
+/// Automatic would have taken it if it could.
+fn offset_no_help(o: &Options) -> bool {
+    o.on_mesh || o.method == Method::Auto || o.offset_refused
+}
+
+/// The advice to use the exact offset, where that can help.
 fn or_offset(o: &Options, advice: &'static str) -> &'static str {
-    if o.on_mesh { "" } else { advice }
+    if offset_no_help(o) { "" } else { advice }
 }
 
 /// An outline layer worked out: see [`outline_layer`].
@@ -3317,7 +3505,7 @@ fn outline_layer(o: &Options, mesh: &Mesh, bounds: &Bounds, calls_left: usize) -
     if least > host::MAX_CALLS {
         if o.method == Method::Loft {
             return Err(PluginError::Unsupported(format!(
-                "the smooth / loft layer needs at least {least} host calls here, more than the 256 a run may make, as the part has many separate branches side by side: {}thicken the layer so they merge, or choose Simplified prism{}",
+                "the smooth / loft layer needs at least {least} commands here, more than the 256 a run may make, as the part has many separate branches side by side: {}thicken the layer so they merge, or choose Simplified prism{}",
                 if o.outline_density.slabs() > SLABS { "use standard slab density, " } else { "" },
                 or_offset(o, ", or Exact offset")
             )));
@@ -3395,7 +3583,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
         if cost > budget.most {
             let (_, ways) = budget_ways(o, false, !o.support.is_empty());
             return Err(PluginError::Unsupported(format!(
-                "the smooth {} outline layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}",
+                "the smooth {} outline layer needs about {cost} commands, leaving too few of the 256 a run may make for the rest of the mold: {ways}",
                 o.outline_density.label()
             )));
         }
@@ -3418,7 +3606,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
                 ids.push(json!({"sketch": id}));
             }
             for (a, b) in smooth_runs(track, cell, 3).0 {
-                let made = run("solid.loft", json!({"sections": &ids[a..=b], "body_name": "Layer"}))?;
+                let made = run("solid.loft", json!({"sections": &ids[a..=b], "body_name": if bands.is_empty() { "Silicone" } else { "Layer" }}))?;
                 bands.push(host::created(&made, "solid.loft")?);
             }
         }
@@ -3438,7 +3626,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
     if cost > budget.most {
         let (_, ways) = budget_ways(o, false, !o.support.is_empty());
         return Err(PluginError::Unsupported(format!(
-            "the {} outline layer needs {} slabs ({} loops), about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: {ways}",
+            "the {} outline layer needs {} slabs ({} loops), about {cost} commands, leaving too few of the 256 a run may make for the rest of the mold: {ways}",
             o.outline_density.label(),
             count,
             loops
@@ -3460,7 +3648,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
             let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
             run("sketch.line", json!({"points": points, "closed": true}))?;
             run("sketch.finish", json!({}))?;
-            let made = run("solid.extrude", json!({"sketch": id, "distance": s.w1 - s.w0 + extra, "operation": "new", "body_name": "Layer"}))?;
+            let made = run("solid.extrude", json!({"sketch": id, "distance": s.w1 - s.w0 + extra, "operation": "new", "body_name": if bodies.is_empty() { "Silicone" } else { "Layer" }}))?;
             bodies.push(host::created(&made, "solid.extrude")?);
         }
     }
@@ -3500,7 +3688,7 @@ fn grown_by_prism(o: &Options, f: Frame, bounds: &Bounds, local: &Mesh, budget: 
     let cost = prism_cost(loops.len());
     if cost > budget.most {
         return Err(PluginError::Unsupported(format!(
-            "the simplified prism layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: turn off features the rest of the mold needs (pegs, doors, keys, lid), pick fewer pieces, or choose Stacked outlines"
+            "the simplified prism layer needs about {cost} commands, leaving too few of the 256 a run may make for the rest of the mold: turn off features the rest of the mold needs (pegs, doors, keys, lid), pick fewer pieces, or choose Stacked outlines"
         )));
     }
     let (w0, w1) = (bounds.min[2] - o.silicone, bounds.max[2] + o.silicone);
@@ -3516,7 +3704,7 @@ fn grown_by_prism(o: &Options, f: Frame, bounds: &Bounds, local: &Mesh, budget: 
         let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
         run("sketch.line", json!({"points": points, "closed": true}))?;
         run("sketch.finish", json!({}))?;
-        let made = run("solid.extrude", json!({"sketch": id, "distance": w1 - w0, "operation": "new", "body_name": "Layer"}))?;
+        let made = run("solid.extrude", json!({"sketch": id, "distance": w1 - w0, "operation": "new", "body_name": if bodies.is_empty() { "Silicone" } else { "Layer" }}))?;
         bodies.push(host::created(&made, "solid.extrude")?);
     }
     let first = bodies.first().cloned().ok_or_else(|| PluginError::Unsupported("the part has no material to grow a layer round".into()))?;
@@ -3599,15 +3787,15 @@ fn capped_hole_start(exposed_w: f64) -> f64 {
 /// can't fit and is refused with suggestions. One that may or may not fit is made, and
 /// `host::limit_calls` ends it with the plugin's own refusal if it doesn't.
 ///
-/// Two things are not in `most`, as they can't be known yet: outlines read from a shifted copy can
-/// have more loops than the part's own, and the partings can leave more pieces to size, name
-/// and colour.
+/// Three things are not in `most`, as they can't be known yet: the partings can leave more pieces to size, name
+/// and colour, SolidCraft can refuse a door's cut, which is then tried once more, and it can refuse the exact
+/// offset, which has Automatic begin again with outlines.
 ///
-/// Also gives the outline layer worked out here, which takes much of the plugin's fuel to do twice,
-/// unless its outlines are to be read from a shifted copy.
+/// `local` and `bounds` are what the outlines are read from. Also gives the outline layer worked out here, which
+/// takes much of the plugin's fuel to do twice.
 fn estimate_run_calls(o: &Options, cuts: &RunCuts, made: usize, local: &Mesh, bounds: &Bounds) -> Result<(Calls, Option<Layout>), PluginError> {
     let mut layout = None;
-    let mut est = sure(made) + before_layer_calls(o, cuts) + outline_tail_reserve(o, cuts);
+    let mut est = sure(made) + sure(BEFORE_LAYER) + outline_tail_reserve(o, cuts);
     if cuts.by_offset {
         est += offset_layer_calls(o, cuts);
     } else {
@@ -3630,21 +3818,13 @@ fn estimate_run_calls(o: &Options, cuts: &RunCuts, made: usize, local: &Mesh, bo
             sure(prism_cost(loops.len()))
         } else {
             let count = o.outline_density.slabs();
-            let want_smooth = o.outline_smooth || o.method == Method::Loft;
             let ready = outline_layer(o, local, bounds, layer_budget(o, cuts, made).least)?;
             let cost = match &ready.1 {
                 Some(tracks) => smooth_cost(tracks, outline::cell(bounds, o.silicone)),
                 None => stepped_cost(&ready.0, count),
             };
-            if shifted_outlines(o, cuts) {
-                // Of a copy still to be made only the least is certain: one loop a slab, or one
-                // track with a section at each end and where its slabs meet.
-                let least = if want_smooth { lofts_cost(count + 1, count.div_ceil(3)) } else { 5 * count + 2 };
-                Calls { least: cost.min(least), most: cost }
-            } else {
-                layout = Some(ready);
-                sure(cost)
-            }
+            layout = Some(ready);
+            sure(cost)
         };
         est += cost;
     }
@@ -3662,7 +3842,7 @@ fn budget_ways(o: &Options, by_offset: bool, supported: bool) -> (&'static str, 
     };
     let ways = ways_to_save(&Spending {
         method: (!by_offset).then_some(o.method),
-        on_mesh: o.on_mesh,
+        no_offset: offset_no_help(o),
         high_slabs: o.outline_density != OutlineDensity::Standard,
         smooth: o.outline_smooth,
         supported,
@@ -3899,12 +4079,32 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         by_offset,
     };
     let made_before = host::calls();
-    let (estimate, layout) = estimate_run_calls(o, &cuts, made_before, &local, &bounds)?;
+    // What the outlines grow from: the part's own triangles, with the supported faces moved by the
+    // change in thickness. SolidCraft's own `solid.offset_face` refuses many such faces, which ends
+    // the run, and took minutes on one (0.74.0); the outlines only need the triangles.
+    let (outline_local, outline_bounds) = if shifted_outlines(o, &cuts) {
+        if support_idx.len() >= list.len() {
+            return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
+        }
+        let patches = faces_to_move(&mesh, &list, &support_idx);
+        if patches.len() < support_idx.len() {
+            return Err(invalid("support_faces", "a supported face could not be read from the part: pick flat faces, or set Change in silicone over supported faces to 0"));
+        }
+        let moved = with_faces_moved(&mesh, &patches, o.support_offset).local(f);
+        let (lo, hi) = moved.bounds();
+        // The part's exact box, moved by as much as its triangles' box moved.
+        let (was_lo, was_hi) = local.bounds();
+        let b = Bounds { min: [0, 1, 2].map(|i| bounds.min[i] + lo[i] - was_lo[i]), max: [0, 1, 2].map(|i| bounds.max[i] + hi[i] - was_hi[i]) };
+        (moved, b)
+    } else {
+        (local.clone(), bounds)
+    };
+    let (estimate, layout) = estimate_run_calls(o, &cuts, made_before, &outline_local, &outline_bounds)?;
     let (field, ways) = budget_ways(o, by_offset, !support_idx.is_empty());
     let after_wrong_offset = || {
         invalid(
             "shell_method",
-            format!("SolidCraft's offset of `{named}` came out wrong, and too few of the 256 host calls a run may make are left to build the layer another way: set Silicone layer built by to Stacked outlines"),
+            format!("SolidCraft can't offset `{named}` evenly here, and too few of the 256 commands a run may make are left to build the layer another way: set Silicone layer built by to Stacked outlines"),
         )
     };
     if estimate.least > host::MAX_CALLS {
@@ -3914,7 +4114,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         return Err(invalid(
             field,
             format!(
-                "this run needs about {} host calls, more than the 256 it may make: {ways}",
+                "this mold needs too many commands for one run, about {} where SolidCraft allows 256: {ways}",
                 estimate.least
             ),
         ));
@@ -3925,9 +4125,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let rectangles = adds_rectangles(o) && !support_idx.is_empty();
     let conformal = by_offset && curved_support && !support_idx.is_empty();
     if !by_offset && curved_support && (thickness_changes || o.support_insert) {
-        return Err(PluginError::Unsupported(
-            "solid support for a curved face needs the exact offset layer: set Silicone layer built by to Exact offset, or pick flat faces for Stacked outlines or Smooth / loft (Simplified prism takes no picked support faces)".into(),
-        ));
+        return Err(PluginError::Unsupported(if offset_no_help(o) {
+            "solid support for a curved face needs the exact offset layer, which SolidCraft can't make of this part: clear Faces needing solid support, or pick only flat faces".into()
+        } else {
+            "solid support for a curved face needs the exact offset layer: set Silicone layer built by to Exact offset, or pick flat faces for Stacked outlines or Smooth / loft (Simplified prism takes no picked support faces)".into()
+        }));
     }
     if conformal && (thickness_changes || o.support_insert) && support_idx.len() >= list.len() {
         return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
@@ -4086,7 +4288,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
         check_picked_through(o, &ports::port_bounds(dir, &[(lo, hi)]), &pour_world, &vent_world)?;
     }
-    let mold = host::block(wmin, wmax, "Mold")?;
+    // With a face exposed along the pull, no floor, and the parting at (or past) that face, one
+    // half would be empty: the mold is a single piece, open on that side. With a floor the floor
+    // itself is the piece beyond the parting (a base plate when the parting is at the face).
+    let at_face = o.floor.is_none()
+        && o.exposed.is_some_and(|(ea, es)| ea == f.w && if es < 0.0 { parting <= bounds.min[2] + 0.5 } else { parting >= bounds.max[2] - 0.5 });
+    // Named for what it ends as: SolidCraft works a body's whole history out again when it is renamed.
+    let mold = host::block(wmin, wmax, if at_face { "Mold" } else { "Mold top" })?;
     // Set once a cut leaves the mold in separate lumps: its shells then no longer count hollows.
     let mut mold_lumps = false;
     // Whether cutting the layer left part of the mold apart from the rest, in a hollow of the part.
@@ -4105,24 +4313,36 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut support_temps: Vec<String> = Vec::new();
     let mut conformal_tools: Vec<Option<String>> = vec![None; support_geom.len()];
     if by_offset {
-        if thickness_changes && !conformal {
-            loose |= cut_with_support(o, &mold, &mut mold_lumps, part, &list, &support_idx)?;
-        } else {
-            loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true, "offset": o.silicone, "offset_edges": "round"}))?;
-            if conformal && thickness_changes && o.support_offset > 0.05 {
-                // Thicker silicone over picked faces: cut each face's cap out to the support layer.
-                for k in 0..support_idx.len() {
-                    let pt = host::triple(&list[support_idx[k]]["point"])
-                        .ok_or_else(|| PluginError::Trap("supported face has no point".into()))?;
-                    let (rest, surface) = expose_face(part, pt)?;
-                    support_temps.push(rest);
-                    support_temps.push(surface.clone());
-                    let cap = thicken_face(&surface, support_layer(o), "Support cap")?;
-                    loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
-                    if o.support_insert {
-                        let tool = thicken_face(&surface, support_layer(o) + o.support_depth, "Support insert tool")?;
-                        conformal_tools[k] = Some(tool);
-                    }
+        let changed = (thickness_changes && !conformal).then_some((&list[..], &support_idx[..]));
+        match offset_cut(o, &mold, &mut mold_lumps, part, changed, &before)? {
+            Ok(split) => loose |= split,
+            Err(why) => {
+                let follows = curved_support && (thickness_changes || o.support_insert);
+                if o.method != Method::Auto || follows {
+                    return Err(invalid("shell_method", offset_refusal(named, o, &why, follows)));
+                }
+                // Nothing else is made yet: another layer can still be built.
+                run("solid.remove", json!({"bodies": [mold]}))?;
+                let mut made = make(&Options { method: Method::Outline, offset_refused: true, ..o.clone() })?;
+                if let Some(notes) = made["notes"].as_array_mut() {
+                    notes.push(json!("SolidCraft can't offset this part evenly by the silicone's thickness, so the layer is built from stacked outlines"));
+                }
+                return Ok(made);
+            }
+        }
+        if conformal && thickness_changes && o.support_offset > 0.05 {
+            // Thicker silicone over picked faces: cut each face's cap out to the support layer.
+            for k in 0..support_idx.len() {
+                let pt = host::triple(&list[support_idx[k]]["point"])
+                    .ok_or_else(|| PluginError::Trap("supported face has no point".into()))?;
+                let (rest, surface) = expose_face(part, pt)?;
+                support_temps.push(rest);
+                support_temps.push(surface.clone());
+                let cap = thicken_face(&surface, support_layer(o), "Support cap")?;
+                loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [cap], "operation": "cut"}))?;
+                if o.support_insert {
+                    let tool = thicken_face(&surface, support_layer(o) + o.support_depth, "Support insert tool")?;
+                    conformal_tools[k] = Some(tool);
                 }
             }
         }
@@ -4145,7 +4365,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let block: f64 = (0..3).map(|i| wmax[i] - wmin[i]).product();
             if block - measure_body(&mold)?.0 - part_mm3 < 0.1 * offset_guard::least_layer(part_mm3, o.silicone) {
                 run("solid.remove", json!({"bodies": [mold]}))?;
-                let mut made = make(&Options { method: Method::Outline, ..o.clone() })?;
+                let mut made = make(&Options { method: Method::Outline, offset_refused: true, ..o.clone() })?;
                 if let Some(notes) = made["notes"].as_array_mut() {
                     notes.push(json!("SolidCraft's offset of this part came out wrong, so the layer is built from stacked outlines"));
                 }
@@ -4160,21 +4380,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     } else {
         let budget = layer_budget(o, &cuts, made_before);
         let grown = if thickness_changes {
-            if support_idx.len() >= list.len() {
-                return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
-            }
-            // The stacked outlines grow from the mesh: shift the picked faces on a copy first, so
-            // the outline over them sits at the support thickness.
-            let points = support_face_points(&list, &support_idx)?;
-            let tool = host::copy(part, "Support tool")?;
-            run("solid.offset_face", json!({"body": tool, "faces": points, "distance": o.support_offset}))?;
-            let (tmin, tmax, _) = host::solid_box(&tool)?;
-            let tmesh = host::part_mesh(&tool, tmin, tmax)?;
-            let tloc = tmesh.local(f);
-            let (ta, tb) = (f.local(tmin), f.local(tmax));
-            let tbounds = Bounds { min: [0, 1, 2].map(|i| ta[i].min(tb[i])), max: [0, 1, 2].map(|i| ta[i].max(tb[i])) };
-            let (g, smooth, wider) = grown_by_outline(o, f, &tloc, &tbounds, budget, None)?;
-            run("solid.remove", json!({"bodies": [tool]}))?;
+            let (g, smooth, wider) = grown_by_outline(o, f, &outline_local, &outline_bounds, budget, layout)?;
             outline_smoothed = smooth;
             outline_wider = wider;
             g
@@ -4260,11 +4466,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         min: [bounds.min[0] - extent_uv, bounds.min[1] - extent_uv, bounds.min[2] - o.silicone],
         max: [bounds.max[0] + extent_uv, bounds.max[1] + extent_uv, bounds.max[2] + o.silicone],
     };
-    // With a face exposed along the pull, no floor, and the parting at (or past) that face, one
-    // half would be empty: the mold is a single piece, open on that side. With a floor the floor
-    // itself is the piece beyond the parting (a base plate when the parting is at the face).
-    let at_face = o.floor.is_none()
-        && o.exposed.is_some_and(|(ea, es)| ea == f.w && if es < 0.0 { parting <= bounds.min[2] + 0.5 } else { parting >= bounds.max[2] - 0.5 });
 
     // Insert areas and registration-key places, when automatic ports must keep clear of them.
     let mut insert_rects: Vec<([f64; 2], [f64; 2])> = Vec::new();
@@ -4404,11 +4605,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     if !thickness_changes {
                         return ring::LayerMap::new(&columns, &columns, &part_port_bounds, w_probe, o.silicone);
                     }
-                    let patches: Vec<Vec<usize>> = support_idx
-                        .iter()
-                        .filter_map(|&i| curved_patch(&mesh, list.len(), &list[i], host::triple(&list[i]["point"])?))
-                        .map(|(_, _, patch)| patch)
-                        .collect();
+                    let patches = faces_to_move(&mesh, &list, &support_idx);
                     let moved = dir.local_mesh(&with_faces_moved(&mesh, &patches, o.support_offset));
                     let (lo, hi) = moved.bounds();
                     ring::LayerMap::new(&columns, &Columns::new(&moved), &Bounds { min: lo, max: hi }, w_probe, o.silicone)
@@ -5197,9 +5394,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let cell = (survey.grid.bounds.size(0) / survey.grid.n as f64, survey.grid.bounds.size(1) / survey.grid.n as f64);
         let reach = (0.02 * survey.grid.bounds.size(2)).max(0.5);
         let no_piece_needed = |near: [f64; 3]| format!("no door or insert for the undercut near {near:?}: only silicone gets into it, with no rigid mold there or on its way out");
+        // The mold still locks there, so what to do about it comes with it.
+        let refused = |near: [f64; 3]| format!("the mold locks on the undercut near {near:?}: SolidCraft can't cut the piece that would free it. Try another Silicone thickness or Parting, or cut the mold there by hand");
         // Places that nothing frees count toward the most as well: past them come ever smaller undercuts, not
         // worth a door. Those with no rigid mold in them don't.
         let mut unfreed = 0;
+        let mut stuck: Vec<[f64; 3]> = Vec::new();
         for t in regions {
             if door_list.len() + unfreed >= *most {
                 break;
@@ -5216,7 +5416,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     if u.top { w0 - parting < 0.3 } else { parting - w1 < 0.3 }
                 });
                 if !along {
-                    notes.push(format!("nothing frees the undercut near {near:?}: it cannot go sideways, and the part is in the way along the opening"));
+                    stuck.push(near);
                     unfreed += 1;
                     continue;
                 }
@@ -5237,7 +5437,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     notes.push(no_piece_needed(near));
                     continue;
                 }
-                let piece = cut_piece(half, &mut mold_lumps, wl, wh, o.door_gap, "Loose insert")?;
+                let Some(piece) = try_piece(half, &mut mold_lumps, wl, wh, o.door_gap, "Loose insert", &before)? else {
+                    notes.push(refused(near));
+                    unfreed += 1;
+                    continue;
+                };
                 let piece = host::rename(&piece, &format!("Insert {}", door_list.len() + 1))?;
                 host::colour(&piece, INSERT_COLOUR)?;
                 door_list.push(json!({
@@ -5270,10 +5474,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 hi[a] += extent_uv;
             }
             let (p, q) = (f.world(lo[0], lo[1], lo[2]), f.world(hi[0], hi[1], hi[2]));
-            let boxed = host::block([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])), "Door box")?;
-            let door = host::copy(half, "Door")?;
-            combine_merge(&door, json!({"target": door, "tools": [boxed], "operation": "intersect", "keep_tools": true}))?;
-            combine_merge(half, json!({"target": half, "tools": [boxed], "operation": "cut", "offset": o.door_gap}))?;
+            let (wl, wh) = ([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])));
+            let Some(door) = try_piece(half, &mut mold_lumps, wl, wh, o.door_gap, "Door", &before)? else {
+                notes.push(refused(near));
+                unfreed += 1;
+                continue;
+            };
             let door = host::rename(&door, &format!("Door {}", door_list.len() + 1))?;
             host::colour(&door, DOOR_COLOUR)?;
             let sign = if way.sign > 0.0 { "+" } else { "-" };
@@ -5283,6 +5489,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 top_doors.push(door);
             }
         }
+        notes.extend(stuck_note(&stuck));
         if door_list.iter().any(|d| d["kind"] == "door") {
             notes.push("a door that closes round an undercut may catch on the flexible silicone as it slides out: ease it free or flex the silicone".into());
         }
@@ -5807,7 +6014,7 @@ mod tests {
 
     #[test]
     fn a_run_over_budget_is_only_told_of_settings_it_can_lower() {
-        let base = || Spending { method: Some(Method::Loft), on_mesh: false, high_slabs: false, smooth: false, supported: true, pegs: Some(PegDensity::Dense), costly_pegs: false, extras: false, pieces: 2 };
+        let base = || Spending { method: Some(Method::Loft), no_offset: false, high_slabs: false, smooth: false, supported: true, pegs: Some(PegDensity::Dense), costly_pegs: false, extras: false, pieces: 2 };
         let dense = ways_to_save(&base());
         assert!(dense.contains("a lower Peg density") && !dense.contains("slab density") && !dense.contains("lid") && !dense.contains("pieces"), "{dense}");
         let sparse = ways_to_save(&Spending { pegs: Some(PegDensity::Sparse), high_slabs: true, extras: true, pieces: 4, ..base() });
@@ -5815,7 +6022,7 @@ mod tests {
         let bare = ways_to_save(&Spending { method: Some(Method::Outline), supported: false, pegs: None, ..base() });
         assert!(!bare.to_lowercase().contains("peg") && !bare.contains("supported") && bare.contains("Simplified prism"), "{bare}");
         for method in [Method::Loft, Method::Outline, Method::Auto] {
-            let ways = |on_mesh: bool| ways_to_save(&Spending { method: Some(method), on_mesh, ..base() });
+            let ways = |no_offset: bool| ways_to_save(&Spending { method: Some(method), no_offset, ..base() });
             assert!(ways(false).contains("exact offset") && !ways(true).contains("exact offset"), "{}", ways(true));
         }
         let offset = ways_to_save(&Spending { method: None, costly_pegs: true, ..base() });
@@ -5827,6 +6034,8 @@ mod tests {
         assert_eq!(peg_limit_note("Support insert 1", 20, 24, PegDensity::Dense), None);
         assert_eq!(peg_limit_note("Support insert 1", 24, 24, PegDensity::Dense), None);
         let note = |made, laid, thin| pegs_left_off("Support insert 1", &PegsMade { at: vec![[0.0; 3]; made], laid, thin });
+        let none = note(0, 0, 0).unwrap();
+        assert!(none.contains("no retention pegs") && none.contains("Peg length"), "{none}");
         assert_eq!(note(12, 12, 0), None);
         let hole = note(10, 12, 0).unwrap();
         assert!(hole.contains("10 of 12") && hole.contains("pour hole") && !hole.contains("thin"), "{hole}");
@@ -6097,7 +6306,7 @@ mod tests {
                 }
                 let cuts = RunCuts { support_geom: &vec![geom; faces.len()], placed: 0, doors: doors.map(|n| (n, n)), probed, by_offset: layer.is_none() };
                 let grown = layer.map_or_else(|| offset_layer_calls(&o, &cuts), sure);
-                sure(made) + before_layer_calls(&o, &cuts) + grown + outline_tail_reserve(&o, &cuts)
+                sure(made) + sure(BEFORE_LAYER) + grown + outline_tail_reserve(&o, &cuts)
             };
             assert!(calls.least <= pinned && pinned <= calls.most, "{name}: {pinned} is not in {calls:?}");
             checked.push(name.to_string());
@@ -6443,7 +6652,7 @@ mod tests {
     fn a_layer_is_picked_by_the_most_calls_and_refused_by_the_certain_ones() {
         let o = Options::read(&json!({"shell_method": "outline", "vents": 8})).unwrap();
         let cuts = RunCuts { support_geom: &[], placed: 0, doors: Some((4, 4)), probed: 0, by_offset: false };
-        let (budget, rest) = (layer_budget(&o, &cuts, 8), before_layer_calls(&o, &cuts) + outline_tail_reserve(&o, &cuts));
+        let (budget, rest) = (layer_budget(&o, &cuts, 8), sure(BEFORE_LAYER) + outline_tail_reserve(&o, &cuts));
         assert_eq!(budget, Calls { least: 256 - 8 - rest.most, most: 256 - 8 - rest.least });
         assert!(budget.least < budget.most);
         // With no room by the most calls the smallest layer is still given.
@@ -6509,6 +6718,134 @@ mod tests {
         }
     }
 
+    /// Runs `f` with a SolidCraft that has `there` as its bodies and refuses the timeline steps `refuses` picks, with
+    /// `why`. Gives what `f` gave, and the bodies left.
+    fn with_refusals<T>(there: &[&str], refuses: impl Fn(&Value) -> bool + 'static, why: &'static str, f: impl FnOnce() -> T) -> (T, Vec<String>) {
+        let bodies = std::rc::Rc::new(std::cell::RefCell::new(there.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+        let seen = bodies.clone();
+        host::stand_in::set(move |command, args| {
+            let mut bodies = seen.borrow_mut();
+            Ok(match command {
+                "timeline.add" if refuses(&args["feature"]) => json!({"feature": 7, "error": why}),
+                "timeline.add" => {
+                    let f = &args["feature"];
+                    if f["type"] == "combine" && f["keep_tools"] != true {
+                        bodies.retain(|b| !f["tools"].as_array().unwrap().iter().any(|t| t == b));
+                    }
+                    json!({"feature": 7, "error": null, "warning": null})
+                }
+                "timeline.delete" => json!({}),
+                "solid.box" | "solid.move" => {
+                    let mut name = args["body_name"].as_str().unwrap().to_string();
+                    while bodies.contains(&name) {
+                        name.push_str(" b");
+                    }
+                    bodies.push(name.clone());
+                    json!({"created_bodies": [name]})
+                }
+                "solid.remove" => {
+                    for b in args["bodies"].as_array().unwrap() {
+                        let at = bodies.iter().position(|x| b == x).expect("a body that is there");
+                        bodies.remove(at);
+                    }
+                    json!({})
+                }
+                "inspect.measure" => json!({"bodies": bodies.iter().map(|b| json!({"name": b})).collect::<Vec<_>>()}),
+                _ => panic!("{command} was not expected"),
+            })
+        });
+        let got = f();
+        host::stand_in::clear();
+        let left = bodies.borrow().clone();
+        (got, left)
+    }
+
+    #[test]
+    fn a_refused_offset_leaves_only_the_block_and_says_why() {
+        let o = Options::read(&json!({"support_offset": 4})).unwrap();
+        let before = ["Part".to_string()];
+        let list = [json!({"point": [0, 0, 0]}), json!({"point": [1, 0, 0]})];
+        let cut = |changed: bool| {
+            let mut lumps = false;
+            offset_cut(&o, "Mold top", &mut lumps, "Part", changed.then_some((&list[..], &[0][..])), &before).unwrap()
+        };
+        let there = ["Part", "Mold top"];
+        let why = "SMLib offset: folds (the largest wall that works is 3.27 mm)";
+        assert_eq!(with_refusals(&there, |f| f["type"] == "combine", why, || cut(false)), (Err(NoOffset::Part(why.into())), there.map(String::from).to_vec()));
+        assert_eq!(with_refusals(&there, |f| f["type"] == "combine", why, || cut(true)), (Err(NoOffset::Part(why.into())), there.map(String::from).to_vec()));
+        assert_eq!(with_refusals(&there, |f| f["type"] == "offset_face", why, || cut(true)), (Err(NoOffset::Faces), there.map(String::from).to_vec()));
+        assert_eq!(with_refusals(&there, |_| false, why, || cut(true)), (Ok(false), there.map(String::from).to_vec()));
+        // A detailed part is told by the offset alone, before its face is moved.
+        let many: Vec<Value> = (0..=AUTO_OFFSET_MAX_FACES).map(|k| json!({"point": [k, 0, 0]})).collect();
+        let cut = || offset_cut(&o, "Mold top", &mut false, "Part", Some((&many[..], &[0][..])), &before).unwrap();
+        let moves = |f: &Value| {
+            assert_ne!(f["type"], "offset_face");
+            true
+        };
+        assert_eq!(with_refusals(&there, moves, why, cut), (Err(NoOffset::Part(why.into())), there.map(String::from).to_vec()));
+        assert_eq!(with_refusals(&there, |_| false, why, cut).0, Ok(false));
+    }
+
+    #[test]
+    fn an_offset_refusal_never_shows_solidcrafts_own_words() {
+        let o = Options::read(&json!({"support_offset": 4})).unwrap();
+        let says = |why: &str, follows| offset_refusal("Part", &o, &NoOffset::Part(why.into()), follows);
+        let tight = says("SMLib offset: the offset of face 51 by 5 folds (the largest wall that works is 3.27 mm)", false);
+        assert!(tight.contains("curves too tightly") && tight.contains("silicone 3.2 mm or thinner") && tight.contains("Stacked outlines"), "{tight}");
+        // Hardly any silicone is no advice.
+        let none = says("the largest wall that works is 0.4 mm", false);
+        assert!(none.contains("curves too tightly") && !none.contains("0.4"), "{none}");
+        let other = says("SMLib offset: not a manifold solid", false);
+        assert!(other.contains("too complex") && ![&tight, &none, &other].iter().any(|t| t.contains("SMLib")), "{other}");
+        // Behind a curved face the other layers are no way out.
+        assert!(!says("", true).contains("Stacked outlines") && says("", true).contains("flat faces"));
+        assert!(offset_refusal("Part", &o, &NoOffset::Faces, false).contains("by 4 mm over the supported faces"));
+    }
+
+    #[test]
+    fn a_door_that_is_refused_is_tried_once_more_and_leaves_nothing_behind() {
+        let before = ["Part".to_string()];
+        let there = ["Part", "Mold top"];
+        let door = || try_piece("Mold top", &mut false, [0.0; 3], [9.0; 3], 0.3, "Door", &before).unwrap();
+        let left = |more: &[&str]| there.iter().chain(more).map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(with_refusals(&there, |_| false, "", door), (Some("Door".into()), left(&["Door"])));
+        // The cut that is grown by an offset fails, and the plain one doesn't.
+        assert_eq!(with_refusals(&there, |f| !f["offset"].is_null(), "", door), (Some("Door".into()), left(&["Door"])));
+        assert_eq!(with_refusals(&there, |f| f["operation"] == "cut", "", door), (None, left(&[])));
+        assert_eq!(with_refusals(&there, |f| f["operation"] == "intersect", "", door), (None, left(&[])));
+    }
+
+    #[test]
+    fn lumps_are_known_by_their_bodys_name() {
+        let names = ["Mold top", "Mold top (1)", "Mold top (2)", "Mold", "Part (1)"].map(String::from);
+        assert_eq!(lumps_of("Mold top", &names, &[]), ["Mold top (1)", "Mold top (2)"]);
+        // One of the user's own.
+        assert_eq!(lumps_of("Mold top", &names, &["Mold top (1)".into()]), ["Mold top (2)"]);
+        assert!(lumps_of("Mold", &names, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_flat_face_is_moved_without_the_low_step_beside_it() {
+        // A 40 x 20 x 10 block with a step 0.2 lower along one side, whose wall a curved face's tolerance takes in.
+        let part = Mesh::merged(&[crate::mesh::tests::cuboid([0.0; 3], [40.0, 20.0, 10.0]), crate::mesh::tests::cuboid([40.0, 0.0, 0.0], [50.0, 20.0, 9.8])]);
+        let top = flat_patch(&part, [20.0, 10.0, 10.0], [0.0, 0.0, 1.0]);
+        assert_eq!(top.len(), 2);
+        assert!(top.iter().all(|&t| part.triangles[t].iter().all(|&i| part.points[i][2] == 10.0)));
+        let moved = with_faces_moved(&part, &[top], 2.5);
+        assert_eq!(moved.bounds(), ([0.0; 3], [50.0, 20.0, 12.5]));
+        let step = flat_patch(&part, [45.0, 10.0, 9.8], [0.0, 0.0, 1.0]);
+        assert_eq!(with_faces_moved(&part, &[step], 2.5).bounds().1, [50.0, 20.0, 12.3]);
+    }
+
+    #[test]
+    fn undercuts_that_nothing_frees_are_told_in_one_note() {
+        assert_eq!(stuck_note(&[]), None);
+        let one = stuck_note(&[[1.0, 2.0, 3.5]]).unwrap();
+        assert!(one.contains("an undercut near [1.0, 2.0, 3.5], and") && one.contains("free it"), "{one}");
+        let two = stuck_note(&[[1.0, 2.0, 3.5], [4.0, 5.0, 6.0]]).unwrap();
+        assert!(two.contains("undercuts near [1.0, 2.0, 3.5], [4.0, 5.0, 6.0], and nothing can free them"), "{two}");
+    }
+
     #[test]
     fn doors_are_charged_for_the_places_that_lock_and_only_with_doors_on() {
         // An I-beam on its foot, parted half way up: the mold locks in the gap at each side of the web.
@@ -6531,15 +6868,15 @@ mod tests {
         assert_eq!(count(json!({"max_pieces": 4}), 1), Some((2, 1)));
         assert_eq!(count(json!({"max_pieces": 4}), 2), None);
         assert_eq!(count(json!({"max_pieces": 8, "doors": false}), 0), None);
-        assert_eq!((door_calls(None), door_calls(Some((0, 6))), door_calls(Some(all))), (sure(0), sure(1), sure(1) + maybe(18)));
-        assert_eq!(door_calls(Some((9, 1))), sure(1) + maybe(17));
+        assert_eq!((door_calls(None), door_calls(Some((0, 6))), door_calls(Some(all))), (sure(0), sure(1), sure(1) + maybe(20)));
+        assert_eq!(door_calls(Some((9, 1))), sure(1) + maybe(18));
         // Both budgets carry them.
         let o = Options::read(&json!({"max_pieces": 8})).unwrap();
         let bounds = Bounds { min: [0.0; 3], max: [60.0, 40.0, 40.0] };
         let with = |doors: Option<(usize, usize)>| RunCuts { support_geom: &[], placed: 0, doors, probed: 0, by_offset: true };
         let estimate = |doors| estimate_run_calls(&o, &with(doors), 9, &mesh, &bounds).unwrap().0.most;
-        assert_eq!(estimate(Some(all)) - estimate(None), 19);
-        assert_eq!(outline_tail_reserve(&o, &with(Some(all))).most - outline_tail_reserve(&o, &with(None)).most, 19);
+        assert_eq!(estimate(Some(all)) - estimate(None), 21);
+        assert_eq!(outline_tail_reserve(&o, &with(Some(all))).most - outline_tail_reserve(&o, &with(None)).most, 21);
     }
 
     #[test]

@@ -153,7 +153,7 @@ makes plates without a part, so they aren't in this table.
 | **Read back what was made**: volume, overlap, openings | Sand Frames, Sand Core, Sand Pattern; Support Shell checks for one closed piece | **Every tool**. It catches a cut that took nothing | `flask::read_back`, `sandcore::volumes`, `host::boxes_and_shells` |
 | **Loose pieces after a cut** | Injection, Vacuum Form, Silicone Mold, Round Mold; Support Shell since #83 | Casting Mold, Shell Mold, Blow Mold | One shared report: see #98 |
 | **Count the calls first**, and refuse in plain words | Silicone Mold, Round Mold, Bolts & Base | Injection Mold, Silicone Box, Support Shell, which count by hand | `host::limit_calls`, `silicone_mold::Calls` |
-| **Try a step SolidCraft may refuse**, and go another way when it does | Sand Pattern | Any tool that ends with SolidCraft's own error | `host::attempt`, `take_back` |
+| **Try a step SolidCraft may refuse**, and go another way when it does | Sand Pattern, Silicone Mold (the offset, its doors) | Any tool that ends with SolidCraft's own error | `host::attempt`, `take_back` |
 | **Limits that name a size that works** | Shell Mold, Sand Core, Injection's holder | All refusals | `shell_charge::charge`, `holder::up`, `sandcore::least_print` |
 
 ## Tool by tool: what each has to give, and what it could take

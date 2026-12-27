@@ -414,13 +414,13 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
   are filled), which works on any part; **smooth /
   loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host calls
-  than a step layer: 124 against 133 at standard density on the 30 x 20 x 10 block, 176 against 193
+  than a step layer: 122 against 131 at standard density on the 30 x 20 x 10 block, 174 against 191
   at high density). Where the outline splits or joins (legs under a body), each loop is lofted by
   itself, with a step at that height. It refuses before editing when the outlines cannot be lofted
   within tolerance (one too slender or notched to sample without cutting into the layer, or a change
   too sharp between slabs; use Stacked outlines for steps there); or the **simplified prism**: one
-  extruded shadow of the part, grown by the layer thickness, built from a handful of host calls (37
-  against 133 for the stacked outlines on that block). The prism traces its shadow on a grid up to
+  extruded shadow of the part, grown by the layer thickness, built from a handful of host calls (35
+  against 131 for the stacked outlines on that block). The prism traces its shadow on a grid up to
   about twice as fine as the slabs (half the slab cell, at least 0.25 mm, same grid-cell limit),
   keeping its contour close to the requested thickness, and keeps the layer at the part's widest
   silhouette and uses more silicone where the part narrows or is hollow (it takes no picked support
@@ -435,11 +435,11 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   for a mesh, a part with free-form faces or more than 100 faces (where the offset gets slow or
   refuses), a hole or a slot's round end whose radius is not over the layer (straight or tapered), a closed hollow narrower than
   twice the layer, and a round post exactly twice the layer from a wall or another post.
-  **What the offset still can't do** (SolidCraft 0.68.0): a very shallow notch (0.08 mm deep in a
-  hole's rim) or openings about as small as the layer (6 x 4 mm windows with an 8 mm layer) can end
-  the run with SolidCraft's own message, and a few parts keep it busy for minutes; a plugin can't
-  catch either. Pick Stacked outlines there. Where an offset comes out wrong without a message, with
-  hardly any silicone, Automatic builds the stacked outlines instead and **Exact offset** refuses.
+  **What the offset can't do**: SolidCraft refuses it on some other parts too, such as one with a very shallow
+  notch (0.08 mm deep in a hole's rim) or openings about as small as the layer (6 x 4 mm windows with an 8 mm
+  layer), and sometimes it comes out wrong, with hardly any silicone. Automatic then builds the stacked outlines
+  instead and says so; **Exact offset** refuses, with what to change. A few parts keep it busy for minutes: pick
+  Stacked outlines there.
   The **prism** says in a note about how much silicone the stacked outlines would take when that is
   much less, as on a corner sweep.
   **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
@@ -594,12 +594,12 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
 - The outline method works from the part's mesh, so at most 16,384 triangles, and takes 30 to 60
   seconds on a part like a corner sweep. The offset seldom takes a part made from a mesh, and is
   refused for a mesh that has more than 100 faces as a solid. SolidCraft's offset can also fail on a
-  thin-walled part, which ends the run with "the body built is not a manifold solid": the 40 x 30 x
-  12 mm lid with 2 mm walls in `tests/lid.sc` fails at the default 5 mm layer. Automatic builds that
+  thin-walled part: the 40 x 30 x 12 mm lid with 2 mm walls in `tests/lid.sc` fails at the default 5 mm layer. Automatic builds that
   lid from stacked outlines; with Exact offset picked, set a 3 or 4 mm layer (both work on it).
   Curved supported faces use the exact offset (thickening or
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
-  Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
+  Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet. Where SolidCraft
+  can't cut a door, the mold is made without it, and the reply says where it locks.
 
 ## Support shell
 
