@@ -113,6 +113,11 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
   checks on the hole are pure and unit tested; `make` builds the bodies and checks their volumes.
+- `src/sandpattern.rs`: the sand pattern, one entry: the walls and their draft, what locks in the sand, the
+  dowels' places and the job sheet are pure and unit tested; `make` takes the frames' sizes from
+  `flask::layout` and the core's seat from `sandcore`. `tools/sand_pattern_check.py` measures the finished
+  bodies of 51 patterns (dowel walls, sand on all six sides, draft), with the real frames and core: run it when
+  you change any of the three. Steps that SolidCraft may refuse go through `host::attempt`.
 
 The dialog hook (`update_fields` in `src/lib.rs`, for entries with `dialog_hook` in the manifest): lists
 choices and hides fields from what is in the other fields. SolidCraft also calls it before a script's run,
@@ -137,7 +142,9 @@ calls pass 256; the stepped outlines pick their slabs to leave room for the most
 `host::limit_calls` ends a run that turns out not to fit with the plugin's own message. A case that pins
 `host_calls` needs a row in the unit test that holds every pinned count between the two.
 A failed command ends the run: don't call one to see if it works, and choose anything that can be refused (a mesh's
-fineness) up front.
+fineness: `host::look_before_meshing`) up front. A modelling step is the exception: `host::attempt` adds it with
+`timeline.add`, which gives its error back in the reply, and takes it out again. Decide by that error, and say it
+in the plugin's own words.
 
 ## Set up
 
@@ -159,8 +166,8 @@ python3 tools/check_pipe_spool_set.py                  # the sand casting set: v
 ```
 
 `scripts/test.sh` runs `solidcraft-cli plugin test --require-cases` on every case in `tests/`,
-in batches (the CLI takes at most 256 cases from one package); `scripts/test.sh CLI 200 K/4` runs
-only batch K of 4, as CI does in four jobs side by side. It runs them inside SolidCraft's real plugin sandbox, on the test
+in batches (the CLI takes at most 256 cases from one package); `scripts/test.sh CLI 200 K/5` runs
+only batch K of 5, as CI does in five jobs side by side. It runs them inside SolidCraft's real plugin sandbox, on the test
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open. `tools/slide_check.py` opens a kept injection mold in steps

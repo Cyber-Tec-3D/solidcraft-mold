@@ -2,7 +2,7 @@
   "id": "solidcraft-mold",
   "name": "MoldCraft",
   "version": "0.22.1",
-  "description": "Molds round a part: injection inserts, casting, blow, rotocasting shell and support shell, silicone box/mold, modular box, sand frames and core, pour/vents.",
+  "description": "Molds round a part: injection inserts, casting, blow, rotocasting shell and support shell, silicone box/mold, modular box, sand frames, core and pattern, pour/vents.",
   "min_host_version": "0.68.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-mold"
@@ -27,6 +27,7 @@
       "inspect.interference",
       "inspect.measure",
       "mesh.convert",
+      "model.edges",
       "model.faces",
       "model.mesh",
       "model.threads",
@@ -66,6 +67,8 @@
       "solid.split_body",
       "surface.thicken",
       "surface.unstitch",
+      "timeline.add",
+      "timeline.delete",
       "view.fit"
     ],
     "permissions": {
@@ -3988,6 +3991,316 @@
         ]
       },
       {
+        "name": "sand-pattern",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/sand-pattern.svg",
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Pattern",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part",
+              "description": "The finished part. Left empty, the design's only body. Up is +Z, and the pattern is drawn out of the sand along Z: turn the part first if another side should be up."
+            },
+            "metal": {
+              "type": "string",
+              "title": "Metal",
+              "default": "cast-iron",
+              "description": "Metal shrinks as it cools, so the pattern is made larger by this much for each foot: US Navy course Patternmaker 3 & 2, 1973, page 303. For cast iron the book gives 1/10 to 1/8 in.",
+              "oneOf": [
+                {
+                  "const": "cast-iron",
+                  "title": "Cast iron (1/8 in per foot)"
+                },
+                {
+                  "const": "steel",
+                  "title": "Steel (1/4 in per foot)"
+                },
+                {
+                  "const": "aluminum",
+                  "title": "Aluminum (5/32 in per foot)"
+                },
+                {
+                  "const": "brass",
+                  "title": "Brass (3/16 in per foot)"
+                },
+                {
+                  "const": "bronze",
+                  "title": "Bronze (3/16 in per foot)"
+                },
+                {
+                  "const": "other",
+                  "title": "Another value"
+                }
+              ]
+            },
+            "shrink": {
+              "type": "number",
+              "title": "Larger by (%)",
+              "description": "From your metal supplier's data sheet. 1/8 in per foot is 1.04 %.",
+              "default": 1.3,
+              "minimum": 0,
+              "maximum": 10,
+              "x-solidcraft-visible-when": {
+                "field": "metal",
+                "eq": "other"
+              }
+            },
+            "finish_faces": {
+              "type": "array",
+              "title": "Faces to machine later",
+              "maxItems": 32,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "face"
+                ]
+              },
+              "description": "Faces of the part that get extra metal, to be cut away after casting."
+            },
+            "allowance": {
+              "type": "number",
+              "title": "Extra metal on those faces",
+              "description": "US Navy course Patternmaker 3 & 2, 1973, pages 289-290: cast iron 1/8 in (3.2 mm), steel 3/16 to 1/4 in (4.8 to 6.4 mm), brass, bronze and aluminum 1/16 in (1.6 mm).",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 25,
+              "unit": "mm"
+            },
+            "parting": {
+              "type": "string",
+              "title": "The pattern splits",
+              "default": "widest",
+              "x-solidcraft-section": "Split and draft",
+              "description": "The height where the lower sand (drag) and the upper sand (cope) meet, the same choice as in Sand Frames. This tool reads the part's triangles, at most 16,384.",
+              "oneOf": [
+                {
+                  "const": "widest",
+                  "title": "Where the part is widest"
+                },
+                {
+                  "const": "middle",
+                  "title": "Halfway up the part"
+                },
+                {
+                  "const": "height",
+                  "title": "At a height"
+                }
+              ]
+            },
+            "parting_height": {
+              "type": "number",
+              "title": "Height above the part's base",
+              "description": "Measured on the finished part.",
+              "default": 10,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "parting",
+                "eq": "height"
+              }
+            },
+            "draft": {
+              "type": "number",
+              "title": "Draft, outside walls",
+              "description": "A slight slope, so the pattern comes out without tearing the sand. At least 1 degree: US Navy course Patternmaker 3 & 2, 1973, page 304. It adds metal; nothing gets smaller.",
+              "default": 1,
+              "minimum": 0.1,
+              "maximum": 10,
+              "unit": "deg"
+            },
+            "inside_draft": {
+              "type": "number",
+              "title": "Draft, inside walls",
+              "description": "For pockets and holes. Page 304 says these need more than outside walls, but not how much: 2 degrees is our choice.",
+              "default": 2,
+              "minimum": 0.1,
+              "maximum": 15,
+              "unit": "deg"
+            },
+            "rework_rounds": {
+              "type": "boolean",
+              "title": "Redo rounds next to walls",
+              "default": true,
+              "description": "SolidCraft can't slope a wall with a rounded edge on it. On, the rounds come off, the walls get their draft, and the rounds go back. Off, such walls stay as they are and are named."
+            },
+            "form": {
+              "type": "string",
+              "title": "Make",
+              "default": "loose",
+              "x-solidcraft-section": "Pattern",
+              "description": "Loose: the halves are rammed one after the other, joined by two dowels. On a board: both are fixed to one flat board that lies between the frames.",
+              "oneOf": [
+                {
+                  "const": "loose",
+                  "title": "Two loose halves with dowels"
+                },
+                {
+                  "const": "board",
+                  "title": "Both halves on a board"
+                }
+              ]
+            },
+            "dowel_diameter": {
+              "type": "number",
+              "title": "Thicker dowel",
+              "description": "The second is two thirds as thick, so the halves close one way only. The sizes are our choice.",
+              "default": 6,
+              "minimum": 2,
+              "maximum": 50,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "form",
+                "eq": "loose"
+              }
+            },
+            "board_thickness": {
+              "type": "number",
+              "title": "Board thickness",
+              "description": "Our choice, 3/4 in. The locks of the frames must still reach past it.",
+              "default": 19.05,
+              "minimum": 3,
+              "maximum": 100,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "form",
+                "eq": "board"
+              }
+            },
+            "core_prints": {
+              "type": "boolean",
+              "title": "Core prints",
+              "default": true,
+              "x-solidcraft-section": "Core",
+              "description": "For one straight round through hole that lies level in the split: two lugs that leave a seat in the sand for the core that Sand Core makes."
+            },
+            "hole_face": {
+              "type": "array",
+              "title": "Hole for a core",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "face"
+                ]
+              },
+              "description": "The round wall inside the hole. Left empty, the only one that fits.",
+              "x-solidcraft-visible-when": {
+                "field": "core_prints",
+                "eq": true
+              }
+            },
+            "print_length": {
+              "type": "number",
+              "title": "Core print length",
+              "description": "The same as in Sand Core; 0 works it out from the hole's diameter.",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_prints",
+                "eq": true
+              }
+            },
+            "print_clearance": {
+              "type": "number",
+              "title": "Core print clearance",
+              "description": "The same as in Sand Core.",
+              "default": 0.2,
+              "minimum": 0.05,
+              "maximum": 5,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "core_prints",
+                "eq": true
+              }
+            },
+            "sand_side": {
+              "type": "number",
+              "title": "Sand round the pattern",
+              "description": "The least sand on each side. The pattern is larger than the part, so Sand Frames needs a little more: the job sheet gives the numbers to type there.",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 1000,
+              "unit": "mm",
+              "x-solidcraft-section": "Sand frames"
+            },
+            "sand_above": {
+              "type": "number",
+              "title": "Sand above the pattern",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 1000,
+              "unit": "mm"
+            },
+            "sand_below": {
+              "type": "number",
+              "title": "Sand below the pattern",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 1000,
+              "unit": "mm"
+            },
+            "block_width": {
+              "type": "number",
+              "title": "Lock block width",
+              "description": "This, the height and the play must be the same as in Sand Frames.",
+              "default": 38.1,
+              "minimum": 15,
+              "maximum": 200,
+              "unit": "mm"
+            },
+            "block_height": {
+              "type": "number",
+              "title": "Lock block height",
+              "default": 50.8,
+              "minimum": 10,
+              "maximum": 300,
+              "unit": "mm"
+            },
+            "play": {
+              "type": "number",
+              "title": "Play each side of the lock",
+              "default": 0.508,
+              "minimum": 0.1,
+              "maximum": 3,
+              "unit": "mm"
+            },
+            "sand_density": {
+              "type": "number",
+              "title": "Rammed sand density (g/cm³)",
+              "default": 1.6,
+              "minimum": 0.5,
+              "maximum": 5
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Sand Pattern"
+          }
+        ]
+      },
+      {
         "name": "shell-mold",
         "effect": "edit",
         "input_schema": {
@@ -4726,8 +5039,9 @@
         "label": "Metal casting",
         "icon": "assets/icons/sand-frames.svg",
         "entries": [
-          "sand-frames",
-          "sand-core"
+          "sand-pattern",
+          "sand-core",
+          "sand-frames"
         ]
       }
     ],
