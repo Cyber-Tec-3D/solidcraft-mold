@@ -233,9 +233,11 @@ The mesh can be in a component, turned or moved any way, and that component can 
   where it goes, and the plastic is molded round it. The mold seats the insert, closes on its bare
   faces and fills its holes, so plastic stays out of a thread; the shot leaves the metal out. It
   parts flat, with one cavity, and applies no shrink allowance (the plastic cannot shrink freely
-  onto the metal, and grown pins would no longer fit the insert's holes). An insert closed inside
-  the plastic, which nothing would hold, or one that does not touch the part, is refused. For a
-  round insert it checks the boss round it (at least 1.5 times its diameter) and the plastic
+  onto the metal, and grown pins would no longer fit the insert's holes; the reply's shrink is 0). An
+  insert closed inside the plastic, which nothing would hold, one that does not touch the part, one
+  drawn inside the part's solid plastic with no pocket for it, and a direct sprue that would come
+  down on the metal are refused. For a round insert (its outline as wide both ways and filling
+  its circle, not a square) it checks the boss round it (at least 1.5 times its diameter) and the plastic
   under it (at least a sixth), from DuPont's design guide; no limits are claimed for other shapes.
 - **Overmolding**: the same, with **The insert is: Plastic**: the insert is a plastic part
   molded before (the first shot, the substrate) and the part is the second plastic molded onto

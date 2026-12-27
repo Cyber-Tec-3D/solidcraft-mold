@@ -820,7 +820,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     // comes from RESERVE: it changes no other count).
     let listed_threads: Vec<Value> = run("model.threads", json!({}))?["threads"].as_array().cloned().unwrap_or_default();
     let thread_calls = names.iter().filter(|n| listed_threads.iter().any(|t| t["body"].as_str() == Some(n.as_str()) && t["internal"] == true)).count();
-    let mut base_calls = 90 + thread_calls + if o.conformal.is_some() { CONFORMAL_CALLS } else { 0 } + if matches!(o.gate, Gate::Fan(_)) { 3 * n } else { 0 } + if insert.is_some() { insert::CALLS - 4 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 }
+    let mut base_calls = 90 + thread_calls + if o.conformal.is_some() { CONFORMAL_CALLS } else { 0 } + if matches!(o.gate, Gate::Fan(_)) { 3 * n } else { 0 } + if insert.is_some() { insert::CALLS - 4 + 1 } else { 0 } + n * (7 + per_cavity_pins) + (np - 1) * 6 + host::placing_calls() + if o.base.is_some() { 26 + screw_calls } else { 0 } + if o.holder.is_some() { holder::CALLS + 4 + n * per_cavity_pins + 4 } else { 0 }
         + o.core_block.as_ref().map_or(0, |(_, _, v)| core_block::CALLS + v.len() * (core_block::CALLS_PER_VARIANT + per_cavity_pins));
     let mut screws = o.base.is_some_and(|b| b.screw > 0.0);
     let least = if n > 1 { 16 } else { 20 };
@@ -1023,6 +1023,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             Feeding::Blocks(l)
         }
     };
+    // A direct sprue must come down on plastic, not on the insert's metal (#24).
+    if let (Feeding::Sprue(plan), Some(i), Some(start)) = (&feeding, &insert, feeding_direct(&feeding)) {
+        let at = f.world(plan.sprue.0, plan.sprue.1, start + OVERLAP - 0.3);
+        let reply = run("inspect.classify_points", json!({"body": i.name, "points": [at]}))?;
+        if reply["results"][0]["class"] == "inside" {
+            return Err(invalid("gate", format!("the direct sprue would come down on `{}`'s metal: choose the edge gate, or move the insert so the plastic is where the sprue comes in", i.name)));
+        }
+    }
     let layout_bounds = match &feeding {
         Feeding::Sprue(plan) => union(&all, &plan.reach),
         Feeding::Blocks(_) => all,
@@ -1725,7 +1733,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "layout": {"columns": lay.cols, "rows": lay.rows},
         "block_mm": [r(wmax[0] - wmin[0]), r(wmax[1] - wmin[1]), r(wmax[2] - wmin[2])],
         "press_frame": o.press.is_some(),
-        "shrink_percent": o.shrink,
+        // With an insert no shrink is applied (insert.rs says why).
+        "shrink_percent": if o.insert.is_some() { 0.0 } else { o.shrink },
         "feed": fed.reply,
         "ejector_pins": pins,
         "cooling_channels": if conformal_reply.is_null() { cooling_lines.len() + channels.len() } else { 2 },
@@ -1967,6 +1976,14 @@ struct FeedPlan {
     /// The direct sprue's start (w) instead of runners and gates.
     direct: Option<f64>,
     reach: Bounds,
+}
+
+/// Where a direct sprue starts, if the feed is one.
+fn feeding_direct(feeding: &Feeding) -> Option<f64> {
+    match feeding {
+        Feeding::Sprue(plan) => plan.direct,
+        Feeding::Blocks(_) => None,
+    }
 }
 
 fn plan_feed(o: &Options, parts: &[Part], slots: &[Slot], lay: &Layout, cavity_bounds: &[Bounds], h: f64, surface: &Surface) -> Result<FeedPlan, PluginError> {
