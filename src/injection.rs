@@ -570,7 +570,16 @@ pub(crate) fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
 /// side actions, #59): a round or slanted opening's box has corners in the wall round it (part all
 /// across the region), and the wall's own face there, set back from the region's edge, isn't what
 /// holds the action.
+/// Only when no way is free on all 16 points, so an opening that already had its way keeps it.
 fn ways_free(local: &Mesh, b: &Bounds, tol: f64, opening_only: bool) -> Vec<Way> {
+    let all = ways_tested(local, b, tol, false);
+    if !all.is_empty() || !opening_only {
+        return all;
+    }
+    ways_tested(local, b, tol, true)
+}
+
+fn ways_tested(local: &Mesh, b: &Bounds, tol: f64, opening_only: bool) -> Vec<Way> {
     Way::ALL
         .into_iter()
         .filter(|way| {
