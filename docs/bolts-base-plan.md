@@ -18,9 +18,10 @@ square to the axes.
   parting face up, and the bolt's seat is sunk in the slope. They stand 0.1 mm shy of the parting: the bolts
   close the mold's faces, not the lugs'.
 - **A base plate** on one end or both: a rim round the mold's foot, ears bolted to lugs on the halves with the
-  heads sunk, and a ridge into a groove in the mold where the silicone comes out at that side.
-- **Holes for rods** in line with the part's plain round through holes, one for holes as wide in one line, unless one would break into a pour
-  hole, vent or door.
+  heads sunk, and a ridge into a groove in the mold where the silicone comes out at that side. The rim has gaps
+  for rods that come out low in the mold's sides, and for the heads and nuts of a level parting's bolts.
+- **Holes for rods** in line with the part's plain round through holes, one for holes as wide in one line, unless one would
+  break into a pour hole, vent or door, or run into another rod.
 
 ## Left for later
 

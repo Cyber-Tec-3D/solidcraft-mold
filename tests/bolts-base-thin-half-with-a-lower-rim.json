@@ -11,7 +11,19 @@
       }
     },
     "model": {
-      "body_count": 3
+      "body_count": 3,
+      "bodies": [
+        {
+          "name": "Mold bottom"
+        },
+        {
+          "name": "Mold top"
+        },
+        {
+          "name": "Mold base plate -Z",
+          "volume_mm3": 76117.64
+        }
+      ]
     }
   }
 }

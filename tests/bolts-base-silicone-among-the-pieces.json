@@ -1,0 +1,32 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-door-on-the-base.sc",
+  "params": {
+    "bodies": [
+      "Mold bottom",
+      "Mold top",
+      "Door 1",
+      "Silicone"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "halves": [
+          "Mold bottom",
+          "Mold top"
+        ],
+        "bases": [
+          {
+            "sealing_ridge": true
+          }
+        ],
+        "notes": [
+          "`Door 1` pulls out only with the -Z base off: take the base off first",
+          "the base has fewer bolts than it could: a side is too short, has a hole in it, or a rod comes out there",
+          "put a thin bead of plasticine or sealant in the groove before you bolt the base on"
+        ]
+      }
+    }
+  }
+}

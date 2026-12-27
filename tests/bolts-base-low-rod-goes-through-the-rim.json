@@ -1,0 +1,42 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-low-rod.sc",
+  "params": {
+    "part": [
+      "Part"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "rods": [
+          {
+            "diameter_mm": 6,
+            "along": "X"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "bodies": [
+        {
+          "name": "Mold bottom"
+        },
+        {
+          "name": "Mold top"
+        },
+        {
+          "name": "Part"
+        },
+        {
+          "name": "Crossed"
+        },
+        {
+          "name": "Mold base plate -Z",
+          "volume_mm3": 151770.08
+        }
+      ]
+    }
+  }
+}

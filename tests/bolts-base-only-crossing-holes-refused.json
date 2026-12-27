@@ -1,0 +1,15 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-low-rod.sc",
+  "params": {
+    "part": [
+      "Crossed"
+    ],
+    "bolt": "none",
+    "bases": "none"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "2 of the part's holes got no rod"
+  }
+}

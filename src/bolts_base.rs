@@ -291,7 +291,7 @@ impl Rod {
 }
 
 /// The rods for the part's holes from `inspect.holes`, one for holes as wide in one line, and how many
-/// holes get none: blind, slanted, stepped, under 2 mm, or in the way of another's rod.
+/// holes get none: blind, slanted, stepped, threaded, under 2 mm, or in the way of another's rod.
 pub fn rods(reply: &Value) -> (Vec<Rod>, usize) {
     let holes: Vec<Option<Rod>> = reply["holes"]
         .as_array()
@@ -300,7 +300,7 @@ pub fn rods(reply: &Value) -> (Vec<Rod>, usize) {
         .map(|h| {
             let (at, a, d) = (host::triple(&h["center"])?, host::triple(&h["axis"])?, h["diameter"].as_f64()?);
             let axis = (0..3).find(|&i| a[i].abs() > 0.99999)?;
-            let plain = ["counterbore", "countersink"].iter().all(|k| h[k].is_null());
+            let plain = ["counterbore", "countersink", "thread"].iter().all(|k| h[k].is_null());
             (h["through"] == true && plain && d >= 2.0).then_some(Rod { axis, at, d })
         })
         .collect();
@@ -479,6 +479,30 @@ fn band(line: &Box3, side: Way, wide: f64, from: f64, to: f64) -> Result<String,
     Ok(body)
 }
 
+/// A way through a base's rim, on a mold with its foot in `foot`, for what is `wide` about `at` along `along` on
+/// the side `out`, up to `past` out: from `low` above the base's floor to over the rim.
+fn gap(foot: &Box3, side: Way, out: Way, rim: f64, low: f64, past: f64, along: usize, at: f64, wide: f64) -> Box3 {
+    let (floor, face) = (side.end(foot), out.end(foot));
+    spans([
+        (side.axis, side.at(floor, -low), side.at(floor, -rim - 1.0)),
+        (out.axis, out.at(face, PLAY / 2.0), out.at(face, past + 1.0)),
+        (along, at - wide / 2.0, at + wide / 2.0),
+    ])
+}
+
+/// How low above a base's floor the rim has to go for a bolt's head, nut and washer on a lug whose seat is `seat`
+/// above the floor; None where they clear the rim. Below 0 it goes into the plate's edge.
+fn head_gap(seat: f64, rim: f64, bolt: f64) -> Option<f64> {
+    let low = seat - bolt - 1.5;
+    (low < rim + 0.5).then_some(low)
+}
+
+/// Whether a door comes out over a base's rim: it stands at the mold's outside, lower than the rim.
+fn behind_rim(piece: &Box3, foot: &Box3, side: Way, rim: f64) -> bool {
+    side.sign * (side.end(foot) - side.end(piece)) < rim
+        && (0..3).filter(|i| *i != side.axis).any(|i| (piece.0[i] - foot.0[i]).abs() < 0.05 || (piece.1[i] - foot.1[i]).abs() < 0.05)
+}
+
 /// What a half gains: lugs to join, then holes to cut.
 #[derive(Default)]
 struct Work {
@@ -496,9 +520,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         o.bodies.clone()
     };
     // Picked twice, or the silicone among the pieces too.
+    let silicone = o.silicone.first().cloned().or_else(|| {
+        let known = if o.bodies.is_empty() { named("Silicone") } else { o.bodies.iter().any(|n| n == "Silicone") };
+        known.then(|| "Silicone".to_string())
+    });
     let mut seen = std::collections::HashSet::new();
-    picked.retain(|n| !o.silicone.contains(n) && seen.insert(n.clone()));
-    let silicone = o.silicone.first().cloned().or_else(|| (o.bodies.is_empty() && named("Silicone")).then(|| "Silicone".to_string()));
+    picked.retain(|n| !o.silicone.contains(n) && silicone.as_ref() != Some(n) && seen.insert(n.clone()));
     if picked.len() < 2 {
         return Err(invalid("bodies", "pick the mold's two halves (and its doors and inserts)"));
     }
@@ -510,6 +537,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut all: Vec<&str> = picked.iter().map(String::as_str).collect();
     all.extend(silicone.as_deref());
     let measured = run("inspect.measure", json!({"bodies": all}))?;
+    for name in &all {
+        if let Some(body) = measured["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == **name) {
+            host::refuse_mesh(name, body)?;
+            host::solid_box_of(name, body)?;
+        }
+    }
     let boxes = host::boxes_in(&measured, &all)?;
     let volume = |n: &str| measured["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == *n).and_then(|b| b["volume_mm3"].as_f64()).unwrap_or(0.0);
     // The halves are the two biggest pieces.
@@ -555,13 +588,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let flat_parting = seam.axis == up;
     // The bolts to the base stand beside the parting where that runs up the mold, else on the two sides the
     // parting's own bolts don't use.
-    let other = 3 - seam.axis - up;
     let (across, foot_axis, line) = if flat_parting {
         // Along the longer sides.
         let (a, b) = ((up + 1) % 3, (up + 2) % 3);
         let size = |i: usize| whole.1[i] - whole.0[i];
         if size(a) <= size(b) { (a, b, b) } else { (b, a, a) }
     } else {
+        let other = 3 - seam.axis - up;
         (other, other, up)
     };
     let rod_list = match o.part.first() {
@@ -732,6 +765,26 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             notches.push(block(notch, "Mold base notch")?);
             notches.push(block(trim, "Mold base trim")?);
         }
+        // The rim gives way to rods that come out low in the mold's sides, and lets the base off with them in.
+        for r in rod_list.0.iter().filter(|r| r.axis != up) {
+            let wide = r.d + 0.3;
+            let low = side.sign * (floor - r.at[up]) - wide / 2.0;
+            if low < o.rim {
+                for out in both_ways(r.axis) {
+                    let along = 3 - up - r.axis;
+                    notches.push(block(gap(&foot, *side, out, o.rim, low.max(0.0), (PLAY + RIM).max(lug.out + 1.0), along, r.at[along], wide), "Mold base rod gap")?);
+                }
+            }
+        }
+        // And to the heads and nuts of a level parting's bolts.
+        if flat_parting {
+            let seat = on.iter().map(|&h| deep[h] - lug.thick).fold(f64::INFINITY, f64::min);
+            if let Some(low) = head_gap(seat, o.rim, o.bolt) {
+                for &(out, x) in &seam_lugs {
+                    notches.push(block(gap(&foot, *side, out, o.rim, low, PLAY + RIM, line, x, lug.seat + 1.0), "Mold base head gap")?);
+                }
+            }
+        }
         for f in &mine {
             holes.push(drill(up, f.4, side.at(floor, -1.0), side.at(floor, o.thick + 1.0), lug.hole)?);
             holes.push(drill(up, f.4, side.at(floor, o.thick - o.bolt - 0.5), side.at(floor, o.thick + 1.0), lug.seat)?);
@@ -750,6 +803,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                     None => drills[k].push(groove),
                 }
             }
+        }
+        for k in (0..picked.len()).filter(|k| !halves.contains(k) && behind_rim(&boxes[*k], &foot, *side, o.rim)) {
+            notes.push(format!("`{}` pulls out only with the {} base off: take the base off first", picked[k], side.name()));
         }
         if let Some(r) = &rubber {
             let short = (floor - side.end(r)).abs();
@@ -826,11 +882,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if bases.iter().any(|b| b.1) {
         notes.push("put a thin bead of plasticine or sealant in the groove before you bolt the base on".into());
     }
+    let mut no_rod = Vec::new();
     if rod_list.1 > 0 {
-        notes.push(format!("{} of the part's holes got no rod: only plain round holes of 2 mm or more, straight through along X, Y or Z, clear of each other's rods, at most {MOST_RODS}", rod_list.1));
+        no_rod.push(format!("{} of the part's holes got no rod: only plain round holes of 2 mm or more, not threaded, straight through along X, Y or Z, clear of each other's rods, at most {MOST_RODS}", rod_list.1));
     }
     if crossed > 0 {
-        notes.push(format!("{crossed} of the part's holes got no rod: it would come out across a pour hole, a vent or a door. Move that opening, or leave that hole to the mold"));
+        no_rod.push(format!("{crossed} of the part's holes got no rod: it would come out across a pour hole, a vent or a door. Move that opening, or leave that hole to the mold"));
     }
     let sunk = o.thick - o.bolt - 0.5;
     let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
@@ -845,8 +902,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         did.push(format!("holes for {}", plural(rod_reply.len(), "rod")));
     }
     if did.is_empty() {
-        return Err(invalid("part", "the part has no plain round hole straight through it that a rod can go through"));
+        return Err(invalid(
+            "part",
+            if no_rod.is_empty() { "the part has no plain round hole straight through it that a rod can go through".into() } else { no_rod.join("; ") },
+        ));
     }
+    notes.extend(no_rod);
     Ok(json!({
         "summary": format!("Added to the mold: {}.", did.join(", ")),
         "halves": [picked[halves[0]], picked[halves[1]]],
@@ -1002,6 +1063,34 @@ mod tests {
         assert!(!on([20.0, 35.0, 5.0], [40.0, 50.0, 30.0]), "higher up");
         assert!(!on([-10.0, -10.0, 0.0], [10.0, 10.0, 30.0]), "inside the ridge");
         assert!(!on([20.0, 45.0, 0.0], [40.0, 50.0, 30.0]), "outside it");
+    }
+
+    #[test]
+    fn a_threaded_hole_gets_no_rod() {
+        let hole = json!({"center": [1, 2, 3], "axis": [0, 0, 1], "diameter": 5, "through": true, "thread": {"size": "M6"}});
+        assert_eq!(rods(&json!({"holes": [hole]})), (vec![], 1));
+    }
+
+    #[test]
+    fn the_rim_gives_way_where_a_head_or_a_rod_needs_it() {
+        // M4 on a half 10 thick: the seat is 4 up, and a head with its washer takes 5.5.
+        assert_eq!(head_gap(4.0, 3.0, 4.0), Some(-1.5));
+        assert_eq!((head_gap(9.0, 3.0, 4.0), head_gap(9.0, 6.0, 4.0)), (None, Some(3.5)));
+        let foot = ([0.0; 3], [100.0, 60.0, 10.0]);
+        let (down, right) = (Way { axis: 2, sign: -1.0 }, Way { axis: 0, sign: 1.0 });
+        // Through the rim, not into the pocket's floor under the mold.
+        assert_eq!(gap(&foot, down, right, 6.0, 1.0, 3.3, 1, 30.0, 8.0), ([100.15, 26.0, 1.0], [104.3, 34.0, 7.0]));
+        assert_eq!(gap(&foot, down.back(), right.back(), 6.0, -1.5, 3.3, 1, 30.0, 8.0), ([-4.3, 26.0, 3.0], [-0.15, 34.0, 11.5]));
+    }
+
+    #[test]
+    fn a_door_the_rim_holds_is_known() {
+        let foot = ([-60.0, -50.0, 0.0], [60.0, 50.0, 80.0]);
+        let down = Way { axis: 2, sign: -1.0 };
+        let held = |lo: [f64; 3], hi: [f64; 3]| behind_rim(&(lo, hi), &foot, down, 6.0);
+        assert!(held([20.0, 35.0, 0.0], [40.0, 50.0, 30.0]));
+        assert!(!held([20.0, 35.0, 7.0], [40.0, 50.0, 30.0]), "over the rim");
+        assert!(!held([20.0, 35.0, 0.0], [40.0, 45.0, 30.0]), "inside the mold");
     }
 
     #[test]
