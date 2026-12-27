@@ -415,8 +415,8 @@ fn offset_refusal(named: &str, o: &Options, why: &NoOffset, follows: bool) -> St
                 Some(_) => "part of it curves too tightly for that",
                 None => "its shape is too complex for that",
             };
-            // Under 2 mm, silicone is no mold.
-            let thinner = most.map(|m| (m * 10.0).floor() / 10.0).filter(|m| *m >= 2.0 && *m < o.silicone);
+            // The dialog takes 3 mm at the least.
+            let thinner = most.map(|m| (m * 10.0).floor() / 10.0).filter(|m| *m >= 3.0 && *m < o.silicone);
             (format!("Exact offset can't wrap `{named}` in {} mm of silicone: {because}", plan::round(o.silicone)), thinner)
         }
     };
@@ -6792,9 +6792,9 @@ mod tests {
         let says = |why: &str, follows| offset_refusal("Part", &o, &NoOffset::Part(why.into()), follows);
         let tight = says("SMLib offset: the offset of face 51 by 5 folds (the largest wall that works is 3.27 mm)", false);
         assert!(tight.contains("curves too tightly") && tight.contains("silicone 3.2 mm or thinner") && tight.contains("Stacked outlines"), "{tight}");
-        // Hardly any silicone is no advice.
-        let none = says("the largest wall that works is 0.4 mm", false);
-        assert!(none.contains("curves too tightly") && !none.contains("0.4"), "{none}");
+        // Less than the dialog takes is no advice.
+        let none = says("the largest wall that works is 2.9 mm", false);
+        assert!(none.contains("curves too tightly") && !none.contains("thinner"), "{none}");
         let other = says("SMLib offset: not a manifold solid", false);
         assert!(other.contains("too complex") && ![&tight, &none, &other].iter().any(|t| t.contains("SMLib")), "{other}");
         // Behind a curved face the other layers are no way out.
