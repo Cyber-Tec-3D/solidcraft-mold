@@ -575,15 +575,40 @@ pub(crate) fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
             };
             let cols = Columns::new(&along);
             let start = if way.sign > 0.0 { b.min[a] } else { b.max[a] };
-            (0..4).all(|i| {
-                (0..4).all(|j| {
-                    let x = b.min[c] + (b.max[c] - b.min[c]) * (i as f64 + 0.5) / 4.0;
-                    let w = b.min[2] + (b.max[2] - b.min[2]) * (j as f64 + 0.5) / 4.0;
-                    layout::clear(&cols.runs(x, w), start, *way, tol)
+            let points: Vec<Vec<(f64, f64)>> = (0..16)
+                .map(|k| {
+                    let x = b.min[c] + (b.max[c] - b.min[c]) * ((k / 4) as f64 + 0.5) / 4.0;
+                    let w = b.min[2] + (b.max[2] - b.min[2]) * ((k % 4) as f64 + 0.5) / 4.0;
+                    cols.runs(x, w)
                 })
-            })
+                .collect();
+            // Only the points in the opening: a round or slanted opening's box has corners in the
+            // wall round it (part all across the region), and the wall's own face there, set back
+            // from the region's edge, isn't what holds the action (#59).
+            let opening: Vec<&Vec<(f64, f64)>> = points.iter().filter(|r| !layout::mostly_filled(r, b.min[a], b.max[a])).collect();
+            let tested: Vec<&Vec<(f64, f64)>> = if opening.is_empty() { points.iter().collect() } else { opening };
+            tested.iter().all(|r| layout::clear(r, start, *way, tol))
         })
         .collect()
+}
+
+/// How much further round a round opening a side action's block reaches (mm).
+const ROUND_EXTRA: f64 = 0.5;
+
+/// Whether the opening in the region `b` along `way` is rounded or slanted: some of the points over
+/// its box are in the wall round it, and some in the opening.
+fn rounded_opening(local: &Mesh, b: &Bounds, way: Way) -> bool {
+    let (a, c) = (way.axis, 1 - way.axis);
+    let along = lengthwise(local, a);
+    let cols = Columns::new(&along);
+    let filled = (0..16)
+        .filter(|k| {
+            let x = b.min[c] + (b.max[c] - b.min[c]) * ((k / 4) as f64 + 0.5) / 4.0;
+            let w = b.min[2] + (b.max[2] - b.min[2]) * ((k % 4) as f64 + 0.5) / 4.0;
+            layout::mostly_filled(&cols.runs(x, w), b.min[a], b.max[a])
+        })
+        .count();
+    filled > 0 && filled < 16
 }
 
 /// The [`free_ways`] that do not lead on through the inside of the part and another wall of it (whose
@@ -2581,7 +2606,13 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                     notes.push(format!("no side action for the undercut near {near:?}: a run has no steps left for more"));
                     continue;
                 }
-                let shape = |way: Way| path_of(&s.bounds(&wide[s.way_to_part(way).axis]), cell, reach_w, blk, way);
+                // A round opening's block reaches a little further round it, so its flat sides
+                // aren't laid just touching the hole's curved wall (which the kernel refuses).
+                let shape = |way: Way| {
+                    let on_part = s.way_to_part(way);
+                    let extra = if rounded_opening(&part.local, &wide[on_part.axis], on_part) { ROUND_EXTRA } else { 0.0 };
+                    path_of(&s.bounds(&wide[on_part.axis]), cell, reach_w + extra, blk, way, extra)
+                };
                 // Its tip from the face of the wall behind the opening, and how far out the wall reaches.
                 let tip = |way: Way| tip_of(part, s, &wide[s.way_to_part(way).axis], way);
                 let travel = |w: &Way| if w.sign > 0.0 { blk.max[w.axis] - b.max[w.axis] } else { b.min[w.axis] - blk.min[w.axis] };
@@ -2703,9 +2734,9 @@ fn foot_boxes(path: Box3, way: Way, foot: Option<&layout::Foot>) -> Vec<Box3> {
 /// A slide's tip and way out: the region `b`, grown across and up and down past the samples (it only
 /// ever takes insert material) but not back from where it starts, then out along the way through the
 /// block's side.
-fn path_of(b: &Bounds, cell: (f64, f64), reach_w: f64, blk: &Bounds, way: Way) -> Box3 {
+fn path_of(b: &Bounds, cell: (f64, f64), reach_w: f64, blk: &Bounds, way: Way, extra: f64) -> Box3 {
     let (a, c) = (way.axis, 1 - way.axis);
-    let grow_c = if c == 0 { cell.0 } else { cell.1 } / 2.0;
+    let grow_c = if c == 0 { cell.0 } else { cell.1 } / 2.0 + extra;
     let mut min = [b.min[0], b.min[1], b.min[2] - reach_w];
     let mut max = [b.max[0], b.max[1], b.max[2] + reach_w];
     min[c] -= grow_c;
@@ -2933,8 +2964,9 @@ fn plan_slide(o: &Options, m: &Moving, (b, wall): (&Bounds, Option<f64>), cb: &B
             w_par = w_par.max(m.surface.at(pt[0], pt[1]));
         }
     }
-    if lowered {
-        // Clear of a surface that is not flat: an edge of the heel lying in it fails the cuts.
+    if lowered || w_par > bmin[2] + FOOT_BELOW {
+        // Clear of a surface that is not flat: an edge of the heel lying in it fails the cuts (as
+        // the foot of a round opening's slide did, at the parting's own height, #59).
         w_par += m.surface.margin();
     }
     w_par = w_par.max(bmin[2] + FOOT_BELOW);
