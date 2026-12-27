@@ -31,3 +31,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+The author, Mot, agreed on 27 December 2026 (on Discord) to MoldCraft using this code under its own license, MIT
+or Apache-2.0.
