@@ -481,6 +481,7 @@ fn band(line: &Box3, side: Way, wide: f64, from: f64, to: f64) -> Result<String,
 
 /// A way through a base's rim, on a mold with its foot in `foot`, for what is `wide` about `at` along `along` on
 /// the side `out`, up to `past` out: from `low` above the base's floor to over the rim.
+#[allow(clippy::too_many_arguments)]
 fn gap(foot: &Box3, side: Way, out: Way, rim: f64, low: f64, past: f64, along: usize, at: f64, wide: f64) -> Box3 {
     let (floor, face) = (side.end(foot), out.end(foot));
     spans([
@@ -497,10 +498,12 @@ fn head_gap(seat: f64, rim: f64, bolt: f64) -> Option<f64> {
     (low < rim + 0.5).then_some(low)
 }
 
-/// Whether a door comes out over a base's rim: it stands at the mold's outside, lower than the rim.
+/// Whether a base holds a door in: it comes out at the base's own side, or at another lower than the rim.
 fn behind_rim(piece: &Box3, foot: &Box3, side: Way, rim: f64) -> bool {
-    side.sign * (side.end(foot) - side.end(piece)) < rim
-        && (0..3).filter(|i| *i != side.axis).any(|i| (piece.0[i] - foot.0[i]).abs() < 0.05 || (piece.1[i] - foot.1[i]).abs() < 0.05)
+    let short = side.sign * (side.end(foot) - side.end(piece));
+    short.abs() < 0.05
+        || short < rim
+            && (0..3).filter(|i| *i != side.axis).any(|i| (piece.0[i] - foot.0[i]).abs() < 0.05 || (piece.1[i] - foot.1[i]).abs() < 0.05)
 }
 
 /// What a half gains: lugs to join, then holes to cut.
@@ -701,7 +704,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
         }
     }
-    host::limit_calls(invalid("bolts_per_side", "this takes more steps than SolidCraft lets one run make: fewer bolts, or one base"));
+    host::limit_calls(invalid("bolts_per_side", "this takes more steps than SolidCraft lets one run make: fewer bolts, one base, or no rods (leave the part empty)"));
 
     step(0.4, "Making the lugs")?;
     let mut work: [Work; 2] = Default::default();
@@ -806,6 +809,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         }
         for k in (0..picked.len()).filter(|k| !halves.contains(k) && behind_rim(&boxes[*k], &foot, *side, o.rim)) {
             notes.push(format!("`{}` pulls out only with the {} base off: take the base off first", picked[k], side.name()));
+        }
+        // A rod lower than the ridge goes through that too: it fills the gap it makes.
+        if seal.is_some() {
+            for r in rod_list.0.iter().filter(|r| r.axis != up && side.sign * (floor - r.at[up]) - (r.d + 0.3) / 2.0 < RIDGE.1) {
+                holes.push(drill(r.axis, r.at, foot.0[r.axis], foot.1[r.axis], r.d + 0.3)?);
+            }
         }
         if let Some(r) = &rubber {
             let short = (floor - side.end(r)).abs();
@@ -1090,7 +1099,8 @@ mod tests {
         let held = |lo: [f64; 3], hi: [f64; 3]| behind_rim(&(lo, hi), &foot, down, 6.0);
         assert!(held([20.0, 35.0, 0.0], [40.0, 50.0, 30.0]));
         assert!(!held([20.0, 35.0, 7.0], [40.0, 50.0, 30.0]), "over the rim");
-        assert!(!held([20.0, 35.0, 0.0], [40.0, 45.0, 30.0]), "inside the mold");
+        assert!(!held([20.0, 35.0, 1.0], [40.0, 45.0, 30.0]), "inside the mold");
+        assert!(held([20.0, 0.0, 0.0], [40.0, 20.0, 30.0]), "out at the base's own side");
     }
 
     #[test]

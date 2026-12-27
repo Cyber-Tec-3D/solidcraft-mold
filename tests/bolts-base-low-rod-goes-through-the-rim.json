@@ -18,7 +18,7 @@
       }
     },
     "model": {
-      "body_count": 5,
+      "body_count": 7,
       "bodies": [
         {
           "name": "Mold bottom"
@@ -31,6 +31,12 @@
         },
         {
           "name": "Crossed"
+        },
+        {
+          "name": "Lower"
+        },
+        {
+          "name": "Rubber"
         },
         {
           "name": "Mold base plate -Z",

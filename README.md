@@ -852,7 +852,7 @@ For a finished mold in two halves, from **Silicone Mold** or **Casting Mold**. *
   and a socket. A half has to be as thick as a lug beside the parting (6 mm for M4), clear of the base's rim: on
   one that is thinner the run is refused, and the message says how low the rim has to be or which bolt fits.
 - **Base plates**, on one end or both. The mold sits in a rim and bolts down, with the bolt heads sunk into the
-  base. The rim has gaps where a rod comes out low in the mold's side, and where the heads and nuts of a level
+  base. The rim (and the ridge, if it is that low) has gaps where a rod comes out low in the mold's side, and where the heads and nuts of a level
   parting's bolts need the room. A door down at the base comes out only once the base is off. Where the silicone comes out at that side, a ridge on the base fits a groove cut in the mold,
   and in any door or insert that comes down to the base: put a thin bead of plasticine or sealant in it. Take both ends for a mold you turn over: one to pour the
   silicone on, one to cast on.
