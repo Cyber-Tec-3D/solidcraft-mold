@@ -918,6 +918,9 @@ The cast iron pipe spool of the US Navy course *Patternmaker 3 & 2*, NAVTRA 1057
 vents are missing. The order of work: ram the drag, turn it over, ram the cope, draw the pattern, set
 the core, close. [The pieces, the numbers and their sources](docs/pipe-spool-set.md).
 
+A smaller one: [an axe head with a sand core](docs/axe-head.md) for its oval eye, for decoration. **Sand pattern** and
+**Sand frames** make its pattern and frames; its core and core box are drawn. Nobody has cast it yet.
+
 ## Use it
 
 Install the latest release from **Preferences › Plugins › Install from URL…** with
