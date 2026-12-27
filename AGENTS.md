@@ -124,6 +124,7 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
   `src/injection.rs` (and `src/insert.rs`, its insert molding; `src/core_block.rs`, its changeable core), `src/silicone.rs`,
     `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold), `src/vacuum.rs` (the vacuum form),
     `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
+- `src/silicone_mold/pouring.rs`: the Silicone Mold's pour hole and vents, one stage of its `make`.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
@@ -156,7 +157,8 @@ budgets the rays from what else the run needs (keep its estimate honest when you
 sweep of combinations in the tests runs close to 256). The silicone mold counts what it will call
 in `silicone_mold.rs` (`estimate_run_calls`, `outline_tail_reserve` and the counts they add up): the
 calls certain to be made, and the most there can be (but for three rare things that `estimate_run_calls`
-names and leaves to the limit below). When you add a call to `make`, add it there: to
+names and leaves to the limit below). When you add a call to `make` or to its stage in
+`silicone_mold/pouring.rs`, add it there: to
 both counts, or only to the most if the run may skip it. A run is refused up front only when the certain
 calls pass 256; the stepped outlines pick their slabs to leave room for the most the rest can take; and
 `host::limit_calls` ends a run that turns out not to fit with the plugin's own message. A case that pins
