@@ -370,7 +370,7 @@ These make host calls and are private to their file for now:
 |---|---|---|
 | `bolts_base::lug_body` | One lug with its sloped back, 2 to 4 calls | Make it public; it takes any two axes |
 | `bolts_base::band` | A ridge or a groove round a rectangle, 3 calls | A round or free outline needs a version of its own |
-| `round_mold::split` | A body in an even number of sectors, one call a piece | Make it public; the planes must share an axis |
+| `round_mold::split` | A body in an even number of sectors, one call for every piece but the first | Make it public; the planes must share an axis |
 
 The three new tools also copy some code that MoldCraft had. Fold these in when #98 settles which version stays:
 

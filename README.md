@@ -852,11 +852,12 @@ For a finished mold in two halves, from **Silicone Mold** or **Casting Mold**. *
   and a socket. A half has to be as thick as a lug beside the parting (6 mm for M4), clear of the base's rim: on
   one that is thinner the run is refused, and the message says how low the rim has to be or which bolt fits.
 - **Base plates**, on one end or both. The mold sits in a rim and bolts down, with the bolt heads sunk into the
-  base. Where the silicone comes out at that side, a ridge on the base fits a groove cut in the mold,
+  base. The rim has gaps where a rod comes out low in the mold's side, and where the heads and nuts of a level
+  parting's bolts need the room. A door down at the base comes out only once the base is off. Where the silicone comes out at that side, a ridge on the base fits a groove cut in the mold,
   and in any door or insert that comes down to the base: put a thin bead of plasticine or sealant in it. Take both ends for a mold you turn over: one to pour the
   silicone on, one to cast on.
 - **Holes for rods**, when you pick the part: one in line with each plain round hole straight through it,
-  through the mold, the silicone and the base. Holes as wide in one line share a rod. Holes whose rods would run into each other
+  through the mold, the silicone and the base. Threaded holes get none. Holes as wide in one line share a rod. Holes whose rods would run into each other
   get none, and the reply says so. A rod holds the part in place while the silicone cures, and
   forms the hole in the casting.
 
@@ -883,14 +884,15 @@ concrete or plaster. **Round Mold** (the `round-mold` entry, under **Plastic & r
 
 Pick the part and its **Pour side**: the flat face you pour into, which for a bowl is its foot. Give
 your printer's size, and the tool takes the fewest pieces that fit it and come off the part (or set
-**Jacket sectors** yourself, an even number). Bolt and dowel holes go through every joint; the reply says how
+**Jacket sectors** yourself, an even number). If no count fits standing up, it takes pieces that fit lying on the
+flat face of a joint, and says so: those want supports in the hollow. Bolt and dowel holes go through every joint; the reply says how
 many bolts, how long, and how much the mold holds.
 
 To pour, turn the mold over so that the plate is down. The bolts stick out under it: stand it on blocks.
 Take the jacket off first, then lift the plug out. Use a release agent.
 
 Some parts are refused before anything is made: a part whose outside or hollow would hold a piece on
-(the message says where), one with a hole through its side, and one too shallow for the bolts through its
+(the message says where), one with a hole through its side, a mesh (run Convert Mesh first), and one too shallow for the bolts through its
 joints (under about 25 mm deep with M6 bolts and 8 mm flanges): the message says which smaller bolt fits, or to
 clamp the joints.
 
