@@ -563,6 +563,23 @@ fn angle_of(w: Way) -> f64 {
 /// The ways a block from `b` (a box on the part) can pull out sideways with nothing of the part
 /// beyond it, on the part as it is (not turned).
 pub(crate) fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
+    ways_free(local, b, tol, false)
+}
+
+/// [`free_ways`], testing with `opening_only` only the points in the opening (the injection mold's
+/// side actions, #59): a round or slanted opening's box has corners in the wall round it (part all
+/// across the region), and the wall's own face there, set back from the region's edge, isn't what
+/// holds the action.
+/// Only when no way is free on all 16 points, so an opening that already had its way keeps it.
+fn ways_free(local: &Mesh, b: &Bounds, tol: f64, opening_only: bool) -> Vec<Way> {
+    let all = ways_tested(local, b, tol, false);
+    if !all.is_empty() || !opening_only {
+        return all;
+    }
+    ways_tested(local, b, tol, true)
+}
+
+fn ways_tested(local: &Mesh, b: &Bounds, tol: f64, opening_only: bool) -> Vec<Way> {
     Way::ALL
         .into_iter()
         .filter(|way| {
@@ -575,21 +592,40 @@ pub(crate) fn free_ways(local: &Mesh, b: &Bounds, tol: f64) -> Vec<Way> {
             };
             let cols = Columns::new(&along);
             let start = if way.sign > 0.0 { b.min[a] } else { b.max[a] };
-            (0..4).all(|i| {
-                (0..4).all(|j| {
-                    let x = b.min[c] + (b.max[c] - b.min[c]) * (i as f64 + 0.5) / 4.0;
-                    let w = b.min[2] + (b.max[2] - b.min[2]) * (j as f64 + 0.5) / 4.0;
-                    layout::clear(&cols.runs(x, w), start, *way, tol)
+            let points: Vec<Vec<(f64, f64)>> = (0..16)
+                .map(|k| {
+                    let x = b.min[c] + (b.max[c] - b.min[c]) * ((k / 4) as f64 + 0.5) / 4.0;
+                    let w = b.min[2] + (b.max[2] - b.min[2]) * ((k % 4) as f64 + 0.5) / 4.0;
+                    cols.runs(x, w)
                 })
-            })
+                .collect();
+            let opening: Vec<&Vec<(f64, f64)>> = points.iter().filter(|r| !opening_only || !layout::mostly_filled(r, b.min[a], b.max[a])).collect();
+            let tested: Vec<&Vec<(f64, f64)>> = if opening.is_empty() { points.iter().collect() } else { opening };
+            tested.iter().all(|r| layout::clear(r, start, *way, tol))
         })
         .collect()
+}
+
+/// Whether the opening in the region `b` along `way` is rounded or slanted: some of the points over
+/// its box are in the wall round it, and some in the opening.
+fn rounded_opening(local: &Mesh, b: &Bounds, way: Way) -> bool {
+    let (a, c) = (way.axis, 1 - way.axis);
+    let along = lengthwise(local, a);
+    let cols = Columns::new(&along);
+    let filled = (0..16)
+        .filter(|k| {
+            let x = b.min[c] + (b.max[c] - b.min[c]) * ((k / 4) as f64 + 0.5) / 4.0;
+            let w = b.min[2] + (b.max[2] - b.min[2]) * ((k % 4) as f64 + 0.5) / 4.0;
+            layout::mostly_filled(&cols.runs(x, w), b.min[a], b.max[a])
+        })
+        .count();
+    filled > 0 && filled < 16
 }
 
 /// The [`free_ways`] that do not lead on through the inside of the part and another wall of it (whose
 /// box is `pb`), for a side action's block as wide and as high as [`path_of`] makes it.
 fn ways_out(local: &Mesh, pb: &Bounds, b: &Bounds, tol: f64) -> Vec<Way> {
-    free_ways(local, b, tol)
+    ways_free(local, b, tol, true)
         .into_iter()
         .filter(|way| {
             let c = 1 - way.axis;
@@ -2571,7 +2607,7 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
             // The ways the part itself lets this region out (on the part, not turned).
             let mut free = ways_out(&part.local, &part.pb, &t.bounds, tol);
             free.retain(|w| wide[w.axis] == t.bounds || ways_out(&part.local, &part.pb, &wide[w.axis], tol).contains(w));
-            let opens_outside = !free_ways(&part.local, &t.bounds, tol).is_empty();
+            let opens_outside = !ways_free(&part.local, &t.bounds, tol, true).is_empty();
             for (k, s) in slots.iter().enumerate().filter(|(_, s)| s.part == p) {
                 // The region where this cavity has it in the mold.
                 let b = s.bounds(&t.bounds);
@@ -2599,6 +2635,11 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                     continue;
                 }
                 let shape = |way: Way| path_of(&s.bounds(&wide[s.way_to_part(way).axis]), cell, reach_w, blk, way);
+                // A round opening's heel is started a little above a following parting (#59).
+                let round = |way: Way| {
+                    let on_part = s.way_to_part(way);
+                    rounded_opening(&part.local, &wide[on_part.axis], on_part)
+                };
                 // Its tip from the face of the wall behind the opening, and how far out the wall reaches.
                 let tip = |way: Way| tip_of(part, s, &wide[s.way_to_part(way).axis], way);
                 let travel = |w: &Way| if w.sign > 0.0 { blk.max[w.axis] - b.max[w.axis] } else { b.min[w.axis] - blk.min[w.axis] };
@@ -2624,7 +2665,7 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                 // The first slide so far that this one, or its angle pin, would run into (or the other's
                 // pin into this one).
                 let in_way = |w: Way, (path, wall): (Box3, Option<f64>), foot: Option<&layout::Foot>| {
-                    let new = plan_slide(o, m, (&b, wall), &cb, w, path, foot, made + 1).moves;
+                    let new = plan_slide(o, m, (&b, wall), &cb, w, path, foot, made + 1, round(w)).moves;
                     slides.iter().find(|x| !one_opening(x, w) && slides::clash(&x.0, &new, &steel)).map(|x| x.0.number)
                 };
                 let tips: Vec<(Way, (Box3, Option<f64>))> = ways.iter().filter_map(|w| Some((*w, straight(*w)?))).collect();
@@ -2677,7 +2718,7 @@ fn side_actions(o: &Options, parts: &[Part], slots: &[Slot], locked: &[(usize, p
                 footed |= foot.is_some();
                 taken.push(path);
                 taken.extend(foot_boxes(path, way, foot.as_ref()));
-                let plan = plan_slide(o, m, (&b, wall), &cb, way, path, foot.as_ref(), made);
+                let plan = plan_slide(o, m, (&b, wall), &cb, way, path, foot.as_ref(), made, round(way));
                 // The two of one opening go out side by side, but the pin of one may have the other's
                 // steel in its way.
                 for (other, ..) in slides.iter().filter(|x| one_opening(x, way)) {
@@ -2902,7 +2943,8 @@ struct SlidePlan {
 /// it: the slide stays down on the core as the cavity insert lifts, so nothing of that insert may be
 /// under it.
 #[allow(clippy::too_many_arguments)]
-fn plan_slide(o: &Options, m: &Moving, (b, wall): (&Bounds, Option<f64>), cb: &Bounds, way: Way, path: Box3, foot: Option<&layout::Foot>, made: usize) -> SlidePlan {
+#[allow(clippy::too_many_arguments)]
+fn plan_slide(o: &Options, m: &Moving, (b, wall): (&Bounds, Option<f64>), cb: &Bounds, way: Way, path: Box3, foot: Option<&layout::Foot>, made: usize, round: bool) -> SlidePlan {
     let blk = m.blk;
     let (a, c) = (way.axis, 1 - way.axis);
     let sign = way.sign;
@@ -2950,8 +2992,9 @@ fn plan_slide(o: &Options, m: &Moving, (b, wall): (&Bounds, Option<f64>), cb: &B
             w_par = w_par.max(m.surface.at(pt[0], pt[1]));
         }
     }
-    if lowered {
-        // Clear of a surface that is not flat: an edge of the heel lying in it fails the cuts.
+    if lowered || round && w_par > bmin[2] + FOOT_BELOW {
+        // Clear of a surface that is not flat: an edge of the heel lying in it fails the cuts (as
+        // the foot of a round opening's slide did, at the parting's own height, #59).
         w_par += m.surface.margin();
     }
     w_par = w_par.max(bmin[2] + FOOT_BELOW);
