@@ -37,8 +37,24 @@ refuses: "that face is not the wall of a round hole". *Sand pattern* makes print
 and refuses the head with its eye open, because the sand in the eye would lock. With the drawn prints it
 works.
 
-The drawn core and box are already larger for **brass**. For another metal, change `SHRINK` in
-[make_axe_head_set.py](../tools/make_axe_head_set.py), which draws them.
+The drawn core and box are already larger for **brass**. **The metal you choose in *Sand pattern* must be the one
+that the core is drawn for.** *Sand pattern* starts with cast iron, which makes the seats too short for this core: it
+would not lie down in them, and no tool warns you.
+
+For another metal, draw the core and its box again. In a copy of this repository, with Python and SolidCraft's
+`solidcraft-cli`:
+
+1. In [make_axe_head_set.py](../tools/make_axe_head_set.py), change the `3 / 16` in the line `SHRINK = 1 + (3 / 16) / 12`
+   to the number for your metal, in inches per foot: cast iron `1 / 8`, steel `1 / 4`, aluminum `5 / 32`, bronze
+   `3 / 16`. These are the numbers that *Sand pattern* uses.
+2. Draw the pieces again, and build a design from them:
+
+   ```sh
+   python3 tools/make_axe_head_set.py
+   solidcraft-cli run tools/parts/axe-head-set.json --save my-axe-head-set.sc
+   ```
+
+3. Open `my-axe-head-set.sc` in place of `axe-head-set.sc`.
 
 ## Make the pattern and the frames
 
