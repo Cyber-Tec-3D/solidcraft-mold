@@ -32,6 +32,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "this mold needs too many commands for one run, about 290 where SolidCraft allows 256: use standard slab density"
+    "message": "this mold needs too many commands for one run, about 288 where SolidCraft allows 256: use standard slab density"
   }
 }

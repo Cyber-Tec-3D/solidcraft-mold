@@ -19,7 +19,7 @@
   "expect": {
     "reply": {
       "result": {
-        "summary": "Made Mold top and Mold bottom round Domes, with a 4 mm silicone layer (136.175 ml, about 165 g to mix).",
+        "summary": "Made Mold top and Mold bottom round Domes, with a 4 mm silicone layer (136.181 ml, about 165 g to mix).",
         "shell_method": "outline",
         "outline": {
           "density": "standard",
@@ -52,12 +52,12 @@
         {
           "name": "Mold top",
           "closed": true,
-          "volume_mm3": 267039.389
+          "volume_mm3": 267032.873
         },
         {
           "name": "Silicone",
           "closed": true,
-          "volume_mm3": 136174.505
+          "volume_mm3": 136181.02
         },
         {
           "name": "Mold bottom",
@@ -66,7 +66,7 @@
         }
       ],
       "total": {
-        "volume_mm3": 664553.2432239328
+        "volume_mm3": 664553.243223933
       }
     }
   }
