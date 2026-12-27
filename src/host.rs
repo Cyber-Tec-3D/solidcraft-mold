@@ -298,6 +298,16 @@ pub fn solid_box_of(part: &str, body: &Value) -> Result<([f64; 3], [f64; 3], f64
     }
 }
 
+/// Refuses a mesh: SolidCraft's booleans need solids, and stop the run with an error of their own.
+pub fn refuse_mesh(name: &str, body: &Value) -> Result<(), PluginError> {
+    if body["measured_by"] != "mesh" {
+        return Ok(());
+    }
+    Err(PluginError::Unsupported(format!(
+        "`{name}` is a mesh, and this tool needs a solid: run Convert Mesh (mesh.convert) on it first (copy it first to keep the mesh)"
+    )))
+}
+
 /// The placements from the design down to a component, by id, from a compact `component.list`. Of a
 /// component placed several times it is the first: the one whose bodies have their plain names, and
 /// the only one `model.mesh` reads.

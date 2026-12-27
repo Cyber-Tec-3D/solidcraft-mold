@@ -2,10 +2,10 @@
   "entry": "round-mold",
   "design": "round-bowl.sc",
   "params": {
-    "printer_height": 60
+    "printer_height": 30
   },
   "expect": {
     "error": "invalid_input",
-    "message": "a jacket sector is 19.5 mm too tall for the printer"
+    "message": "for the printer even with 16 sectors"
   }
 }

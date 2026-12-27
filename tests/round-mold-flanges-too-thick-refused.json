@@ -7,6 +7,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "41 mm or thinner"
+    "message": "mm or thinner, or wider"
   }
 }

@@ -19,7 +19,9 @@ The fewest pieces that fit the printer and come off the part are chosen, or the 
 1. Read the part's triangles, slice them across the axis, and find radii inside the part's wall:
    outside them is jacket, inside is plug.
 2. Make the whole block with its flanges on and every bolt and dowel hole through it, then cut the part.
-3. Cut jacket from plate with one stepped tool inside the part's wall, then split each by planes.
+3. Cut jacket from plate with one stepped tool inside the part's wall, then split each by planes. They part 0.5 mm
+   below the part's far side, off its own flat rim; 0.1 mm where the outside widens toward it, which the plate
+   would catch on.
 
 Building the flanges and holes before the cuts needs no copy, pattern or join per piece, so 16 sectors
 stay inside a run's 256 host calls.
@@ -28,7 +30,8 @@ stay inside a run's 256 host calls.
 
 - Faces that would hold a jacket sector or the plug (undercuts, side holes, a recess in the open face).
 - An outside too far from round for a radius to stay inside the wall.
-- Pieces too big for the printer at 16 sectors, or bolts with no room.
+- Pieces too big for the printer at 16 sectors, upright and lying on the face of a joint, or bolts with no room.
+- Flanges so thick that they end short of the bolts and dowels through them.
 
 ## Ways not taken
 

@@ -54,9 +54,9 @@ def main():
         names = [b["name"] for b in jacket + plate] + [part]
         cmds, what = [{"command": "inspect.interference", "params": {"bodies": names}}], ["closed"]
 
-        def pull(names, d, label):
+        def pull(names, d, label, steps=(0.5, 5, 40)):
             done = 0
-            for far in (0.5, 5, 40):
+            for far in steps:
                 cmds.append({"command": "solid.move", "params": {"bodies": names, "translate": [x * (far - done) for x in d]}})
                 what.append(None)
                 cmds.append({"command": "inspect.interference", "params": {"bodies": names + [part]}})
@@ -68,7 +68,7 @@ def main():
             d[axis] = 0
             n = math.hypot(*d)
             pull([b["name"]], [x / n for x in d], b["name"])
-        pull([b["name"] for b in plate], [way if i == axis else 0 for i in range(3)], "the plate")
+        pull([b["name"] for b in plate], [way if i == axis else 0 for i in range(3)], "the plate", (0.2, 0.5, 5, 40))
         worst = [(overlap(r), w) for r, w in zip(run(o.cli, design, cmds), what) if w]
         failed = [(round(v, 2), w) for v, w in worst if v > SMALL]
         bad += len(failed)

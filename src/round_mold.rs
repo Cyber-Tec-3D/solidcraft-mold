@@ -26,6 +26,10 @@ const MOST_SECTORS: usize = 16;
 /// split is off the part's own flat rim, which a cut could not tell from it.
 const RIM: f64 = 0.5;
 
+/// The same where the outside widens toward the far side: what the plate holds of that catches as it lifts
+/// away, so it holds less than a print's own roughness.
+const FLARED_RIM: f64 = 0.1;
+
 /// Faces that lean back over the way a piece leaves by less than this hold it no more than a mold's
 /// play lets go, degrees.
 const LEAN: f64 = 2.0;
@@ -213,6 +217,22 @@ impl Held {
     }
 }
 
+/// How far below the part's far side to part the jacket from the plate.
+fn rim(mesh: &Mesh, height: f64) -> f64 {
+    let lean = LEAN.to_radians().sin();
+    let over: f64 = mesh
+        .triangles
+        .iter()
+        .map(|t| t.map(|i| mesh.points[i]))
+        .filter(|p| p.iter().any(|q| q[2] > height - RIM))
+        .map(|p| cross(sub(p[1], p[0]), sub(p[2], p[0])))
+        .map(|n| (dot(n, n).sqrt(), n[2]))
+        .filter(|&(len, w)| w < -lean * len)
+        .map(|(len, _)| len / 2.0)
+        .sum();
+    if over > HELD { FLARED_RIM } else { RIM }
+}
+
 /// A part's faces, sorted by the piece that forms them.
 pub struct Faces {
     /// Middle and corners (pulled in a little), unit way out, and area.
@@ -287,6 +307,8 @@ pub struct Sizes {
     /// Bolt and dowel holes; 0 for none.
     pub bolt: f64,
     pub dowel: f64,
+    /// The least the part reaches out from the axis: no jacket is nearer to it.
+    pub bore: f64,
 }
 
 impl Sizes {
@@ -302,9 +324,16 @@ impl Sizes {
     fn joint(&self) -> f64 {
         self.end - self.flange
     }
-    /// The thickest flanges that still stand out of the jacket beside a joint.
+    /// How far out the flanges at a joint reach: their corners stay inside the ring's edge.
+    fn long(&self) -> f64 {
+        (self.ro * self.ro - self.flange * self.flange).sqrt() - 0.5
+    }
+    /// The thickest flanges that still stand out of the jacket beside a joint, past the washers (as wide across
+    /// as two of their holes) and the dowels in them; 0 when none do.
     fn thickest(&self) -> f64 {
-        (self.ro * self.ro - (self.r + 1.0) * (self.r + 1.0)).sqrt()
+        let past = [(self.bolt, self.bolt), (self.dowel, self.dowel / 2.0 + 1.0)];
+        let out = past.iter().filter(|x| x.0 > 0.0).map(|x| self.bolts_at() + x.1).fold(self.r + 1.0, f64::max) + 0.5;
+        (self.ro * self.ro - out * out).max(0.0).sqrt()
     }
     /// Whether a joint is long enough for a bolt with its washers.
     fn takes_bolts(&self) -> bool {
@@ -366,7 +395,9 @@ pub fn holes(s: &Sizes, c: Cuts) -> Option<Holes> {
     // Off the middle when the plate has a joint there.
     let share = if c.plates > 1 { 0.375 } else { 0.5 };
     let ring_room = at * ((share - 0.25) * span).to_radians().sin() >= beside
-        && (c.plates == 1 || at * ((0.5 - share) * span).to_radians().sin() >= s.dowel / 2.0 + 2.0);
+        && (c.plates == 1 || at * ((0.5 - share) * span).to_radians().sin() >= s.dowel / 2.0 + 2.0)
+        // Its hole starts a little under the ring, beside the flanges.
+        && at * (share * span).to_radians().sin() >= s.flange + s.dowel / 2.0 + 1.0;
     for k in 0..c.sectors {
         let joint = k as f64 * span;
         if s.bolt > 0.0 {
@@ -395,15 +426,36 @@ fn sector(r1: f64, r2: f64, span: f64) -> Vec<(f64, f64)> {
 pub fn calls(c: Cuts, h: &Holes, bands: usize) -> usize {
     let drilled = h.joint_bolts.len() + h.joint_dowels.len() + h.ring_bolts.len() + h.ring_dowels.len();
     let pieces = c.sectors + c.plates;
-    // Reading the part 8 (in a component), steps 6, the block 2 and its flanges, the join, the holes and their
+    // Reading the part 7 (in a component), steps 7, the block 2 and its flanges, the join, the holes and their
     // cut, the part's copy and cut, the tool, the plate's copy and the two cuts, the splits, the check, a name
     // for each piece, colours 2, hiding, showing 2, and specks taken out 4.
-    8 + 6 + 2 + c.sectors + 1 + drilled + 1 + 2 + bands + 1 + 3 + pieces + 1 + pieces + 2 + 1 + 2 + 4
+    7 + 7 + 2 + c.sectors + 1 + drilled + 1 + 2 + bands + 1 + 3 + pieces + 1 + pieces + 2 + 1 + 2 + 4
+}
+
+/// How far a piece cut from `r1` to `r2` over `span` degrees, `tall` along the axis, is over the printer laid on the
+/// flat face where it meets the next one, and whether its height there is what is over.
+fn over_lying(r1: f64, r2: f64, span: f64, tall: f64, room: Room) -> (f64, bool) {
+    let outline = sector(r1, r2, span);
+    let (x0, x1, high) = outline.iter().fold((f64::INFINITY, f64::NEG_INFINITY, 0.0_f64), |a, p| (a.0.min(p.0), a.1.max(p.0), a.2.max(p.1)));
+    let over = printbed::over_upright(vec![(x0, 0.0), (x1, 0.0), (x1, tall), (x0, tall)], high, room);
+    (over, over <= high - room.z)
 }
 
 /// The fewest pieces that come off the part, fit the printer and take the bolts, or why there are none.
-pub fn choose(s: &Sizes, faces: &Faces, bands: &[Band], first: f64, room: Room, forced: Option<usize>) -> Result<Cuts, Refusal> {
-    let inner = bands.iter().map(|b| b.r).fold(f64::INFINITY, f64::min);
+/// Upright if any count fits that way; else also lying on a joint's face, which wants supports.
+pub fn choose(s: &Sizes, faces: &Faces, bands: &[Band], first: f64, room: Room, forced: Option<usize>) -> Result<(Cuts, bool), Refusal> {
+    choose_laid(s, faces, bands, first, room, forced, false)
+        .map(|c| (c, false))
+        .or_else(|why| if matches!(why, Refusal::Big(..)) { choose_laid(s, faces, bands, first, room, forced, true).map(|c| (c, true)) } else { Err(why) })
+}
+
+fn choose_laid(s: &Sizes, faces: &Faces, bands: &[Band], first: f64, room: Room, forced: Option<usize>, lying: bool) -> Result<Cuts, Refusal> {
+    // How far over the printer, and whether its height is what is over.
+    let over = |r1: f64, span: f64, tall: f64| {
+        let up = printbed::over_upright(sector(r1, s.ro, span), tall, room);
+        let side = if lying && span <= 180.0 { over_lying(r1, s.ro, span, tall, room) } else { (f64::INFINITY, false) };
+        if up <= side.0 { (up, up <= tall - room.z) } else { side }
+    };
     let mut best: Option<Cuts> = None;
     // Why the last count failed: the most sectors say what no count can mend.
     let mut why = None;
@@ -414,19 +466,21 @@ pub fn choose(s: &Sizes, faces: &Faces, bands: &[Band], first: f64, room: Room, 
             why = Some(Refusal::Held(held));
             continue;
         }
-        let over = printbed::over_upright(sector(inner, s.ro, span), s.end, room);
-        if over > 0.0 {
-            why = Some(Refusal::Big("a jacket sector", over, over <= s.end - room.z));
+        let (most, tall) = over(s.bore, span, s.end);
+        if most > 0.0 {
+            why = Some(Refusal::Big("a jacket sector", most, tall));
             continue;
         }
-        let mut least = f64::INFINITY;
+        let mut least = (f64::INFINITY, false);
         let plates = (1..=n).filter(|d| *d == 1 || (d % 2 == 0 && n % d == 0)).find(|d| {
-            let over = printbed::over_upright(sector(0.0, s.ro, 360.0 / *d as f64), s.back - faces.plug_low, room);
-            least = least.min(over);
-            over <= 0.0
+            let o = over(0.0, 360.0 / *d as f64, s.back - faces.plug_low);
+            if o.0 < least.0 {
+                least = o;
+            }
+            o.0 <= 0.0
         });
         let Some(plates) = plates else {
-            why = Some(Refusal::Big("a piece of the plate", least, least <= s.back - faces.plug_low - room.z));
+            why = Some(Refusal::Big("a piece of the plate", least.0, least.1));
             continue;
         };
         let cuts = Cuts { sectors: n, plates };
@@ -593,6 +647,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let part = &names[0];
     step(0.0, "Reading the part")?;
     let measured = host::measured(part)?;
+    host::refuse_mesh(part, &measured)?;
     let (min, max, volume) = host::solid_box_of(part, &measured)?;
     let mesh = host::part_mesh(part, min, max)?;
     let seat = Seat::new(o.open.0, o.open.1, min, max);
@@ -607,7 +662,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.1, "Finding where the mold comes apart")?;
-    let end = height - RIM;
+    let end = height - rim(&local, height);
     let slices = profile(&local, height, ((height / 0.5).ceil() as usize).clamp(40, 160), 120);
     let bands = bands(&slices, end, sag + 0.5).map_err(PluginError::Unsupported)?;
     let facet = (1.0 - (sag / reach).min(1.0)).acos().to_degrees();
@@ -628,9 +683,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         back: height + o.plate,
         bolt: clearance(o.bolt),
         dowel: if o.dowel > 0.0 { o.dowel + 0.2 } else { 0.0 },
+        bore: slices.iter().map(|s| s.outer).fold(reach, f64::min),
     };
     if sizes.flange > sizes.thickest() {
-        return Err(invalid("flange_thickness", format!("flanges that thick would not stand out of the jacket: make them {} mm or thinner", sizes.thickest().floor())));
+        return Err(invalid("flange_thickness", match sizes.thickest().floor() {
+            most if most >= 3.0 => format!("flanges that thick would not stand out of the jacket far enough for what goes through them: make them {most} mm or thinner, or wider"),
+            _ => "the flanges would not stand out of the jacket far enough for what goes through them: make them wider".into(),
+        }));
     }
     if o.bolt > 0.0 && !sizes.takes_bolts() {
         // The biggest bolt that would do.
@@ -647,7 +706,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         ));
     }
     let room = Room { x: o.printer[0] - 2.0 * o.edge, y: o.printer[1] - 2.0 * o.edge, z: o.printer[2] };
-    let cuts = choose(&sizes, &faces, &bands, o.first, room, o.sectors).map_err(|why| match why {
+    let (cuts, lying) = choose(&sizes, &faces, &bands, o.first, room, o.sectors).map_err(|why| match why {
         Refusal::Held(h) => PluginError::Unsupported(format!(
             "the jacket would not pull off sideways: {} mm² of the part's outside holds it{}. Turn First split, take out that undercut, or try Silicone Mold",
             round(h.area),
@@ -663,7 +722,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 if tall { "" } else { ", or a thinner wall or flange" }
             ),
         ),
-        Refusal::Bolts => invalid("bolt", "the jacket's ring has no room for its bolts: choose smaller bolts, or fewer sectors"),
+        Refusal::Bolts => invalid("bolt", "the jacket's ring has no room for its bolts between this many sectors' flanges: choose smaller bolts, thinner flanges, or a printer that takes bigger pieces"),
         Refusal::Calls => invalid("sectors", "this mold takes more steps than SolidCraft lets one run make: choose fewer sectors"),
     })?;
     let drilled = holes(&sizes, cuts).ok_or_else(|| invalid("bolt", "the jacket's ring has no room for its bolts"))?;
@@ -681,7 +740,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let block = host::created(&cylinder(s.r, 0.0, inside, json!({"body_name": "Round mold working"}))?, "solid.cylinder")?;
     let ring = host::created(&cylinder(s.ro, s.end - s.flange, s.back, json!({"body_name": "Round mold ring"}))?, "solid.cylinder")?;
     let mut joined = vec![ring];
-    let long = (s.ro * s.ro - s.flange * s.flange).sqrt() - 0.5;
+    let long = s.long();
     for k in 0..cuts.sectors / 2 {
         let (a, b) = (seat.world([-long, -s.flange, 0.0]), seat.world([long, s.flange, inside]));
         let fin = host::block([0, 1, 2].map(|i| a[i].min(b[i])), [0, 1, 2].map(|i| a[i].max(b[i])), &format!("Round mold flange {}", k + 1))?;
@@ -790,6 +849,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if cuts.plates > 1 {
         notes.push("the plate's pieces are held together by the jacket's bolts alone: seal their joint, and back it with a board for a heavy pour".into());
     }
+    if lying {
+        notes.push("not every piece fits the printer upright: lay those on the flat face where they meet the next one, with supports in the hollow".into());
+    }
     let grip = (2.0 * s.flange, s.flange + s.back - s.end);
     let hardware = (o.bolt > 0.0).then(|| {
         json!({
@@ -864,7 +926,7 @@ mod tests {
     }
 
     fn sizes(r: f64, height: f64) -> Sizes {
-        Sizes { r: r + 12.0, ro: r + 37.0, flange: 8.0, end: height - RIM, back: height + 12.0, bolt: 6.6, dowel: 6.2 }
+        Sizes { r: r + 12.0, ro: r + 37.0, flange: 8.0, end: height - RIM, back: height + 12.0, bolt: 6.6, dowel: 6.2, bore: r }
     }
 
     #[test]
@@ -956,14 +1018,15 @@ mod tests {
     fn the_fewest_pieces_that_fit_are_chosen() {
         let (b, f) = read(&turned(&BOWL, 96), 80.0);
         let s = sizes(80.0, 80.0);
-        assert_eq!(choose(&s, &f, &b, 0.0, BIG, None), Ok(Cuts { sectors: 2, plates: 1 }));
+        assert_eq!(choose(&s, &f, &b, 0.0, BIG, None), Ok((Cuts { sectors: 2, plates: 1 }, false)));
         // 234 across: a 220 bed takes neither the whole plate nor half the jacket (234 long, 117 deep).
         let small = Room { x: 216.0, y: 216.0, z: 250.0 };
-        let c = choose(&s, &f, &b, 0.0, small, None).unwrap();
+        let (c, lying) = choose(&s, &f, &b, 0.0, small, None).unwrap();
+        assert!(!lying);
         assert!(c.sectors >= 2 && c.plates >= 2 && c.sectors % c.plates == 0, "{c:?}");
-        assert_eq!(choose(&s, &f, &b, 0.0, BIG, Some(6)), Ok(Cuts { sectors: 6, plates: 1 }));
+        assert_eq!(choose(&s, &f, &b, 0.0, BIG, Some(6)), Ok((Cuts { sectors: 6, plates: 1 }, false)));
         // Too tall for any count.
-        assert!(matches!(choose(&s, &f, &b, 0.0, Room { z: 60.0, ..BIG }, None), Err(Refusal::Big("a jacket sector", _, true))));
+        assert!(matches!(choose(&s, &f, &b, 0.0, Room { z: 30.0, ..BIG }, None), Err(Refusal::Big("a jacket sector", _, true))));
     }
 
     #[test]
@@ -1016,10 +1079,45 @@ mod tests {
 
     #[test]
     fn flanges_too_thick_to_stand_out_are_known() {
-        // A pin 20 across: the jacket is 22 out and its flanges 47.
-        let s = sizes(10.0, 70.0);
+        // A pin 20 across: the jacket is 22 out and its flanges 47, with nothing through them.
+        let s = Sizes { bolt: 0.0, dowel: 0.0, ..sizes(10.0, 70.0) };
         assert!(s.thickest() > 40.0 && s.thickest() < 42.0, "{}", s.thickest());
-        assert!(s.flange < s.thickest());
+        // At the thickest they still go past the washers, and past the dowels when there are no bolts.
+        for s in [sizes(10.0, 70.0), sizes(80.0, 80.0), Sizes { bolt: 0.0, ..sizes(10.0, 70.0) }] {
+            let past = if s.bolt > 0.0 { s.bolt } else { s.dowel / 2.0 + 1.0 };
+            let at = |flange: f64| Sizes { flange, ..s }.long() - s.bolts_at() - past;
+            assert!(s.flange < s.thickest() && at(s.thickest()).abs() < 1e-9 && at(s.thickest() + 1.0) < 0.0, "{s:?}");
+        }
+        // Too narrow whatever their thickness.
+        assert_eq!(Sizes { ro: 30.0, ..s }.thickest() > 0.0, true);
+        assert_eq!(Sizes { ro: 30.0, bolt: 6.6, ..s }.thickest(), 0.0);
+    }
+
+    #[test]
+    fn a_dowel_in_the_ring_keeps_off_the_flanges_under_it() {
+        // Sectors of 30 degrees on a ring 34.6 out: 8.9 from the joint, where the flanges are 8 thick.
+        let s = Sizes { bolt: 0.0, ..sizes(10.0, 70.0) };
+        assert!(holes(&s, Cuts { sectors: 12, plates: 1 }).unwrap().ring_dowels.is_empty());
+        assert_eq!(holes(&s, Cuts { sectors: 6, plates: 1 }).unwrap().ring_dowels.len(), 6);
+    }
+
+    #[test]
+    fn an_outside_that_widens_to_the_far_side_is_parted_nearer_to_it() {
+        let flared = |r: f64| turned(&[(0.0, 0.0), (60.0, 0.0), (r, 80.0), (0.0, 80.0)], 96);
+        assert_eq!([50.0, 60.0, 61.0, 80.0].map(|r| rim(&flared(r), 80.0)), [RIM, RIM, RIM, FLARED_RIM]);
+        // Wide lower down and not at the end.
+        assert_eq!(rim(&turned(&[(0.0, 0.0), (60.0, 0.0), (80.0, 40.0), (70.0, 80.0), (0.0, 80.0)], 96), 80.0), RIM);
+    }
+
+    #[test]
+    fn a_tall_part_is_printed_lying_down() {
+        let m = turned(&[(0.0, 0.0), (8.0, 0.0), (8.0, 258.0), (0.0, 258.0)], 96);
+        let (b, f) = read(&m, 258.0);
+        let s = Sizes { bolt: 0.0, ..sizes(8.0, 258.0) };
+        let room = Room { x: 216.0, y: 216.0, z: 250.0 };
+        assert_eq!(choose(&s, &f, &b, 0.0, room, None), Ok((Cuts { sectors: 4, plates: 1 }, true)));
+        // Aslant on the bed; and one too small even so.
+        assert!(matches!(choose(&s, &f, &b, 0.0, Room { x: 150.0, y: 150.0, z: 250.0 }, None), Err(Refusal::Big("a jacket sector", _, _))));
     }
 
     #[test]

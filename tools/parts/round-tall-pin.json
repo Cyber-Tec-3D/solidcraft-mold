@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "solid.cylinder", "params": {"diameter": 16, "height": 258, "base": [0, 0, 0], "body_name": "Pin"}}
+]}
