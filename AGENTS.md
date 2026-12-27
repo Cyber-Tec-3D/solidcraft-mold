@@ -195,7 +195,8 @@ copy stays indented and whole to read and edit: write each field out in full the
 ## Rules
 
 - **Add a test for what you fix**: a part made by a command script in `tools/parts/` (rebuild the
-  `.sc` files with `tools/make_test_parts.sh`; mesh parts come from `tools/make_mesh_parts.py`)
+  `.sc` files with `tools/make_test_parts.sh`, with `SOLIDCRAFT_CLI` set to the 0.68.0 CLI, the
+  minimum version, so the designs are in the format it reads, #92; mesh parts come from `tools/make_mesh_parts.py`)
   and a `tests/<name>.json` case, or a unit test.
   Rebuild (`scripts/build.sh`) before `plugin test`: it tests the package, cases included. Where a volume can be worked out by hand (a box mold with no extras), check it.
 - **SolidCraft quirks**: a body renamed to the name of one a join took away comes out "Body1"
