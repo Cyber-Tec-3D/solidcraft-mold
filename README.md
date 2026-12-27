@@ -2,8 +2,9 @@
 
 A SolidCraft plugin that makes molds around a part. Pick the part and one of the tools. On the
 Model tab they sit behind two buttons, **Plastic & resin molds** (injection, mold base, blow,
-vacuum forming, then the poured resin and silicone molds) and **Metal casting** (sand frames and
-sand core), beside **Check the part first**; the Plugins tab and the Plugins menu list them too.
+vacuum forming, then the poured resin and silicone molds) and **Metal casting** (sand pattern,
+sand core and sand frames), beside **Check the part first**; the Plugins tab and the Plugins menu
+list them too.
 
 - **Casting mold**: a two-part mold to 3D print and pour resin, plaster or wax into.
 - **Injection mold**: an injection mold's core and cavity inserts, with a parting surface that
@@ -21,6 +22,8 @@ sand core), beside **Check the part first**; the Plugins tab and the Plugins men
   holes where air is trapped, a draft and undercut check, webbing warnings and a bed-size check.
 - **Sand frames**: the two wooden frames (cope and drag) for casting in sand, with the cut list and
   how much sand to have ready.
+- **Sand pattern**: what you press into the sand: the part made larger for its metal, with draft, split
+  or on a board that fits the frames, with core prints and a job sheet.
 - **Sand core**: the loose sand core that forms a hole in a metal casting, and the two-half box to
   make it in.
 - **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
@@ -238,9 +241,11 @@ The mesh can be in a component, turned or moved any way, and that component can 
   where it goes, and the plastic is molded round it. The mold seats the insert, closes on its bare
   faces and fills its holes, so plastic stays out of a thread; the shot leaves the metal out. It
   parts flat, with one cavity, and applies no shrink allowance (the plastic cannot shrink freely
-  onto the metal, and grown pins would no longer fit the insert's holes). An insert closed inside
-  the plastic, which nothing would hold, or one that does not touch the part, is refused. For a
-  round insert it checks the boss round it (at least 1.5 times its diameter) and the plastic
+  onto the metal, and grown pins would no longer fit the insert's holes; the reply's shrink is 0). An
+  insert closed inside the plastic, which nothing would hold, one that does not touch the part, one
+  drawn inside the part's solid plastic with no pocket for it, and a direct sprue that would come
+  down on the metal are refused. For a round insert (its outline as wide both ways and filling
+  its circle, not a square) it checks the boss round it (at least 1.5 times its diameter) and the plastic
   under it (at least a sixth), from DuPont's design guide; no limits are claimed for other shapes.
 - **Overmolding**: the same, with **The insert is: Plastic**: the insert is a plastic part
   molded before (the first shot, the substrate) and the part is the second plastic molded onto
@@ -761,6 +766,40 @@ the hole.
   (1.6 g/cm³ by default, our choice), and a **job sheet** with the steps and the safety lines. The help
   page, [Sand cores: which binder](docs/sand-core-binder.md), has the sources.
 
+## Sand pattern
+
+What you press into the sand to leave the shape that the metal fills. Pick the finished part and the
+metal. Up is +Z, and the pattern is drawn out of the sand along Z.
+
+![A split pattern with its dowels and core prints, and both halves on one board between the Sand frames](docs/sand-pattern.png)
+
+- **Larger for the metal**, because metal shrinks as it cools. Per foot: cast iron 1/8 in, steel 1/4,
+  aluminum 5/32, brass and bronze 3/16 (table 10-1, page 303), or type your own. **Extra metal** on the
+  faces you pick, to machine later (0 by default; the dialog gives the amounts of pages 289-290). Rounds
+  beside such a face go along with it. Where the part is split at the face that gets the metal, the pattern
+  stays one piece with its flat back at the split.
+- **Split** at a flat height: where the part is widest, halfway up, or at a height, as in Sand frames.
+- **Draft**, a slight slope, on every upright flat or round wall: at least 1 degree outside (page 304),
+  and 2 inside, as the book asks for more there without a number, so 2 is our choice. It only adds metal,
+  and both halves grow the same at the split. Rounds next to such walls come off and go back on. A wall
+  that can't get draft is **named, with the reason**.
+- **A shape that locks in the sand is refused**, with the places, and a height that works if the tool
+  finds one.
+- **Core prints** for one straight round through hole that lies level in the split. They fit the core that
+  Sand core makes: the tool leaves a hidden body, *Part for Sand core*, to run it on.
+- **The sand you ask for is what is left** round the finished pattern, on all six sides. The pattern is larger
+  than the part, so the job sheet gives slightly larger numbers to type in Sand frames.
+- **Two loose halves**, with two dowels of different sizes as far apart as they go (page 341), so they close
+  one way only, with at least 2 mm of pattern round each hole (our choice). Or **both halves on a board** that lies between the Sand frames. The frames have locks and
+  no pins, so the board has a notch for each lock. The board's size comes from the frames' own numbers.
+- The result has a **job sheet**: what to print or mill, how to set Sand frames and Sand core, the sand to
+  have ready, the steps in order, and the warnings.
+
+The pages are those of the US Navy course *Patternmaker 3 & 2*, NAVTRA 10578-C (1973). **Not made:**
+sprue, runner, gates, risers and vents. No rule for a small part was found for them, so they are cut in the
+sand by hand; the result names a place that is much thicker than the rest, which may need a riser. It gives
+no pouring temperature. **Nobody has cast from one of these patterns yet.**
+
 ## Shell mold
 
 For **cold rotocasting**: a measured charge of resin goes into the closed shell, which is turned until
@@ -935,7 +974,7 @@ tab (or **Plugins › MoldCraft**).
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
 `solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
-`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.shell-mold`,
+`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.sand-pattern`, `solidcraft-mold.shell-mold`,
 `solidcraft-mold.mold-base`, `solidcraft-mold.round-mold`, `solidcraft-mold.bolts-base`,
 `solidcraft-mold.print-check` and `solidcraft-mold.check-part`; their fields are in `plugin.json`.
 
@@ -989,6 +1028,19 @@ with the settings and the numbers to expect.
 - Print check looks at the size only, not at overhangs or how the slicer places supports, and takes
   the bed as a rectangle. It doesn't try leaning a piece on an edge. A piece with more than 16,384
   faces is checked by its outer box, so turning it aslant is not tried; the reply says so.
+- A sand pattern splits flat and is drawn along Z only. SolidCraft adds draft only to exactly upright flat
+  and round walls: one that leans a little, or is curved another way, keeps its slope and is named. So is one
+  that runs into a round that SolidCraft did not make itself (from an imported file), and one that SolidCraft
+  can't tilt because of what is beside it. The part may have at most 2,000 faces, 3,500 edges and 16,384
+  triangles; a finely curved one is read more coarsely to stay under that.
+- A sand pattern's extra metal goes on flat faces and round walls. It is refused, with the place and what to do,
+  where it would close a gap or a hole or run over a low step beside the face whose top is not picked too, on an
+  inside round smaller than the metal is thick, and where SolidCraft can't do it beside slanted or curved faces
+  that run smoothly into each other. On a free-form side, or a round end that is picked without the sides it runs into, that wall gets no
+  draft and is named. A round that no longer fits comes out smaller, and the reply says so.
+- A sand pattern can't have a **pocket that opens at the split**, as in a pan or a cover split at its rim: its
+  sand would have to hang from the other half, and the tool refuses that. A pocket that opens away from the
+  split works, if the outside walls do not get wider toward its mouth.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
 - Only the casting mold and the silicone mold make a mesh into a solid. For the other tools, run
