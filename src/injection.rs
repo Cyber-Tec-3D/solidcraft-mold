@@ -928,7 +928,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 let (uc, vc) = s.mid;
                 let angle = angle_of(s.way_to_part(gate_way));
                 let eps = 0.005 * p.pb.size(0).max(p.pb.size(1));
-                let (r, ..) = reach(&p.local, (uc, vc), angle, eps).ok_or_else(|| PluginError::Unsupported("the part has no side to gate".into()))?;
+                let (r, ..) = reach(&p.local, (uc, vc), angle, eps).ok_or_else(|| PluginError::Unsupported("seen from the middle of its box, the part has nothing on its gate side for the parting to meet: choose the widest section (a flat parting), or another gate side".into()))?;
                 outlines[s.part].height_at(uc + (r + 1.0) * angle.cos(), vc + (r + 1.0) * angle.sin())
             }
         });

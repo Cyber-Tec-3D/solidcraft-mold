@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "support-shell-step-beside.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Silicone"
+      }
+    ]
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "the part has nothing on its gate side for the parting to meet: choose the widest section (a flat parting), or another gate side"
+  }
+}
