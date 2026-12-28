@@ -1,0 +1,16 @@
+{
+  "entry": "casting-mold",
+  "design": "pocket-plate-32.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Plate"
+      }
+    ]
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "`Plate` has too much detail: its 8200 corners take about 16396 triangles"
+  }
+}

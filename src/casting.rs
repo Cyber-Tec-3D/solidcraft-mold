@@ -188,7 +188,12 @@ pub fn local_bounds(prepared: &[Prepared], f: Frame) -> Bounds {
 /// Copies each part as its cavity, grown by the shrink allowance about the part's middle, with
 /// its mesh grown the same.
 pub fn prepare(parts: &[String], shrink: f64) -> Result<Vec<Prepared>, PluginError> {
-    parts.iter().map(|part| prepare_solid(part, &host::measured(part)?, shrink)).collect()
+    // Every part measured first, so a mesh is refused before anything is made.
+    let bodies = parts.iter().map(|part| host::measured(part)).collect::<Result<Vec<_>, _>>()?;
+    for (part, body) in parts.iter().zip(&bodies) {
+        host::refuse_mesh(part, body)?;
+    }
+    parts.iter().zip(&bodies).map(|(part, body)| prepare_solid(part, body, shrink)).collect()
 }
 
 /// [`prepare`] for parts that can be meshes too: all of them ready to mold, and which are meshes.

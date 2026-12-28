@@ -325,6 +325,13 @@ pub fn solid_box(part: &str) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
     solid_box_of(part, &measured(part)?)
 }
 
+/// [`solid_box`] of a part for a tool that needs a solid: a mesh is refused ([`refuse_mesh`]).
+pub fn solid_part(part: &str) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
+    let body = measured(part)?;
+    refuse_mesh(part, &body)?;
+    solid_box_of(part, &body)
+}
+
 /// [`solid_box`] of a body already [`measured`].
 pub fn solid_box_of(part: &str, body: &Value) -> Result<([f64; 3], [f64; 3], f64), PluginError> {
     let volume = body["volume_mm3"].as_f64().unwrap_or(0.0);
@@ -418,6 +425,15 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
         return Err(PluginError::Unsupported(format!(
             "`{part}` has {faces} faces, and this tool can read at most {MESH_LIMIT} triangles: use a simpler body, or make a reduced mesh copy first (Surface > Mesh > Reduce Mesh, to under {} triangles) and pick that",
             MESH_LIMIT - 384
+        )));
+    }
+    // Two triangles for each corner at the least, however coarse the mesh: a part with more corners
+    // than that allows (a plate with hundreds of small pockets) can only fail.
+    let corners = measured["bodies"][0]["vertices"].as_u64().unwrap_or(0);
+    let least = least_triangles(corners, 0);
+    if !detail.mesh && least > MESH_LIMIT - 20 {
+        return Err(PluginError::Unsupported(format!(
+            "`{part}` has too much detail: its {corners} corners take about {least} triangles, and this tool can read at most {MESH_LIMIT}. Use a simpler body: take off lettering, texture and small holes or pockets first, and drill or cut those afterwards"
         )));
     }
     let size = (0..3).map(|i| max[i] - min[i]).fold(0.0f64, f64::max);
