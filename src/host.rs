@@ -444,7 +444,8 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
     // than that allows (a plate with hundreds of small pockets) can only fail.
     let corners = measured["bodies"][0]["vertices"].as_u64().unwrap_or(0);
     let least = least_triangles(corners, 0);
-    if !detail.mesh && least > MESH_LIMIT - 20 {
+    // (A run that looks first says it its own way, in [`fine_enough`].)
+    if !detail.mesh && !LOOK.with(Cell::get) && least > MESH_LIMIT - 20 {
         return Err(PluginError::Unsupported(format!(
             "`{part}` has too much detail: its {corners} corners take about {least} triangles, and this tool can read at most {MESH_LIMIT}. Use a simpler body: take off lettering, texture and small holes or pockets first, and drill or cut those afterwards"
         )));
