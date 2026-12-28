@@ -127,6 +127,7 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
     `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold), `src/vacuum.rs` (the vacuum form),
     `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
 - `src/silicone_mold/pouring.rs`: the Silicone Mold's pour hole and vents, one stage of its `make`.
+- `src/silicone_mold/holes.rs`: the Silicone Mold's hole placing: clearances, picked points and their messages. No host calls.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and

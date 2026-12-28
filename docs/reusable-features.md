@@ -100,7 +100,7 @@ makes plates without a part, so they aren't in this table.
 | **Shallow grooves in the parting** | Blow Mold, Injection's two blocks | **Injection Mold**'s ordinary inserts, Casting Mold | in `blow::make`, `two_blocks::cut` |
 | **One sprue and runners** for several cavities | Injection Mold, balanced; Casting Mold, simple | Casting Mold: the flow lengths | `layout::Layout`, `feed` |
 | **Which pocket has no hole** to fill it | Silicone Mold | **Casting Mold**, for a part that cuts its cavity in two | `ring::RegionMap` |
-| **Holes that would meet** | Silicone Mold | Pour & Vents, Casting Mold | `silicone_mold::holes_that_meet` |
+| **Holes that would meet** | Silicone Mold | Pour & Vents, Casting Mold | `silicone_mold::holes::holes_that_meet` |
 | **Cooling lines** clear of pins and screws | Injection Mold, Blow Mold | Vacuum Form in metal | in `injection`, `blow` |
 | **A channel that follows the part** at a set distance, for printed pieces | Injection Mold (conformal cooling) | Blow Mold, Vacuum Form in printed metal | `conformal::rows`, `path` |
 | **Fan and tunnel gates** | Injection Mold | | `gates::fan`, `tunnel` |
@@ -406,7 +406,7 @@ In order of use for the work:
 8. **A rod for the Round Mold's drain hole.**
 
 Related issues: #98 (one tested version of each shared method), #8 (one guided tool, whose job sheet wants the bolt, rod and print lists), #20 (splitting
-`silicone_mold.rs`, begun in 0.22.0 with `silicone_mold/choices.rs` and `options.rs`, and now `pouring.rs`: put shared code in files of its own), #92 (keep test designs readable by 0.68.0).
+`silicone_mold.rs`, begun in 0.22.0 with `silicone_mold/choices.rs`, `options.rs`, `pouring.rs` and `holes.rs`: put shared code in files of its own), #92 (keep test designs readable by 0.68.0).
 
 ## Keeping this page true
 
