@@ -668,8 +668,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let rod_list = match o.part.first() {
         Some(part) => {
             let reply = run("inspect.holes", json!({"body": part}))?;
-            if reply["unchecked"].as_array().is_some_and(|u| !u.is_empty()) {
-                return Err(invalid("part", format!("the holes of `{part}` can't be read: use a solid body, not a mesh")));
+            if let Some(u) = reply["unchecked"].as_array().and_then(|u| u.first()) {
+                let why = u["reason"].as_str().map_or(String::new(), |why| format!(" ({why})"));
+                return Err(invalid("part", format!("the holes of `{part}` can't be read{why}: use a solid body, not a mesh")));
             }
             rods(&reply)
         }

@@ -160,11 +160,13 @@ fn side_face_triangles(mesh: &Mesh, list: &[Value], support_idx: &[usize], pull:
 /// The part's mesh with some faces, each given as its triangles, moved `by` along their normals (out
 /// for more): what a layer with another thickness over those faces is grown from. The faces beside
 /// them stretch or shrink along, as every corner at a moved corner's place moves with it. Where picked faces meet,
-/// the corner goes to where the moved faces meet: `by` off each of them.
+/// the corner goes to where the moved faces meet: `by` off each of them. A face moved in also keeps its corners on
+/// the faces beside it that aren't picked, where those reach that far: a slope there would tilt in with the edge, and
+/// get less than its full layer.
 fn with_faces_moved(mesh: &Mesh, faces: &[Vec<usize>], by: f64) -> Mesh {
     let place = |p: [f64; 3]| p.map(|x| (x * 1e5).round() as i64);
-    // The way out of each picked face at a corner.
-    let mut ways: std::collections::HashMap<[i64; 3], Vec<[f64; 3]>> = std::collections::HashMap::new();
+    // The way out of each picked face at a corner, and how far to go.
+    let mut ways: std::collections::HashMap<[i64; 3], Vec<([f64; 3], f64)>> = std::collections::HashMap::new();
     for face in faces {
         let mut normals: std::collections::HashMap<[i64; 3], [f64; 3]> = std::collections::HashMap::new();
         for &t in face {
@@ -177,10 +179,27 @@ fn with_faces_moved(mesh: &Mesh, faces: &[Vec<usize>], by: f64) -> Mesh {
             }
         }
         for (at, n) in normals {
-            ways.entry(at).or_default().extend(unit(n));
+            ways.entry(at).or_default().extend(unit(n).map(|n| (n, by)));
         }
     }
-    let shift: std::collections::HashMap<[i64; 3], [f64; 3]> = ways.into_iter().map(|(at, ways)| (at, miter(&ways, by))).collect();
+    // The triangles beside the picked faces, by the moved corners they have.
+    let mut beside: std::collections::HashMap<[i64; 3], Vec<[[f64; 3]; 3]>> = std::collections::HashMap::new();
+    if by < 0.0 {
+        let picked: std::collections::HashSet<usize> = faces.iter().flatten().copied().collect();
+        for t in (0..mesh.triangles.len()).filter(|t| !picked.contains(t)) {
+            let corners = mesh.triangles[t].map(|i| mesh.points[i]);
+            for at in corners.map(place).into_iter().filter(|at| ways.contains_key(at)) {
+                beside.entry(at).or_default().push(corners);
+            }
+        }
+    }
+    let mut shift: std::collections::HashMap<[i64; 3], [f64; 3]> = std::collections::HashMap::new();
+    for &p in &mesh.points {
+        let at = place(p);
+        let Some(ways) = ways.get(&at).filter(|_| !shift.contains_key(&at)) else { continue };
+        let near = beside.get(&at).map_or(&[][..], |b| b);
+        shift.insert(at, slide(p, ways, near).unwrap_or_else(|| miter(ways)));
+    }
     let points = mesh.points.iter().map(|&p| shift.get(&place(p)).map_or(p, |s| [0, 1, 2].map(|i| p[i] + s[i]))).collect();
     Mesh { points, triangles: mesh.triangles.clone(), shift: mesh.shift }
 }
@@ -189,14 +208,19 @@ fn with_faces_moved(mesh: &Mesh, faces: &[Vec<usize>], by: f64) -> Mesh {
 /// degrees) the corner would run off to a spike.
 const MITER_MOST: f64 = 4.0;
 
-/// The least move that takes a corner `by` off each of the faces whose ways out (unit vectors) are `ways`. A face
-/// within about 3 degrees of what the ones before it span adds nothing, so the same face twice moves it once.
-fn miter(ways: &[[f64; 3]], by: f64) -> [f64; 3] {
+/// The least move that takes a corner off each face by its own distance: `ways` are the faces' ways out (unit
+/// vectors), each with that distance. A face within about 3 degrees of what the ones before it span adds nothing, so
+/// the same face twice moves it once.
+fn miter(ways: &[([f64; 3], f64)]) -> [f64; 3] {
     let mut spanned: Vec<[f64; 3]> = Vec::new();
     let mut shift = [0.0; 3];
-    for &n in ways {
+    for &(n, by) in ways {
         // What of `n` is square to the faces before: a move along it leaves the corner where it is off those.
-        let new = spanned.iter().fold(n, |rest, e| { let along = dot(n, *e); [0, 1, 2].map(|i| rest[i] - along * e[i]) });
+        let mut new = n;
+        for e in &spanned {
+            let along = dot(n, *e);
+            new = [0, 1, 2].map(|i| new[i] - along * e[i]);
+        }
         let size = dot(new, new).sqrt();
         if size < 0.05 {
             continue;
@@ -205,8 +229,20 @@ fn miter(ways: &[[f64; 3]], by: f64) -> [f64; 3] {
         shift = [0, 1, 2].map(|i| shift[i] + step * new[i]);
         spanned.push(new.map(|x| x / size));
     }
-    let far = dot(shift, shift).sqrt() / (MITER_MOST * by.abs()).max(f64::MIN_POSITIVE);
-    if far > 1.0 { shift.map(|x| x / far) } else { shift }
+    let most = MITER_MOST * ways.iter().map(|w| w.1.abs()).fold(0.0, f64::max);
+    let far = dot(shift, shift).sqrt();
+    if far > most { shift.map(|x| x * most / far) } else { shift }
+}
+
+/// [`miter`] for the corner `p` that also keeps it on the triangles `beside` it, or none when they don't let it: it
+/// must end within one of them, so none turns over.
+fn slide(p: [f64; 3], ways: &[([f64; 3], f64)], beside: &[[[f64; 3]; 3]]) -> Option<[f64; 3]> {
+    let still = beside.iter().filter_map(|&[a, b, c]| unit(cross([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - a[i])))).map(|n| (n, 0.0));
+    let all: Vec<([f64; 3], f64)> = ways.iter().copied().chain(still).collect();
+    let shift = miter(&all);
+    let to = [0, 1, 2].map(|i| p[i] + shift[i]);
+    let held = all.iter().all(|&(n, by)| (dot(shift, n) - by).abs() < 0.01);
+    (held && beside.iter().any(|t| ring::triangle_distance(to, t) < 0.01)).then_some(shift)
 }
 
 /// The triangles of the flat face at `point` whose way out is `normal`: those joined to the nearest one in its own
@@ -7261,6 +7297,29 @@ mod tests {
         let blade = Mesh { points: vec![[0.0, 0.0, 0.0], [0.0, 9.0, 0.0], [-50.0, 0.0, 3.0], [-50.0, 0.0, -3.0]], triangles: vec![[0, 1, 2], [0, 3, 1]], shift: [0.0; 3] };
         let moved = with_faces_moved(&blade, &[vec![0], vec![1]], 2.0);
         assert!(moved.points[0].iter().map(|x| x * x).sum::<f64>().sqrt() < 2.0 * MITER_MOST + 1e-9);
+    }
+
+    #[test]
+    fn a_face_moved_in_leaves_the_slope_beside_it_where_it_is() {
+        // A 40 x 30 x 20 block with a slope of `cut` mm down from its top's +X edge.
+        let block = |cut: f64| {
+            let ring = [[0.0, 0.0], [40.0, 0.0], [40.0, 20.0 - cut], [40.0 - cut, 20.0], [0.0, 20.0]];
+            let points: Vec<[f64; 3]> = [0.0, 30.0].iter().flat_map(|&y| ring.map(|[x, z]| [x, y, z])).collect();
+            let mut triangles = vec![[0, 1, 2], [0, 2, 3], [0, 3, 4], [5, 7, 6], [5, 8, 7], [5, 9, 8]];
+            triangles.extend((0..5).flat_map(|k| { let n = (k + 1) % 5; [[k, k + 5, n + 5], [k, n + 5, n]] }));
+            Mesh { points, triangles, shift: [0.0; 3] }
+        };
+        let top = |m: &Mesh| -> Vec<usize> { (0..m.triangles.len()).filter(|&t| m.triangles[t].iter().all(|&i| m.points[i][2] == 20.0)).collect() };
+        let moved = |cut: f64, by: f64| { let m = block(cut); let t = top(&m); with_faces_moved(&m, &[t], by) };
+        let near = |p: [f64; 3], q: [f64; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-9);
+        // Thinner: the edge slides down the slope, which keeps its full layer.
+        let m = moved(10.0, -4.0);
+        assert!(near(m.points[3], [34.0, 0.0, 16.0]) && near(m.points[8], [34.0, 30.0, 16.0]), "{:?}", m.points);
+        assert!(near(m.points[4], [0.0, 0.0, 16.0]));
+        // A slope too short for that: straight down, as past its end there is no slope to slide on.
+        assert!(near(moved(1.0, -4.0).points[3], [39.0, 0.0, 16.0]));
+        // Thicker: straight up, which leaves the slope no less.
+        assert!(near(moved(10.0, 4.0).points[3], [30.0, 0.0, 24.0]));
     }
 
     /// The share of a 24 mm pour hole at each of `at` estimated to open into a 3 mm layer round a
