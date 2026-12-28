@@ -140,6 +140,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let axis_name = ["X", "Y", "Z"][o.axis];
     step(0.0, "Reading the bottle")?;
     let measured = host::measured(part)?;
+    host::refuse_mesh(part, &measured)?;
     let (min, max, volume) = host::solid_box_of(part, &measured)?;
     let mesh = host::part_mesh(part, min, max)?;
 

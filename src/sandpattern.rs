@@ -1818,7 +1818,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     }
 
     step(0.0, "Reading the part")?;
-    let (min, max, part_volume) = host::solid_box(part)?;
+    let (min, max, part_volume) = host::solid_part(part)?;
     pouring::small_enough(&o.pour, part_volume)?;
     let bounds = Bounds { min, max };
     let mesh = host::part_mesh(part, min, max)?;

@@ -245,7 +245,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let parts = host::parts(&o.body, false)?;
     let part = &parts[0];
     step(0.0, "Reading the part")?;
-    let (min, max, part_volume) = host::solid_box(part)?;
+    let (min, max, part_volume) = host::solid_part(part)?;
 
     // The part stands on the base plate: the box's inside is the silicone thickness all round and
     // over it, and the layers follow the fill height.

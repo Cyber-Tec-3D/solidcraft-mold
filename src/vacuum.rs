@@ -462,6 +462,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let part = &names[0];
     step(0.0, "Reading the part")?;
     let measured = host::measured(part)?;
+    host::refuse_mesh(part, &measured)?;
     let (min, max, volume) = host::solid_box_of(part, &measured)?;
     let mesh = host::part_mesh(part, min, max)?;
     let k = 1.0 + o.shrink / 100.0;

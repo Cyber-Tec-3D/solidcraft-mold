@@ -375,7 +375,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let part = &parts[0];
 
     step(0.0, "Reading the part")?;
-    let (min, max, _) = host::solid_box(part)?;
+    let (min, max, _) = host::solid_part(part)?;
     let bounds = Bounds {
         min: f.local(min),
         max: f.local(max),

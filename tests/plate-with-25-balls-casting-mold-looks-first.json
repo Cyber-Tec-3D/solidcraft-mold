@@ -1,0 +1,17 @@
+{
+  "entry": "casting-mold",
+  "design": "plate-with-25-balls.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Plate"
+      }
+    ]
+  },
+  "expect": {
+    "model": {
+      "body_count": 3
+    }
+  }
+}
