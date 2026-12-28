@@ -412,6 +412,7 @@ fn closed_inside(pieces: &[Piece], closed: &[Closed], survey: &Survey, h: f64) -
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    host::look_when_curved();
     let f = o.frame;
     plan::check_wall(o.wall, o.keys, o.bolts).map_err(|e| invalid("wall", e))?;
     if o.pour == Pour::Runners && f.w != 2 {

@@ -23,6 +23,8 @@ thread_local! {
     static READ: RefCell<Vec<(String, Detail)>> = const { RefCell::new(Vec::new()) };
     /// Whether [`part_mesh`] looks first how fine a mesh the body can have ([`look_before_meshing`]).
     static LOOK: Cell<bool> = const { Cell::new(false) };
+    /// Whether [`part_mesh`] looks first at a part with many doubly curved faces ([`look_when_curved`]).
+    static LOOK_CURVED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// How detailed a body is, as SolidCraft measured and meshed it.
@@ -68,6 +70,7 @@ pub fn start_run() {
     SAG.with(|c| c.set(0.0));
     READ.with(|r| r.borrow_mut().clear());
     LOOK.with(|l| l.set(false));
+    LOOK_CURVED.with(|l| l.set(false));
 }
 
 /// From here on [`part_mesh`] reads a body coarsely first, and then only as fine as fits in what SolidCraft hands
@@ -75,6 +78,16 @@ pub fn start_run() {
 pub fn look_before_meshing() {
     LOOK.with(|l| l.set(true));
 }
+
+/// From here on [`part_mesh`] looks first, as [`look_before_meshing`] does, only at a part with more
+/// than [`MANY_CURVED`] doubly curved faces (balls, rounded corners, swept surfaces): its face count
+/// doesn't show how many triangles they take. Those calls are counted in [`placing_calls`].
+pub fn look_when_curved() {
+    LOOK_CURVED.with(|l| l.set(true));
+}
+
+/// More doubly curved faces than this, and [`look_when_curved`] looks first.
+const MANY_CURVED: u64 = 24;
 
 /// From here on the run ends with `refusal` instead of making a call past [`MAX_CALLS`], where
 /// SolidCraft would stop it with a message that is no use to the person using the dialog.
@@ -101,8 +114,8 @@ pub fn calls() -> usize {
     CALLS.with(Cell::get)
 }
 
-/// How many of them asked where a part's component stands: what a run's estimate of its calls has
-/// to add for parts in components.
+/// How many of them asked where a part's component stands, or looked at a curved part first
+/// ([`look_when_curved`]): what a run's estimate of its calls has to add for such parts.
 pub fn placing_calls() -> usize {
     PLACING.with(Cell::get)
 }
@@ -438,7 +451,17 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
     }
     let size = (0..3).map(|i| max[i] - min[i]).fold(0.0f64, f64::max);
     let tolerance = mesh_tolerance(faces, size);
-    let tolerance = if LOOK.with(Cell::get) && !detail.mesh { fine_enough(part, &measured["bodies"][0], tolerance)? } else { tolerance };
+    let curved: u64 = ["sphere", "torus", "other"].iter().filter_map(|k| measured["bodies"][0]["face_types"][*k].as_u64()).sum();
+    let tolerance = if LOOK.with(Cell::get) && !detail.mesh {
+        fine_enough(part, &measured["bodies"][0], tolerance)?
+    } else if LOOK_CURVED.with(Cell::get) && !detail.mesh && curved > MANY_CURVED {
+        let before = calls();
+        let fine = fine_enough(part, &measured["bodies"][0], tolerance)?;
+        PLACING.with(|c| c.set(c.get() + calls() - before));
+        fine
+    } else {
+        tolerance
+    };
     SAG.with(|c| c.set(c.get().max(tolerance)));
     let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;
     let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;

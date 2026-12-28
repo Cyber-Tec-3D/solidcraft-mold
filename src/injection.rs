@@ -673,6 +673,7 @@ fn moved(bodies: &[&str], f: Frame, s: &Slot, copy: Option<&str>) -> Result<Opti
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    host::look_when_curved();
     // Insert molding parts flat: a curved parting surface through a metal insert is not made.
     let flat_for_insert;
     // So does a changeable core: its block meets the fixed core square to a flat parting.
