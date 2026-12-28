@@ -3656,7 +3656,7 @@ fn split_follow(mold: &str, f: Frame, outlines: &[Outline], slots: &[Slot], pock
             split_step(json!({"type": "combine", "target": splitter, "tools": &cavity_pieces[1..], "operation": "cut"}))?;
         }
         if core_pieces.len() > 1 {
-            run("solid.combine", json!({"target": splitter, "tools": &core_pieces[1..], "operation": "join", "touching": "one_body"}))?;
+            split_step(json!({"type": "combine", "target": splitter, "tools": &core_pieces[1..], "operation": "join", "touching": "one_body"}))?;
         }
         run("solid.remove", json!({"bodies": [&cavity_pieces[0], &core_pieces[0]]}))?;
         let cavity = host::copy(mold, "Cavity side")?;
