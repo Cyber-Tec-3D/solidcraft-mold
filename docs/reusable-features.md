@@ -4,7 +4,7 @@ MoldCraft has one tool for each kind of mold, and most of them solve something t
 lists every feature that isn't tied to one kind of mold: what it does, which tools have it, where else it would
 help, and the code to reuse. Read it before you add something to a tool.
 
-It covers the sixteen tools in 0.23.0, and two that aren't released: **Round Mold** and **Bolts & Base**,
+It covers the sixteen tools in 0.24.0, and two that aren't released: **Round Mold** and **Bolts & Base**,
 which came out of the [Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) work.
 
 - [Which tool has what](#which-tool-has-what)
