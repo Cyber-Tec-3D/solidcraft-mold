@@ -1,0 +1,16 @@
+{
+  "entry": "shell-mold",
+  "design": "rib-and-boss.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Rib and boss"
+      }
+    ]
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "SolidCraft can't grow `Rib and boss` by the 4 mm wall"
+  }
+}
