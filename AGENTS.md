@@ -133,6 +133,11 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
   `flask::layout` and the core's seat from `sandcore`. `tools/sand_pattern_check.py` measures the finished
   bodies of 51 patterns (dowel walls, sand on all six sides, draft), with the real frames and core: run it when
   you change any of the three. Steps that SolidCraft may refuse go through `host::attempt`.
+- `src/pouring.rs`: the sand pattern's sprue, basin, runner, gates and feeder, for small aluminum parts only:
+  every number has its source beside it, or says that it is our choice. Places and refusals are pure and unit
+  tested; `sandpattern::make` builds them. `tools/sand_pouring_check.py` measures the finished bodies of 23
+  patterns (each piece comes out of the sand, the closed mold is one hollow, the gates stay open with the core
+  in, the pins and the board fit) and 6 refusals: run it when you change this or the frames' pins.
 
 The dialog hook (`update_fields` in `src/lib.rs`, for entries with `dialog_hook` in the manifest): lists
 choices and hides fields from what is in the other fields. SolidCraft also calls it before a script's run,
@@ -178,6 +183,7 @@ solidcraft-cli plugin check dist/solidcraft-mold       # manifest and component
 python3 tools/dialog_check.py plugin.json              # every dialog drawable in the app
 scripts/test.sh                                        # every case in tests/, in batches
 python3 tools/check_pipe_spool_set.py                  # the sand casting set: volumes, overlaps, openings
+python3 tools/check_axe_head_set.py                    # the axe head: volumes, draft, the core in its box and seat
 ```
 
 `scripts/test.sh` runs `solidcraft-cli plugin test --require-cases` on every case in `tests/`,
@@ -193,13 +199,19 @@ change that file (`plugin test` installs only this plugin, so CI sees only the c
 ## The manifest's size
 
 SolidCraft refuses a `plugin.json` over 128 KiB. The build writes the package's copy without its
-indentation (`scripts/build.sh` says its size, and warns over 90%); the repo's copy stays
-indented to read and edit. Keep field descriptions to what someone filling the dialog needs.
+indentation, and with each field that several tools repeat written once in a top-level `$defs`
+that the tools' fields name with `"$ref"` and change beside it (`tools/compact_manifest.py`;
+SolidCraft 0.68.0 inlines them as it loads the manifest, and the tool stops the build unless its
+copy expands back to `plugin.json` exactly). `scripts/build.sh` says the size, and warns over 90%;
+`scripts\build.ps1` does the same with Python, and without it keeps every field in full. The repo's
+copy stays indented and whole to read and edit: write each field out in full there, never a
+`$ref`. Keep field descriptions to what someone filling the dialog needs.
 
 ## Rules
 
 - **Add a test for what you fix**: a part made by a command script in `tools/parts/` (rebuild the
-  `.sc` files with `tools/make_test_parts.sh`; mesh parts come from `tools/make_mesh_parts.py`)
+  `.sc` files with `tools/make_test_parts.sh`, with `SOLIDCRAFT_CLI` set to the 0.68.0 CLI, the
+  minimum version, so the designs are in the format it reads, #92; mesh parts come from `tools/make_mesh_parts.py`)
   and a `tests/<name>.json` case, or a unit test.
   Rebuild (`scripts/build.sh`) before `plugin test`: it tests the package, cases included. Where a volume can be worked out by hand (a box mold with no extras), check it.
 - **SolidCraft quirks**: a body renamed to the name of one a join took away comes out "Body1"
