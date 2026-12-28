@@ -1,0 +1,8 @@
+{"commands":[
+ {"command": "solid.box", "params": {"length": 40, "width": 60, "height": 80, "corner": [-40, 0, 0], "body_name": "Mold bottom"}},
+ {"command": "solid.box", "params": {"length": 13, "width": 6, "height": 82, "corner": [-30, -1, -1], "body_name": "k"}},
+ {"command": "solid.combine", "params": {"target": "Mold bottom", "tools": ["k"], "operation": "cut"}},
+ {"command": "solid.box", "params": {"length": 40, "width": 60, "height": 80, "corner": [0, 0, 0], "body_name": "Mold top"}},
+ {"command": "solid.box", "params": {"length": 13, "width": 6, "height": 82, "corner": [17, -1, -1], "body_name": "k"}},
+ {"command": "solid.combine", "params": {"target": "Mold top", "tools": ["k"], "operation": "cut"}}
+]}

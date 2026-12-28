@@ -272,6 +272,18 @@ fn too_thin(half: &str, deep: f64, room: f64, rim: Option<f64>, bolt: f64) -> St
     )
 }
 
+/// Why there is no room for a lug on the side `out`: it needs `deep` mm of whole wall, and `smaller` is a bolt whose
+/// lug has room.
+fn no_room(out: Way, lug: &Lug, deep: f64, smaller: Option<f64>) -> String {
+    format!(
+        "there is no room for a lug on the mold's {} side: it takes {} mm along the parting and {} mm of whole wall from the parting in each half. Choose {}",
+        out.name(),
+        round(lug.wide),
+        round(deep),
+        smaller.map_or("no bolts and clamp the halves".into(), |b| format!("M{b} bolts, or none"))
+    )
+}
+
 /// How many bolts along a side.
 fn per_side(length: f64, lug: &Lug, asked: usize) -> usize {
     match asked {
@@ -672,7 +684,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let clear_of_rods = |out: Way, over: &Box3| {
         rod_list.0.iter().filter(|r| r.axis == out.axis).all(|r| (0..3).filter(|i| *i != out.axis).any(|i| r.at[i] + r.d / 2.0 + 1.0 < over.0[i] || r.at[i] - r.d / 2.0 - 1.0 > over.1[i]))
     };
-    let stand = |h: usize, out: Way, x: f64| Stand {
+    let stand = |lug: &Lug, h: usize, out: Way, x: f64| Stand {
         into: into[h],
         from: seam.at,
         depth: depth[h],
@@ -680,9 +692,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         face: out.end(&bx[h]),
         along: (line, x - lug.wide / 2.0, x + lug.wide / 2.0),
     };
-    let fits = |s: &Stand, h: usize| {
+    // How deep from the parting a lug needs whole wall: its foot, and the slope of its back.
+    let reach = |lug: &Lug, h: usize| (lug.thick + lug.out).min(depth[h]);
+    let fits = |lug: &Lug, h: usize, out: Way, x: f64| {
+        let s = stand(lug, h, out, x);
         let over = spans([
-            (s.into.axis, s.into.at(s.from, 0.0), s.into.at(s.from, (lug.thick + lug.out).min(s.depth))),
+            (s.into.axis, s.into.at(s.from, 0.0), s.into.at(s.from, reach(lug, h))),
             (s.out.axis, s.face, s.face),
             s.along,
         ]);
@@ -736,24 +751,21 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 if side.sign < 0.0 { lo = whole.0[line] + keep(b) } else { hi = whole.1[line] - keep(b) }
             }
         }
+        // Where along the side the lugs of a bolt this size go.
+        let rooms = |lug: &Lug, out: Way| {
+            let free = |x: f64| (0..2).all(|h| fits(lug, h, out, x));
+            places(lo, hi, lug.wide, per_side(hi - lo, lug, o.per_side), &free)
+        };
         for out in both_ways(across) {
             if !level(out) {
                 continue;
             }
-            let free = |x: f64| (0..2).all(|h| fits(&stand(h, out, x), h));
-            seam_lugs.extend(places(lo, hi, lug.wide, per_side(hi - lo, &lug, o.per_side), &free).into_iter().map(|x| (out, x)));
+            seam_lugs.extend(rooms(&lug, out).into_iter().map(|x| (out, x)));
         }
         for out in both_ways(across) {
             if !seam_lugs.iter().any(|l| l.0 == out) {
-                return Err(invalid(
-                    "bolt",
-                    format!(
-                        "there is no room for a lug on the mold's {} side: it takes {} mm along the parting and {} mm of whole wall each side of it. Choose a smaller bolt, or none",
-                        out.name(),
-                        round(lug.wide),
-                        round(lug.thick)
-                    ),
-                ));
+                let smaller = [5.0, 4.0, 3.0].into_iter().find(|&b| b < o.bolt && both_ways(across).iter().all(|&out| level(out) && !rooms(&Lug::new(b), out).is_empty()));
+                return Err(invalid("bolt", no_room(out, &lug, reach(&lug, 0).max(reach(&lug, 1)), smaller)));
             }
         }
     }
@@ -763,7 +775,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let mut work: [Work; 2] = Default::default();
     for &(out, x) in &seam_lugs {
         for h in 0..2 {
-            let s = stand(h, out, x);
+            let s = stand(&lug, h, out, x);
             work[h].add.push(lug_body(&s, lug.thick, lug.out)?);
             let mut at = [0.0; 3];
             at[out.axis] = out.at(s.face, lug.out / 2.0);

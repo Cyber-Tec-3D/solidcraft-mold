@@ -1,0 +1,11 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-grooved-sides.sc",
+  "params": {
+    "bases": "none"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "18.8 mm of whole wall from the parting in each half. Choose M3 bolts, or none"
+  }
+}

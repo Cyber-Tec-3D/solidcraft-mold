@@ -159,10 +159,12 @@ fn side_face_triangles(mesh: &Mesh, list: &[Value], support_idx: &[usize], pull:
 
 /// The part's mesh with some faces, each given as its triangles, moved `by` along their normals (out
 /// for more): what a layer with another thickness over those faces is grown from. The faces beside
-/// them stretch or shrink along, as every corner at a moved corner's place moves with it.
+/// them stretch or shrink along, as every corner at a moved corner's place moves with it. Where picked faces meet,
+/// the corner goes to where the moved faces meet: `by` off each of them.
 fn with_faces_moved(mesh: &Mesh, faces: &[Vec<usize>], by: f64) -> Mesh {
     let place = |p: [f64; 3]| p.map(|x| (x * 1e5).round() as i64);
-    let mut shift: std::collections::HashMap<[i64; 3], [f64; 3]> = std::collections::HashMap::new();
+    // The way out of each picked face at a corner.
+    let mut ways: std::collections::HashMap<[i64; 3], Vec<[f64; 3]>> = std::collections::HashMap::new();
     for face in faces {
         let mut normals: std::collections::HashMap<[i64; 3], [f64; 3]> = std::collections::HashMap::new();
         for &t in face {
@@ -175,13 +177,36 @@ fn with_faces_moved(mesh: &Mesh, faces: &[Vec<usize>], by: f64) -> Mesh {
             }
         }
         for (at, n) in normals {
-            let Some(n) = unit(n) else { continue };
-            let sum = shift.entry(at).or_default();
-            *sum = [0, 1, 2].map(|i| sum[i] + by * n[i]);
+            ways.entry(at).or_default().extend(unit(n));
         }
     }
+    let shift: std::collections::HashMap<[i64; 3], [f64; 3]> = ways.into_iter().map(|(at, ways)| (at, miter(&ways, by))).collect();
     let points = mesh.points.iter().map(|&p| shift.get(&place(p)).map_or(p, |s| [0, 1, 2].map(|i| p[i] + s[i]))).collect();
     Mesh { points, triangles: mesh.triangles.clone(), shift: mesh.shift }
+}
+
+/// How far a corner between moved faces may go, in times the faces' own move: past it (edges sharper than about 29
+/// degrees) the corner would run off to a spike.
+const MITER_MOST: f64 = 4.0;
+
+/// The least move that takes a corner `by` off each of the faces whose ways out (unit vectors) are `ways`. A face
+/// within about 3 degrees of what the ones before it span adds nothing, so the same face twice moves it once.
+fn miter(ways: &[[f64; 3]], by: f64) -> [f64; 3] {
+    let mut spanned: Vec<[f64; 3]> = Vec::new();
+    let mut shift = [0.0; 3];
+    for &n in ways {
+        // What of `n` is square to the faces before: a move along it leaves the corner where it is off those.
+        let new = spanned.iter().fold(n, |rest, e| { let along = dot(n, *e); [0, 1, 2].map(|i| rest[i] - along * e[i]) });
+        let size = dot(new, new).sqrt();
+        if size < 0.05 {
+            continue;
+        }
+        let step = (by - dot(shift, n)) / (size * size);
+        shift = [0, 1, 2].map(|i| shift[i] + step * new[i]);
+        spanned.push(new.map(|x| x / size));
+    }
+    let far = dot(shift, shift).sqrt() / (MITER_MOST * by.abs()).max(f64::MIN_POSITIVE);
+    if far > 1.0 { shift.map(|x| x / far) } else { shift }
 }
 
 /// The triangles of the flat face at `point` whose way out is `normal`: those joined to the nearest one in its own
@@ -415,12 +440,13 @@ fn offset_refusal(named: &str, o: &Options, why: &NoOffset, follows: bool) -> St
                 Some(_) => "part of it curves too tightly for that",
                 None => "its shape is too complex for that",
             };
-            // The dialog takes 3 mm at the least.
-            let thinner = most.map(|m| (m * 10.0).floor() / 10.0).filter(|m| *m >= 3.0 && *m < o.silicone);
+            // The dialog takes 3 mm at the least, and 1 mm over the supported faces.
+            let least = (1.0 - o.support_offset).max(3.0);
+            let thinner = most.map(|m| (m * 10.0).floor() / 10.0).filter(|m| *m >= least && *m < o.silicone).map(|m| (m, least > 3.0));
             (format!("Exact offset can't wrap `{named}` in {} mm of silicone: {because}", plan::round(o.silicone)), thinner)
         }
     };
-    let or = thinner.map_or(String::new(), |m| format!(", or make the silicone {m} mm or thinner"));
+    let or = thinner.map_or(String::new(), |(m, only)| format!(", or make the silicone {m} mm{}", if only { "" } else { " or thinner" }));
     if follows {
         format!("{what}. Support on a curved face needs Exact offset, so clear Faces needing solid support or pick flat faces, and set Silicone layer built by to Automatic{or}")
     } else {
@@ -5766,7 +5792,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let keep: Vec<&str> = made.iter().copied().chain(copy).collect();
     let specks = host::specks(&before, layout::DEBRIS_MM3, &keep)?;
     if !specks.is_empty() {
-        notes.push(format!("{} speck{} of under {} mmÂ³ left by the cuts removed", specks.len(), if specks.len() == 1 { "" } else { "s" }, layout::DEBRIS_MM3));
+        notes.push(format!("{} speck{} of under {} mm³ left by the cuts removed", specks.len(), if specks.len() == 1 { "" } else { "s" }, layout::DEBRIS_MM3));
     }
     // Last, with the host calls that are left over: the stacked layer takes all it can get, and the
     // mold must come out the same with and without the check.
@@ -6795,6 +6821,12 @@ mod tests {
         // Less than the dialog takes is no advice.
         let none = says("the largest wall that works is 2.9 mm", false);
         assert!(none.contains("curves too tightly") && !none.contains("thinner"), "{none}");
+        // Nor is a thickness that leaves less than 1 mm over the supported faces.
+        let less = Options::read(&json!({"support_offset": -4})).unwrap();
+        let thin = |most: &str| offset_refusal("Part", &less, &NoOffset::Part(format!("(the largest wall that works is {most} mm)")), false);
+        let (over, under) = (Options { silicone: 6.0, ..less.clone() }, thin("4.4"));
+        assert!(!under.contains("thinner"), "{under}");
+        assert!(offset_refusal("Part", &over, &NoOffset::Part("(the largest wall that works is 5.26 mm)".into()), false).ends_with("make the silicone 5.2 mm"));
         let other = says("SMLib offset: not a manifold solid", false);
         assert!(other.contains("too complex") && ![&tight, &none, &other].iter().any(|t| t.contains("SMLib")), "{other}");
         // Behind a curved face the other layers are no way out.
@@ -7205,6 +7237,30 @@ mod tests {
         assert!(!away_from(&vents, (11.4, 0.0), least) && !away_from(&vents, (30.0, 0.0), least));
         assert!(away_from(&vents, (11.5, 0.0), least) && away_from(&vents, (20.0, 0.0), least));
         assert!(away_from(&[], (0.0, 0.0), least));
+    }
+
+    #[test]
+    fn picked_faces_that_meet_are_each_moved_by_the_change_and_no_more() {
+        // A top at z = 10 and a 45 degree slope down from its edge at x = 10, then a face across both ends at y = 0.
+        let points = vec![[0.0, 0.0, 10.0], [10.0, 0.0, 10.0], [10.0, 30.0, 10.0], [0.0, 30.0, 10.0], [20.0, 0.0, 0.0], [20.0, 30.0, 0.0], [0.0; 3]];
+        let part = Mesh { points, triangles: vec![[0, 1, 2], [0, 2, 3], [1, 4, 5], [1, 5, 2], [0, 6, 4], [0, 4, 1]], shift: [0.0; 3] };
+        let (top, slope, end) = (vec![0, 1], vec![2, 3], vec![4, 5]);
+        let tilted = 0.5f64.sqrt();
+        for by in [4.0, -4.0] {
+            let moved = with_faces_moved(&part, &[top.clone(), slope.clone(), end.clone()], by);
+            let off = |i: usize, n: [f64; 3]| dot([0, 1, 2].map(|k| moved.points[i][k] - part.points[i][k]), n);
+            for (corners, n) in [([0, 1, 2, 3], [0.0, 0.0, 1.0]), ([1, 4, 5, 2], [tilted, 0.0, tilted]), ([0, 6, 4, 1], [0.0, -1.0, 0.0])] {
+                for i in corners {
+                    assert!((off(i, n) - by).abs() < 1e-9, "corner {i} is {} off a face moved by {by}", off(i, n));
+                }
+            }
+            // One flat face that SolidCraft keeps as two is still moved once.
+            assert_eq!(with_faces_moved(&part, &[top.clone(), top.clone()], by).points[0], [0.0, 0.0, 10.0 + by]);
+        }
+        // A blade's edge doesn't run off into the distance.
+        let blade = Mesh { points: vec![[0.0, 0.0, 0.0], [0.0, 9.0, 0.0], [-50.0, 0.0, 3.0], [-50.0, 0.0, -3.0]], triangles: vec![[0, 1, 2], [0, 3, 1]], shift: [0.0; 3] };
+        let moved = with_faces_moved(&blade, &[vec![0], vec![1]], 2.0);
+        assert!(moved.points[0].iter().map(|x| x * x).sum::<f64>().sqrt() < 2.0 * MITER_MOST + 1e-9);
     }
 
     /// The share of a 24 mm pour hole at each of `at` estimated to open into a 3 mm layer round a
