@@ -35,6 +35,33 @@ list them too.
 Every tool previews as you change its settings, makes ordinary SolidCraft bodies in one undo
 step, and never changes the part itself (it's copied, and hidden if you like).
 
+## Which tool?
+
+| You want to… | Use | Made of |
+|---|---|---|
+| Shoot plastic parts in a press | **Injection Mold**, with **Mold Base** for the plates round it | steel, aluminium or printed inserts |
+| Shoot a few plastic parts by hand from sawn blocks | **Injection Mold** with **Two plain blocks** | aluminium |
+| Blow a hollow bottle | **Blow Mold** | aluminium or steel |
+| Vacuum form a plastic sheet | **Vacuum Form** (a male plug or a female mold) | printed, MDF or wood, resin or aluminium |
+| Pour resin, plaster or wax into a rigid mold | **Casting Mold** | printed |
+| Pour silicone round the part | **Silicone Box**, or **Modular Box** from a reusable kit | printed or the kit |
+| Use little silicone in a rigid mother mold | **Silicone Mold**, then **Pour & Vents** and **Support Shell** | silicone in a printed shell |
+| Spin hollow resin parts | **Shell Mold** | printed |
+| Know how much colour or release to use | **Color Amounts** | |
+| Cast metal in sand | **Sand Pattern**, **Sand Core** and **Sand Frames** | wood, printed or resin patterns |
+| Know if the part can be molded at all | **Check the part first** (needs the free Moldability plugin) | |
+
+Each tool's own section below says what it makes, its options and what it refuses. The guides in
+`docs/` walk through a first mold: [first-mold.md](docs/first-mold.md), the [examples](docs/examples.md),
+the [axe head](docs/axe-head.md) and the [pipe spool set](docs/pipe-spool-set.md).
+
+| | |
+|---|---|
+| ![Conformal cooling: a channel in each insert that follows the part](docs/conformal-cooling.png) | ![A fan gate spreading from the runner along the part's side](docs/fan-gate.png) |
+| Conformal cooling for printed inserts | A fan gate |
+| ![A tunnel gate down through the core to the part's side](docs/tunnel-gate.png) | ![A slide through a round hole in the side of a housing](docs/round-hole-slide.png) |
+| A tunnel gate | A slide through a round side hole |
+
 ## Check the part first
 
 MoldCraft builds the mold; [Moldability](https://github.com/mkinney/solidcraft-moldability), another free
