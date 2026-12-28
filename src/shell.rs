@@ -183,6 +183,15 @@ fn open_share(mesh: &Mesh, min: [f64; 3], max: [f64; 3]) -> f64 {
     enclosed as f64 / (material + enclosed).max(1) as f64
 }
 
+/// The wall SolidCraft's offset says a face's curve allows ("... the wall must be thinner than
+/// 2.75 mm"), as it says it.
+fn must_be_thinner(why: &str) -> Option<String> {
+    let at = why.find("must be thinner than ")? + "must be thinner than ".len();
+    let rest = &why[at..];
+    let end = rest.find(" mm").map(|i| i + 3)?;
+    Some(rest[..end].to_string())
+}
+
 /// A block round `min`..`max` less `tool` grown by `grow`: what is outside the tool. Pieces the
 /// cut leaves inside (a closed hollow's plug) are removed. The tool stays. `part` is the picked
 /// body, for the refusal when something lies loose in its hollow.
@@ -192,27 +201,58 @@ fn outside(
     grow: f64,
     min: [f64; 3],
     max: [f64; 3],
-) -> Result<String, PluginError> {
+) -> Result<(String, bool), PluginError> {
     let m = grow + 2.0;
     let around = host::block(min.map(|x| x - m), max.map(|x| x + m), "Shell surround")?;
-    let mut args =
-        json!({"target": around, "tools": [tool], "operation": "cut", "keep_tools": true});
+    let mut pieces = vec![around.clone()];
+    let mut sharp = false;
     if grow > 0.0 {
-        args["offset"] = json!(grow);
-        args["offset_edges"] = json!("round");
+        // SolidCraft's offset can refuse a shape with round edges where it accepts sharp ones (the
+        // wall is then thicker at the part's outer corners, never thinner), so a refused round
+        // offset is tried again sharp, as timeline steps that give their error back.
+        let before = host::names()?;
+        let mut made = false;
+        let mut thinner: Option<String> = None;
+        for edges in ["round", "sharp"] {
+            let feature = json!({"type": "combine", "target": around, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": format!("{grow}"), "offset_edges": edges});
+            match host::attempt(feature)? {
+                Ok(_) => {
+                    made = true;
+                    sharp = edges == "sharp";
+                    break;
+                }
+                // Where a face curves tighter than the wall, SolidCraft says how thin the wall
+                // must be there: that is the fix, and sharp edges don't change it.
+                Err(why) => {
+                    if let Some(most) = must_be_thinner(&why) {
+                        thinner = Some(most);
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(most) = thinner {
+            return Err(invalid("wall", format!("`{part}` curves too tightly for a {grow} mm wall: grown by it, a face would fold over itself. Make the wall thinner than {most}")));
+        }
+        if !made {
+            return Err(PluginError::Unsupported(format!(
+                "SolidCraft can't grow `{part}` by the {grow} mm wall: its offset refuses this shape, with round or sharp edges. Try another wall, or simplify the part where small faces meet"
+            )));
+        }
+        pieces.extend(host::names()?.into_iter().filter(|n| !before.contains(n) && *n != around));
+    } else {
+        let reply = run("solid.combine", json!({"target": around, "tools": [tool], "operation": "cut", "keep_tools": true}))?;
+        pieces.extend(
+            reply["created_bodies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string),
+        );
     }
-    let reply = run("solid.combine", args)?;
-    let mut pieces = vec![around];
-    pieces.extend(
-        reply["created_bodies"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_string),
-    );
     if pieces.len() == 1 {
-        return Ok(pieces.remove(0));
+        return Ok((pieces.remove(0), sharp));
     }
     // The outer piece is as big as the block; the rest lie inside the tool.
     let sizes = host::boxes(&pieces.iter().map(String::as_str).collect::<Vec<_>>())?;
@@ -228,11 +268,12 @@ fn outside(
         )));
     }
     run("solid.remove", json!({"bodies": pieces}))?;
-    Ok(outer)
+    Ok((outer, sharp))
 }
 
 /// The tool of [`outside`] as one solid without hollows, grown: a smaller block less what is
-/// outside. `part` is the picked body, for the refusal when it is in several pieces.
+/// outside, and whether its grown edges are sharp ([`outside`]). `part` is the picked body, for
+/// the refusal when it is in several pieces.
 fn solid_of(
     part: &str,
     tool: &str,
@@ -240,8 +281,8 @@ fn solid_of(
     min: [f64; 3],
     max: [f64; 3],
     name: &str,
-) -> Result<String, PluginError> {
-    let around = outside(part, tool, grow, min, max)?;
+) -> Result<(String, bool), PluginError> {
+    let (around, sharp) = outside(part, tool, grow, min, max)?;
     let m = grow + 1.0;
     let solid = host::block(min.map(|x| x - m), max.map(|x| x + m), name)?;
     let reply = run(
@@ -256,7 +297,7 @@ fn solid_of(
             "`{part}` is in separate pieces, and a shell mold makes one hollow part: join them, or mold one piece at a time"
         )));
     }
-    Ok(solid)
+    Ok((solid, sharp))
 }
 
 /// The most closed surfaces that bound any of these bodies: 1 for a plain solid, 2 for one with a
@@ -343,7 +384,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     check_keys_clear_bolts(&shell, o.flange, o.keys, o.bolts).map_err(|e| invalid("flange", e))?;
     let hollow = surfaces(&parts)? > 1;
     let cavity = if hollow {
-        solid_of(part, part, 0.0, min, max, "Shell cavity")?
+        solid_of(part, part, 0.0, min, max, "Shell cavity")?.0
     } else {
         host::copy(part, "Shell cavity")?
     };
@@ -391,7 +432,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     first.run(0.25, 100)?;
 
     step(0.3, "Growing the part by the wall")?;
-    let mold = solid_of(part, &cavity, o.wall, min, max, "Shell mold")?;
+    let (mold, sharp_edges) = solid_of(part, &cavity, o.wall, min, max, "Shell mold")?;
 
     step(0.5, "Adding the flange")?;
     let thick = flange_thickness(o.wall, o.keys);
@@ -504,6 +545,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     )];
     notes.extend(undercut_note);
     notes.extend(draft_note);
+    if sharp_edges {
+        notes.push(format!("SolidCraft refused to grow `{part}` with round edges, so the shell's outer corners are sharp: the wall is {} mm or more, thicker at those corners", r(o.wall)));
+    }
     let size = corner(&all.max);
     let base = corner(&all.min);
     let size = [0, 1, 2].map(|i| r(size[i] - base[i]));
@@ -538,6 +582,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wall_solidcraft_allows_is_read_from_its_reason() {
+        let why = "offset: the wall is thicker than the face curves, so the face's offset would fold there; on that side the wall must be thinner than 2.75 mm";
+        assert_eq!(must_be_thinner(why).as_deref(), Some("2.75 mm"));
+        assert_eq!(must_be_thinner("SMLib offset: the body built is not a manifold solid"), None);
+    }
     use crate::mesh::tests::cuboid;
 
     fn near(a: f64, b: f64, tolerance: f64) {

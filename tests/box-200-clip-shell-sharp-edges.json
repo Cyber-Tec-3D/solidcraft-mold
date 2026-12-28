@@ -1,0 +1,26 @@
+{
+  "entry": "shell-mold",
+  "design": "box-200-clip.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Box"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "notes": [
+          "the charge is measured from the part's shape: about 128.8 cm³ (135.3 g) for an even 2 mm wall, give or take about 5 %. Places thinner than two walls come out solid, and that is counted. What stays in the cup or leaks at the flange is not, and the wall comes out uneven. Try one part and weigh it",
+          "28.567% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where",
+          "SolidCraft refused to grow `Box` with round edges, so the shell's outer corners are sharp: the wall is 4 mm or more, thicker at those corners"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

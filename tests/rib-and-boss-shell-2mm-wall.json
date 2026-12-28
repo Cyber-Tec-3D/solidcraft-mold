@@ -1,0 +1,18 @@
+{
+  "entry": "shell-mold",
+  "design": "rib-and-boss.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Rib and boss"
+      }
+    ],
+    "wall": 2
+  },
+  "expect": {
+    "model": {
+      "body_count": 3
+    }
+  }
+}
