@@ -12,6 +12,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "is not over the part"
+    "message": "a vent point is not over the part"
   }
 }
