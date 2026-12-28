@@ -3576,6 +3576,16 @@ fn parting_lofts(sketches: &[Value], runs: usize) -> Result<Result<Vec<String>, 
     Ok(Ok(bodies))
 }
 
+/// A step of the split along a parting surface that follows the outline, as a timeline step: where
+/// SolidCraft's boolean refuses the surface against the block (it can run through the part's edges
+/// too closely), the run is refused with the fix rather than ended with SolidCraft's error.
+fn split_step(feature: Value) -> Result<(), PluginError> {
+    match host::attempt(feature)? {
+        Ok(_) => Ok(()),
+        Err(_) => Err(invalid("parting", "SolidCraft can't split the block along a parting surface following this part's outline: choose the widest section (a flat parting) or a height instead")),
+    }
+}
+
 /// Splits the block along a parting surface that follows the outline. One cavity: the solid
 /// above its surface. Several: each part's, placed in each of its cavities' pockets (`pockets`,
 /// one per slot), and the rest of the block level at `level`. Keeps the block's material inside
@@ -3642,15 +3652,15 @@ fn split_follow(mold: &str, f: Frame, outlines: &[Outline], slots: &[Slot], pock
         (cavity_pieces[0].clone(), core_pieces[0].clone())
     } else {
         if cavity_pieces.len() > 1 {
-            run("solid.combine", json!({"target": splitter, "tools": &cavity_pieces[1..], "operation": "cut"}))?;
+            split_step(json!({"type": "combine", "target": splitter, "tools": &cavity_pieces[1..], "operation": "cut"}))?;
         }
         if core_pieces.len() > 1 {
             run("solid.combine", json!({"target": splitter, "tools": &core_pieces[1..], "operation": "join", "touching": "one_body"}))?;
         }
         run("solid.remove", json!({"bodies": [&cavity_pieces[0], &core_pieces[0]]}))?;
         let cavity = host::copy(mold, "Cavity side")?;
-        run("solid.combine", json!({"target": cavity, "tools": [splitter], "operation": "intersect", "keep_tools": true}))?;
-        host::cut(mold, &[&splitter])?;
+        split_step(json!({"type": "combine", "target": cavity, "tools": [splitter], "operation": "intersect", "keep_tools": true}))?;
+        split_step(json!({"type": "combine", "target": mold, "tools": [splitter], "operation": "cut"}))?;
         // Reshaped, the splitter can still leave a piece of one side shut in by the part (where
         // the surface runs through a hole in the part's side, #59): loose steel that nothing
         // holds. Refused, with where it is.
@@ -3777,9 +3787,9 @@ fn loose_pieces(sides: &[&str]) -> Result<(), PluginError> {
 fn trial(mold: &str, splitter: &str) -> Result<(Vec<String>, Vec<String>), PluginError> {
     let before: Vec<String> = names_now()?;
     let up = host::copy(mold, "Trial cavity side")?;
-    run("solid.combine", json!({"target": up, "tools": [splitter], "operation": "intersect", "keep_tools": true}))?;
+    split_step(json!({"type": "combine", "target": up, "tools": [splitter], "operation": "intersect", "keep_tools": true}))?;
     let down = host::copy(mold, "Trial core side")?;
-    run("solid.combine", json!({"target": down, "tools": [splitter], "operation": "cut", "keep_tools": true}))?;
+    split_step(json!({"type": "combine", "target": down, "tools": [splitter], "operation": "cut", "keep_tools": true}))?;
     let pieces = run("inspect.measure", json!({"summary": true}))?;
     let new: Vec<(String, f64)> = pieces["bodies"]
         .as_array()
