@@ -2390,7 +2390,6 @@ fn conformal_cooling(mold: &str, o: &Options, d: f64, offset: f64, blk: &Bounds,
     let mut channels = Vec::new();
     for (pts, name) in paths.iter().zip(["Cavity cooling path", "Core cooling path"]) {
         let sketch = run("sketch.create3d", json!({"name": name}))?;
-        let sketch_name = sketch["name"].as_str().unwrap_or(name).to_string();
         let world: Vec<[f64; 3]> = pts.iter().map(|p| f.world(p[0], p[1], p[2])).collect();
         let lines = run("sketch.line3d", json!({"points": world}))?;
         let curves: Vec<Value> = lines["curves"].as_array().cloned().unwrap_or_default();
@@ -2399,8 +2398,13 @@ fn conformal_cooling(mold: &str, o: &Options, d: f64, offset: f64, blk: &Bounds,
             return Err(PluginError::Trap(format!("the conformal channel's path came out as {} lines, not {}", curves.len(), world.len() - 1)));
         }
         let body = format!("{name} channel");
-        let made = run("solid.pipe", json!({"path_sketch": sketch_name, "path": curves, "diameter": d, "operation": "new", "body_name": body}))?;
-        channels.push(made["created_bodies"].get(0).and_then(Value::as_str).unwrap_or(&body).to_string());
+        // A timeline step, so a path SolidCraft's sweep refuses (seen round a box standing on a
+        // corner, and one turned 0.04 degrees) is refused in our words.
+        let pipe = json!({"type": "pipe", "path_sketch": sketch["sketch"], "path": curves, "diameter": format!("{d} mm"), "operation": "new_body", "body_names": [body]});
+        if host::attempt(pipe)?.is_err() {
+            return Err(invalid("cooling_kind", "SolidCraft can't sweep the conformal channel along its path round this part: use straight cooling, or another Opens along"));
+        }
+        channels.push(body);
     }
     let measured = run("inspect.measure", json!({"bodies": channels}))?;
     let piped: f64 = (0..2).map(|k| measured["bodies"][k]["volume_mm3"].as_f64().unwrap_or(0.0)).sum();

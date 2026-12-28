@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "box-on-a-corner.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Box"
+      }
+    ],
+    "cooling_kind": "conformal"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "SolidCraft can't sweep the conformal channel along its path"
+  }
+}
