@@ -3515,22 +3515,89 @@ fn splitter_of(f: Frame, outline: &Outline, far: f64, top: f64, progress: (f32, 
         run("sketch.finish", json!({}))?;
         sketches.push(id);
     }
-    // Two lofts, each through half the sections, joined. Inside the part the surface runs
-    // through the middle of each column's material, which changes smoothly from ray to ray, so the
-    // loft's curves through the sections stay smooth.
+    // Lofts through runs of the sections, joined: two halves, or, when SolidCraft's loft refuses a
+    // half (its curves through the sections can double back or kink where the surface turns
+    // sharply, round a hole or a thin wall), quarters, then eighths, whose shorter curves bend less. Inside
+    // the part the surface runs through the middle of each column's material, which changes
+    // smoothly from ray to ray, so the curves through the sections mostly stay smooth.
     let n = sketches.len();
-    let half = n / 2;
-    let first: Vec<Value> = sketches[..=half].iter().map(|s| json!({"sketch": s})).collect();
-    let second: Vec<Value> = sketches[half..].iter().chain(std::iter::once(&sketches[0])).map(|s| json!({"sketch": s})).collect();
-    let a = host::created(&run("solid.loft", json!({"sections": first, "body_name": "Parting solid"}))?, "solid.loft")?;
-    let b = host::created(&run("solid.loft", json!({"sections": second, "body_name": "Parting solid"}))?, "solid.loft")?;
-    run("solid.combine", json!({"target": a, "tools": [b], "operation": "join"}))?;
+    let mut made: Option<Vec<String>> = None;
+    for runs in [2usize, 4, 8] {
+        if n < 2 * runs {
+            continue;
+        }
+        if runs > 2 {
+            // The retries come out of the calls the run kept back: should that leave too few for
+            // the rest, it ends with this, not SolidCraft's own message.
+            host::limit_calls(invalid("parting", "the parting surface following this part's outline took more steps to build than SolidCraft lets one run make: choose the widest section (a flat parting) or a height instead"));
+        }
+        if let Ok(bodies) = parting_lofts(&sketches, runs, label)? {
+            made = Some(bodies);
+            break;
+        }
+    }
+    let Some(bodies) = made else {
+        return Err(invalid("parting", "SolidCraft's loft can't build a parting surface following this part's outline: choose the widest section (a flat parting) or a height instead"));
+    };
+    let a = bodies[0].clone();
+    if host::attempt(json!({"type": "combine", "target": a, "tools": &bodies[1..], "operation": "join"}))?.is_err() {
+        return Err(invalid("parting", "SolidCraft can't join the pieces of a parting surface following this part's outline: choose the widest section (a flat parting) or a height instead"));
+    }
+    // The pin, as a timeline step: where it meets the lofts' inner ends too closely for
+    // SolidCraft's boolean (a hole in the part's middle, a tapped knob's), a pin a little thinner
+    // or thicker is tried.
     let pin_bottom = outline.centre_height();
-    run("solid.cylinder", json!({
-        "diameter": 2.4 * outline.r0, "height": top - pin_bottom, "base": f.world(cu, cv, pin_bottom), "axis": f.axis_name(),
-        "operation": "join", "targets": [a]
-    }))?;
-    Ok(a)
+    let axis = match f.axis_name() {
+        "X" => [1.0, 0.0, 0.0],
+        "Y" => [0.0, 1.0, 0.0],
+        _ => [0.0, 0.0, 1.0],
+    };
+    for times in [2.4, 2.1, 2.8] {
+        let pin = json!({
+            "type": "cylinder", "axis": axis, "base": f.world(cu, cv, pin_bottom), "height": format!("{} mm", top - pin_bottom),
+            "radius": format!("{} mm", times * outline.r0 / 2.0), "operation": "join", "participants": [a]
+        });
+        if host::attempt(pin)?.is_ok() {
+            return Ok(a);
+        }
+    }
+    Err(invalid("parting", "SolidCraft can't build the middle of a parting surface following this part's outline: choose the widest section (a flat parting) or a height instead"))
+}
+
+/// Lofts the parting sections in `runs` runs round the outline (each starting where the last ends,
+/// the last back to the first), each as a timeline step that may be refused. The bodies, or why one
+/// was refused (the ones made before it are taken back).
+fn parting_lofts(sketches: &[Value], runs: usize, label: &str) -> Result<Result<Vec<String>, String>, PluginError> {
+    let n = sketches.len();
+    let mut steps = Vec::with_capacity(runs);
+    let mut bodies = Vec::with_capacity(runs);
+    for r in 0..runs {
+        let (from, to) = (r * n / runs, (r + 1) * n / runs);
+        let sections: Vec<Value> = (from..=to).map(|k| json!({"sketch": sketches[k % n], "profiles": {"type": "all"}})).collect();
+        // Named apart from every other part's (a family mold lofts one surface for each part).
+        let name = format!("Parting solid {label}{}", r + 1);
+        match host::attempt(json!({"type": "loft", "sections": sections, "operation": "new_body", "body_names": [name]}))? {
+            Ok(m) => {
+                steps.push(m.feature);
+                bodies.push(name);
+            }
+            Err(why) => {
+                host::take_back(&steps)?;
+                return Ok(Err(why));
+            }
+        }
+    }
+    Ok(Ok(bodies))
+}
+
+/// A step of the split along a parting surface that follows the outline, as a timeline step: where
+/// SolidCraft's boolean refuses the surface against the block (it can run through the part's edges
+/// too closely), the run is refused with the fix rather than ended with SolidCraft's error.
+fn split_step(feature: Value) -> Result<(), PluginError> {
+    match host::attempt(feature)? {
+        Ok(_) => Ok(()),
+        Err(_) => Err(invalid("parting", "SolidCraft can't split the block along a parting surface following this part's outline: choose the widest section (a flat parting) or a height instead")),
+    }
 }
 
 /// Splits the block along a parting surface that follows the outline. One cavity: the solid
@@ -3569,7 +3636,7 @@ fn split_follow(mold: &str, f: Frame, outlines: &[Outline], slots: &[Slot], pock
                     moved(&[&a], f, &slots[k], Some("Parting piece"))?.unwrap_or_default()
                 };
                 let pocket = box_of(&pockets[k], "Pocket")?;
-                run("solid.combine", json!({"target": piece, "tools": [pocket], "operation": "intersect", "keep_tools": true}))?;
+                split_step(json!({"type": "combine", "target": piece, "tools": [pocket], "operation": "intersect", "keep_tools": true}))?;
                 boxes.push(pocket);
                 pieces.push(piece);
             }
@@ -3579,7 +3646,7 @@ fn split_follow(mold: &str, f: Frame, outlines: &[Outline], slots: &[Slot], pock
             host::block([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])), "Parting level")?
         };
         host::cut(&flat, &boxes.iter().map(String::as_str).collect::<Vec<_>>())?;
-        run("solid.combine", json!({"target": flat, "tools": pieces, "operation": "join", "touching": "one_body"}))?;
+        split_step(json!({"type": "combine", "target": flat, "tools": pieces, "operation": "join", "touching": "one_body"}))?;
         flat
     };
     // A trial split first: where the surface, read between two rays, crosses a corner of open
@@ -3599,15 +3666,15 @@ fn split_follow(mold: &str, f: Frame, outlines: &[Outline], slots: &[Slot], pock
         (cavity_pieces[0].clone(), core_pieces[0].clone())
     } else {
         if cavity_pieces.len() > 1 {
-            run("solid.combine", json!({"target": splitter, "tools": &cavity_pieces[1..], "operation": "cut"}))?;
+            split_step(json!({"type": "combine", "target": splitter, "tools": &cavity_pieces[1..], "operation": "cut"}))?;
         }
         if core_pieces.len() > 1 {
-            run("solid.combine", json!({"target": splitter, "tools": &core_pieces[1..], "operation": "join", "touching": "one_body"}))?;
+            split_step(json!({"type": "combine", "target": splitter, "tools": &core_pieces[1..], "operation": "join", "touching": "one_body"}))?;
         }
         run("solid.remove", json!({"bodies": [&cavity_pieces[0], &core_pieces[0]]}))?;
         let cavity = host::copy(mold, "Cavity side")?;
-        run("solid.combine", json!({"target": cavity, "tools": [splitter], "operation": "intersect", "keep_tools": true}))?;
-        host::cut(mold, &[&splitter])?;
+        split_step(json!({"type": "combine", "target": cavity, "tools": [splitter], "operation": "intersect", "keep_tools": true}))?;
+        split_step(json!({"type": "combine", "target": mold, "tools": [splitter], "operation": "cut"}))?;
         // Reshaped, the splitter can still leave a piece of one side shut in by the part (where
         // the surface runs through a hole in the part's side, #59): loose steel that nothing
         // holds. Refused, with where it is.
@@ -3734,9 +3801,9 @@ fn loose_pieces(sides: &[&str]) -> Result<(), PluginError> {
 fn trial(mold: &str, splitter: &str) -> Result<(Vec<String>, Vec<String>), PluginError> {
     let before: Vec<String> = names_now()?;
     let up = host::copy(mold, "Trial cavity side")?;
-    run("solid.combine", json!({"target": up, "tools": [splitter], "operation": "intersect", "keep_tools": true}))?;
+    split_step(json!({"type": "combine", "target": up, "tools": [splitter], "operation": "intersect", "keep_tools": true}))?;
     let down = host::copy(mold, "Trial core side")?;
-    run("solid.combine", json!({"target": down, "tools": [splitter], "operation": "cut", "keep_tools": true}))?;
+    split_step(json!({"type": "combine", "target": down, "tools": [splitter], "operation": "cut", "keep_tools": true}))?;
     let pieces = run("inspect.measure", json!({"summary": true}))?;
     let new: Vec<(String, f64)> = pieces["bodies"]
         .as_array()

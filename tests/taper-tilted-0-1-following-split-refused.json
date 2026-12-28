@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "taper-tilted-0-1.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Taper"
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "SolidCraft can't split the block along a parting surface following this part's outline"
+  }
+}

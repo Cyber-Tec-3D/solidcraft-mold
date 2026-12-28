@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "slab-block.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Slab block"
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "SolidCraft can't join the pieces of a parting surface"
+  }
+}

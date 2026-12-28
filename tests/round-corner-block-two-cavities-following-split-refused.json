@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "round-corner-block.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Round corner block"
+      }
+    ],
+    "cavities": 2
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "SolidCraft can't split the block along a parting surface following this part's outline"
+  }
+}

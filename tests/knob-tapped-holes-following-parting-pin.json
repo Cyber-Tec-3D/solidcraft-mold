@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "knob-tapped-holes.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Knob"
+      }
+    ]
+  },
+  "expect": {
+    "model": {
+      "body_count": 3
+    }
+  }
+}
