@@ -3531,7 +3531,7 @@ fn splitter_of(f: Frame, outline: &Outline, far: f64, top: f64, progress: (f32, 
             // the rest, it ends with this, not SolidCraft's own message.
             host::limit_calls(invalid("parting", "the parting surface following this part's outline took more steps to build than SolidCraft lets one run make: choose the widest section (a flat parting) or a height instead"));
         }
-        if let Ok(bodies) = parting_lofts(&sketches, runs)? {
+        if let Ok(bodies) = parting_lofts(&sketches, runs, label)? {
             made = Some(bodies);
             break;
         }
@@ -3554,14 +3554,15 @@ fn splitter_of(f: Frame, outline: &Outline, far: f64, top: f64, progress: (f32, 
 /// Lofts the parting sections in `runs` runs round the outline (each starting where the last ends,
 /// the last back to the first), each as a timeline step that may be refused. The bodies, or why one
 /// was refused (the ones made before it are taken back).
-fn parting_lofts(sketches: &[Value], runs: usize) -> Result<Result<Vec<String>, String>, PluginError> {
+fn parting_lofts(sketches: &[Value], runs: usize, label: &str) -> Result<Result<Vec<String>, String>, PluginError> {
     let n = sketches.len();
     let mut steps = Vec::with_capacity(runs);
     let mut bodies = Vec::with_capacity(runs);
     for r in 0..runs {
         let (from, to) = (r * n / runs, (r + 1) * n / runs);
         let sections: Vec<Value> = (from..=to).map(|k| json!({"sketch": sketches[k % n], "profiles": {"type": "all"}})).collect();
-        let name = if r == 0 { "Parting solid".to_string() } else { format!("Parting solid {}", r + 1) };
+        // Named apart from every other part's (a family mold lofts one surface for each part).
+        let name = format!("Parting solid {label}{}", r + 1);
         match host::attempt(json!({"type": "loft", "sections": sections, "operation": "new_body", "body_names": [name]}))? {
             Ok(m) => {
                 steps.push(m.feature);
