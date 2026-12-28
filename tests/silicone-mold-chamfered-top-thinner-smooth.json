@@ -1,0 +1,51 @@
+{
+  "entry": "silicone-mold",
+  "design": "chamfered-top-block.sc",
+  "params": {
+    "shell_method": "outline",
+    "silicone_wall": 5,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Chamfered block",
+        "index": 0
+      }
+    ],
+    "support_insert": false,
+    "support_offset": -4,
+    "keys": false,
+    "outline_smooth": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "shell_method": "outline",
+        "outline": {
+          "density": "standard",
+          "smooth": true
+        }
+      }
+    },
+    "model": {
+      "body_count": 4,
+      "bodies": [
+        {
+          "name": "Chamfered block",
+          "volume_mm3": 22500.0
+        },
+        {
+          "name": "Mold top",
+          "volume_mm3": 120919.71
+        },
+        {
+          "name": "Silicone",
+          "volume_mm3": 34931.606
+        },
+        {
+          "name": "Mold bottom",
+          "volume_mm3": 61443.27
+        }
+      ]
+    }
+  }
+}
