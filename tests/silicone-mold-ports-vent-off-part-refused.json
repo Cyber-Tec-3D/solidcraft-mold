@@ -1,0 +1,17 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "vents_at": [
+      [
+        -3,
+        10,
+        0
+      ]
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "a vent point is not over the part"
+  }
+}
