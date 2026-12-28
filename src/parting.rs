@@ -183,6 +183,9 @@ impl Outline {
         pts.push([far, s.height]);
         pts.push([far, top]);
         pts.push([self.r0, top]);
+        // Two points in the same place make a line of no length, which SolidCraft's sketch refuses
+        // (inside a part only a little wider than the pin, the points along a ray can meet).
+        pts.dedup_by(|b, a| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6);
         pts
     }
 
@@ -374,5 +377,11 @@ mod tests {
         // No material: nothing to lock.
         assert_eq!(undercut(&[], 5.0, 1e-6), (0.0, 0.0));
     }
-}
 
+    #[test]
+    fn a_section_has_no_two_points_in_the_same_place() {
+        let o = Outline { centre: (0.0, 0.0), r0: 1.0, sections: vec![Section { angle: 0.0, reach: 1.02, height: 4.0, inside: vec![(1.0, 4.0), (1.0, 4.0), (1.01, 4.0)] }] };
+        let pts = o.section(0, 10.0, 9.0);
+        assert_eq!(pts, vec![[1.0, 4.0], [1.01, 4.0], [10.0, 4.0], [10.0, 9.0], [1.0, 9.0]]);
+    }
+}
