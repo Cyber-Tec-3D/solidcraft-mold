@@ -3543,12 +3543,25 @@ fn splitter_of(f: Frame, outline: &Outline, far: f64, top: f64, progress: (f32, 
     if host::attempt(json!({"type": "combine", "target": a, "tools": &bodies[1..], "operation": "join"}))?.is_err() {
         return Err(invalid("parting", "SolidCraft can't join the pieces of a parting surface following this part's outline: choose the widest section (a flat parting) or a height instead"));
     }
+    // The pin, as a timeline step: where it meets the lofts' inner ends too closely for
+    // SolidCraft's boolean (a hole in the part's middle, a tapped knob's), a pin a little thinner
+    // or thicker is tried.
     let pin_bottom = outline.centre_height();
-    run("solid.cylinder", json!({
-        "diameter": 2.4 * outline.r0, "height": top - pin_bottom, "base": f.world(cu, cv, pin_bottom), "axis": f.axis_name(),
-        "operation": "join", "targets": [a]
-    }))?;
-    Ok(a)
+    let axis = match f.axis_name() {
+        "X" => [1.0, 0.0, 0.0],
+        "Y" => [0.0, 1.0, 0.0],
+        _ => [0.0, 0.0, 1.0],
+    };
+    for times in [2.4, 2.1, 2.8] {
+        let pin = json!({
+            "type": "cylinder", "axis": axis, "base": f.world(cu, cv, pin_bottom), "height": format!("{} mm", top - pin_bottom),
+            "radius": format!("{} mm", times * outline.r0 / 2.0), "operation": "join", "participants": [a]
+        });
+        if host::attempt(pin)?.is_ok() {
+            return Ok(a);
+        }
+    }
+    Err(invalid("parting", "SolidCraft can't build the middle of a parting surface following this part's outline: choose the widest section (a flat parting) or a height instead"))
 }
 
 /// Lofts the parting sections in `runs` runs round the outline (each starting where the last ends,
