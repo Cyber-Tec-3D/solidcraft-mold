@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "bar-turned.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Bar"
+      }
+    ]
+  },
+  "expect": {
+    "model": {
+      "body_count": 3
+    }
+  }
+}

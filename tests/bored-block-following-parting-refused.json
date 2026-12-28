@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "bored-block.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Bored block"
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "SolidCraft's loft can't build a parting surface following this part's outline"
+  }
+}
