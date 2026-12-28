@@ -58,6 +58,32 @@ pub fn rim_height(walls: Walls, lo: f64, hi: f64, bottom: f64, top: f64) -> f64 
     walls.pick(lo, hi)
 }
 
+/// How finely [`middle`] looks for a middle inside the part when the middle of its box is not one:
+/// a grid this many points across.
+const MIDDLE_GRID: usize = 9;
+
+/// The middle the rays start from, and what each of `rays` rays reaches from it. The middle of the
+/// part's box, as long as every ray from it meets the part; where it doesn't (the box's middle lies
+/// outside the part: an L, a U, a ring of pieces), the nearest point of a grid over the box that
+/// has the part under it and from which every ray meets it. None if there is no such point.
+fn middle(local: &Mesh, columns: &Columns, rays: usize, eps: f64) -> Option<((f64, f64), Vec<(f64, f64, f64)>)> {
+    let (a, b) = local.bounds();
+    let mid = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+    let all = |c: (f64, f64)| (0..rays).map(|k| reach(local, c, TAU * k as f64 / rays as f64, eps)).collect::<Option<Vec<_>>>();
+    if let Some(r) = all(mid) {
+        return Some((mid, r));
+    }
+    let mut grid: Vec<(f64, f64)> = (0..MIDDLE_GRID * MIDDLE_GRID)
+        .map(|i| {
+            let (fu, fv) = (((i % MIDDLE_GRID) as f64 + 0.5) / MIDDLE_GRID as f64, ((i / MIDDLE_GRID) as f64 + 0.5) / MIDDLE_GRID as f64);
+            (a[0] + fu * (b[0] - a[0]), a[1] + fv * (b[1] - a[1]))
+        })
+        .collect();
+    let far = |c: &(f64, f64)| (c.0 - mid.0).hypot(c.1 - mid.1);
+    grid.sort_by(|x, y| far(x).total_cmp(&far(y)));
+    grid.into_iter().filter(|&(u, v)| !columns.runs(u, v).is_empty()).find_map(|c| all(c).map(|r| (c, r)))
+}
+
 /// How far out along a ray the surface reaches the parting height: just inside the outline.
 const STEP_IN: f64 = 0.985;
 
@@ -84,15 +110,14 @@ impl Outline {
     /// inside the part on each.
     pub fn follow(local: &Mesh, rays: usize, samples: usize, walls: Walls) -> Result<Outline, String> {
         let (a, b) = local.bounds();
-        let centre = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
         let size = (b[0] - a[0]).max(b[1] - a[1]);
         let eps = 0.005 * size;
         let columns = Columns::new(local);
+        let (centre, reaches) = middle(local, &columns, rays, eps).ok_or("the part is too thin to see from this direction")?;
         let mut sections = Vec::with_capacity(rays);
         let mut nearest = f64::INFINITY;
-        for k in 0..rays {
+        for (k, (reach, lo, hi)) in reaches.into_iter().enumerate() {
             let angle = TAU * k as f64 / rays as f64;
-            let (reach, lo, hi) = reach(local, centre, angle, eps).ok_or("the part is too thin to see from this direction")?;
             nearest = nearest.min(reach);
             sections.push(Section { angle, reach, height: rim_height(walls, lo, hi, a[2], b[2]), inside: Vec::new() });
         }
@@ -286,6 +311,22 @@ mod tests {
         assert!((rim_height(Walls::Top, 0.0, 25.0, 0.0, 25.0) - 24.75).abs() < 1e-9);
         // A thin part: a quarter of its height in.
         assert!((rim_height(Walls::Middle, 0.0, 0.0, 0.0, 0.4) - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_l_whose_box_middle_is_outside_it_is_seen_from_a_middle_inside_it() {
+        // The L block: its box's middle (20, 20) lies in the notch, and the ray from there along
+        // +u meets nothing (it was refused as "too thin to see").
+        let m = Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [15.0, 40.0, 20.0]), cuboid([15.0, 0.0, 0.0], [40.0, 15.0, 20.0])]);
+        assert!(reach(&m, (20.0, 20.0), 0.0, 0.2).is_none());
+        let o = Outline::follow(&m, 16, 4, Walls::Middle).unwrap();
+        let (u, v) = o.centre;
+        assert!(u < 15.0 || v < 15.0, "{:?}", o.centre);
+        assert!(!Columns::new(&m).runs(u, v).is_empty());
+        assert!(o.sections.iter().all(|s| s.reach > 0.0 && (s.height - 10.0).abs() < 1e-9));
+        // A plain box keeps its box's middle.
+        let b = Outline::follow(&cuboid([-10.0, -5.0, 0.0], [10.0, 5.0, 8.0]), 8, 4, Walls::Middle).unwrap();
+        assert_eq!(b.centre, (0.0, 0.0));
     }
 
     #[test]

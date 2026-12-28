@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "l-block.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "L block"
+      }
+    ]
+  },
+  "expect": {
+    "model": {
+      "body_count": 3
+    }
+  }
+}
