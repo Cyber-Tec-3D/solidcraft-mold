@@ -1,0 +1,16 @@
+{
+  "entry": "blow-mold",
+  "design": "box-tilted-0-04.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Box"
+      }
+    ]
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "SolidCraft can't split this mold into its halves"
+  }
+}

@@ -272,8 +272,17 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     step(0.7, "Splitting the halves")?;
     let mid_uv = (blk.mid(0), blk.mid(1));
-    let reply = run("solid.split_body", json!({"body": mold, "plane": {"origin": f.world(mid_uv.0, mid_uv.1, parting), "normal": f.normal()}}))?;
-    let other = host::created(&reply, "solid.split_body")?;
+    // A timeline step, so a split SolidCraft's boolean refuses (faces of the part a hair off the
+    // block's, as on a part turned a few hundredths of a degree) is refused in our words.
+    let other = "Blow mold other half".to_string();
+    let split = json!({"type": "split", "body": mold, "body_names": [other], "plane": {"type": "custom", "plane": {
+        "origin": f.world(mid_uv.0, mid_uv.1, parting), "x_dir": f.world(1.0, 0.0, 0.0), "y_dir": f.world(0.0, 1.0, 0.0)
+    }}});
+    if host::attempt(split)?.is_err() {
+        return Err(PluginError::Unsupported(format!(
+            "SolidCraft can't split this mold into its halves. A part turned a few hundredths of a degree off its axis can do this: square `{part}` to its axis, or turn it clearly off it"
+        )));
+    }
     let b = host::boxes(&[&mold, &other])?;
     let (a_half, b_half) = if f.local(b[0].0)[2] < f.local(b[1].0)[2] { (mold, other) } else { (other, mold) };
     let a_half = host::rename(&a_half, "Blow mold half A")?;
