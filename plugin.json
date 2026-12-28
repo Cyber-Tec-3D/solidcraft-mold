@@ -5400,75 +5400,6 @@
             "label": "Bolts & Base"
           }
         ]
-      },
-      {
-        "name": "print-check",
-        "effect": "read",
-        "input_schema": {
-          "x-solidcraft-icon": "assets/icons/print-check.svg",
-          "type": "object",
-          "description": "Check whether finished mold pieces fit a 3D printer, and how to lay each one: as modeled, turned on the bed, or on its side. Changes nothing.",
-          "x-solidcraft-field-order": "declared",
-          "x-solidcraft-sections": "collapsible",
-          "x-solidcraft-submit-label": "Check",
-          "properties": {
-            "bodies": {
-              "type": "array",
-              "title": "Pieces to print",
-              "description": "The mold pieces you will print. Left empty, the design's only body. Nothing is changed: the reply says what fits.",
-              "maxItems": 48,
-              "x-solidcraft-selection": {
-                "version": 1,
-                "accept": [
-                  "body"
-                ]
-              },
-              "x-solidcraft-section": "Pieces"
-            },
-            "printer_width": {
-              "type": "number",
-              "title": "Printer width (X)",
-              "description": "The printer's build volume, from its data sheet.",
-              "default": 220,
-              "minimum": 10,
-              "maximum": 2000,
-              "unit": "mm",
-              "x-solidcraft-section": "Printer"
-            },
-            "printer_depth": {
-              "type": "number",
-              "title": "Printer depth (Y)",
-              "default": 220,
-              "minimum": 10,
-              "maximum": 2000,
-              "unit": "mm"
-            },
-            "printer_height": {
-              "type": "number",
-              "title": "Printer height (Z)",
-              "default": 250,
-              "minimum": 10,
-              "maximum": 2000,
-              "unit": "mm"
-            },
-            "edge": {
-              "type": "number",
-              "title": "Keep clear at the edges",
-              "description": "Left free inside each edge of the bed, for a skirt or brim.",
-              "default": 2,
-              "minimum": 0,
-              "maximum": 50,
-              "unit": "mm"
-            }
-          }
-        },
-        "slots": [
-          {
-            "kind": "ribbon",
-            "name": "Mold",
-            "label": "Print Check"
-          }
-        ]
       }
     ],
     "ribbon_groups": [
@@ -5490,8 +5421,7 @@
           "bolts-base",
           "support-shell",
           "shell-mold",
-          "color-amounts",
-          "print-check"
+          "color-amounts"
         ]
       },
       {

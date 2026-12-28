@@ -1,7 +1,0 @@
-{"commands":[
- {"command":"solid.box","params":{"length":60,"width":40,"height":30,"corner":[0,0,0],"body_name":"Half"}},
- {"command":"solid.box","params":{"length":280,"width":20,"height":20,"corner":[0,60,0],"body_name":"Rail"}},
- {"command":"solid.box","params":{"length":200,"width":30,"height":260,"corner":[0,100,0],"body_name":"Panel"}},
- {"command":"solid.box","params":{"length":260,"width":260,"height":40,"corner":[0,150,0],"body_name":"Plate"}},
- {"command":"solid.cylinder","params":{"diameter":230,"height":20,"base":[450,150,0],"body_name":"Disc","operation":"new"}}
-]}

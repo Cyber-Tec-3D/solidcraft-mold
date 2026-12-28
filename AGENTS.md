@@ -37,9 +37,8 @@ No host calls, unit tested natively:
 - `src/base.rs`: the mold base's plates and pins.
 - `src/press.rs`: the presses in the list (each number with its source, unknown left out), typed
   sizes, and the check of a mold against a press.
-- `src/printbed.rs` (`lay`): whether a piece fits a 3D printer as modeled, turned on the bed or on
-  its side, by the hull of its triangles (`make` measures the pieces for the `print-check` entry, which
-  only reads: such an entry can't call `occurrence.properties`, so it uses `host::placement_in`).
+- `src/printbed.rs` (`Printer`, `over_upright`): the 3D printer's fields and room, and how far a piece is over
+  it, turned on the bed the best way (used by the round mold).
 - `src/bolts_base.rs` (`seam`, `Side`, `places`, `ridge`, `rods`): bolts, base plates and rod holes for a
   finished mold in two halves: where the halves part, where a side is whole enough for a lug, and which
   holes take a rod (`make` adds them; `docs/bolts-base-plan.md` says why it is its own tool).

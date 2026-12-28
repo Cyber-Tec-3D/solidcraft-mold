@@ -111,7 +111,6 @@ fn make(entry: &str, params: &Value) -> Result<Value, PluginError> {
         "shell-mold" => shell::make(&shell::Options::read(params)?),
         "color-amounts" => color::make(&color::Options::read(params)?),
         "mold-base" => mold_base::make(&mold_base::Options::read(params)?),
-        "print-check" => printbed::make(&printbed::Options::read(params)?),
         "round-mold" => round_mold::make(&round_mold::Options::read(params)?),
         "bolts-base" => bolts_base::make(&bolts_base::Options::read(params)?),
         _ => Err(invalid("entry", format!("no entry `{entry}`"))),
@@ -150,7 +149,7 @@ mod tests {
     fn the_defaults_in_the_code_are_the_ones_in_the_schema() {
         let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
         let entries = manifest["runtime"]["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 19);
+        assert_eq!(entries.len(), 18);
         for entry in entries {
             let name = entry["name"].as_str().unwrap();
             let defaults: serde_json::Map<String, Value> = entry["input_schema"]["properties"]
@@ -179,7 +178,6 @@ mod tests {
                 "mold-base" => format!("{:?}", mold_base::Options::read(p)),
                 "bolts-base" => format!("{:?}", bolts_base::Options::read(p)),
                 "round-mold" => format!("{:?}", round_mold::Options::read(p)),
-                "print-check" => format!("{:?}", printbed::Options::read(p)),
                 other => panic!("no entry `{other}` in the test"),
             };
             assert_eq!(read(&bare), read(&full), "`{name}` reads different defaults than its schema declares");

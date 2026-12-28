@@ -4,13 +4,13 @@ MoldCraft has one tool for each kind of mold, and most of them solve something t
 lists every feature that isn't tied to one kind of mold: what it does, which tools have it, where else it would
 help, and the code to reuse. Read it before you add something to a tool.
 
-It covers the sixteen tools in 0.23.0, and three that aren't released: **Print Check**, **Round Mold** and
-**Bolts & Base**, which came out of the [Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) work.
+It covers the sixteen tools in 0.23.0, and two that aren't released: **Round Mold** and **Bolts & Base**,
+which came out of the [Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) work.
 
 - [Which tool has what](#which-tool-has-what)
 - [The features, by job](#the-features-by-job)
 - [Tool by tool: what each has to give, and what it could take](#tool-by-tool-what-each-has-to-give-and-what-it-could-take)
-- [Bolts, bases, rods and the printer check in every tool](#bolts-bases-rods-and-the-printer-check-in-every-tool)
+- [Bolts, bases and rods in every tool](#bolts-bases-and-rods-in-every-tool)
 - [For the code: what to reuse](#for-the-code-what-to-reuse)
 - [What to do next](#what-to-do-next)
 
@@ -37,7 +37,7 @@ From each tool's dialog and code. **Yes**: it has it. **-**: it doesn't, and mig
 | Shell Mold | Yes | Yes | - | Yes | Yes | - | Yes | Resin |
 | Round Mold | Dowels | Yes | - | Yes, per piece | | More pieces | - | Pour volume |
 
-Check the Part, Pour & Vents, Color Amounts, Print Check and Bolts & Base work on a mold or part that is already there, and Mold Base
+Check the Part, Pour & Vents, Color Amounts and Bolts & Base work on a mold or part that is already there, and Mold Base
 makes plates without a part, so they aren't in this table.
 
 ## The features, by job
@@ -83,7 +83,7 @@ makes plates without a part, so they aren't in this table.
 | **Keys that fit one way only** (first square, rest round) | Seven tools | Silicone Box split in two | `features::keys`, `plan::key_positions` |
 | **Keys left out** where a port or door takes the wall | Silicone Mold | Casting Mold, once it has doors | `plan::key_candidates`, `silicone_mold` |
 | **Corner bolts, with a check of the wall** | Casting, Shell, Sand Core; Blow and Injection place their own | | `features::bolts`, `plan::check_wall` |
-| **Lugs, base plate, sealing ridge, rods** | Bolts & Base, on a finished mold | [Its own section](#bolts-bases-rods-and-the-printer-check-in-every-tool) | `bolts_base` |
+| **Lugs, base plate, sealing ridge, rods** | Bolts & Base, on a finished mold | [Its own section](#bolts-bases-and-rods-in-every-tool) | `bolts_base` |
 | **Guide pins, one off the pattern** | Injection Mold (base and holder); Round Mold has dowels | Blow Mold for a metal mold | `base::plan`, `holder::plan` |
 | **A frame made once, with inserts that change** | Injection Mold (holder) | Casting Mold and Blow Mold: print only the cavity | `holder::plan`, `make` |
 | **Pry slots** | Injection Mold's holder and two blocks | **Casting Mold**, Shell Mold: resin glues halves together | `holder::plan`, `two_blocks::plan` |
@@ -120,7 +120,7 @@ makes plates without a part, so they aren't in this table.
 
 | Feature | Has it | Could use it | Code |
 |---|---|---|---|
-| **3D printer**, turned or on its side | Print Check; Round Mold has it built in | Every printed mold | `printbed::lay` |
+| **3D printer**, turned on the bed | Round Mold | Every printed mold | `printbed::over_upright` |
 | **Former's bed and depth** | Vacuum Form | | `vacuum::fits_bed` |
 | **Press**: size, height, opening, shot and force, each with its source | Injection Mold | Blow Mold: clamp force from blow pressure and area | `press::check`, `layout::projected_area` |
 | **Boards you can buy**, with a cut list | Sand Frames | Silicone Box from board or sheet | `flask::layout`, `board` |
@@ -178,14 +178,13 @@ The most useful one or two of each. The tables above have the rest.
 | Shell Mold | The resin for an even wall | The second way to grow a part, then a fill hole |
 | Color Amounts | Amounts for several pieces, with extra and sources | A closed hollow in the part |
 | Pour & Vents | Holes in a mold that is already there | The check for holes that meet |
-| Print Check | Whether a piece fits the printer | Splitting a piece that doesn't |
-| Round Mold | Sectors, bolt lengths | Shrink allowance |
+| Round Mold | Sectors, bolt lengths, sizing pieces to a printer | Shrink allowance |
 | Bolts & Base | Lugs, base, ridge, rods | Finger notches in its plates |
 
 Silicone Mold's pegs, backing inserts and changes in silicone thickness are for silicone only. So are the injection
 mold's gates, ejector pins and angle pins for plastic under pressure, and the blow mold's pinch land.
 
-## Bolts, bases, rods and the printer check in every tool
+## Bolts, bases and rods in every tool
 
 - **Works**: run on a sample mold from that tool. With bolts and bases, the pieces were then taken apart in steps,
   with no overlap and every bolt hole in line. Nothing here has been printed or poured yet.
@@ -199,26 +198,26 @@ mold's gates, ejector pins and angle pins for plastic under pressure, and the bl
 | Sealing ridge | A ridge on the base in a groove in the mold, round the silicone. | Bolts & Base |
 | Rod holes | A hole through the mold in line with each plain round hole straight through the part. | Bolts & Base |
 | Bolt list | How many bolts, and the length that takes two washers and a nut. | Bolts & Base, Round Mold |
-| Printer fit | Whether a piece fits a printer: as modeled, turned, or on its side. | Print Check |
+| Printer fit | Sizes the pieces to a printer, turned on the bed or lying on a joint's face. | Round Mold |
 | Sectors | Cuts a mold round an axis into the fewest pieces that fit the printer and come off the part. | Round Mold |
 | Dowel holes | Holes that line pieces up, beside the bolts that hold them. | Round Mold |
 
 ### At a glance
 
-| Tool | Lugs and bolts | Base plate | Rod holes | Printer fit |
-|---|---|---|---|---|
-| Silicone Mold | **Works** | **Works**, with the ridge | **Works** | **Works** |
-| Casting Mold | **Works** | **Works** | **Works** | **Works** |
-| Silicone Box, split in two | **Works** | **Works**, little need | **Works** | **Works** |
-| Sand Core's box | **Works** | **Works**, under the closed end | No | **Works** |
-| Blow Mold | **Works**, has its own | **Works**, as a stand | No | **Works** |
-| Injection Mold | No | No | No | **Works** |
-| Shell Mold | No, has its own | No | Needs code | **Works** |
-| Support Shell, split | No, has its own | No, has a foot | No | **Works** |
-| Round Mold | No, has its own | No, has a plate | Needs code | Built in |
-| Modular Box | No, it snaps together | Needs code | Needs code | No, a bought kit |
-| Vacuum Form | No, one piece | No | No | **Works** |
-| Sand Frames | No, wood | Needs code | No | No, wood |
+| Tool | Lugs and bolts | Base plate | Rod holes |
+|---|---|---|---|
+| Silicone Mold | **Works** | **Works**, with the ridge | **Works** |
+| Casting Mold | **Works** | **Works** | **Works** |
+| Silicone Box, split in two | **Works** | **Works**, little need | **Works** |
+| Sand Core's box | **Works** | **Works**, under the closed end | No |
+| Blow Mold | **Works**, has its own | **Works**, as a stand | No |
+| Injection Mold | No | No | No |
+| Shell Mold | No, has its own | No | Needs code |
+| Support Shell, split | No, has its own | No, has a foot | No |
+| Round Mold | No, has its own | No, has a plate | Needs code |
+| Modular Box | No, it snaps together | Needs code | Needs code |
+| Vacuum Form | No, one piece | No | No |
+| Sand Frames | No, wood | Needs code | No |
 
 Pour & Vents and Color Amounts make no mold of their own. Cut pour holes and vents **before** running Bolts & Base:
 it keeps lugs and rods off them. It can't keep them off holes cut later.
@@ -271,7 +270,6 @@ Split in two, it has nothing to hold its halves together: until now you tape or 
 
 #### Injection Mold
 
-- **Printer fit**, for printed inserts.
 - **No lugs or base.** They can be made, but the press holds the mold shut, not bolts, and lugs stop the inserts from
   sitting in a holder or mold base.
 - **No rod holes.** Nothing here checks a pin against injection pressure.
@@ -286,11 +284,11 @@ Split in two, it has nothing to hold its halves together: until now you tape or 
 
 #### Support Shell
 
-- Split shells have bolt ears of their own, and a foot. Nothing to add but **printer fit**.
+- Split shells have bolt ears of their own, and a foot. Nothing to add.
 
 #### Round Mold
 
-- It has bolts, dowels, a plate and the printer check built in. Bolts & Base refuses its round outside.
+- It has bolts, dowels, a plate and sizing to the printer built in. Bolts & Base refuses its round outside.
 - **Needs code: a rod for a drain hole.** A planter's drain is formed by a thin pin on the plug today.
 - **Needs code: the ridge between two plate pieces**, which are only pressed together.
 
@@ -302,10 +300,10 @@ Split in two, it has nothing to hold its halves together: until now you tape or 
 
 #### Vacuum Form, Sand Frames and Sand Pattern
 
-- **Vacuum Form**: check a plug with Print Check. **Needs code: splitting** a plug that is too big.
+- **Vacuum Form**: **needs code: splitting** a plug that is too big for the printer.
 - **Sand Frames** are cut from boards, so printed lugs don't suit them. Metal can lift the cope: clamp or
   weight it, as that tool says. **Needs code: a bottom board** cut to the drag's size.
-- **Sand Pattern** has its own dowels and board. Check its pieces with Print Check.
+- **Sand Pattern** has its own dowels and board.
 
 ## For the code: what to reuse
 
@@ -352,13 +350,12 @@ All 639 cases that `main` had then (0.17.0) still pass and make the same molds. 
 **Take care with `Frame3::from_face_down`.** On -X, -Y and -Z it runs u the other way from `Direction`, which is left-handed
 there. Changing a tool from one to the other mirrors what it lays out.
 
-### From the three new tools
+### From the two new tools
 
 The functions in the first table make no host calls and have unit tests.
 
 | Code | Gives | To reuse it |
 |---|---|---|
-| `printbed::lay` | How a piece fits a printer | Ready |
 | `printbed::over_upright` | How far a piece that must print upright is over the printer, before it is made | Ready |
 | `round_mold::clearance`, `bolt_length` | A bolt's hole, and the length to buy | Move to `features.rs` with the other bolts |
 | `round_mold::Faces` | What of a part holds a mold piece that leaves in sectors | For parts round an axis only |
@@ -367,7 +364,6 @@ The functions in the first table make no host calls and have unit tests.
 | `bolts_base::Side::whole` | Whether a side has wall behind it all over a rectangle | Ready |
 | `bolts_base::places` | Even spacing that steps aside for obstacles | Ready |
 | `bolts_base::rods` | The holes of a part that can take a rod | Ready |
-| `host::placement_in` | Where a component stands, for a tool that only reads | Ready |
 
 These make host calls and are private to their file for now:
 
@@ -377,13 +373,12 @@ These make host calls and are private to their file for now:
 | `bolts_base::band` | A ridge or a groove round a rectangle, 3 calls | A round or free outline needs a version of its own |
 | `round_mold::split` | A body in an even number of sectors, one call for every piece but the first | Make it public; the planes must share an axis |
 
-The three new tools also copy some code that MoldCraft had. Fold these in when #98 settles which version stays:
+The two new tools also copy some code that MoldCraft had. Fold these in when #98 settles which version stays:
 
 | New code | Does the job of |
 |---|---|
 | `printbed::hull` | `outline::convex_hull`, `modular::hull` |
 | `round_mold::Seat` | `pourbox::Frame3` |
-| `bolts_base::flat_at`, and the sum in `printbed::rests` | Each other |
 | `round_mold::whole` | The loose-piece checks in `injection` and `vacuum` |
 | `bolts_base::join` and `cut` | `host::cut`, and a join beside it |
 

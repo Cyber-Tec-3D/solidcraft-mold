@@ -1,9 +1,0 @@
-{
-  "entry": "print-check",
-  "design": "print-pieces.sc",
-  "params": {},
-  "expect": {
-    "error": "invalid_input",
-    "message": "the design has 5 bodies: pick the pieces you will print"
-  }
-}

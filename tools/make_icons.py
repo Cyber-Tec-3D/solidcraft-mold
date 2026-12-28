@@ -280,23 +280,6 @@ def color_amounts():
         i.outline(grain)
     return i
 
-def print_check():
-    # A printer's bed with a mold half (blue) on it, turned to fit.
-    i = Icon("Print check", 2.7, 32, 27)
-    i.box(0, 0, -8, 14, 14, 1.6)                                # the bed
-    c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
-    def at(x, y, z):
-        return (7 + x * c - y * s, 7 + x * s + y * c, z)
-    ring = [(-4.5, -3), (4.5, -3), (4.5, 3), (-4.5, 3)]
-    z0, z1 = -6.4, -2.4
-    sides = [[at(*ring[k], z0), at(*ring[(k + 1) % 4], z0), at(*ring[(k + 1) % 4], z1), at(*ring[k], z1)] for k in range(4)]
-    top = [at(x, y, z1) for x, y in ring]
-    for side, shade in ((sides[2], A2), (sides[1], A3), (top, A1)):
-        i.poly(side, shade)
-        i.outline(side)
-    return i
-
-
 def round_mold():
     # Half of a jacket with its flanges, open to show the round part (blue) inside, on its plate.
     i = Icon("Round mold", 2.7, 32, 27)
@@ -389,7 +372,7 @@ def main():
     for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("modular-box", modular), ("mold-ports", mold_ports),
                          ("blow-mold", blow_mold), ("vacuum-form", vacuum_form), ("sand-frames", sand_frames), ("sand-core", sand_core), ("sand-pattern", sand_pattern), ("shell-mold", shell),
                          ("color-amounts", color_amounts), ("support-shell", support_shell), ("check-part", check_part),
-                         ("mold-base", mold_base), ("print-check", print_check), ("round-mold", round_mold), ("bolts-base", bolts_base)):
+                         ("mold-base", mold_base), ("round-mold", round_mold), ("bolts-base", bolts_base)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 

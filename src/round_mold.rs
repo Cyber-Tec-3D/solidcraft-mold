@@ -15,7 +15,7 @@ use crate::host::{self, run, step};
 use crate::invalid;
 use crate::mesh::{Mesh, cross, dot, sub};
 use crate::plan::round;
-use crate::printbed::{self, Room};
+use crate::printbed::{self, Printer, Room};
 use serde_json::{Value, json};
 use std::f64::consts::TAU;
 
@@ -611,8 +611,7 @@ pub struct Options {
     pub dowel: f64,
     pub sectors: Option<usize>,
     pub first: f64,
-    pub printer: [f64; 3],
-    pub edge: f64,
+    pub printer: Printer,
     pub hide_part: bool,
 }
 
@@ -652,7 +651,7 @@ impl Options {
             n if n >= 2.0 && n <= MOST_SECTORS as f64 && n % 2.0 == 0.0 => Some(n as usize),
             _ => return Err(invalid("sectors", format!("give an even number from 2 to {MOST_SECTORS}, or 0 for the fewest that fit"))),
         };
-        let print = printbed::Options::read(p)?;
+        let printer = Printer::read(p)?;
         let o = Options {
             body: host::picked_bodies(p, "body")?,
             open,
@@ -664,8 +663,7 @@ impl Options {
             dowel: num(p, "dowel_diameter", 6.0).max(0.0),
             sectors,
             first: num(p, "first_split", 0.0),
-            printer: print.printer,
-            edge: print.edge,
+            printer,
             hide_part: flag(p, "hide_part", true),
         };
         if o.wall < 3.0 {
@@ -808,7 +806,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             ),
         ));
     }
-    let room = Room { x: o.printer[0] - 2.0 * o.edge, y: o.printer[1] - 2.0 * o.edge, z: o.printer[2] };
+    let room = o.printer.room();
     let (cuts, lying) = choose(&sizes, &faces, &bands, o.first, room, o.sectors).map_err(|why| match why {
         Refusal::Held(h) => PluginError::Unsupported(format!(
             "the jacket would not pull off sideways: {} mm² of the part's outside holds it{}. Turn First split, take out that undercut, or try Silicone Mold",
@@ -989,7 +987,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "parting": bands.iter().map(|b| json!({"up_to_mm": round(b.top), "radius_mm": round(b.r)})).collect::<Vec<_>>(),
         "bolts": hardware,
         "dowels": {"diameter_mm": round(o.dowel), "count": drilled.joint_dowels.len() + drilled.ring_dowels.len()},
-        "printer_mm": o.printer.map(round),
+        "printer_mm": o.printer.size.map(round),
         "notes": notes,
         "host_calls": host::calls(),
     }))
