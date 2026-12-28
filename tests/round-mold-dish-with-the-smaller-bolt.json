@@ -1,0 +1,22 @@
+{
+  "entry": "round-mold",
+  "design": "round-dish-20-high.sc",
+  "params": {
+    "bolt": "M4"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "bolts": {
+          "size": "M4",
+          "joints": {
+            "count": 2
+          }
+        }
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

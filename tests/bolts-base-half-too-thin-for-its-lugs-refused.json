@@ -1,0 +1,9 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-low-half.sc",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "make the rim 3 mm high or lower"
+  }
+}

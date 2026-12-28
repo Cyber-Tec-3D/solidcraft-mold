@@ -1,0 +1,21 @@
+{
+  "entry": "round-mold",
+  "design": "round-bowl-along-x.sc",
+  "params": {
+    "printer_width": 600,
+    "printer_depth": 600,
+    "printer_height": 400,
+    "pour_side": "+X"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made a round mold for `Bowl`: 2 jacket sectors and 1 plate, for 0.531 L.",
+        "pour_side": "+X"
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

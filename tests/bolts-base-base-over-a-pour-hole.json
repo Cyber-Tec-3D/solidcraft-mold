@@ -1,0 +1,16 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-hole-in-the-side.sc",
+  "params": {
+    "bases": "both"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "notes": [
+          "the +Z base covers an opening in the mold, such as a pour hole or a vent: leave that base off while you pour through it"
+        ]
+      }
+    }
+  }
+}

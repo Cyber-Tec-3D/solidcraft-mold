@@ -1,0 +1,31 @@
+{
+  "entry": "silicone-mold",
+  "design": "raw-sweep-corner.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "RawSweepCorner",
+        "index": 229
+      }
+    ],
+    "support_offset": 2.5,
+    "peg_lock": "both",
+    "peg_density": "dense",
+    "shell_wall": 8.5,
+    "exposed_face": "-Z",
+    "floor": true,
+    "floor_face": "-Z",
+    "floor_thickness": 6.5,
+    "top": "open",
+    "lid": true,
+    "pour_from": "+Z",
+    "shell_method": "offset",
+    "support_style": "plate",
+    "support_footprint": "plate"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "Exact offset can't wrap"
+  }
+}

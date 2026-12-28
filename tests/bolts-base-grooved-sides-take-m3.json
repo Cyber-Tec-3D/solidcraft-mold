@@ -1,0 +1,23 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-grooved-sides.sc",
+  "params": {
+    "bases": "none",
+    "bolt": "M3"
+  },
+  "expect": {
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "Mold bottom",
+          "volume_mm3": 190839.829
+        },
+        {
+          "name": "Mold top",
+          "volume_mm3": 190839.829
+        }
+      ]
+    }
+  }
+}

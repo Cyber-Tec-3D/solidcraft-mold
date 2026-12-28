@@ -339,6 +339,16 @@ pub fn solid_box_of(part: &str, body: &Value) -> Result<([f64; 3], [f64; 3], f64
     }
 }
 
+/// Refuses a mesh: SolidCraft's booleans need solids, and stop the run with an error of their own.
+pub fn refuse_mesh(name: &str, body: &Value) -> Result<(), PluginError> {
+    if body["measured_by"] != "mesh" {
+        return Ok(());
+    }
+    Err(PluginError::Unsupported(format!(
+        "`{name}` is a mesh, and this tool needs a solid: run Convert Mesh (mesh.convert) on it first (copy it first to keep the mesh)"
+    )))
+}
+
 /// The placements from the design down to a component, by id, from a compact `component.list`. Of a
 /// component placed several times it is the first: the one whose bodies have their plain names, and
 /// the only one `model.mesh` reads.
@@ -380,6 +390,17 @@ pub fn mesh_sag(size: f64) -> f64 {
     COARSEST * coarser(size)
 }
 
+/// The tolerance [`part_mesh`] asks for, mm: how far a curved face of a part with this many faces and
+/// of this size can stand off its triangles.
+pub fn mesh_tolerance(faces: u64, size: f64) -> f64 {
+    (match faces {
+        0..=60 => 0.05,
+        61..=250 => 0.12,
+        251..=800 => 0.3,
+        _ => COARSEST,
+    }) * coarser(size)
+}
+
 /// The part's triangles in world coordinates. The mesh comes in the body's component's own
 /// coordinates, so for a part in a component SolidCraft is asked how that is turned and moved: its
 /// box can't tell (half a turn keeps the size), nor can a copy (it is made in the active component,
@@ -400,12 +421,7 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
         )));
     }
     let size = (0..3).map(|i| max[i] - min[i]).fold(0.0f64, f64::max);
-    let tolerance = (match faces {
-        0..=60 => 0.05,
-        61..=250 => 0.12,
-        251..=800 => 0.3,
-        _ => COARSEST,
-    }) * coarser(size);
+    let tolerance = mesh_tolerance(faces, size);
     let tolerance = if LOOK.with(Cell::get) && !detail.mesh { fine_enough(part, &measured["bodies"][0], tolerance)? } else { tolerance };
     SAG.with(|c| c.set(c.get().max(tolerance)));
     let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;

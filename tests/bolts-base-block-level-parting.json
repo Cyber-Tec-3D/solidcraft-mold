@@ -1,0 +1,28 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-block-level.sc",
+  "params": {
+    "bolt": "M3"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: 4 bolts across the parting, 1 base plate.",
+        "parting": {
+          "axis": "Z",
+          "at_mm": 5
+        },
+        "bases": [
+          {
+            "name": "Mold base plate -Z",
+            "side": "-Z",
+            "sealing_ridge": false
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

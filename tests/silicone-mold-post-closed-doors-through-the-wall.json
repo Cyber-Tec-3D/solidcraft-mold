@@ -1,0 +1,29 @@
+{
+  "entry": "silicone-mold",
+  "design": "post-two-rod-holes.sc",
+  "params": {
+    "pull": "Y",
+    "parting": "middle"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "doors": [
+          {
+            "body": "Door 1",
+            "kind": "door",
+            "in": "top half"
+          },
+          {
+            "body": "Door 2",
+            "kind": "door",
+            "in": "bottom half"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 6
+    }
+  }
+}

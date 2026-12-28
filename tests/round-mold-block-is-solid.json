@@ -1,0 +1,19 @@
+{
+  "entry": "round-mold",
+  "design": "big-block.sc",
+  "params": {
+    "printer_width": 600,
+    "printer_depth": 600,
+    "printer_height": 400
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made a round mold for `Big block`: 2 jacket sectors and 1 plate, for 0.72 L."
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "entry": "round-mold",
+  "design": "round-flaring-bowl.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made a round mold for `Bowl`: 2 jacket sectors and 2 plate pieces, for 0.245 L.",
+        "parting": [
+          {
+            "up_to_mm": 16.612
+          },
+          {
+            "up_to_mm": 30.992
+          },
+          {
+            "up_to_mm": 43.389
+          },
+          {
+            "up_to_mm": 54.298
+          },
+          {
+            "up_to_mm": 59.9
+          }
+        ]
+      }
+    }
+  }
+}

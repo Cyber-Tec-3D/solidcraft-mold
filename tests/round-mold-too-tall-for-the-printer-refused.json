@@ -1,0 +1,11 @@
+{
+  "entry": "round-mold",
+  "design": "round-bowl.sc",
+  "params": {
+    "printer_height": 30
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "for the printer even with 16 sectors"
+  }
+}

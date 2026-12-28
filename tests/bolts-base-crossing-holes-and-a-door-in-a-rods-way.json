@@ -1,0 +1,32 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-cross-holes.sc",
+  "params": {
+    "part": [
+      "Part"
+    ],
+    "bases": "none",
+    "bolt": "none"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: holes for 1 rod.",
+        "rods": [
+          {
+            "diameter_mm": 8,
+            "along": "X"
+          }
+        ],
+        "notes": [
+          "`Door 1` is gone: a rod takes its whole place, so you don't need that piece",
+          "coat the rods with release agent before you pour, and pull them out before you open the mold",
+          "2 of the part's holes got no rod: only plain round holes of 2 mm or more, not threaded, straight through along X, Y or Z, clear of each other's rods, at most 8"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

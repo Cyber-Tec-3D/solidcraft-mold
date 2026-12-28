@@ -1,0 +1,17 @@
+{
+  "entry": "round-mold",
+  "design": "round-dish-14-high.sc",
+  "params": {
+    "bolt": "none"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "bolts": null
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "entry": "silicone-mold",
+  "design": "post-cross-hole-11.sc",
+  "params": {
+    "pull": "Z",
+    "parting": "middle",
+    "exposed_face": "+X"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "doors": [
+          {
+            "body": "Door 1",
+            "kind": "door"
+          }
+        ]
+      }
+    }
+  }
+}

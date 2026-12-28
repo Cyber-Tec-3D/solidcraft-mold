@@ -12,7 +12,7 @@
       "result": {
         "summary": "Made Mold top and Mold bottom round Block, with a 4 mm silicone layer (13.835 ml, about 17 g to mix).",
         "shell_method": "prism",
-        "host_calls": 37,
+        "host_calls": 35,
         "silicone": {
           "body": "Silicone",
           "layer_mm": 4.0,

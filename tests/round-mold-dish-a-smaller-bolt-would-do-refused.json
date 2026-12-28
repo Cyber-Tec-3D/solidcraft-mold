@@ -1,0 +1,9 @@
+{
+  "entry": "round-mold",
+  "design": "round-dish-20-high.sc",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "choose M4, none"
+  }
+}

@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "solid.cylinder", "params": {"radius": 10, "height": 70, "base": [0, 0, 0], "axis": "Z", "body_name": "Pin"}}
+]}

@@ -1,0 +1,5 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": 50, "width": 50, "height": 50, "corner": [0, 0, 0], "body_name": "Block"}},
+  {"command": "solid.cylinder", "params": {"radius": 4.5, "height": 32, "base": [20, 25, 25], "axis": "X", "operation": "cut", "targets": ["Block"]}},
+  {"command": "solid.cylinder", "params": {"radius": 8, "height": 8, "base": [-1, 25, 25], "axis": "X", "operation": "cut", "targets": ["Block"]}}
+]}

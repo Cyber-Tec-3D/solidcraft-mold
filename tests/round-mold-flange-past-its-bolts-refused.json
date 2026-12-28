@@ -1,0 +1,11 @@
+{
+  "entry": "round-mold",
+  "design": "round-bowl.sc",
+  "params": {
+    "flange_thickness": 60
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "make them 35 mm or thinner, or wider"
+  }
+}

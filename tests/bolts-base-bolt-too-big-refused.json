@@ -1,0 +1,12 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-cone.sc",
+  "params": {
+    "bolt": "M6",
+    "bases": "both"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "there is no room for a lug on the mold's -Y side"
+  }
+}

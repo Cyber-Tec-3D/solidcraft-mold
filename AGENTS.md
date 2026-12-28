@@ -37,6 +37,16 @@ No host calls, unit tested natively:
 - `src/base.rs`: the mold base's plates and pins.
 - `src/press.rs`: the presses in the list (each number with its source, unknown left out), typed
   sizes, and the check of a mold against a press.
+- `src/printbed.rs` (`Printer`, `over_upright`): the 3D printer's fields and room, and how far a piece is over
+  it, turned on the bed the best way (used by the round mold).
+- `src/bolts_base.rs` (`seam`, `Side`, `places`, `ridge`, `rods`): bolts, base plates and rod holes for a
+  finished mold in two halves: where the halves part, where a side is whole enough for a lug, and which
+  holes take a rod (`make` adds them; `docs/bolts-base-plan.md` says why it is its own tool).
+  `tools/bolts_base_check.py` takes kept results apart and checks that the bolt holes line up.
+- `src/round_mold.rs` (`profile`, `bands`, `Faces`, `choose`, `holes`): the round mold's parting inside the
+  part's wall, what holds a piece on, the fewest pieces that fit the printer, and the bolt places (`make`
+  builds it; `docs/round-mold-plan.md` says why that way). `calls` counts a run's host calls: keep it in
+  step. `tools/round_mold_check.py` takes kept molds apart and measures what the pieces run into.
 - `src/two_blocks.rs` (`plan`): two plain blocks for a hand press, laid out with the feed in the
   parting, and their sizes to saw and drill (`cut` cuts them, `refuse_undercuts` checks the part).
 - `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and
@@ -67,13 +77,15 @@ No host calls, unit tested natively:
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals; whether a
   backing insert has mold behind it, which keys are placed, what the notes about separate pieces of
-  silicone say, and the run's host calls). `tools/pr3a_check.py` probes the designs that a set of its
+  silicone say, where the mother mold is looked for in an undercut and on its way out (`way_out_points`,
+  `deepest_points`; `mold_in_the_way` asks the host, counted in `door_calls`), and the run's host calls). `tools/pr3a_check.py` probes the designs that a set of its
   cases saves (holes open into silicone, insert thickness, keys, interference), which the cases' own
   numbers can't show: run it with `--pkg dist/solidcraft-mold` when you change these, and keep its case
   list in step with the fixtures.
 - `src/offset_guard.rs`: which parts SolidCraft's round offset refuses, told from their faces and
   mesh before it is asked, and the least silicone a right offset leaves (the silicone mold's
-  Automatic layer).
+  Automatic layer). One it doesn't foresee is caught by `offset_cut` (`host::attempt`): Automatic then
+  begins again with outlines. A door SolidCraft can't cut is tried twice and then left out (`try_piece`).
 - `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
 - `src/mold_table.rs`: the mold maker's pasted tables for the mold base: cells, column names, a row by its
   name, how many clamping screws its columns mean, the thicknesses in stock.
@@ -93,6 +105,9 @@ No host calls, unit tested natively:
   shell itself needs neither in `runtime.commands` (the sand core and the flask use
   `inspect.interference`). `tools/layer_check.py` measures the silicone mold's layer
   the same way: run it when you change how the layer is made.
+
+Before adding a feature or a helper to any tool, see `docs/reusable-features.md`: what every tool has that
+the others could use, the shared code to start from, and which version to use where there are two.
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
@@ -140,7 +155,7 @@ the curved split takes 3 per ray (up to 36, shared by a family's parts), and `in
 budgets the rays from what else the run needs (keep its estimate honest when you add steps: the
 sweep of combinations in the tests runs close to 256). The silicone mold counts what it will call
 in `silicone_mold.rs` (`estimate_run_calls`, `outline_tail_reserve` and the counts they add up): the
-calls certain to be made, and the most there can be (but for two rare things that `estimate_run_calls`
+calls certain to be made, and the most there can be (but for three rare things that `estimate_run_calls`
 names and leaves to the limit below). When you add a call to `make`, add it there: to
 both counts, or only to the most if the run may skip it. A run is refused up front only when the certain
 calls pass 256; the stepped outlines pick their slabs to leave room for the most the rest can take; and

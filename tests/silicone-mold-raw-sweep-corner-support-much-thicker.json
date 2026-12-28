@@ -1,0 +1,33 @@
+{
+  "entry": "silicone-mold",
+  "design": "raw-sweep-corner.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "RawSweepCorner",
+        "index": 229
+      }
+    ],
+    "support_offset": 4,
+    "peg_lock": "both",
+    "peg_density": "dense",
+    "shell_wall": 8.5,
+    "exposed_face": "-Z",
+    "floor": true,
+    "floor_face": "-Z",
+    "floor_thickness": 6.5,
+    "top": "open",
+    "lid": true,
+    "pour_from": "+Z",
+    "support_style": "plate",
+    "support_footprint": "plate"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round RawSweepCorner, with a 5 mm silicone layer (35.63 ml, about 44 g to mix), the part's -Z face exposed, with a 6.5 mm floor."
+      }
+    }
+  }
+}

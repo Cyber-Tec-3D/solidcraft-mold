@@ -1,0 +1,20 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-casting-closed-half.sc",
+  "params": {
+    "bases": "none"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: 6 bolts across the parting.",
+        "parting": {
+          "axis": "X"
+        }
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

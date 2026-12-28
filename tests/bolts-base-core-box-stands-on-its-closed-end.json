@@ -1,0 +1,29 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-core-box.sc",
+  "params": {
+    "bodies": [
+      "Core box top",
+      "Core box bottom"
+    ],
+    "bolt": "none",
+    "base_thickness": 4,
+    "base_side": "-X"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "bases": [
+          {
+            "name": "Mold base plate -X",
+            "side": "-X",
+            "sealing_ridge": false
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 6
+    }
+  }
+}

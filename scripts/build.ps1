@@ -34,6 +34,8 @@ Write-Output "plugin.json in the package: $size bytes (SolidCraft takes 131072 a
 Copy-Item -Recurse tests $package
 # Files plugin.json refers to, such as icons, go in assets\ and ship in the zip.
 if (Test-Path assets) { Copy-Item -Recurse assets $package }
+# The licenses of the code we use have to go with every copy.
+Copy-Item THIRD_PARTY_NOTICES.md $package
 # Not Compress-Archive: Windows PowerShell 5.1 writes backslashes into the entry names, and
 # SolidCraft refuses a .zip with a backslash in a path.
 Add-Type -AssemblyName System.IO.Compression

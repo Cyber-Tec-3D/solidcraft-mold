@@ -1,0 +1,26 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-post.sc",
+  "params": {
+    "bodies": [
+      "Mold top",
+      "Mold bottom",
+      "Mold top",
+      "Silicone"
+    ],
+    "silicone": [
+      "Silicone"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "bases": [
+          {
+            "sealing_ridge": true
+          }
+        ]
+      }
+    }
+  }
+}

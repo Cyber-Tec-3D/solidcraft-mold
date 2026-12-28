@@ -1,0 +1,4 @@
+{"commands": [
+  {"command": "solid.cylinder", "params": {"radius": 50, "height": 20, "base": [0, 0, 0], "axis": "Z", "body_name": "Dish"}},
+  {"command": "solid.cylinder", "params": {"radius": 40, "height": 20, "base": [0, 0, 6], "axis": "Z", "operation": "cut", "targets": ["Dish"]}}
+]}

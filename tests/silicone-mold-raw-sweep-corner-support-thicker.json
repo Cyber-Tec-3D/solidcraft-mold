@@ -1,0 +1,38 @@
+{
+  "entry": "silicone-mold",
+  "design": "raw-sweep-corner.sc",
+  "params": {
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "RawSweepCorner",
+        "index": 229
+      }
+    ],
+    "support_offset": 2.5,
+    "peg_lock": "both",
+    "peg_density": "dense",
+    "shell_wall": 8.5,
+    "exposed_face": "-Z",
+    "floor": true,
+    "floor_face": "-Z",
+    "floor_thickness": 6.5,
+    "top": "open",
+    "lid": true,
+    "pour_from": "+Z",
+    "support_style": "plate",
+    "support_footprint": "plate"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round RawSweepCorner, with a 5 mm silicone layer (34.012 ml, about 42 g to mix), the part's -Z face exposed, with a 6.5 mm floor.",
+        "notes": [
+          "Support insert 1 has no retention pegs, as its face has no clear spot wide enough for one: glue it to the silicone, or set Peg length to Short or use thinner silicone over that face, which both make the pegs smaller",
+          "the rigid mold may catch on undercuts near [439.943, 128.056, 4.359], [446.506, 138.368, 20.878], [446.506, 130.868, 13.61], and nothing can free them: the part is in the way sideways and along the opening. Try another Opens along or Parting, or cut the mold away there by hand",
+          "the part has undercuts (top half near [432.443,136.493,0.0]): the flexible silicone can pull past them, but the rigid mother mold can lock there: try another Opens along or parting, turn on Doors, or split the part"
+        ]
+      }
+    }
+  }
+}

@@ -2017,7 +2017,7 @@
             "shell_method": {
               "type": "string",
               "title": "Silicone layer built by",
-              "description": "Offset: SolidCraft's smooth offset of the part, which refuses hollow curves tighter than the layer, and a mesh that has more than 100 faces as a solid. Outline: a stack of thin steps grown from the part's mesh, for any part; grid cells about r/8 (at least 0.3 mm, capped at r/3 for large parts), padded for the trace simplification and a margin toward the requested thickness (stepped outlines without smoothing pay only simplification padding, and when that trace would need too many host calls, as when close-set teeth stay separate instead of merging, they fall back to the wider loft-padded trace and say so in a note; lofted layers add the chord reserve and can be a couple of cells thicker, and steps kept when a smooth request is refused keep the loft-padded slabs); on the measured test parts the layer is nowhere under the thickness asked, lofted or not. Smooth / loft: the stacked outlines lofted smooth in short runs, usually a few percent fewer host calls than steps; samples convex loops round the part's middle, and concave loops (over 3% under the convex hull) round one middle inside them all, else each loop's centroid, or at equal arc length round its perimeter; checks every vertex and chord, lightly smooths each ring while the checks pass, and lofts each loop by itself where the outline splits or joins; refuses before editing when an outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs (Stacked outlines gives steps). Prism: one extruded shadow of the part, grown by the layer, with about a quarter of the host calls of steps (37 against 133 on the block case); traces on a grid up to about twice as fine as the slabs (half the slab cell, at least 0.25 mm, same grid-cell limit) so its contour stays close to the requested thickness, keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow; takes no picked support or insert faces; a note says when Stacked outlines would take much less silicone. Automatic picks the offset when it will take the part (up to 100 faces; no mesh, tight holes, narrow closed hollows, or round posts just twice the layer apart), else the outline.",
+              "description": "Offset: SolidCraft's smooth offset of the part, which refuses hollow curves tighter than the layer, and a mesh that has more than 100 faces as a solid. Outline: a stack of thin steps grown from the part's mesh, for any part; grid cells about r/8 (at least 0.3 mm, capped at r/3 for large parts), padded for the trace simplification and a margin toward the requested thickness (stepped outlines without smoothing pay only simplification padding, and when that trace would need too many host calls, as when close-set teeth stay separate instead of merging, they fall back to the wider loft-padded trace and say so in a note; lofted layers add the chord reserve and can be a couple of cells thicker, and steps kept when a smooth request is refused keep the loft-padded slabs); on the measured test parts the layer is nowhere under the thickness asked, lofted or not. Smooth / loft: the stacked outlines lofted smooth in short runs, usually a few percent fewer host calls than steps; samples convex loops round the part's middle, and concave loops (over 3% under the convex hull) round one middle inside them all, else each loop's centroid, or at equal arc length round its perimeter; checks every vertex and chord, lightly smooths each ring while the checks pass, and lofts each loop by itself where the outline splits or joins; refuses before editing when an outline is too slender or notched to sample without cutting into the layer, or the outline changes too sharply between slabs (Stacked outlines gives steps). Prism: one extruded shadow of the part, grown by the layer, with about a quarter of the host calls of steps (35 against 131 on the block case); traces on a grid up to about twice as fine as the slabs (half the slab cell, at least 0.25 mm, same grid-cell limit) so its contour stays close to the requested thickness, keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow; takes no picked support or insert faces; a note says when Stacked outlines would take much less silicone. Automatic picks the offset when it will take the part (up to 100 faces; no mesh, tight holes, narrow closed hollows, or round posts just twice the layer apart), else the outline.",
               "default": "auto",
               "oneOf": [
                 {
@@ -5288,6 +5288,393 @@
             "label": "Mold Base"
           }
         ]
+      },
+      {
+        "name": "round-mold",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/round-mold.svg",
+          "type": "object",
+          "description": "A printed, bolted mold for a round part poured through one open face (concrete, plaster): a jacket in sectors that pull off sideways, and a plate with the plug, each piece sized to the printer. Not for molten metal; a big pour of resin can get hot enough to soften the print.",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Make Mold",
+          "properties": {
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "A part that is round about one axis: a bowl, a planter, a ring. Left empty, the design's only body.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Part"
+            },
+            "pour_side": {
+              "type": "string",
+              "title": "Pour side",
+              "description": "The part's flat face you pour into and smooth off: for a bowl, its foot. The plug goes in from the other side.",
+              "default": "-Z",
+              "oneOf": [
+                {
+                  "const": "-Z",
+                  "title": "Bottom (-Z)"
+                },
+                {
+                  "const": "+Z",
+                  "title": "Top (+Z)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                }
+              ],
+              "x-solidcraft-section": "Part"
+            },
+            "wall": {
+              "type": "number",
+              "title": "Wall",
+              "description": "Round the part at its widest. Heavy pours need more.",
+              "default": 12,
+              "minimum": 3,
+              "maximum": 200,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "plate": {
+              "type": "number",
+              "title": "Plate thickness",
+              "description": "Behind the part's far side; it carries the plug.",
+              "default": 12,
+              "minimum": 3,
+              "maximum": 200,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "flange_width": {
+              "type": "number",
+              "title": "Flange width",
+              "description": "For the bolts, outside the wall.",
+              "default": 25,
+              "minimum": 8,
+              "maximum": 100,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "flange_thickness": {
+              "type": "number",
+              "title": "Flange thickness",
+              "description": "Each side of a joint.",
+              "default": 8,
+              "minimum": 3,
+              "maximum": 60,
+              "unit": "mm",
+              "x-solidcraft-section": "Mold"
+            },
+            "sectors": {
+              "type": "integer",
+              "title": "Jacket sectors",
+              "description": "An even number up to 16; 0 for the fewest that come off the part and fit the printer.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 16,
+              "x-solidcraft-section": "Mold"
+            },
+            "first_split": {
+              "type": "number",
+              "title": "First split at",
+              "description": "Turns the splits round the axis, to keep them off a detail.",
+              "default": 0,
+              "minimum": -360,
+              "maximum": 360,
+              "unit": "deg",
+              "x-solidcraft-section": "Mold"
+            },
+            "bolt": {
+              "type": "string",
+              "title": "Bolts",
+              "default": "M6",
+              "oneOf": [
+                {
+                  "const": "M4",
+                  "title": "M4"
+                },
+                {
+                  "const": "M5",
+                  "title": "M5"
+                },
+                {
+                  "const": "M6",
+                  "title": "M6"
+                },
+                {
+                  "const": "M8",
+                  "title": "M8"
+                },
+                {
+                  "const": "none",
+                  "title": "None (clamps)"
+                }
+              ],
+              "x-solidcraft-section": "Bolts"
+            },
+            "dowel_diameter": {
+              "type": "number",
+              "title": "Dowel pins",
+              "description": "They line the pieces up; the holes are 0.2 mm bigger. 0 for none.",
+              "default": 6,
+              "minimum": 0,
+              "maximum": 16,
+              "unit": "mm",
+              "x-solidcraft-section": "Bolts"
+            },
+            "printer_width": {
+              "type": "number",
+              "title": "Printer width (X)",
+              "description": "The printer's build volume: every piece is made to fit it.",
+              "default": 220,
+              "minimum": 10,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-section": "Printer"
+            },
+            "printer_depth": {
+              "type": "number",
+              "title": "Printer depth (Y)",
+              "default": 220,
+              "minimum": 10,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-section": "Printer"
+            },
+            "printer_height": {
+              "type": "number",
+              "title": "Printer height (Z)",
+              "default": 250,
+              "minimum": 10,
+              "maximum": 2000,
+              "unit": "mm",
+              "x-solidcraft-section": "Printer"
+            },
+            "edge": {
+              "type": "number",
+              "title": "Keep clear at the edges",
+              "description": "Left free inside each edge of the bed, for a skirt or brim.",
+              "default": 2,
+              "minimum": 0,
+              "maximum": 50,
+              "unit": "mm",
+              "x-solidcraft-section": "Printer"
+            },
+            "hide_part": {
+              "type": "boolean",
+              "title": "Hide the part",
+              "description": "It stays in the design, hidden.",
+              "default": true,
+              "x-solidcraft-section": "Result"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Round Mold"
+          }
+        ]
+      },
+      {
+        "name": "bolts-base",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/bolts-base.svg",
+          "type": "object",
+          "description": "For a finished mold in two halves (Silicone Mold, Casting Mold): lugs to bolt the halves together, a base plate the mold sits in and bolts to, and holes for rods. It changes the halves themselves; one undo takes it all back.",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Add",
+          "properties": {
+            "bodies": {
+              "type": "array",
+              "title": "Mold pieces",
+              "description": "The two halves, closed, with their doors and inserts. Left empty: Mold top and Mold bottom, and the doors and inserts beside them.",
+              "maxItems": 16,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Mold"
+            },
+            "silicone": {
+              "type": "array",
+              "title": "Silicone",
+              "description": "For the sealing ridge and the rod holes. Left empty with no mold pieces picked: the body named Silicone.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Mold"
+            },
+            "part": {
+              "type": "array",
+              "title": "Part, for rods",
+              "description": "Makes holes for a rod in line with each plain round hole straight through the part. Left empty: no rods.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Mold"
+            },
+            "bolt": {
+              "type": "string",
+              "title": "Bolts",
+              "default": "M4",
+              "oneOf": [
+                {
+                  "const": "M3",
+                  "title": "M3"
+                },
+                {
+                  "const": "M4",
+                  "title": "M4"
+                },
+                {
+                  "const": "M5",
+                  "title": "M5"
+                },
+                {
+                  "const": "M6",
+                  "title": "M6"
+                },
+                {
+                  "const": "none",
+                  "title": "None (clamps)"
+                }
+              ],
+              "x-solidcraft-section": "Bolts"
+            },
+            "bolts_per_side": {
+              "type": "integer",
+              "title": "Bolts along each side",
+              "description": "Of the parting; 0 to go by its length.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 8,
+              "x-solidcraft-section": "Bolts"
+            },
+            "bases": {
+              "type": "string",
+              "title": "Base plates",
+              "description": "Both ends: one to pour the silicone on, and one to cast on with the mold turned over.",
+              "default": "one",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "None"
+                },
+                {
+                  "const": "one",
+                  "title": "One"
+                },
+                {
+                  "const": "both",
+                  "title": "Both ends"
+                }
+              ],
+              "x-solidcraft-section": "Base"
+            },
+            "base_side": {
+              "type": "string",
+              "title": "Base under",
+              "description": "The side of the mold that is open, or that it stands on.",
+              "default": "-Z",
+              "oneOf": [
+                {
+                  "const": "-Z",
+                  "title": "Bottom (-Z)"
+                },
+                {
+                  "const": "+Z",
+                  "title": "Top (+Z)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                }
+              ],
+              "x-solidcraft-section": "Base"
+            },
+            "base_thickness": {
+              "type": "number",
+              "title": "Base thickness",
+              "description": "The bolt heads sink into it.",
+              "default": 12,
+              "minimum": 2,
+              "maximum": 60,
+              "unit": "mm",
+              "x-solidcraft-section": "Base"
+            },
+            "rim_height": {
+              "type": "number",
+              "title": "Rim height",
+              "description": "Round the mold's foot.",
+              "default": 6,
+              "minimum": 2,
+              "maximum": 30,
+              "unit": "mm",
+              "x-solidcraft-section": "Base"
+            },
+            "seal": {
+              "type": "boolean",
+              "title": "Sealing ridge",
+              "description": "Where the silicone comes out at the base: a ridge on the base, and a groove for it cut in the mold.",
+              "default": true,
+              "x-solidcraft-section": "Base"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Bolts & Base"
+          }
+        ]
       }
     ],
     "ribbon_groups": [
@@ -5301,10 +5688,12 @@
           "vacuum-form",
           "-",
           "casting-mold",
+          "round-mold",
           "silicone-mold",
           "silicone-box",
           "modular-box",
           "mold-ports",
+          "bolts-base",
           "support-shell",
           "shell-mold",
           "color-amounts"

@@ -1,0 +1,19 @@
+{
+  "entry": "silicone-mold",
+  "design": "chess-pawn.sc",
+  "params": {
+    "silicone_wall": 4
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "notes": [
+          "the rigid mold may catch on an undercut near [0.0, 0.0, 21.996], and nothing can free it: the part is in the way sideways and along the opening. Try another Opens along or Parting, or cut the mold away there by hand",
+          "a door that closes round an undercut may catch on the flexible silicone as it slides out: ease it free or flex the silicone",
+          "a key left out where a door is",
+          "the part has undercuts (top half near [-12.656,-2.344,3.281]): the flexible silicone can pull past them, but the rigid mother mold can lock there: try another Opens along or parting, turn on Doors, or split the part"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-fork.sc",
+  "params": {
+    "bodies": [
+      "Mold bottom",
+      "Mold top"
+    ],
+    "part": [
+      "Part"
+    ],
+    "bases": "none",
+    "bolt": "none"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: holes for 1 rod.",
+        "rods": [
+          {
+            "diameter_mm": 8,
+            "along": "X"
+          }
+        ],
+        "notes": [
+          "coat the rods with release agent before you pour, and pull them out before you open the mold"
+        ]
+      }
+    }
+  }
+}

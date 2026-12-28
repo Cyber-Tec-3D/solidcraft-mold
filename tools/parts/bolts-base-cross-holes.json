@@ -1,0 +1,9 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": 60, "width": 100, "height": 80, "corner": [-60, -50, 0], "body_name": "Mold bottom"}},
+  {"command": "solid.box", "params": {"length": 60, "width": 100, "height": 80, "corner": [0, -50, 0], "body_name": "Mold top"}},
+  {"command": "solid.box", "params": {"length": 60, "width": 60, "height": 40, "corner": [-30, -30, 20], "body_name": "Part"}},
+  {"command": "solid.cylinder", "params": {"radius": 4, "height": 100, "base": [-50, 0, 45], "axis": "X", "operation": "cut", "targets": ["Part"]}},
+  {"command": "solid.cylinder", "params": {"radius": 4, "height": 100, "base": [0, -50, 41], "axis": "Y", "operation": "cut", "targets": ["Part"]}},
+  {"command": "solid.cylinder", "params": {"radius": 4, "height": 100, "base": [-50, 18, 30], "axis": "X", "operation": "cut", "targets": ["Part"]}},
+  {"command": "solid.cylinder", "params": {"radius": 2, "height": 50, "base": [5, 18, 30], "axis": "X", "body_name": "Door 1"}}
+]}

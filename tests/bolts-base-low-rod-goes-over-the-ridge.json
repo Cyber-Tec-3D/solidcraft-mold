@@ -1,0 +1,56 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-low-rod.sc",
+  "params": {
+    "part": [
+      "Lower"
+    ],
+    "silicone": [
+      "Rubber"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "rods": [
+          {
+            "diameter_mm": 6,
+            "along": "X"
+          }
+        ],
+        "bases": [
+          {
+            "sealing_ridge": true
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 7,
+      "bodies": [
+        {
+          "name": "Mold bottom"
+        },
+        {
+          "name": "Mold top"
+        },
+        {
+          "name": "Part"
+        },
+        {
+          "name": "Crossed"
+        },
+        {
+          "name": "Lower"
+        },
+        {
+          "name": "Rubber"
+        },
+        {
+          "name": "Mold base plate -Z",
+          "volume_mm3": 181175.1635254928
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "entry": "round-mold",
+  "design": "round-planter.sc",
+  "params": {
+    "first_split": 30
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made a round mold for `Planter`: 4 jacket sectors and 4 plate pieces, for 0.812 L."
+      }
+    },
+    "model": {
+      "body_count": 9
+    }
+  }
+}

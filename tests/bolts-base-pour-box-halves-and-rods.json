@@ -1,0 +1,24 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-pour-box.sc",
+  "params": {
+    "bodies": [
+      "Pour box",
+      "Pour box (1)"
+    ],
+    "part": [
+      "Post"
+    ],
+    "bases": "none"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: 4 bolts across the parting, holes for 2 rods."
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

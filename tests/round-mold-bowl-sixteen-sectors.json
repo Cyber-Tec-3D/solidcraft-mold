@@ -1,0 +1,23 @@
+{
+  "entry": "round-mold",
+  "design": "round-bowl.sc",
+  "params": {
+    "printer_width": 600,
+    "printer_depth": 600,
+    "printer_height": 400,
+    "sectors": 16,
+    "bolt": "M4",
+    "dowel_diameter": 0,
+    "wall": 60
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made a round mold for `Bowl`: 16 jacket sectors and 1 plate, for 0.531 L."
+      }
+    },
+    "model": {
+      "body_count": 18
+    }
+  }
+}

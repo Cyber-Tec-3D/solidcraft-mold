@@ -1,0 +1,42 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-post.sc",
+  "params": {
+    "bases": "both",
+    "part": [
+      "Post"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: 2 bolts across the parting, 2 base plates, holes for 2 rods.",
+        "rods": [
+          {
+            "diameter_mm": 6,
+            "along": "Z"
+          },
+          {
+            "diameter_mm": 8,
+            "along": "Y"
+          }
+        ],
+        "bases": [
+          {
+            "name": "Mold base plate -Z",
+            "side": "-Z",
+            "sealing_ridge": true
+          },
+          {
+            "name": "Mold base plate +Z",
+            "side": "+Z",
+            "sealing_ridge": false
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 6
+    }
+  }
+}

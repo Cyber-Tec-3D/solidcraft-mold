@@ -1,0 +1,11 @@
+{
+  "entry": "round-mold",
+  "design": "round-bowl.sc",
+  "params": {
+    "pour_side": "+Z"
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "the plate and its plug would not lift out"
+  }
+}

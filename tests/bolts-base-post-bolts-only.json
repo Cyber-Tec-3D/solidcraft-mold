@@ -1,0 +1,22 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-post.sc",
+  "params": {
+    "bases": "none",
+    "bolt": "M3"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: 4 bolts across the parting.",
+        "parting": {
+          "axis": "Y"
+        },
+        "bases": []
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

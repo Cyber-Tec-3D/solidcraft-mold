@@ -1,0 +1,9 @@
+{
+  "entry": "bolts-base",
+  "design": "post-two-rod-holes.sc",
+  "params": {},
+  "expect": {
+    "error": "invalid_input",
+    "message": "pick the mold's two halves"
+  }
+}

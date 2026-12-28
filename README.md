@@ -29,6 +29,10 @@ list them too.
 - **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
   pour in.
 - **Check the part first**: whether the part can be molded at all, with the free Moldability plugin.
+- **Bolts & base**: lugs to bolt a finished mold's halves together, a base plate it sits in and bolts to,
+  with a sealing ridge, and holes for rods.
+- **Round mold**: a printed, bolted mold for a round part poured through one open face (a concrete
+  bowl or planter): a jacket in sectors and a plate with the plug, each piece sized to your printer.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -409,13 +413,13 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
   are filled), which works on any part; **smooth /
   loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host calls
-  than a step layer: 124 against 133 at standard density on the 30 x 20 x 10 block, 176 against 193
+  than a step layer: 122 against 131 at standard density on the 30 x 20 x 10 block, 174 against 191
   at high density). Where the outline splits or joins (legs under a body), each loop is lofted by
   itself, with a step at that height. It refuses before editing when the outlines cannot be lofted
   within tolerance (one too slender or notched to sample without cutting into the layer, or a change
   too sharp between slabs; use Stacked outlines for steps there); or the **simplified prism**: one
-  extruded shadow of the part, grown by the layer thickness, built from a handful of host calls (37
-  against 133 for the stacked outlines on that block). The prism traces its shadow on a grid up to
+  extruded shadow of the part, grown by the layer thickness, built from a handful of host calls (35
+  against 131 for the stacked outlines on that block). The prism traces its shadow on a grid up to
   about twice as fine as the slabs (half the slab cell, at least 0.25 mm, same grid-cell limit),
   keeping its contour close to the requested thickness, and keeps the layer at the part's widest
   silhouette and uses more silicone where the part narrows or is hollow (it takes no picked support
@@ -430,11 +434,11 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   for a mesh, a part with free-form faces or more than 100 faces (where the offset gets slow or
   refuses), a hole or a slot's round end whose radius is not over the layer (straight or tapered), a closed hollow narrower than
   twice the layer, and a round post exactly twice the layer from a wall or another post.
-  **What the offset still can't do** (SolidCraft 0.68.0): a very shallow notch (0.08 mm deep in a
-  hole's rim) or openings about as small as the layer (6 x 4 mm windows with an 8 mm layer) can end
-  the run with SolidCraft's own message, and a few parts keep it busy for minutes; a plugin can't
-  catch either. Pick Stacked outlines there. Where an offset comes out wrong without a message, with
-  hardly any silicone, Automatic builds the stacked outlines instead and **Exact offset** refuses.
+  **What the offset can't do**: SolidCraft refuses it on some other parts too, such as one with a very shallow
+  notch (0.08 mm deep in a hole's rim) or openings about as small as the layer (6 x 4 mm windows with an 8 mm
+  layer), and sometimes it comes out wrong, with hardly any silicone. Automatic then builds the stacked outlines
+  instead and says so; **Exact offset** refuses, with what to change. A few parts keep it busy for minutes: pick
+  Stacked outlines there.
   The **prism** says in a note about how much silicone the stacked outlines would take when that is
   much less, as on a corner sweep.
   **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
@@ -541,7 +545,8 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   with registration keys.
 - **Doors**: where a half would lock on the part (a hole or a hook in its side), a separate piece
   pulls out sideways, cut from the half with a small **gap**; up to **most pieces** (2 to 8,
-  default 6) with the halves.
+  default 6) with the halves. Where only silicone gets into the undercut, there is no rigid mold to make a door
+  from: it is left out, and the reply says so.
 - **Exposed face**: leave one side of the part (bottom, top, left, right, front or back) uncovered: the
   mold stops at the part's face there, with no silicone or wall beyond it, so the part comes out that
   way. A **base/floor** option adds a fused floor slab over the exposed side (thickness set; side
@@ -588,12 +593,12 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
 - The outline method works from the part's mesh, so at most 16,384 triangles, and takes 30 to 60
   seconds on a part like a corner sweep. The offset seldom takes a part made from a mesh, and is
   refused for a mesh that has more than 100 faces as a solid. SolidCraft's offset can also fail on a
-  thin-walled part, which ends the run with "the body built is not a manifold solid": the 40 x 30 x
-  12 mm lid with 2 mm walls in `tests/lid.sc` fails at the default 5 mm layer. Automatic builds that
+  thin-walled part: the 40 x 30 x 12 mm lid with 2 mm walls in `tests/lid.sc` fails at the default 5 mm layer. Automatic builds that
   lid from stacked outlines; with Exact offset picked, set a 3 or 4 mm layer (both work on it).
   Curved supported faces use the exact offset (thickening or
   filling the picked face itself), so they also inherit whatever makes the offset refuse the part.
-  Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet.
+  Doors are straight boxes pulled one way with a gap; there is no draft or chamfer on them yet. Where SolidCraft
+  can't cut a door, the mold is made without it, and the reply says where it locks.
 
 ## Support shell
 
@@ -908,6 +913,69 @@ to forget them.
 
 What could follow it: [the plan](docs/mold-base-plan.md).
 
+## Bolts & base
+
+For a finished mold in two halves, from **Silicone Mold** or **Casting Mold**. **Bolts & Base** (the
+`bolts-base` entry, under **Plastic & resin molds**) adds to it:
+
+- **Bolts** across the parting: pairs of lugs on two opposite sides, where the wall behind them is whole.
+  Their backs slope at 45°, so each half still prints with its parting face up, with room for a washer
+  and a socket. A half has to be as thick as a lug beside the parting (6 mm for M4), clear of the base's rim: on
+  one that is thinner the run is refused, and the message says how low the rim has to be or which bolt fits.
+- **Base plates**, on one end or both. The mold sits in a rim and bolts down, with the bolt heads sunk into the
+  base. The rim (and the ridge, if it is that low) has gaps where a rod comes out low in the mold's side, and where the heads and nuts of a level
+  parting's bolts need the room. A door down at the base comes out only once the base is off. Where the silicone comes out at that side, a ridge on the base fits a groove cut in the mold,
+  and in any door or insert that comes down to the base: put a thin bead of plasticine or sealant in it. Take both ends for a mold you turn over: one to pour the
+  silicone on, one to cast on.
+- **Holes for rods**, when you pick the part: one in line with each plain round hole straight through it,
+  through the mold, the silicone and the base. Threaded holes get none. Holes as wide in one line share a rod. Holes whose rods would run into each other
+  get none, and the reply says so. A rod holds the part in place while the silicone cures, and
+  forms the hole in the casting. Coat it with release agent, and pull it before you open the mold.
+
+Leave **Mold pieces** empty to take `Mold top` and `Mold bottom` with their doors and inserts, and
+`Silicone`. Add any pour holes and vents first, and lay the halves out for printing afterwards: they have to
+be closed. The reply gives the bolts' and rods' numbers and lengths. It changes the halves themselves, in one undo
+step. Run it once per mold, for everything you want: a second run is refused. When a base covers a pour hole or
+a vent, the reply says so: leave that base off while you pour.
+
+It works on more than silicone molds: a casting mold with a thinner wall or steel core pins, a pour box split in
+two, a sand core's box. [Where else they fit](docs/reusable-features.md) goes through every tool.
+
+The base, its ridge and the rods are ideas from
+[Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) by Mot.
+
+## Round mold
+
+For parts that are round about one axis and poured through one open face: bowls, planters and rings in
+concrete or plaster. **Round Mold** (the `round-mold` entry, under **Plastic & resin molds**) makes:
+
+- a **jacket** round the outside, in 2 to 16 sectors that pull off sideways, with flanges to bolt
+  them together;
+- a **plate** on the far side with the plug that fills the hollow. When it is too big for the printer it
+  is split halfway between the jacket's joints, so each jacket sector is bolted to the plate pieces on
+  both sides of a split.
+
+Pick the part and its **Pour side**: the flat face you pour into, which for a bowl is its foot. Give
+your printer's size, and the tool takes the fewest pieces that fit it and come off the part (or set
+**Jacket sectors** yourself, an even number). If no count fits standing up, it takes pieces that fit lying on the
+flat face of a joint, and says so: those want supports in the hollow. Bolt and dowel holes go through every joint; the reply says how
+many bolts, how long, and how much the mold holds.
+
+To pour, turn the mold over so that the plate is down. The bolts stick out under it: stand it on blocks.
+Seal the joints from outside with tape, clay or a thin bead of sealant. Take the jacket off first, then lift the
+plug out. Use a release agent: a hollow with straight walls grips the plug, and the reply says when yours has them.
+
+**Not for molten metal**: the mold is printed plastic. A big pour of resin can get hot enough to soften it too.
+
+Some parts are refused before anything is made: a part whose outside or hollow would hold a piece on
+(the message says where), one with a hole through its side, a mesh (run Convert Mesh first), and one too shallow for the bolts through its
+joints (under about 25 mm deep with M6 bolts and 8 mm flanges): the message says which smaller bolt fits, or to
+clamp the joints.
+
+Finding the radius that parts the jacket from the plug is from
+[Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) by Mot; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Example: a sand casting set
 
 ![The mold opened, with every piece labeled: cope and drag, core, casting, pattern halves and core box](docs/pipe-spool-set.png)
@@ -931,9 +999,9 @@ tab (or **Plugins › MoldCraft**).
 From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
 `solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
-`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.sand-pattern`,
-`solidcraft-mold.shell-mold`, `solidcraft-mold.mold-base` and `solidcraft-mold.check-part`; their
-fields are in `plugin.json`.
+`solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.sand-pattern`, `solidcraft-mold.shell-mold`,
+`solidcraft-mold.mold-base`, `solidcraft-mold.round-mold`, `solidcraft-mold.bolts-base`
+and `solidcraft-mold.check-part`; their fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
 sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
@@ -974,6 +1042,15 @@ with the settings and the numbers to expect.
   going in the wrong way.
 - The sand core adds no shrink allowance: scale the part first if the metal needs one. It makes no
   sprue, gates or risers, and does not check the core's strength.
+- Bolts & base needs a mold whose outside is square to the axes, in two halves that meet on one flat
+  parting; its pieces must be under 16,384 triangles. A low mold may have no room for bolts to the base
+  beside those across the parting: the rim holds it then, and the reply says so. The base doesn't fill
+  an open top down to the silicone.
+- The round mold is cut from one round block, so a part that flares out gets a thick jacket at its narrow
+  end. It adds no draft or shrink allowance, doesn't check that the wall holds the weight of the pour, and
+  has no core pins for side holes. The plate isn't cut into rings, so a very big one can still be too
+  big for the printer. On the outside, undercuts that lean less than about 2° (more on coarse curves) are let by;
+  the hollow may get 0.3 mm narrower on the plug's way out (more on coarse curves).
 - A sand pattern splits flat and is drawn along Z only. SolidCraft adds draft only to exactly upright flat
   and round walls: one that leans a little, or is curved another way, keeps its slope and is named. So is one
   that runs into a round that SolidCraft did not make itself (from an imported file), and one that SolidCraft
@@ -1019,7 +1096,7 @@ with the settings and the numbers to expect.
 
 ## Build and test
 
-See [AGENTS.md](AGENTS.md).
+See [AGENTS.md](AGENTS.md). Before you add to a tool, see [what the tools can share](docs/reusable-features.md).
 
 ## Licence
 

@@ -1,0 +1,48 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-door-on-the-base.sc",
+  "params": {
+    "bodies": [
+      "Mold bottom",
+      "Mold top",
+      "Door 1"
+    ],
+    "silicone": [
+      "Silicone"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "bases": [
+          {
+            "name": "Mold base plate -Z",
+            "side": "-Z",
+            "sealing_ridge": true
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "bodies": [
+        {
+          "name": "Mold bottom"
+        },
+        {
+          "name": "Mold top"
+        },
+        {
+          "name": "Door 1",
+          "volume_mm3": 8711.808
+        },
+        {
+          "name": "Silicone"
+        },
+        {
+          "name": "Mold base plate -Z"
+        }
+      ]
+    }
+  }
+}

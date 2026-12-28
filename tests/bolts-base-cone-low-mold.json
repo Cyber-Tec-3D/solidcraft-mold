@@ -1,0 +1,26 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-cone.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: 2 bolts across the parting, 1 base plate.",
+        "bolts": {
+          "size": "M4",
+          "parting": {
+            "count": 2,
+            "length_mm": 20
+          },
+          "base": {
+            "count": 4,
+            "length_mm": 20
+          }
+        }
+      }
+    },
+    "model": {
+      "body_count": 5
+    }
+  }
+}

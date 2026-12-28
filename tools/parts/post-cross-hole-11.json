@@ -1,0 +1,4 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":40,"width":30,"height":60,"corner":[0,0,0],"body_name":"Post"}},
+ {"command":"solid.cylinder","params":{"diameter":11,"height":60,"base":[-10,15,42],"axis":[1,0,0],"operation":"cut","targets":["Post"]}}
+]}

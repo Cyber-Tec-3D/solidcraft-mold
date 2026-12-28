@@ -280,6 +280,40 @@ def color_amounts():
         i.outline(grain)
     return i
 
+def round_mold():
+    # Half of a jacket with its flanges, open to show the round part (blue) inside, on its plate.
+    i = Icon("Round mold", 2.7, 32, 27)
+    def arc(r, z, a0, a1, n=24):
+        return [(7 + r * math.cos(math.radians(a0 + (a1 - a0) * k / n)), 7 + r * math.sin(math.radians(a0 + (a1 - a0) * k / n)), z) for k in range(n + 1)]
+    def drum(r, z0, z1, top, side):
+        wall = arc(r, z1, -45, 135) + arc(r, z0, 135, -45)
+        i.poly(wall, side)
+        i.outline(wall)
+        lid = arc(r, z1, 0, 360, 40)[:-1]
+        i.poly(lid, top)
+        i.outline(lid)
+    drum(9, -9, -7, P1, P3)                                     # the plate
+    back = arc(8, 0, 135, 315) + arc(8, -7, 315, 135)            # the far half of the jacket, inside
+    i.poly(back, P2)
+    i.outline(back)
+    rim = arc(8, 0, 135, 315) + arc(6, 0, 315, 135)
+    drum(5, -7, -1.5, A1, A3)                                   # the part
+    i.poly(rim, P1)
+    i.outline(rim)
+    return i
+
+
+def bolts_base():
+    # A closed mold on its base plate, with a lug pair (blue) across the parting and its bolt.
+    i = Icon("Bolts and base", 2.7, 32, 27)
+    i.box(-2, -2, -9, 16, 16, 1.8)                              # the base
+    i.box(0, 0, -7.2, 12, 5.8, 10)                              # the back half
+    i.box(0, 6.2, -7.2, 12, 5.8, 10)                            # the front half
+    i.box(12, 3.6, -3.6, 3.4, 2.2, 3.6, faces=(A1, A2, A3))     # the lugs
+    i.box(12, 6.2, -3.6, 3.4, 2.2, 3.6, faces=(A1, A2, A3))
+    return i
+
+
 def support_shell():
     # An open-top cradle with a foot flange, holding the cured silicone (blue) in its pocket;
     # the rim has two round finger notches.
@@ -338,7 +372,7 @@ def main():
     for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("modular-box", modular), ("mold-ports", mold_ports),
                          ("blow-mold", blow_mold), ("vacuum-form", vacuum_form), ("sand-frames", sand_frames), ("sand-core", sand_core), ("sand-pattern", sand_pattern), ("shell-mold", shell),
                          ("color-amounts", color_amounts), ("support-shell", support_shell), ("check-part", check_part),
-                         ("mold-base", mold_base)):
+                         ("mold-base", mold_base), ("round-mold", round_mold), ("bolts-base", bolts_base)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 

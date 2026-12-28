@@ -1,0 +1,28 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-cone.sc",
+  "params": {
+    "bolt": "none",
+    "base_thickness": 4
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: 1 base plate.",
+        "bases": [
+          {
+            "name": "Mold base plate -Z",
+            "side": "-Z",
+            "sealing_ridge": true
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 5,
+      "total": {
+        "volume_mm3": 134027.20927693145
+      }
+    }
+  }
+}

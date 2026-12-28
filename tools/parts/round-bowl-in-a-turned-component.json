@@ -1,0 +1,8 @@
+{"commands":[
+ {"command":"component.create","params":{"name":"Holder","grounded":false}},
+ {"command":"solid.cylinder","params":{"radius":80,"height":80,"base":[0,0,0],"body_name":"Bowl"}},
+ {"command":"solid.cylinder","params":{"radius":70,"height":80,"base":[0,0,10],"operation":"cut","targets":["Bowl"]}},
+ {"command":"component.activate.parent","params":{}},
+ {"command":"occurrence.move","params":{"occurrence":"Holder:1","axis":[1,0,0],"angle":"90 deg","origin":[0,0,0]}},
+ {"command":"occurrence.move","params":{"occurrence":"Holder:1","translate":[30,20,10],"space":"world"}}
+]}
