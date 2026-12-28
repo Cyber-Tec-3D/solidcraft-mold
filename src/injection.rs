@@ -3636,7 +3636,7 @@ fn split_follow(mold: &str, f: Frame, outlines: &[Outline], slots: &[Slot], pock
                     moved(&[&a], f, &slots[k], Some("Parting piece"))?.unwrap_or_default()
                 };
                 let pocket = box_of(&pockets[k], "Pocket")?;
-                run("solid.combine", json!({"target": piece, "tools": [pocket], "operation": "intersect", "keep_tools": true}))?;
+                split_step(json!({"type": "combine", "target": piece, "tools": [pocket], "operation": "intersect", "keep_tools": true}))?;
                 boxes.push(pocket);
                 pieces.push(piece);
             }
@@ -3646,7 +3646,7 @@ fn split_follow(mold: &str, f: Frame, outlines: &[Outline], slots: &[Slot], pock
             host::block([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])), "Parting level")?
         };
         host::cut(&flat, &boxes.iter().map(String::as_str).collect::<Vec<_>>())?;
-        run("solid.combine", json!({"target": flat, "tools": pieces, "operation": "join", "touching": "one_body"}))?;
+        split_step(json!({"type": "combine", "target": flat, "tools": pieces, "operation": "join", "touching": "one_body"}))?;
         flat
     };
     // A trial split first: where the surface, read between two rays, crosses a corner of open
