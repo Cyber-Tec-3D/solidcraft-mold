@@ -1,0 +1,16 @@
+{
+  "entry": "shell-mold",
+  "design": "flanged-pipe.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Pipe"
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "Make the wall thinner than 2.75 mm"
+  }
+}

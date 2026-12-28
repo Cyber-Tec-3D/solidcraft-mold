@@ -183,6 +183,15 @@ fn open_share(mesh: &Mesh, min: [f64; 3], max: [f64; 3]) -> f64 {
     enclosed as f64 / (material + enclosed).max(1) as f64
 }
 
+/// The wall SolidCraft's offset says a face's curve allows ("... the wall must be thinner than
+/// 2.75 mm"), as it says it.
+fn must_be_thinner(why: &str) -> Option<String> {
+    let at = why.find("must be thinner than ")? + "must be thinner than ".len();
+    let rest = &why[at..];
+    let end = rest.find(" mm").map(|i| i + 3)?;
+    Some(rest[..end].to_string())
+}
+
 /// A block round `min`..`max` less `tool` grown by `grow`: what is outside the tool. Pieces the
 /// cut leaves inside (a closed hollow's plug) are removed. The tool stays. `part` is the picked
 /// body, for the refusal when something lies loose in its hollow.
@@ -203,13 +212,27 @@ fn outside(
         // offset is tried again sharp, as timeline steps that give their error back.
         let before = host::names()?;
         let mut made = false;
+        let mut thinner: Option<String> = None;
         for edges in ["round", "sharp"] {
             let feature = json!({"type": "combine", "target": around, "tools": [tool], "operation": "cut", "keep_tools": true, "offset": format!("{grow}"), "offset_edges": edges});
-            if host::attempt(feature)?.is_ok() {
-                made = true;
-                sharp = edges == "sharp";
-                break;
+            match host::attempt(feature)? {
+                Ok(_) => {
+                    made = true;
+                    sharp = edges == "sharp";
+                    break;
+                }
+                // Where a face curves tighter than the wall, SolidCraft says how thin the wall
+                // must be there: that is the fix, and sharp edges don't change it.
+                Err(why) => {
+                    if let Some(most) = must_be_thinner(&why) {
+                        thinner = Some(most);
+                        break;
+                    }
+                }
             }
+        }
+        if let Some(most) = thinner {
+            return Err(invalid("wall", format!("`{part}` curves too tightly for a {grow} mm wall: grown by it, a face would fold over itself. Make the wall thinner than {most}")));
         }
         if !made {
             return Err(PluginError::Unsupported(format!(
@@ -559,6 +582,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wall_solidcraft_allows_is_read_from_its_reason() {
+        let why = "offset: the wall is thicker than the face curves, so the face's offset would fold there; on that side the wall must be thinner than 2.75 mm";
+        assert_eq!(must_be_thinner(why).as_deref(), Some("2.75 mm"));
+        assert_eq!(must_be_thinner("SMLib offset: the body built is not a manifold solid"), None);
+    }
     use crate::mesh::tests::cuboid;
 
     fn near(a: f64, b: f64, tolerance: f64) {
