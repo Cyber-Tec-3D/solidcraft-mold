@@ -1,0 +1,21 @@
+{
+  "entry": "silicone-mold",
+  "design": "wide-cup.sc",
+  "params": {
+    "shell_method": "outline",
+    "outline_smooth": true,
+    "silicone_wall": 4
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Made Mold top and Mold bottom round Wide cup, with a 4 mm silicone layer (4439.451 ml, about 5372 g to mix).",
+        "outline": {
+          "density": "standard",
+          "slabs": 20,
+          "smooth": true
+        }
+      }
+    }
+  }
+}
