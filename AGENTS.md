@@ -86,7 +86,8 @@ No host calls, unit tested natively:
   mesh before it is asked, and the least silicone a right offset leaves (the silicone mold's
   Automatic layer). One it doesn't foresee is caught by `offset_cut` (`host::attempt`): Automatic then
   begins again with outlines. A smooth layer can fail at its lofts, at their join or at a later cut
-  (`loft_run`, `joined_bands`, `refused` in `make`): each has a way on to steps. A door SolidCraft can't cut is tried twice and then left out (`try_piece`).
+  (`loft_run`, `Drawing`, the loop round the cuts in `make`): each has a way on to steps, made from the
+  sections already drawn. A door SolidCraft can't cut is tried twice and then left out (`try_piece`).
 - `src/shell_charge.rs`: the shell mold's resin, measured on a grid through the part.
 - `src/mold_table.rs`: the mold maker's pasted tables for the mold base: cells, column names, a row by its
   name, how many clamping screws its columns mean, the thicknesses in stock.

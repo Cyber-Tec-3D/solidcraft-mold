@@ -9,7 +9,7 @@
     "reply": {
       "result": {
         "shell_method": "outline",
-        "host_calls": 146,
+        "host_calls": 148,
         "outline": {
           "density": "standard",
           "slabs": 20,

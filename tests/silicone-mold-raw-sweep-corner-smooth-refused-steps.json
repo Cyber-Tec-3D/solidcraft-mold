@@ -14,7 +14,12 @@
           "density": "standard",
           "slabs": 20,
           "smooth": false
-        }
+        },
+        "notes": [
+          "SolidCraft can't make the smooth layer here, so it is built as steps: another Silicone thickness may take the smoothing",
+          "the rigid mold may catch on undercuts near [439.943, 128.056, 4.359], [446.506, 138.368, 20.878], [446.506, 130.868, 13.61], [438.068, 138.368, 13.531], and nothing can free them: the part is in the way sideways and along the opening. Try another Opens along or Parting, or cut the mold away there by hand",
+          "the part has undercuts (top half near [432.443,136.493,0.0]): the flexible silicone can pull past them, but the rigid mother mold can lock there: try another Opens along or parting, turn on Doors, or split the part"
+        ]
       }
     }
   }

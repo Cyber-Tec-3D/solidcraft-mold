@@ -437,14 +437,15 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   the simplification padding (when that trace would need too many host calls, as when close-set
   teeth stay separate instead of merging, it falls back to the wider loft-padded trace and says
   so in a note), while
-  steps kept when a smooth request is refused keep the loft-padded slabs; holes through the part
+  steps kept when the outlines can't be lofted within tolerance keep the loft-padded slabs; holes through the part
   are filled), which works on any part; **smooth /
   loft**: the stacked outlines lofted smooth in short runs (usually a few percent fewer host calls
-  than a step layer: 124 against 131 at standard density on the 30 x 20 x 10 block, 176 against 191
+  than a step layer: 126 against 131 at standard density on the 30 x 20 x 10 block, 178 against 191
   at high density). Where the outline splits or joins (legs under a body), each loop is lofted by
   itself, with a step at that height. It refuses before editing when the outlines cannot be lofted
   within tolerance (one too slender or notched to sample without cutting into the layer, or a change
-  too sharp between slabs; use Stacked outlines for steps there); or the **simplified prism**: one
+  too sharp between slabs; use Stacked outlines for steps there), and builds steps where SolidCraft
+  refuses the smooth layer, as **Smooth the stacked layer** does; or the **simplified prism**: one
   extruded shadow of the part, grown by the layer thickness, built from a handful of host calls (35
   against 131 for the stacked outlines on that block). The prism traces its shadow on a grid up to
   about twice as fine as the slabs (half the slab cell, at least 0.25 mm, same grid-cell limit),
@@ -481,7 +482,7 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   without cutting into the layer, or the shape changes too sharply between slabs, it falls back to
   the steps with a note (the fallback keeps the loft-padded slabs, so it is at least as thick as a
   straight stacked layer). Where SolidCraft refuses to loft some bands, those are steps; where it refuses the
-  whole smooth layer, all of it is. The reply says so. A slightly different silicone thickness mostly takes the
+  whole smooth layer, or to cut it or with it (over supported faces too), all of it is, from the same outlines. The reply says so. A slightly different silicone thickness mostly takes the
   smoothing.
 - **A mesh** (an STL, OBJ or 3MF inserted in the design) can be the part, within the limits of the
   casting mold's: the mold is cut with a copy made into a solid, and the mesh stays as it is. It has
@@ -621,7 +622,8 @@ than a pour box (a small curved part takes tens of ml, against hundreds for a po
   points, through any bodies picked (mold pieces, silicone, ...), either down to a picked part with a
   margin or through the picked bodies plus 1 mm. It shares the same hole cutter as the silicone mold.
 - The outline method works from the part's mesh, so at most 16,384 triangles, and takes 10 to 40
-  seconds on a part like a corner sweep. The offset seldom takes a part made from a mesh, and is
+  seconds on a part like a corner sweep (a smooth layer of it at high density can take about two minutes
+  on SolidCraft 0.74). The offset seldom takes a part made from a mesh, and is
   refused for a mesh that has more than 100 faces as a solid. SolidCraft's offset can also fail on a
   thin-walled part: the 40 x 30 x 12 mm lid with 2 mm walls in `tests/lid.sc` fails at the default 5 mm layer. Automatic builds that
   lid from stacked outlines; with Exact offset picked, set a 3 or 4 mm layer (both work on it).

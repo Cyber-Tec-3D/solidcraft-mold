@@ -29,6 +29,7 @@ CASES = [
     "silicone-mold-block-outline",
     "silicone-mold-block-outline-smooth-dense",
     "silicone-mold-cone-outline-smooth",
+    "silicone-mold-chamfered-top-thinner-smooth",
     "silicone-mold-comb-outline",
     "silicone-mold-drafted-fin-loft",
     "silicone-mold-drafted-fin-outline",
@@ -40,12 +41,14 @@ CASES = [
     "silicone-mold-mesh-figure",
     "silicone-mold-raw-sweep-corner-loft",
     "silicone-mold-raw-sweep-corner-outline-smooth-high",
+    "silicone-mold-raw-sweep-corner-smooth-refused-steps",
     "silicone-mold-sweep-corner-loft",
     "silicone-mold-thin-fin-outline-smooth-fallback",
     "silicone-mold-two-legs-loft",
     "silicone-mold-two-legs-outline-smooth",
     "silicone-mold-wedge-outline-smooth",
     "silicone-mold-wedge-outline-support-plate",
+    "silicone-mold-wide-cup-outline-smooth",
 ]
 # The mold's own pieces; the part and the silicone are the other bodies.
 MOLD = "Mold"
@@ -83,7 +86,8 @@ def run_case(cli, package, stem, out, tmp):
 
 def check(cli, stem, design, tmp, overlaps):
     case = json.loads((TESTS / f"{stem}.json").read_text(encoding="utf-8"))
-    r = case["params"].get("silicone_wall", 5)
+    # Thinner silicone over a supported face is the least there is.
+    r = case["params"].get("silicone_wall", 5) + min(0, case["params"].get("support_offset", 0))
     bodies = {b["name"]: b for b in script(cli, design, [{"command": "inspect.measure", "params": {}}], tmp, f"{stem}-measure")[0]["bodies"]}
     molds = [n for n in bodies if n.startswith(MOLD)]
     part = next(n for n in bodies if not n.startswith(MADE))

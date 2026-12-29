@@ -1284,6 +1284,22 @@ fn combine_merge(target: &str, args: Value) -> Result<Value, PluginError> {
     Ok(reply)
 }
 
+/// [`combine_merge`] on the grown layer with `tools`. For a smooth layer SolidCraft may refuse that, and `before` has
+/// the bodies from before the run: then `false`, with the layer and the tools as they were.
+fn layer_combine(grown: &str, tools: &[String], operation: &str, before: Option<&[String]>) -> Result<bool, PluginError> {
+    let Some(before) = before else {
+        return combine_merge(grown, json!({"target": grown, "tools": tools, "operation": operation})).map(|_| true);
+    };
+    if try_combine(grown, json!({"tools": tools, "operation": operation}))?.is_err() {
+        return Ok(false);
+    }
+    // Only a cut makes lumps.
+    if operation == "cut" {
+        merge_created(grown, &json!({"created_bodies": lumps_of(grown, &host::names()?, before)}))?;
+    }
+    Ok(true)
+}
+
 /// The outline a flat supported face's insert is cut to (or, without one, its silicone changes over):
 /// the real face outline for the tight footprint, or its exact bounding rectangle in the face plane
 /// for the plate footprint.
@@ -1395,8 +1411,9 @@ fn outline_flattens_support(o: &Options, support_idx: &[usize], by_offset: bool)
 /// `support_layer`: trims the staircase peaks beyond it and fills the valleys up to it, within the
 /// face's `flatten_footprint`. The silicone then has the exact requested thickness over the face and
 /// its front is one plane, so the backing insert is a clean prism touching the silicone over its
-/// whole face instead of a stair-notched plate that the silicone appears to penetrate.
-fn flatten_support_faces(o: &Options, f: Frame, support_geom: &[SupportGeom], wmin: [f64; 3], wmax: [f64; 3], grown: &str) -> Result<bool, PluginError> {
+/// whole face instead of a stair-notched plate that the silicone appears to penetrate. Gives whether there was any
+/// such face. A smooth layer has `before`, as [`layer_combine`] takes it: where SolidCraft refuses, the tools left.
+fn flatten_support_faces(o: &Options, f: Frame, support_geom: &[SupportGeom], wmin: [f64; 3], wmax: [f64; 3], grown: &str, before: Option<&[String]>) -> Result<Result<bool, Vec<String>>, PluginError> {
     let t = support_layer(o);
     let mut any = false;
     for (k, g) in support_geom.iter().enumerate() {
@@ -1406,12 +1423,16 @@ fn flatten_support_faces(o: &Options, f: Frame, support_geom: &[SupportGeom], wm
         }
         let reach = slab_height(fp, t, wmin, wmax);
         let trim = outline_prism(f, fp, &g.flatten, t, reach, &format!("Support trim {}", k + 1))?;
-        combine_merge(grown, json!({"target": grown, "tools": trim, "operation": "cut"}))?;
+        if !layer_combine(grown, &trim, "cut", before)? {
+            return Ok(Err(trim));
+        }
         let fill = outline_prism(f, fp, &g.flatten, 0.0, t, &format!("Support fill {}", k + 1))?;
-        combine_merge(grown, json!({"target": grown, "tools": fill, "operation": "join"}))?;
+        if !layer_combine(grown, &fill, "join", before)? {
+            return Ok(Err(fill));
+        }
         any = true;
     }
-    Ok(any)
+    Ok(Ok(any))
 }
 
 /// Refuses an exact offset that came out wrong without an error (a block with a gutter and a slot
@@ -1699,13 +1720,17 @@ impl LooseCheck<'_> {
 /// The extra silicone of the rectangular footprint without a backing insert: a prism over each flat
 /// supported face's bounding rectangle, from the face out to the support layer, which `combine`
 /// joins to the grown layer or cuts from the mold. It only ever adds silicone,
-/// so the layer over anything that rises inside the rectangle never gets thinner.
-fn support_rectangles(o: &Options, f: Frame, support_geom: &[SupportGeom], mut combine: impl FnMut(&[String]) -> Result<(), PluginError>) -> Result<(), PluginError> {
+/// so the layer over anything that rises inside the rectangle never gets thinner. Where `combine` gives `false`, as
+/// SolidCraft refuses, it stops and gives that prism's bodies, which are left.
+fn support_rectangles(o: &Options, f: Frame, support_geom: &[SupportGeom], mut combine: impl FnMut(&[String]) -> Result<bool, PluginError>) -> Result<Option<Vec<String>>, PluginError> {
     for (k, g) in support_geom.iter().enumerate() {
         let Some(fp) = g.fp.as_ref() else { continue };
-        combine(&outline_prism(f, fp, &[support_rectangle(g)], 0.0, support_layer(o), &format!("Support rectangle {}", k + 1))?)?;
+        let prism = outline_prism(f, fp, &[support_rectangle(g)], 0.0, support_layer(o), &format!("Support rectangle {}", k + 1))?;
+        if !combine(&prism)? {
+            return Ok(Some(prism));
+        }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// The world box of the backing insert over a supported face, for keeping automatic ports clear.
@@ -3446,13 +3471,16 @@ fn outline_tail_reserve(o: &Options, cuts: &RunCuts) -> Calls {
     if !cuts.by_offset {
         // The mold cut by the layer (with a join if it splits), a step, the layer cut by the part
         // (with a measure and a join), and its name if that was taken.
-        tail += sure(1) + maybe(1) + sure(1) + sure(1) + maybe(2) + maybe(1);
+        // A smooth layer's cut that splits the mold is measured as well.
+        let smooth = usize::from(o.outline_smooth || o.method == Method::Loft);
+        tail += sure(1) + maybe(1 + smooth) + sure(1) + sure(1) + maybe(2) + maybe(1);
         if o.exposed.is_some() {
             // The box the layer is kept inside, and that intersection with its measure and join, and a look at
             // what it made of a smooth layer.
-            tail += sure(2) + maybe(2) + maybe(usize::from(o.outline_smooth || o.method == Method::Loft));
+            tail += sure(2) + maybe(2) + maybe(smooth);
         }
-        tail += flatten_run_calls(cuts.support_geom);
+        // Each trim of a smooth layer has a look at what it made.
+        tail += flatten_run_calls(cuts.support_geom) + maybe(smooth) * cuts.support_geom.iter().filter(|g| !g.flatten.is_empty()).count();
     }
     if o.floor.is_some() {
         // Slab, join, and a join of its own if the mold was in pieces.
@@ -3549,8 +3577,8 @@ fn smooth_runs(sections: &[(f64, Vec<(f64, f64)>)], cell: f64, max_span: usize) 
 }
 
 /// The host calls the guarded multi-section lofts take: four per section, one per run, one join
-/// when there are several runs, the history clean-up, and a look at what the mold's cut by the layer and
-/// the layer's by the part made.
+/// when there are several runs, the copy that is cut with and its history clean-up, a look at what the mold's
+/// cut by the layer and the layer's by the part made, and taking the drawn layer out again.
 /// A run that SolidCraft refuses takes a few more ([`loft_run`]).
 fn smooth_cost(tracks: &[outline::Track], cell: f64) -> usize {
     let sections: usize = tracks.iter().map(Vec::len).sum();
@@ -3560,7 +3588,7 @@ fn smooth_cost(tracks: &[outline::Track], cell: f64) -> usize {
 
 /// The host calls of `runs` lofts through `sections` in all ([`smooth_cost`]).
 fn lofts_cost(sections: usize, runs: usize) -> usize {
-    4 * sections + runs + usize::from(runs > 1) + 3
+    4 * sections + runs + usize::from(runs > 1) + 5
 }
 
 /// Whether the exact offset is no way out for a run that builds another layer: it seldom takes a mesh, and
@@ -3639,19 +3667,27 @@ fn stepped_slabs(o: &Options, mesh: &Mesh, bounds: &Bounds, count: usize, calls_
 /// The sections of a smooth layer's track, drawn: each one's sketch and height.
 type Drawn = Vec<(Value, f64)>;
 
+/// The bands of a layer as they are made: the bodies, and the steps in the timeline that made them.
+#[derive(Default)]
+struct Bands {
+    bodies: Vec<String>,
+    made: Vec<u64>,
+}
+
 /// The bands from section `a` to section `b` of a track. One loft goes through them all; where SolidCraft refuses
 /// that, one for each gap; and a gap it refuses as well is a step, the lower section straight up. That still goes
 /// round the part, as each section goes round the slabs on both sides of it. `named` names the band with a number.
 /// Gives how many gaps are steps.
-fn loft_run(track: &Drawn, a: usize, b: usize, bands: &mut Vec<String>, named: &dyn Fn(usize) -> String) -> Result<usize, PluginError> {
+fn loft_run(track: &Drawn, a: usize, b: usize, bands: &mut Bands, named: &dyn Fn(usize) -> String) -> Result<usize, PluginError> {
     let mut loft = |from: usize, to: usize| -> Result<bool, PluginError> {
         let sections: Vec<Value> = track[from..=to].iter().map(|(sketch, _)| json!({"sketch": sketch, "profiles": {"type": "all"}})).collect();
-        let name = named(bands.len());
-        let made = host::attempt(json!({"type": "loft", "operation": "new_body", "sections": sections, "body_names": [name], "requested_body_names": [name]}))?.is_ok();
-        if made {
-            bands.push(name);
-        }
-        Ok(made)
+        let name = named(bands.bodies.len());
+        let Ok(made) = host::attempt(json!({"type": "loft", "operation": "new_body", "sections": sections, "body_names": [name], "requested_body_names": [name]}))? else {
+            return Ok(false);
+        };
+        bands.bodies.push(name);
+        bands.made.push(made.feature);
+        Ok(true)
     };
     if loft(a, b)? {
         return Ok(0);
@@ -3664,49 +3700,129 @@ fn loft_run(track: &Drawn, a: usize, b: usize, bands: &mut Vec<String>, named: &
         }
     }
     for &k in &left {
-        bands.push(step_band(track, k, &named(bands.len()))?);
+        step_band(track, k, bands, named)?;
     }
     Ok(left.len())
 }
 
 /// The band over section `k` of a track as a step: that section straight up.
-fn step_band(track: &Drawn, k: usize, name: &str) -> Result<String, PluginError> {
+fn step_band(track: &Drawn, k: usize, bands: &mut Bands, named: &dyn Fn(usize) -> String) -> Result<(), PluginError> {
     // A little into the next band, so that they join across a face, but not past the track's end.
     let extra = if k + 2 < track.len() { 0.2 } else { 0.0 };
-    let made = run("solid.extrude", json!({"sketch": track[k].0, "distance": track[k + 1].1 - track[k].1 + extra, "operation": "new", "body_name": name}))?;
-    host::created(&made, "solid.extrude")
+    let reply = run("solid.extrude", json!({"sketch": track[k].0, "distance": track[k + 1].1 - track[k].1 + extra, "operation": "new", "body_name": named(bands.bodies.len())}))?;
+    bands.bodies.push(host::created(&reply, "solid.extrude")?);
+    bands.made.push(made_step(&reply, "solid.extrude")?);
+    Ok(())
 }
 
-/// A smooth layer's body from its drawn tracks and the `runs` of sections to loft in each, and how many of its
-/// bands are steps. SolidCraft can loft the bands and then refuse to join them: they are lofted again one gap at a
-/// time, and when it refuses those as well, all are steps. `None` when it can't join even those; nothing is left of
-/// them then.
-fn joined_bands(tracks: &[(Drawn, Vec<(usize, usize)>)], named: &dyn Fn(usize) -> String) -> Result<Option<(String, usize)>, PluginError> {
-    let gaps = |track: &Drawn| (0..track.len() - 1).map(|k| (k, k + 1)).collect::<Vec<_>>();
-    let in_runs = tracks.iter().any(|(track, runs)| *runs != gaps(track));
-    for (lofted, by_gap) in [(true, false), (true, true), (false, true)] {
-        if lofted && by_gap && !in_runs {
-            continue;
+/// The step in the timeline that a command's `reply` says it made.
+fn made_step(reply: &Value, command: &str) -> Result<u64, PluginError> {
+    reply["feature"].as_u64().ok_or_else(|| PluginError::Trap(format!("{command} did not say which step it made")))
+}
+
+/// A smooth layer's sections as they are drawn, to make its body from: as long as they are there, it can be made
+/// again as steps for a call each.
+struct Drawing {
+    /// Each track with the runs of sections to loft in it.
+    tracks: Vec<(Drawn, Vec<(usize, usize)>)>,
+    /// What the names of the bands begin with, which no body in the design does: a loft made by `host::attempt`
+    /// doesn't say what its body is called.
+    band: String,
+}
+
+/// A body made from a [`Drawing`], which doesn't depend on the drawing any more.
+struct Built {
+    body: String,
+    /// How many of its bands are steps.
+    steps: usize,
+    /// The steps in the timeline that made the bands. They are still there.
+    made: Vec<u64>,
+}
+
+impl Drawing {
+    /// How many bands there are.
+    fn gaps(&self) -> usize {
+        self.tracks.iter().map(|(track, _)| track.len() - 1).sum()
+    }
+
+    /// The layer with smooth bands. SolidCraft can loft the bands and then refuse to join them, or leave them
+    /// apart: they are lofted again one gap at a time, and when it does so with those as well, all are steps.
+    /// `None` when it can't join even those; then only the drawing is left. From the first refused join on, a run that
+    /// is out of commands ends with `refusal`, as that join is what took them.
+    fn smooth(&self, refusal: &PluginError) -> Result<Option<Built>, PluginError> {
+        let by_gap = self.by_gap();
+        let mut built = self.build(&self.tracks.iter().map(|(_, runs)| runs.clone()).collect::<Vec<_>>(), true)?;
+        if built.is_none() {
+            host::limit_calls(refusal.clone());
         }
-        let mut bands = Vec::new();
+        if built.is_none() && self.tracks.iter().zip(&by_gap).any(|((_, runs), gaps)| runs != gaps) {
+            built = self.build(&by_gap, true)?;
+        }
+        if built.is_none() { self.stepped() } else { Ok(built) }
+    }
+
+    /// The layer with all its bands as steps, or `None` as [`Drawing::smooth`] gives it.
+    fn stepped(&self) -> Result<Option<Built>, PluginError> {
+        self.build(&self.by_gap(), false)
+    }
+
+    fn by_gap(&self) -> Vec<Vec<(usize, usize)>> {
+        self.tracks.iter().map(|(track, _)| (0..track.len() - 1).map(|k| (k, k + 1)).collect()).collect()
+    }
+
+    fn build(&self, runs: &[Vec<(usize, usize)>], lofted: bool) -> Result<Option<Built>, PluginError> {
+        let named = |k: usize| format!("{} {}", self.band, k + 1);
+        let mut bands = Bands::default();
         let mut steps = 0;
-        for (track, runs) in tracks {
-            for (a, b) in if by_gap { gaps(track) } else { runs.clone() } {
+        for ((track, _), runs) in self.tracks.iter().zip(runs) {
+            for &(a, b) in runs {
                 if lofted {
-                    steps += loft_run(track, a, b, &mut bands, named)?;
+                    steps += loft_run(track, a, b, &mut bands, &named)?;
                 } else {
-                    bands.push(step_band(track, a, &named(bands.len()))?);
+                    step_band(track, a, &mut bands, &named)?;
                     steps += 1;
                 }
             }
         }
-        let Some(first) = bands.first().cloned() else { return Err(PluginError::Trap("the smooth layer made no band".into())) };
-        if bands.len() == 1 || try_combine(&first, json!({"tools": &bands[1..], "operation": "join", "touching": "one_body"}))?.is_ok() {
-            return Ok(Some((first, steps)));
+        let Bands { bodies, mut made } = bands;
+        let Some(first) = bodies.first() else { return Err(PluginError::Trap("the smooth layer made no band".into())) };
+        if bodies.len() > 1 {
+            match host::attempt(json!({"type": "combine", "target": first, "tools": &bodies[1..], "operation": "join", "touching": "one_body"}))? {
+                Ok(join) => {
+                    made.push(join.feature);
+                    // "Combine Join keeps the 2 separate pieces of `Layer 1` in one body": that is no layer.
+                    if join.warning.is_some_and(|w| w.contains("separate pieces")) {
+                        host::take_back(&made)?;
+                        return Ok(None);
+                    }
+                }
+                Err(_) => {
+                    host::take_back(&made)?;
+                    return Ok(None);
+                }
+            }
         }
-        run("solid.remove", json!({"bodies": bands}))?;
+        // Named for what it ends as, and without the history, which would keep the sketches in the design.
+        let body = host::copy(first, "Silicone")?;
+        run("body.remove_history", json!({"body": body}))?;
+        Ok(Some(Built { body, steps, made }))
     }
-    Ok(None)
+
+    /// Takes the drawing out of the design, with the bands that `made` made.
+    fn remove(&self, made: &[u64]) -> Result<(), PluginError> {
+        let sketches = self.tracks.iter().flat_map(|(track, _)| track).filter_map(|(sketch, _)| sketch.as_u64());
+        host::take_back(&sketches.chain(made.iter().copied()).collect::<Vec<_>>())
+    }
+}
+
+/// The refusal when SolidCraft won't take a smooth layer and there is no other way on in the run: too few commands are
+/// left, or it won't join the steps between the layer's sections either. To begin again with the stacked outlines' own
+/// steps takes more commands than are left by then.
+fn smooth_refusal(o: &Options, named: &str) -> PluginError {
+    invalid(
+        if o.method == Method::Loft { "shell_method" } else { "outline_smooth" },
+        format!("SolidCraft won't take the smooth layer of `{named}` as it is, and too few of the 256 commands a run may make are left to build it another way: set Silicone layer built by to Stacked outlines and turn Smooth the stacked layer off"),
+    )
 }
 
 /// What of a smooth layer had to be steps, for a note.
@@ -3720,15 +3836,18 @@ fn some_steps_note(steps: usize, gaps: usize) -> Option<String> {
 /// The grown part as a body, by the outline method.
 struct Grown {
     body: String,
-    /// Lofted smooth, with a note where some of it had to be steps.
+    /// Whether any of it is lofted smooth; `note` says how much of it had to be steps.
     smooth: bool,
     note: Option<String>,
     /// The steps are of the wider trace ([`stepped_slabs`]).
     wider: bool,
+    /// What a smooth layer was made from, with the steps that made its bands: still in the design, for when
+    /// SolidCraft refuses to cut with the layer.
+    drawing: Option<(Drawing, Vec<u64>)>,
 }
 
-/// The grown part, by the outline method; `None` when SolidCraft refuses to join the bands of a smooth layer,
-/// with nothing left of it. Smooth: guarded multi-section lofts between the slab sections (short runs of up to four
+/// The grown part, by the outline method. Ends with `refusal` ([`smooth_refusal`]) when SolidCraft won't join the
+/// bands of a smooth layer in any way. Smooth: guarded multi-section lofts between the slab sections (short runs of up to four
 /// sections, a ring jump over six cells isolated), resampled round the part's middle for convex
 /// loops, else round one middle inside them all, each loop's own centroid, or equal arc length
 /// round its perimeter; each ring is aligned to the ring below and checked against its raw slab loop (chords
@@ -3739,7 +3858,7 @@ struct Grown {
 /// backstop (including the shifted support copy). Stepped: each slab extruded and joined, at
 /// standard or high density. Refuses when it needs more host calls than the rest of the run can
 /// leave it (`layer_budget`). `ready` is the layout when the estimate already made it.
-fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget: Calls, ready: Option<Layout>, before: &[String]) -> Result<Option<Grown>, PluginError> {
+fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget: Calls, ready: Option<Layout>, before: &[String], refusal: &PluginError) -> Result<Grown, PluginError> {
     if !outline::resolution_ok(bounds, o.silicone) {
         return Err(PluginError::Unsupported(format!(
             "this part is too large for the outline grid at a {} mm layer (cells would be about {} mm, over half the layer): thicken the layer{}",
@@ -3768,13 +3887,10 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
         }
         let n: usize = tracks.iter().map(Vec::len).sum();
         let mut drawn = 0;
-        // Names nothing in the design has: a loft made by `host::attempt` doesn't say what its body is called.
-        let mut layer = "Layer".to_string();
-        while before.iter().any(|b| b.starts_with(&layer)) {
-            layer.push_str(" band");
+        let mut band = "Layer".to_string();
+        while before.iter().any(|b| b.starts_with(&band)) {
+            band.push_str(" band");
         }
-        let whole = !before.iter().any(|b| b == "Silicone");
-        let named = |k: usize| if k == 0 && whole { "Silicone".to_string() } else { format!("{layer} {}", k + 1) };
         let mut drawn_tracks = Vec::with_capacity(tracks.len());
         for track in &tracks {
             let mut drawn_track: Drawn = Vec::with_capacity(track.len());
@@ -3793,11 +3909,14 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
             }
             drawn_tracks.push((drawn_track, smooth_runs(track, cell, 3).0));
         }
-        let Some((first, steps)) = joined_bands(&drawn_tracks, &named)? else { return Ok(None) };
-        let gaps = n - tracks.len();
-        // The sections' sketches would clutter the design (and a plugin's sketches can't be hidden).
-        run("body.remove_history", json!({"body": first}))?;
-        return Ok(Some(Grown { body: first, smooth: steps < gaps, note: some_steps_note(steps, gaps), wider: false }));
+        let drawing = Drawing { tracks: drawn_tracks, band };
+        let Some(built) = drawing.smooth(refusal)? else { return Err(refusal.clone()) };
+        let (gaps, steps) = (drawing.gaps(), built.steps);
+        let smooth = steps < gaps;
+        if !smooth {
+            drawing.remove(&built.made)?;
+        }
+        return Ok(Grown { body: built.body, smooth, note: some_steps_note(steps, gaps), wider: false, drawing: smooth.then_some((drawing, built.made)) });
     }
     let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
     let cost = stepped_cost(&slabs, count);
@@ -3836,7 +3955,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, budget
     }
     // The slabs' sketches would clutter the design (and a plugin's sketches can't be hidden).
     run("body.remove_history", json!({"body": first}))?;
-    Ok(Some(Grown { body: first, smooth: false, note: None, wider }))
+    Ok(Grown { body: first, smooth: false, note: None, wider, drawing: None })
 }
 
 /// Host calls the prism layer takes for `loops` outlines: a progress step, sketch, line, finish and
@@ -3966,8 +4085,8 @@ fn capped_hole_start(exposed_w: f64) -> f64 {
 /// `host::limit_calls` ends it with the plugin's own refusal if it doesn't.
 ///
 /// Some things are not in `most`, as they can't be known yet: the partings can leave more pieces to size, name
-/// and colour, SolidCraft can refuse a door's cut or a loft, which are then made another way, and it can refuse the
-/// exact offset or the smooth layer, which has the run begin again with stacked outlines.
+/// and colour, SolidCraft can refuse a door's cut, a loft or the smooth layer, which are then made another way, and it can
+/// refuse the exact offset, which has the run begin again with stacked outlines.
 ///
 /// `local` and `bounds` are what the outlines are read from. Also gives the outline layer worked out here, which
 /// takes much of the plugin's fuel to do twice.
@@ -4280,12 +4399,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let (estimate, layout) = estimate_run_calls(o, &cuts, made_before, &outline_local, &outline_bounds)?;
     let (field, ways) = budget_ways(o, by_offset, !support_idx.is_empty());
     let after_wrong_offset = || {
-        if o.smooth_refused {
-            return invalid(
-                "outline_smooth",
-                format!("SolidCraft can't make the smooth layer of `{named}`, and too few of the 256 commands a run may make are left to build it as steps: turn Smooth the stacked layer off"),
-            );
-        }
         invalid(
             "shell_method",
             format!("SolidCraft can't offset `{named}` evenly here, and too few of the 256 commands a run may make are left to build the layer another way: set Silicone layer built by to Stacked outlines"),
@@ -4478,7 +4591,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let at_face = o.floor.is_none()
         && o.exposed.is_some_and(|(ea, es)| ea == f.w && if es < 0.0 { parting <= bounds.min[2] + 0.5 } else { parting >= bounds.max[2] - 0.5 });
     // Named for what it ends as: SolidCraft works a body's whole history out again when it is renamed.
-    let mold = host::block(wmin, wmax, if at_face { "Mold" } else { "Mold top" })?;
+    let mut mold = host::block(wmin, wmax, if at_face { "Mold" } else { "Mold top" })?;
     // Set once a cut leaves the mold in separate lumps: its shells then no longer count hollows.
     let mut mold_lumps = false;
     // Whether cutting the layer left part of the mold apart from the rest, in a hollow of the part.
@@ -4540,7 +4653,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             rectangle_check.whole = before.shells.is_none_or(|n| n <= normal_silicone_shells(o.exposed.is_some()));
             support_rectangles(o, f, &support_geom, |prism| {
                 loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": prism, "operation": "cut"}))?;
-                Ok(())
+                Ok(true)
             })?;
         }
         // A wrong offset is found here, while another layer can still be built. A run that may need its
@@ -4563,86 +4676,97 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         silicone_split.cut(&silicone, json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}), &regions)?;
     } else {
         let budget = layer_budget(o, &cuts, made_before);
-        // SolidCraft can refuse to join a smooth layer, or make a body that it refuses to cut, or to cut with. Then
-        // nothing else is made yet, and the run begins again with steps.
-        let refused = |left: &[&str]| -> Result<Value, PluginError> {
-            if o.method == Method::Loft {
-                return Err(invalid(
-                    "shell_method",
-                    format!("SolidCraft can't make the smooth layer of `{named}` at {} mm: set Silicone layer built by to Stacked outlines without smoothing, or change Silicone thickness a little", plan::round(o.silicone)),
-                ));
-            }
-            run("solid.remove", json!({"bodies": left}))?;
-            let mut made = make(&Options { method: Method::Outline, outline_smooth: false, offset_refused: offset_no_help(o), smooth_refused: true, ..o.clone() })?;
-            if let Some(notes) = made["notes"].as_array_mut() {
-                notes.push(json!("SolidCraft can't make this part's smooth layer, so the layer is built as steps: another Silicone thickness may take the smoothing"));
-            }
-            Ok(made)
-        };
-        let mut some_steps = false;
-        let grown = if by_prism {
+        // What of a smooth layer had to be steps.
+        let mut steps_note: Option<String> = None;
+        // A smooth layer's drawing, as long as SolidCraft can still refuse to cut with the layer.
+        let mut drawing = None;
+        let mut grown = if by_prism {
             let (g, points) = grown_by_prism(o, f, &bounds, &local, budget)?;
             prism_points = points;
             g
         } else {
             // Those are the part's own where no thickness changes.
-            let Some(g) = grown_by_outline(o, f, &outline_local, &outline_bounds, budget, layout, &before)? else {
-                return refused(&[&mold]);
-            };
+            let g = grown_by_outline(o, f, &outline_local, &outline_bounds, budget, layout, &before, &smooth_refusal(o, named))?;
             outline_smoothed = g.smooth;
             outline_wider = g.wider;
-            some_steps = g.note.is_some();
-            notes.extend(g.note);
+            steps_note = g.note;
+            drawing = g.drawing;
             g.body
         };
         if !by_prism && outline_wider {
             notes.push("the trimmed stepped layer needs too many host calls here: built with the wider padding, which takes more silicone".into());
         }
-        if !by_prism && (o.outline_smooth || o.method == Method::Loft) && !outline_smoothed && !some_steps {
+        if !by_prism && (o.outline_smooth || o.method == Method::Loft) && !outline_smoothed && steps_note.is_none() {
             notes.push("the outline layer could not be lofted smooth (a slab's outline is too slender or notched to sample without cutting into the layer, or an outline changes too sharply between slabs): built as steps instead".into());
         }
         if by_prism {
             notes.push("simplified prism layer: grown from the part's shadow across the pull, so it keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow".into());
         }
-        // Supported flat faces: make the layer over each face a true flat contact plane at the
-        // requested support thickness, so the backing insert is a clean prism in full contact with
-        // the silicone over its footprint instead of a stair-notched piece cut by the slab steps.
-        let flattened = if flattens_support {
-            flatten_support_faces(o, f, &support_geom, wmin, wmax, &grown)?
-        } else {
-            false
-        };
-        if rectangles {
-            support_rectangles(o, f, &support_geom, |prism| combine_merge(&grown, json!({"target": grown, "tools": prism, "operation": "join"})).map(|_| ()))?;
+        loop {
+            // The bodies left where SolidCraft refuses to cut with a smooth layer, or to cut it.
+            let refused: Option<Vec<String>> = 'cuts: {
+                let refusable = drawing.is_some().then_some(&before[..]);
+                // Supported flat faces: make the layer over each face a true flat contact plane at the
+                // requested support thickness, so the backing insert is a clean prism in full contact with
+                // the silicone over its footprint instead of a stair-notched piece cut by the slab steps.
+                let flattened = if flattens_support {
+                    match flatten_support_faces(o, f, &support_geom, wmin, wmax, &grown, refusable)? {
+                        Ok(any) => any,
+                        Err(tools) => break 'cuts Some([vec![mold.clone(), grown.clone()], tools].concat()),
+                    }
+                } else {
+                    false
+                };
+                if rectangles && let Some(tools) = support_rectangles(o, f, &support_geom, |prism| layer_combine(&grown, prism, "join", refusable))? {
+                    break 'cuts Some([vec![mold.clone(), grown.clone()], tools].concat());
+                }
+                if drawing.is_some() {
+                    match try_mold_cut(&mold, &mut mold_lumps, json!({"tools": [grown], "operation": "cut", "keep_tools": true}), &before)? {
+                        Ok(split) => loose |= split,
+                        Err(_) => break 'cuts Some(vec![mold.clone(), grown.clone()]),
+                    }
+                } else {
+                    loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
+                }
+                if flattened {
+                    // Trimming the layer to the contact plane can shave part of the part volume from the
+                    // grown body; cut that from the mold again so the cavity still clears the whole part.
+                    loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true}))?;
+                }
+                step(0.5, "Working out the silicone")?;
+                if o.exposed.is_some() {
+                    // The grown part reaches past the exposed face: keep what is inside the block.
+                    let clip = host::block(sil_min, sil_max, "Silicone clip")?;
+                    if drawing.is_none() {
+                        silicone_split.cut(&grown, json!({"target": grown, "tools": [clip], "operation": "intersect"}), &regions)?;
+                    } else if !silicone_split.try_cut(&grown, json!({"tools": [clip], "operation": "intersect"}), &regions, &before)? {
+                        break 'cuts Some(vec![mold.clone(), grown.clone(), clip]);
+                    }
+                }
+                if drawing.is_none() {
+                    silicone_split.cut(&grown, json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}), &regions)?;
+                } else if !silicone_split.try_cut(&grown, json!({"tools": [part], "operation": "cut", "keep_tools": true}), &regions, &before)? {
+                    break 'cuts Some(vec![mold.clone(), grown.clone()]);
+                }
+                None
+            };
+            let Some((drawn, made)) = drawing.take() else { break };
+            let Some(left) = refused else {
+                drawn.remove(&made)?;
+                break;
+            };
+            // The same sections as steps, and a new mold to cut with them.
+            host::limit_calls(smooth_refusal(o, named));
+            run("solid.remove", json!({"bodies": left}))?;
+            host::take_back(&made)?;
+            mold = host::block(wmin, wmax, if at_face { "Mold" } else { "Mold top" })?;
+            let Some(built) = drawn.stepped()? else { return Err(smooth_refusal(o, named)) };
+            drawn.remove(&built.made)?;
+            (grown, outline_smoothed) = (built.body, false);
+            (mold_lumps, loose, silicone_split) = (false, false, SiliconeSplit::default());
+            steps_note = some_steps_note(1, 1);
         }
-        if outline_smoothed {
-            match try_mold_cut(&mold, &mut mold_lumps, json!({"tools": [grown], "operation": "cut", "keep_tools": true}), &before)? {
-                Ok(split) => loose |= split,
-                Err(_) => return refused(&[&mold, &grown]),
-            }
-        } else {
-            loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [grown], "operation": "cut", "keep_tools": true}))?;
-        }
-        if flattened {
-            // Trimming the layer to the contact plane can shave part of the part volume from the
-            // grown body; cut that from the mold again so the cavity still clears the whole part.
-            loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": [part], "operation": "cut", "keep_tools": true}))?;
-        }
-        step(0.5, "Working out the silicone")?;
-        if o.exposed.is_some() {
-            // The grown part reaches past the exposed face: keep what is inside the block.
-            let clip = host::block(sil_min, sil_max, "Silicone clip")?;
-            if !outline_smoothed {
-                silicone_split.cut(&grown, json!({"target": grown, "tools": [clip], "operation": "intersect"}), &regions)?;
-            } else if !silicone_split.try_cut(&grown, json!({"tools": [clip], "operation": "intersect"}), &regions, &before)? {
-                return refused(&[&mold, &grown, &clip]);
-            }
-        }
-        if !outline_smoothed {
-            silicone_split.cut(&grown, json!({"target": grown, "tools": [part], "operation": "cut", "keep_tools": true}), &regions)?;
-        } else if !silicone_split.try_cut(&grown, json!({"tools": [part], "operation": "cut", "keep_tools": true}), &regions, &before)? {
-            return refused(&[&mold, &grown]);
-        }
+        notes.extend(steps_note);
         silicone = host::rename(&grown, "Silicone")?;
     }
     if let Some(note) = silicone_split.note() {
@@ -5942,10 +6066,10 @@ mod tests {
             ("block-open-top-offset-support-thinner", 9, None, None),
             ("block-open-top-outline-support-plate-thinner", 9, None, Some(102)),
             ("block-open-top-outline-support-thinner", 9, None, Some(102)),
-            ("block-loft-defaults", 8, Some(0), Some(95)),
-            ("block-loft-dense", 8, Some(0), Some(147)),
-            ("block-loft-support-thick", 9, Some(0), Some(95)),
-            ("block-loft", 8, Some(0), Some(95)),
+            ("block-loft-defaults", 8, Some(0), Some(97)),
+            ("block-loft-dense", 8, Some(0), Some(149)),
+            ("block-loft-support-thick", 9, Some(0), Some(97)),
+            ("block-loft", 8, Some(0), Some(97)),
             ("block-outline-dense-floor-max-pieces", 8, Some(0), Some(162)),
             ("block-outline-dense-support-doors-off", 9, None, Some(162)),
             ("block-outline-support-notch", 9, Some(0), Some(102)),
@@ -5977,9 +6101,9 @@ mod tests {
             ("pawn-mixed-support", 10, Some(1), None),
             ("prism-200-auto-outline", 9, Some(0), Some(102)),
             ("prism-200-prism", 8, Some(0), Some(6)),
-            ("raw-sweep-corner-loft", 10, Some(4), Some(103)),
-            ("raw-sweep-corner-outline-smooth-high", 10, Some(4), Some(168)),
-            ("raw-sweep-corner-outline-smooth", 10, Some(4), Some(103)),
+            ("raw-sweep-corner-loft", 10, Some(4), Some(105)),
+            ("raw-sweep-corner-outline-smooth-high", 10, Some(4), Some(170)),
+            ("raw-sweep-corner-outline-smooth", 10, Some(4), Some(105)),
             ("raw-sweep-corner-outline", 10, Some(4), Some(102)),
             ("raw-sweep-corner-prism", 10, Some(4), Some(6)),
             ("raw-sweep-corner", 11, Some(4), Some(102)),
@@ -5987,17 +6111,17 @@ mod tests {
             ("support-offset-keys-build", 10, None, None),
             ("slant-then-step-offset-support", 9, None, None),
             ("slant-then-step-outline-support", 9, None, Some(102)),
-            ("sweep-corner-loft", 8, Some(0), Some(95)),
+            ("sweep-corner-loft", 8, Some(0), Some(97)),
             ("thin-fin-outline-smooth-fallback", 8, Some(0), Some(162)),
             ("thin-fin-prism", 8, Some(0), Some(6)),
             ("tube-curved-support", 10, Some(3), None),
             ("chess-pawn-auto-offset", 9, Some(4), None),
             ("conical-pit-auto-offset", 9, Some(0), None),
-            ("drafted-fin-loft", 8, Some(0), Some(95)),
+            ("drafted-fin-loft", 8, Some(0), Some(97)),
             ("drafted-fin-outline", 8, Some(0), Some(102)),
-            ("figure-loft", 8, Some(1), Some(97)),
-            ("flange-loft", 8, Some(0), Some(96)),
-            ("game-pawn-loft", 8, Some(1), Some(95)),
+            ("figure-loft", 8, Some(1), Some(99)),
+            ("flange-loft", 8, Some(0), Some(98)),
+            ("game-pawn-loft", 8, Some(1), Some(97)),
             ("gutter-block-auto-outline", 21, Some(1), Some(102)),
             ("hollow-box-auto-outline", 9, Some(1), Some(102)),
             ("lid-auto-outline", 9, Some(0), Some(102)),
@@ -6007,8 +6131,8 @@ mod tests {
             ("round-ended-slot-auto-outline", 10, Some(0), Some(102)),
             ("tapered-hole-auto-outline", 9, Some(0), Some(102)),
             ("tubes-10-apart-auto-outline", 9, Some(0), Some(102)),
-            ("two-legs-loft", 8, Some(0), Some(148)),
-            ("two-legs-outline-smooth", 8, Some(0), Some(148)),
+            ("two-legs-loft", 8, Some(0), Some(150)),
+            ("two-legs-outline-smooth", 8, Some(0), Some(150)),
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
         let mut checked = Vec::new();
@@ -6560,7 +6684,7 @@ mod tests {
         let steps = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         // Runs one loft from section `a` to `b` where SolidCraft refuses those `refuses` picks by their sections.
         let go = |a: usize, b: usize, refuses: fn(&[u64]) -> bool| {
-            let mut bands = vec!["Silicone".to_string()];
+            let mut bands = Bands { bodies: vec!["Layer 1".to_string()], made: vec![] };
             let seen = steps.clone();
             seen.borrow_mut().clear();
             host::stand_in::set(move |command, args| {
@@ -6572,14 +6696,15 @@ mod tests {
                     "timeline.delete" => json!({}),
                     "solid.extrude" => {
                         seen.borrow_mut().push((args["sketch"].as_u64().unwrap(), args["distance"].as_f64().unwrap()));
-                        json!({"created_bodies": [args["body_name"]]})
+                        json!({"feature": 9, "created_bodies": [args["body_name"]]})
                     }
                     _ => panic!("{command} was not expected"),
                 })
             });
             let left = loft_run(&track, a, b, &mut bands, &|k| format!("Layer {}", k + 1)).unwrap();
             host::stand_in::clear();
-            (left, bands[1..].to_vec(), steps.borrow().clone())
+            assert_eq!(bands.made.len(), bands.bodies.len() - 1, "each band's step is known");
+            (left, bands.bodies[1..].to_vec(), steps.borrow().clone())
         };
         let names = |n: usize| (2..2 + n).map(|k| format!("Layer {k}")).collect::<Vec<_>>();
         assert_eq!(go(0, 3, |_| false), (0, names(1), vec![]));
@@ -6590,51 +6715,98 @@ mod tests {
         assert_eq!(go(3, 4, |_| true), (1, names(1), vec![(3, 2.0)]));
     }
 
+    /// A drawing of five sections with these runs, as steps 0 to 4 of a timeline.
+    fn five_sections(runs: Vec<(usize, usize)>) -> Drawing {
+        Drawing { tracks: vec![((0..5).map(|k| (json!(k), 2.0 * k as f64)).collect(), runs)], band: "Layer".into() }
+    }
+
+    /// Runs `f` where SolidCraft refuses the first `refused` joins of a layer's bands, and leaves the bands of the
+    /// `apart` ones after those in two pieces. Gives what `f` does, how many bands the last join had, and the steps left in
+    /// the timeline, those of the drawing included.
+    fn with_joins<T>(refused: usize, apart: usize, f: impl FnOnce() -> T) -> (T, usize, Vec<u64>) {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new((0, 0, (0..5).collect::<Vec<u64>>(), 5u64)));
+        let state = seen.clone();
+        host::stand_in::set(move |command, args| {
+            let mut s = state.borrow_mut();
+            let id = s.3;
+            let f = &args["feature"];
+            let mut reply = json!({"feature": id, "error": null});
+            match command {
+                "step" => return Ok(json!({})),
+                "timeline.add" if f["type"] == "combine" => {
+                    s.0 += 1;
+                    s.1 = f["tools"].as_array().unwrap().len() + 1;
+                    if s.0 <= refused {
+                        reply["error"] = json!("SMLib");
+                    } else if s.0 <= refused + apart {
+                        // As SolidCraft 0.68.0 and 0.74.0 say it.
+                        reply["warning"] = json!("Combine Join keeps the 2 separate pieces of `Layer 1` in one body");
+                    }
+                }
+                "timeline.add" => {}
+                "solid.extrude" => reply["created_bodies"] = json!([args["body_name"]]),
+                "solid.move" => reply["created_bodies"] = json!([args["body_name"]]),
+                "body.remove_history" => {
+                    // The copy, on its own from here on.
+                    s.2.pop();
+                    return Ok(json!({}));
+                }
+                "timeline.delete" => {
+                    for gone in args["features"].as_array().unwrap() {
+                        let at = s.2.iter().position(|x| gone == x).expect("a step that is there");
+                        s.2.remove(at);
+                    }
+                    return Ok(json!({}));
+                }
+                _ => panic!("{command} was not expected"),
+            }
+            s.2.push(id);
+            s.3 += 1;
+            Ok(reply)
+        });
+        let got = f();
+        host::stand_in::clear();
+        let s = seen.borrow();
+        (got, s.1, s.2.clone())
+    }
+
     #[test]
     fn bands_that_do_not_join_are_lofted_by_the_gap_and_then_made_steps() {
-        let track: Drawn = (0..5).map(|k| (json!(k), 2.0 * k as f64)).collect();
-        let named = |k: usize| format!("Layer {}", k + 1);
-        // SolidCraft refuses the first `refused` joins. Gives the reply, the bands joined, and those left over.
-        let go = |refused: usize, runs: Vec<(usize, usize)>| {
-            let seen = std::rc::Rc::new(std::cell::RefCell::new((0, 0, std::collections::BTreeSet::new())));
-            let state = seen.clone();
-            host::stand_in::set(move |command, args| {
-                let mut s = state.borrow_mut();
-                let f = &args["feature"];
-                Ok(match command {
-                    "timeline.add" if f["type"] == "loft" => {
-                        s.2.insert(f["body_names"][0].as_str().unwrap().to_string());
-                        json!({"feature": 9, "error": null})
-                    }
-                    "timeline.add" => {
-                        s.0 += 1;
-                        s.1 = f["tools"].as_array().unwrap().len() + 1;
-                        if s.0 <= refused { json!({"feature": 9, "error": "SMLib"}) } else { json!({"feature": 9, "error": null}) }
-                    }
-                    "timeline.delete" => json!({}),
-                    "solid.extrude" => {
-                        s.2.insert(args["body_name"].as_str().unwrap().to_string());
-                        json!({"created_bodies": [args["body_name"]]})
-                    }
-                    "solid.remove" => {
-                        args["bodies"].as_array().unwrap().iter().for_each(|b| assert!(s.2.remove(b.as_str().unwrap())));
-                        json!({})
-                    }
-                    _ => panic!("{command} was not expected"),
-                })
-            });
-            let got = joined_bands(&[(track.clone(), runs)], &named).unwrap();
-            host::stand_in::clear();
-            let s = seen.borrow();
-            (got, s.1, s.2.len())
+        // How many bands are steps and how many were joined, or `None` with nothing but the drawing left.
+        let go = |refused: usize, apart: usize, runs: Vec<(usize, usize)>| {
+            let drawing = five_sections(runs);
+            let (built, joined, left) = with_joins(refused, apart, || drawing.smooth(&invalid("outline_smooth", "refused")).unwrap());
+            let made = built.as_ref().map(|b| b.made.clone()).unwrap_or_default();
+            assert_eq!(left, (0..5).chain(made).collect::<Vec<_>>(), "only the drawing and the bands in use are left");
+            built.map(|b| {
+                assert_eq!(b.body, "Silicone");
+                (b.steps, joined)
+            })
         };
-        let made = |steps: usize| Some(("Layer 1".to_string(), steps));
-        assert_eq!(go(0, vec![(0, 3), (3, 4)]), (made(0), 2, 2));
-        assert_eq!(go(1, vec![(0, 3), (3, 4)]), (made(0), 4, 4));
-        assert_eq!(go(2, vec![(0, 3), (3, 4)]), (made(4), 4, 4));
-        assert_eq!(go(3, vec![(0, 3), (3, 4)]), (None, 4, 0));
+        let runs = || vec![(0, 3), (3, 4)];
+        assert_eq!(go(0, 0, runs()), Some((0, 2)));
+        assert_eq!(go(1, 0, runs()), Some((0, 4)));
+        assert_eq!(go(2, 0, runs()), Some((4, 4)));
+        assert_eq!(go(3, 0, runs()), None);
         // By the gap from the start: not again.
-        assert_eq!(go(1, (0..4).map(|k| (k, k + 1)).collect()), (made(4), 4, 4));
+        assert_eq!(go(1, 0, (0..4).map(|k| (k, k + 1)).collect()), Some((4, 4)));
+        // Bands that SolidCraft says it joined, but that are still apart, are no layer.
+        assert_eq!(go(0, 1, runs()), Some((0, 4)));
+        assert_eq!(go(1, 1, runs()), Some((4, 4)));
+        assert_eq!(go(0, 3, runs()), None);
+    }
+
+    #[test]
+    fn a_layer_that_can_not_be_cut_with_is_made_again_from_its_drawing() {
+        let drawing = five_sections(vec![(0, 3), (3, 4)]);
+        let (steps, joined, left) = with_joins(0, 0, || {
+            let smooth = drawing.smooth(&invalid("outline_smooth", "refused")).unwrap().unwrap();
+            host::take_back(&smooth.made).unwrap();
+            let stepped = drawing.stepped().unwrap().unwrap();
+            drawing.remove(&stepped.made).unwrap();
+            (smooth.steps, stepped.steps)
+        });
+        assert_eq!((steps, joined, left), ((0, 4), 4, vec![]), "as many steps as gaps, and nothing of the drawing left");
     }
 
     #[test]
@@ -6657,6 +6829,33 @@ mod tests {
         };
         assert_eq!(with_refusals(&there, |_| true, "SMLib", cut), ((false, None), left.clone()));
         assert_eq!(with_refusals(&there, |_| false, "", cut), ((true, None), left));
+    }
+
+    #[test]
+    fn a_refused_trim_or_fill_of_the_smooth_layer_leaves_the_layer_and_the_tool() {
+        let there = ["Part", "Silicone", "Support trim 1"];
+        let go = |operation: &'static str| move || layer_combine("Silicone", &["Support trim 1".into()], operation, Some(&["Part".into()])).unwrap();
+        for operation in ["cut", "join"] {
+            assert_eq!(with_refusals(&there, |_| true, "SMLib", go(operation)), (false, there.map(String::from).to_vec()));
+            assert_eq!(with_refusals(&there, |_| false, "", go(operation)), (true, vec!["Part".to_string(), "Silicone".into()]));
+        }
+    }
+
+    #[test]
+    fn a_run_out_of_commands_after_a_refused_join_says_that_was_why() {
+        host::start_run();
+        host::limit_calls(invalid("outline_density", "too many commands"));
+        let why = smooth_refusal(&Options::read(&json!({"shell_method": "outline", "outline_smooth": true})).unwrap(), "Part");
+        let drawing = five_sections(vec![(0, 3), (3, 4)]);
+        let (end, _, _) = with_joins(1, 0, || {
+            // Lofts, their join and its removal fit; the lofts by the gap don't.
+            while host::calls() < host::MAX_CALLS - 5 {
+                host::step(0.0, "").unwrap();
+            }
+            drawing.smooth(&why).map(|_| ())
+        });
+        host::start_run();
+        assert_eq!(format!("{:?}", end.unwrap_err()), format!("{why:?}"));
     }
 
     #[test]
@@ -7467,8 +7666,8 @@ mod tests {
         assert!((biggest - 1.0).abs() < 1e-9);
         // Four calls per section, one loft per run, one join, one history clean-up.
         assert_eq!(runs.len(), 3);
-        assert_eq!(smooth_cost(std::slice::from_ref(&sections), 0.5), 4 * 9 + 3 + 1 + 3);
-        assert_eq!(smooth_cost(&[sections.clone(), sections], 0.5), 2 * (4 * 9 + 3) + 1 + 3, "two tracks share the join and the clean-up");
+        assert_eq!(smooth_cost(std::slice::from_ref(&sections), 0.5), 4 * 9 + 3 + 1 + 5);
+        assert_eq!(smooth_cost(&[sections.clone(), sections], 0.5), 2 * (4 * 9 + 3) + 1 + 5, "two tracks share the join and the clean-up");
     }
 
     #[test]
@@ -7496,7 +7695,7 @@ mod tests {
         assert!((biggest - 20.0).abs() < 1e-9);
         assert_eq!(at, 4);
         assert_eq!(runs, vec![(0, 3), (3, 4), (4, 6)]);
-        assert_eq!(smooth_cost(std::slice::from_ref(&sections), 0.6), 4 * 7 + 3 + 1 + 3);
+        assert_eq!(smooth_cost(std::slice::from_ref(&sections), 0.6), 4 * 7 + 3 + 1 + 5);
     }
 
     /// A flat face at z = 0 looking up, `outline` its loop, on a part whose mesh is `mesh`.
