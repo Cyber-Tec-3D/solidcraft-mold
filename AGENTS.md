@@ -73,6 +73,7 @@ No host calls, unit tested natively:
   host-call budget helper).
 - `src/silicone_mold/choices.rs` and `src/silicone_mold/options.rs`: the Silicone Mold dialog's
   choices, and its settings as read and refused (`Options::read`).
+- `src/silicone_mold/holes.rs`: the Silicone Mold's hole placing: clearances, picked points and their messages.
 - `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals; whether a
@@ -127,7 +128,6 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
     `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold), `src/vacuum.rs` (the vacuum form),
     `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
 - `src/silicone_mold/pouring.rs`: the Silicone Mold's pour hole and vents, one stage of its `make`.
-- `src/silicone_mold/holes.rs`: the Silicone Mold's hole placing: clearances, picked points and their messages. No host calls.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
