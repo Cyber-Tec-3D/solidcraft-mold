@@ -1,11 +1,13 @@
 //! The Silicone Mold's pour hole and vents: where they go and what each opens into.
 
+use super::holes::{
+    away_from, capped_vents_note, clear_of, clear_of_words, holes_that_meet, keys_reached, point_words,
+    pour_to_vent, uv_rect,
+};
 use super::{
-    DrilledHole, Filled, Options, POUR_GRID, PieceHoles, PouredFrom, SiliconeSplit, SupportGeom, away_from,
-    axis_of, capped_hole_start, capped_vents_note, clear_of, clear_of_words, faces_to_move, hole_start,
-    holes_that_meet, keys_reached, mold_combine, outward, placed_insert_box, point_words, port_box,
-    pour_to_vent, side_label, split_note_end, support_layer, support_slab_box, unfilled_pieces_note, uv_rect,
-    with_faces_moved,
+    DrilledHole, Filled, Options, POUR_GRID, PieceHoles, PouredFrom, SiliconeSplit, SupportGeom, axis_of,
+    capped_hole_start, faces_to_move, hole_start, mold_combine, outward, placed_insert_box, port_box,
+    side_label, split_note_end, support_layer, support_slab_box, unfilled_pieces_note, with_faces_moved,
 };
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, run, step};

@@ -47,7 +47,7 @@ mod options;
 mod pouring;
 
 use choices::SLABS;
-use holes::{away_from, capped_vents_note, check_picked_through, clear_of, clear_of_words, holes_that_meet, keys_reached, listed, point_words, pour_to_vent, uv_rect};
+use holes::{check_picked_through, listed};
 use pouring::{Poured, Pouring, pour_and_vent};
 pub use choices::*;
 pub use options::Options;
