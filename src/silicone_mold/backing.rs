@@ -1,8 +1,9 @@
 //! The Silicone Mold's backing inserts: whether there is mold behind one to cut it from, and the
 //! words for why not.
 
-use super::{FacePlane, Options, PegAnchor, PegRootMode, SupportFootprint, SupportGeom, SupportStyle};
-use super::{cross, curved_patch, dot, inside_outline, poly_area, raised_tolerance, support_insert_footprint, support_layer, unit};
+use super::planes::{FacePlane, cross, dot, inside_outline, poly_area, raised_tolerance, unit};
+use super::{Options, PegAnchor, PegRootMode, SupportFootprint, SupportGeom, SupportStyle};
+use super::{curved_patch, support_insert_footprint, support_layer};
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, run};
 use crate::invalid;
