@@ -14,8 +14,8 @@
 //!   damage it (DuPont, General Design Principles, Module I, p. 17): refused;
 //! - an insert that does not touch the part: refused;
 //! - a thin space between the insert and the plastic along the opening, which the search for undercuts
-//!   leaves out: a note, as the mold fills it with a thin edge that can lock under the plastic. No refusal:
-//!   an insert loose in its place has one, but so has a right one with a chamfer, a round or facets;
+//!   leaves out: a note, as the mold fills it with a thin edge that can lock under the plastic or the insert.
+//!   No refusal: an insert loose in its place has one, but so has a right one with a chamfer, a round or facets;
 //! - for a round insert only (no source gives limits for other shapes): a boss round it at least
 //!   1.5 times its diameter, and plastic under it at least a sixth of its diameter (the same,
 //!   p. 18).
@@ -28,7 +28,9 @@
 use crate::casting::Prepared;
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, run};
+use crate::injection;
 use crate::invalid;
+use crate::mesh::Columns;
 use crate::plan::{self, Bounds, Frame, Grid};
 use crate::survey::{self, Survey};
 use serde_json::{Value, json};
@@ -51,21 +53,43 @@ const ROUND_MOST: f64 = 1.06;
 /// Thinner than this is what the meshes make of two faces that touch, mm.
 const TOUCHING: f64 = 0.01;
 
-/// The widest thin space along the opening between the insert and the plastic: its width, the column of
-/// `grid` it is in and its middle height. `joined` and `insert` are the runs of material in the same columns,
-/// of the part with the insert and of the insert alone, from meshes that follow a face within `near` of each
-/// other. A space that reaches `most` somewhere is left out whole, its thin rim too: [`Survey::undercuts`]
-/// sees that one.
-fn thin_space(grid: &Grid, joined: &[Vec<(f64, f64)>], insert: &[Vec<(f64, f64)>], near: f64, most: f64) -> Option<(f64, usize, f64)> {
+/// The spaces wider than `least` that the search for undercuts meets over the insert: `part` is the grid that
+/// it looks in, over the whole part, and `runs` the material at a place. Each with the column of `grid` (the
+/// insert's) that it is in.
+fn seen_spaces(part: &Grid, grid: &Grid, runs: impl Fn(f64, f64) -> Vec<(f64, f64)>, least: f64) -> Vec<(usize, (f64, f64))> {
+    let cell = |x: f64, axis: usize| {
+        let i = ((x - grid.bounds.min[axis]) / grid.bounds.size(axis) * grid.n as f64).floor();
+        (0.0..grid.n as f64).contains(&i).then_some(i as usize)
+    };
+    (0..part.columns())
+        .filter_map(|c| {
+            let (u, v) = part.column(c);
+            Some((cell(u, 0)? * grid.n + cell(v, 1)?, runs(u, v)))
+        })
+        .flat_map(|(c, r)| r.windows(2).map(|w| (c, (w[0].1, w[1].0))).filter(|(_, g)| g.1 - g.0 > least).collect::<Vec<_>>())
+        .collect()
+}
+
+/// The widest space along the opening between the insert and the plastic that the search for undercuts does
+/// not see: its width, the column of `grid` it is in and its middle height. `joined` and `insert` are the runs
+/// of material in the same columns, of the part with the insert and of the insert alone, from meshes that
+/// follow a face within `near` of each other. A space that is in `seen` ([`seen_spaces`]) somewhere is left
+/// out whole, its thin rim too: [`Survey::undercuts`] tells of that one.
+fn thin_space(grid: &Grid, joined: &[Vec<(f64, f64)>], insert: &[Vec<(f64, f64)>], near: f64, seen: &[(usize, (f64, f64))]) -> Option<(f64, usize, f64)> {
     let at = |a: f64, b: f64| (a - b).abs() <= near;
-    // Insert on one side only: with it on both, it is a slot of the insert's own.
+    let same = |x: (f64, f64), g: (f64, f64)| x.0 <= g.1 + near && g.0 <= x.1 + near;
+    // Insert under it or over it, but no slot of the insert's own. (A sheet thinner than `near` seems to be on
+    // both sides of the space over it.)
+    let beside = |own: &[(f64, f64)], g: (f64, f64)| {
+        own.iter().any(|r| at(r.1, g.0) || at(r.0, g.1)) && !own.windows(2).any(|w| at(w[0].1, g.0) && at(w[1].0, g.1))
+    };
     let mut left: Vec<Vec<(f64, f64)>> = joined
         .iter()
         .zip(insert)
         .map(|(all, own)| {
             all.windows(2)
                 .map(|w| (w[0].1, w[1].0))
-                .filter(|g| g.1 - g.0 > TOUCHING && own.iter().any(|r| at(r.1, g.0)) != own.iter().any(|r| at(r.0, g.1)))
+                .filter(|&g| g.1 - g.0 > TOUCHING && beside(own, g))
                 .collect()
         })
         .collect();
@@ -74,22 +98,24 @@ fn thin_space(grid: &Grid, joined: &[Vec<(f64, f64)>], insert: &[Vec<(f64, f64)>
         while let Some(first) = left[c].pop() {
             // All of the space this one is in, from neighbour to neighbour.
             let mut widest = (0.0, c, 0.0);
+            let mut told = false;
             let mut todo = vec![(c, first)];
             while let Some((k, g)) = todo.pop() {
+                told |= seen.iter().any(|s| s.0 == k && same(s.1, g));
                 if g.1 - g.0 > widest.0 {
                     widest = (g.1 - g.0, k, (g.0 + g.1) / 2.0);
                 }
                 for n in grid.neighbours(k) {
                     left[n].retain(|&x| {
-                        let same = x.0 <= g.1 + near && g.0 <= x.1 + near;
-                        if same {
+                        let joins = same(x, g);
+                        if joins {
                             todo.push((n, x));
                         }
-                        !same
+                        !joins
                     });
                 }
             }
-            if widest.0 < most && found.is_none_or(|f| widest.0 > f.0) {
+            if !told && found.is_none_or(|f| widest.0 > f.0) {
                 found = Some(widest);
             }
         }
@@ -101,7 +127,7 @@ fn thin_space(grid: &Grid, joined: &[Vec<(f64, f64)>], insert: &[Vec<(f64, f64)>
 fn space_note(part: &str, insert: &str, wide: f64, at: [f64; 3]) -> String {
     let [x, y, z] = at.map(plan::round);
     format!(
-        "there is up to {} mm of space between `{insert}` and `{part}` in the direction the mold opens, widest near x {x}, y {y}, z {z} mm: look there before you cut the mold, because it fills that space with a thin edge that can lock under the plastic (if the two should touch there, draw the insert to its measured size, fill its place in the part with plastic if that is bigger, and then cut the part with the insert)",
+        "there is about {} mm of space between `{insert}` and `{part}` in the direction the mold opens, widest near x {x}, y {y}, z {z} mm: look there before you cut the mold, because it fills that space with a thin edge that can lock under the plastic or the insert (if the two should touch there, draw the insert to its measured size, fill its place in the part with plastic if that is bigger, and then cut the part with the insert)",
         plan::round(wide)
     )
 }
@@ -176,7 +202,11 @@ pub fn molded_with(part: &str, insert: &str, f: Frame, shrink: f64, overmold: bo
     let lu = [f.local(min), f.local(max)];
     // The two meshes follow a curved face each in their own way.
     let near: f64 = host::details().iter().rev().take(2).map(|(_, d)| d.tolerance).sum();
-    let space = thin_space(&isurvey.grid, &Survey::new(&mesh.local(f), ib, fine).runs, &isurvey.runs, near, survey::sliver(lu[1][2] - lu[0][2]));
+    let local = mesh.local(f);
+    let columns = Columns::new(&local);
+    let whole = Grid { n: injection::GRID, bounds: Bounds { min: lu[0], max: lu[1] } };
+    let seen = seen_spaces(&whole, &isurvey.grid, |u, v| columns.runs(u, v), survey::sliver(lu[1][2] - lu[0][2]));
+    let space = thin_space(&isurvey.grid, &Survey::new(&local, ib, fine).runs, &isurvey.runs, near, &seen);
     // Each row of cells from its first to its last with metal: holes inside (a hex for a bit) are
     // part of the outline, notches round the edge are not.
     let cells: usize = (0..fine)
@@ -293,7 +323,8 @@ mod tests {
     fn space_with(near: f64, height: f64, column: impl Fn(f64) -> Both) -> Option<f64> {
         let grid = Grid { n: 8, bounds: Bounds { min: [0.0; 3], max: [8.0, 8.0, height] } };
         let (joined, insert): (Vec<_>, Vec<_>) = (0..grid.columns()).map(|c| column(grid.column(c).0)).unzip();
-        thin_space(&grid, &joined, &insert, near, survey::sliver(height)).map(|s| s.0)
+        let seen = seen_spaces(&grid, &grid, |u, _| column(u).0, survey::sliver(height));
+        thin_space(&grid, &joined, &insert, near, &seen).map(|s| s.0)
     }
 
     fn space(column: impl Fn(f64) -> Both) -> Option<f64> {
@@ -351,6 +382,43 @@ mod tests {
     }
 
     #[test]
+    fn a_sheet_thinner_than_the_meshes_are_fine_keeps_its_note() {
+        // A 0.5 mm plate with 0.1 mm over it, or under it, in a big part with many faces.
+        is(space_with(0.7, 6.0, |_| (vec![(-3.0, 0.5), (0.6, 3.0)], vec![(0.0, 0.5)])), 0.1);
+        is(space_with(0.7, 6.0, |_| (vec![(-3.0, -0.1), (0.0, 3.0)], vec![(0.0, 0.5)])), 0.1);
+        assert_eq!(space_with(0.7, 6.0, |_| (vec![(-3.0, 3.0)], vec![(0.0, 0.5)])), None);
+    }
+
+    /// The width told for a disc 10 mm across round (`middle`, `middle`), with 0.1 mm of space over it, in a
+    /// part of 100 x 100 x 6 mm. The disc's edge falls away at 45° over its last `rim` mm.
+    fn disc_in_a_large_part(middle: f64, rim: f64) -> Option<f64> {
+        let part = Grid { n: injection::GRID, bounds: Bounds { min: [0.0; 3], max: [100.0, 100.0, 6.0] } };
+        let grid = Grid { n: 48, bounds: Bounds { min: [middle - 5.0, middle - 5.0, 0.0], max: [middle + 5.0, middle + 5.0, 3.0] } };
+        let column = |u: f64, v: f64| -> Both {
+            let r = (u - middle).hypot(v - middle);
+            if r > 5.0 {
+                return (vec![(-3.0, 6.0)], vec![]);
+            }
+            let top = 3.0 - (r - (5.0 - rim)).max(0.0);
+            (vec![(-3.0, top), (3.1, 6.0)], vec![(-1.0, top)])
+        };
+        let (joined, insert): (Vec<_>, Vec<_>) = (0..grid.columns()).map(|c| grid.column(c)).map(|(u, v)| column(u, v)).unzip();
+        let seen = seen_spaces(&part, &grid, |u, v| column(u, v).0, survey::sliver(6.0));
+        thin_space(&grid, &joined, &insert, 0.1, &seen).map(|s| s.0)
+    }
+
+    #[test]
+    fn a_wide_rim_that_the_undercuts_miss_is_told() {
+        // The part's columns are 3.125 mm apart. Round 51 none stands in the rim of 0.5 mm, wide as it is
+        // there; round 50 some do (4.94 mm out), and the search for undercuts tells of it.
+        let missed = disc_in_a_large_part(51.0, 0.5);
+        assert!(missed.is_some_and(|w| (0.5..=0.6).contains(&w)), "{missed:?}");
+        assert_eq!(disc_in_a_large_part(50.0, 0.5), None);
+        // Round 51 too, some stand in a rim of 3 mm.
+        assert_eq!(disc_in_a_large_part(51.0, 3.0), None);
+    }
+
+    #[test]
     fn a_slot_in_one_of_the_two_is_not_the_inserts_fit() {
         assert_eq!(space(|_| (vec![(-3.0, 2.0), (2.1, 3.0)], vec![(-1.4, 1.4)])), None);
         assert_eq!(space(|_| (vec![(-3.0, 0.0), (0.1, 3.0)], vec![(-1.4, 0.0), (0.1, 1.4)])), None);
@@ -359,6 +427,6 @@ mod tests {
     #[test]
     fn the_note_says_how_much_where_and_what_to_look_at() {
         let note = space_note("Keychain", "Disc", 0.1, [1.0, 2.0, 1.45]);
-        assert!(note.starts_with("there is up to 0.1 mm of space between `Disc` and `Keychain` in the direction the mold opens, widest near x 1, y 2, z 1.45 mm: look there"), "{note}");
+        assert!(note.starts_with("there is about 0.1 mm of space between `Disc` and `Keychain` in the direction the mold opens, widest near x 1, y 2, z 1.45 mm: look there"), "{note}");
     }
 }

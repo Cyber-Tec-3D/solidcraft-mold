@@ -242,7 +242,7 @@ each half and needs no slide.
   [our notes on this](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/24#issuecomment-7984207230)) asks for
   a wall as thick as the insert's whole diameter in ABS, nylon and PP: 16 mm here, so a ring 48 mm across.
 - The notches' sharp corners, and the corners of the disc's edge, make a crack more likely. Round them if you can.
-- Nobody has molded this keychain yet. Make a few, turn a bit hard in them, and keep them for some weeks before
+- Nobody has molded this keychain yet. Make a few, turn a bit hard in them, and keep them for a while before
   you trust one.
 
 **If you change it:** every size is a parameter. For a wider ring, raise `ring_d` and `key_x` together. We made the
@@ -250,8 +250,9 @@ mold for `ring_d` 48 mm with `key_x` 28.5 mm, in SolidCraft only: a boss of 48 m
 99.5 × 78 × 36 mm. With `key_x` left at 16.5 mm, that ring cannot be drawn ("sqrt of a negative number").
 
 - **Measure your disc** and set `disc_t` and `disc_d` to what you measured. The tool refuses a disc that is thicker
-  than its place. For one that leaves a thin space over or under it, it makes the mold, and a note says how wide the
-  space is and where. Look there before you cut: the mold fills it with a thin edge that can lock under the plastic.
+  than its place. For one that leaves a thin space over or under it, it makes the mold, and a note says about how
+  wide the space is and where. Look there before you cut: the mold fills it with a thin edge that can lock under the
+  plastic or the disc.
   The tool only knows the drawing, not your real disc: one that is thicker keeps the mold open, and a thinner one lets
   plastic in between.
 - **Do not choose the direct gate** for this ring. The tool puts that sprue so near the opening that its foot
