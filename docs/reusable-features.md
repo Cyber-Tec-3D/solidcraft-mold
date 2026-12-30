@@ -406,7 +406,7 @@ In order of use for the work:
 8. **A rod for the Round Mold's drain hole.**
 
 Related issues: #98 (one tested version of each shared method), #8 (one guided tool, whose job sheet wants the bolt, rod and print lists), #20 (splitting
-`silicone_mold.rs`, begun in 0.22.0 with `silicone_mold/choices.rs`, `options.rs`, `pouring.rs`, `holes.rs` and `backing.rs`: put shared code in files of its own), #92 (keep test designs readable by 0.68.0).
+`silicone_mold.rs`, begun in 0.22.0; the files so far are `silicone_mold/choices.rs`, `options.rs`, `pouring.rs`, `holes.rs`, `backing.rs` and `planes.rs`: put shared code in files of its own), #92 (keep test designs readable by 0.68.0).
 
 ## Keeping this page true
 
