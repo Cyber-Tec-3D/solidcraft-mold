@@ -1,0 +1,63 @@
+{
+  "entry": "injection-mold",
+  "design": "keychain-on-disc.sc",
+  "params": {
+    "body": [
+      "Keychain"
+    ],
+    "insert": [
+      "Disc"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "block_mm": [
+          75.499,
+          54.0,
+          36.0
+        ],
+        "insert": {
+          "body": "Disc",
+          "round": true,
+          "diameter_mm": 16.0,
+          "volume_cm3": 0.451,
+          "bare_area_mm2": 184.437,
+          "ends_bare": [
+            true,
+            true
+          ],
+          "round_checks": {
+            "boss_mm": 24.0,
+            "boss_least_mm": 24.0,
+            "under_mm": []
+          }
+        },
+        "parting": {
+          "kind": "flat",
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin": [
+            4.75,
+            0.0,
+            0.0
+          ]
+        },
+        "shot": {
+          "parts_cm3": 2.43,
+          "feed_cm3": 0.518
+        },
+        "shrink_percent": 0.0,
+        "ejector_pins": 2,
+        "side_actions": [],
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}

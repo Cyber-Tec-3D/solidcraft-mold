@@ -15,6 +15,7 @@ stays as it comes.
 | [Acorn](#acorn-a-thin-silicone-layer) | Silicone mold | a thin layer of silicone in a rigid shell |
 | [Sensor housing](#sensor-housing-an-injection-mold-with-a-slide) | Injection mold | core, cavity, and a slide for a side opening |
 | [Keychain tag](#keychain-tag-two-plain-blocks-for-a-hand-press) | Injection mold | two plain blocks for a hand press, and raised letters |
+| [Keychain on a steel disc](#keychain-on-a-steel-disc-insert-molding) | Injection mold | plastic molded round a metal part |
 | [Travel bottle](#travel-bottle-a-blow-mold) | Blow mold | two halves round a hollow bottle |
 
 The numbers come from SolidCraft 0.68.0, and tests check the main ones on every change. **Nobody has cast or
@@ -196,6 +197,63 @@ The sloped walls need a tapered cutter of 3° a side, or many thin steps that yo
 **If you draw your own tag:** give every wall some slope, keep the letters as wide as your cutter or wider, and
 round the ends of their strokes. Keep them away from the edge too: on a real tag, a letter 0.3 mm from the edge
 left a bump. Our 3°, 2 mm and 1 mm are our own choice, not limits from a book.
+
+## Keychain on a steel disc: insert molding
+
+![The two halves of the mold, open, with the disc lying in one of them; in front, the finished keychain and the disc](examples/keychain-on-disc.png)
+
+Part: [keychain-on-disc.sc](../tests/keychain-on-disc.sc), two bodies:
+
+- ***Disc***, the metal: 3 mm stainless steel, 16 mm across. Its hex hole, 6.5 mm across the flats, turns a
+  1/4 in screwdriver bit. Six notches in its edge fill with plastic, so it cannot spin.
+- ***Keychain***, the plastic: a ring 24 mm across, with a 5 mm hole for the key ring. It covers the disc's edge
+  by 1.5 mm on both faces, so the disc cannot fall out. 2.43 cm³.
+
+**Injection mold**, with:
+
+| Setting | Value |
+|---|---|
+| Parts | Keychain |
+| Insert | Disc |
+
+**Why:** every wall of the plastic slopes 2° both ways from the middle, so the mold parts there. A round post in
+each half closes on the bare middle of the disc. On each post stands half of a hex pin. You lay the disc on the lower
+one: it keeps the disc in the middle. The key ring's hole runs the way the mold opens, so it is a pin in
+each half and needs no slide.
+
+**Expect:**
+
+| What | Value |
+|---|---|
+| Block | 75.5 × 54 × 36 mm in two pieces, *Core insert* and *Cavity insert* |
+| Bare metal the mold closes on | 184.4 mm²: both faces inside the ring, and the walls of the hex hole |
+| Shot | 2.95 cm³: the plastic is 2.43 and the feed is 0.52. The steel, 0.45 cm³, is left out |
+| Ejector pins | 2 of the 4 asked for. There is no level room for more |
+| Undercuts, slides | none |
+| Too little draft | 3.7 % of the surface: the walls of the hex hole, where the mold touches steel and no plastic |
+
+These numbers come from SolidCraft 0.77.0.
+
+**Watch for:** the plastic is thin round this disc, and it may crack, perhaps only after weeks.
+
+- Plastic shrinks as it cools and the steel does not, so the ring stays under tension.
+- The tool's rule is a boss of 1.5 times the insert's diameter. This ring just meets it (24 mm round 16 mm), so
+  the tool says nothing. It measures where the ring is widest. With the slope, the ring is 23.8 mm across at its faces.
+- That rule is the least that can work. The ring's wall is 4 mm, a quarter of the disc's diameter. A stricter table in
+  [our notes on this](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/24#issuecomment-7984207230) asks for
+  a wall as thick as the insert's whole diameter in ABS, nylon and PP: 16 mm here, so a ring 48 mm across.
+- The notches' sharp corners, and the corners of the disc's edge, make a crack more likely. Round them if you can.
+- Nobody has molded this keychain yet. Make a few, turn a bit hard in them, and keep them for some weeks before
+  you trust one.
+
+**If you change it:** every size is a parameter. For a wider ring, raise `ring_d`, and `key_x` with it so that the
+key ring's hole stays clear of the disc.
+
+- **Measure your disc** and set `disc_t` and `disc_d` to what you measured. The tool refuses a disc that is thicker
+  than its place, or that leaves a thin space over or under it. It only knows the drawing, not your real disc: one that is
+  thicker keeps the mold open, and a thinner one lets plastic in between.
+- **Do not choose the direct gate** for this ring. The tool puts that sprue so near the opening that its foot
+  hangs 1.4 mm over the edge, and you would have to trim it there.
 
 ## Travel bottle: a blow mold
 

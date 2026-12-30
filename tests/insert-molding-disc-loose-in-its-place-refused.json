@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "keychain-wrong-discs.sc",
+  "params": {
+    "body": [
+      "Keychain"
+    ],
+    "insert": [
+      "Loose disc"
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "is loose in its place in `Keychain`: there is 0.1 mm of space"
+  }
+}

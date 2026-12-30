@@ -13,6 +13,8 @@
 //! - an insert closed inside the plastic has nothing holding it, and can float in the mold and
 //!   damage it (DuPont, General Design Principles, Module I, p. 17): refused;
 //! - an insert that does not touch the part: refused;
+//! - an insert loose in its place, with a thin space left between it and the plastic along the opening:
+//!   refused, as the mold would fill that space with a thin edge that locks under the plastic;
 //! - for a round insert only (no source gives limits for other shapes): a boss round it at least
 //!   1.5 times its diameter, and plastic under it at least a sixth of its diameter (the same,
 //!   p. 18).
@@ -44,6 +46,27 @@ pub const CALLS: usize = 9;
 const ROUND: f64 = 0.86;
 /// ...and at most this: a square as wide fills 127 % of it (#24), a circle drawn in facets about 100 %.
 const ROUND_MOST: f64 = 1.06;
+
+/// The space along the opening between the insert and the plastic that counts as loose, mm: from
+/// what a mesh can show, up to what [`Survey::undercuts`] sees by itself (it leaves thinner out).
+const LOOSE: std::ops::Range<f64> = 0.01..0.3;
+
+/// The widest thin space ([`LOOSE`]) that any column has right over or under the insert. Both are
+/// runs of material in the same columns: `joined` of the part with the insert, `insert` of it alone.
+fn loose(joined: &[Vec<(f64, f64)>], insert: &[Vec<(f64, f64)>]) -> Option<f64> {
+    // The two meshes follow a curved face each in their own way.
+    let near = |a: f64, b: f64| (a - b).abs() < 0.05;
+    let mut widest: Option<f64> = None;
+    for (all, own) in joined.iter().zip(insert) {
+        for gap in all.windows(2).map(|w| (w[0].1, w[1].0)) {
+            let beside = own.iter().any(|r| near(r.1, gap.0)) != own.iter().any(|r| near(r.0, gap.1));
+            if beside && LOOSE.contains(&(gap.1 - gap.0)) {
+                widest = Some(widest.map_or(gap.1 - gap.0, |x| x.max(gap.1 - gap.0)));
+            }
+        }
+    }
+    widest
+}
 
 /// The part and the insert joined, ready to mold like a part: its cavity and mesh, with the
 /// volume of the plastic alone.
@@ -112,6 +135,15 @@ pub fn molded_with(part: &str, insert: &str, f: Frame, shrink: f64, overmold: bo
     let ib = Bounds { min: li[0], max: li[1] };
     let fine = 48;
     let isurvey = Survey::new(&imesh.local(f), ib, fine);
+    if let Some(gap) = loose(&Survey::new(&mesh.local(f), ib, fine).runs, &isurvey.runs) {
+        return Err(invalid(
+            "insert",
+            format!(
+                "`{insert}` is loose in its place in `{part}`: there is {} mm of space between them along the opening, which the mold would fill with a thin edge that locks under the plastic. Draw the insert to its measured size, and make its place in the part by cutting the part with it, so they touch all round",
+                plan::round(gap)
+            ),
+        ));
+    }
     // Each row of cells from its first to its last with metal: holes inside (a hex for a bit) are
     // part of the outline, notches round the edge are not.
     let cells: usize = (0..fine)
@@ -210,4 +242,29 @@ pub fn molded_with(part: &str, insert: &str, f: Frame, shrink: f64, overmold: bo
     });
     let prepared = Prepared { part: part.to_string(), cavity: joined, mesh, min, max, volume: plastic };
     Ok((prepared, Insert { name: insert.to_string(), notes, report }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thin_space_beside_the_insert_is_loose() {
+        // A disc 2.8 mm thick in a place 3 mm high, under and over 1.5 mm of plastic.
+        let disc = vec![vec![(-1.4, 1.4)]];
+        let with = |runs: &[(f64, f64)]| loose(&[runs.to_vec()], &disc);
+        let gap = with(&[(-3.0, -1.5), (-1.4, 1.4), (1.5, 3.0)]).unwrap();
+        assert!((gap - 0.1).abs() < 1e-9);
+        // Lying on the lower side, all the space is over it.
+        let gap = loose(&[vec![(-3.0, 1.3), (1.5, 3.0)]], &[vec![(-1.5, 1.3)]]).unwrap();
+        assert!((gap - 0.2).abs() < 1e-9);
+        // Touching all round, or bare on both sides.
+        assert_eq!(with(&[(-3.0, 3.0)]), None);
+        assert_eq!(with(&[(-1.4, 1.4)]), None);
+        // A space as wide as this is left to the search for undercuts.
+        assert_eq!(with(&[(-1.4, 1.4), (2.0, 3.0)]), None);
+        // A thin slot in the plastic alone, or in the insert alone, is not the insert's fit.
+        assert_eq!(with(&[(-3.0, 2.0), (2.1, 3.0)]), None);
+        assert_eq!(loose(&[vec![(-3.0, 0.0), (0.1, 3.0)]], &[vec![(-1.4, 0.0), (0.1, 1.4)]]), None);
+    }
 }
