@@ -33,6 +33,12 @@ const IN3: f64 = 16.387064;
 /// [`within`].
 pub const TOL: f64 = 0.001;
 
+/// What the check advises for a mold with a part in it that is too big. A blank has no part, wall or runner to
+/// change, so `two_blocks` puts its own advice in their place: both use these, so that a new wording changes both.
+pub const SMALLER_BLOCKS: &str = "another gate side, a thinner wall or a shorter runner";
+pub const NEARER_PARTING: &str = "a parting nearer the middle of the blocks, ";
+pub const LOWER_MOLD: &str = "a thinner wall or base";
+
 /// Whether `x` is no more than `limit`, give or take [`TOL`].
 fn within(x: f64, limit: f64) -> bool {
     x <= limit + TOL
@@ -415,7 +421,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
         let (also, first) = if by_packing {
             (
                 format!(", {} mm closed, and need {} mm of packing behind them to bring the parting under the nozzle: together", r(height), r(packing)),
-                "a parting nearer the middle of the blocks, ",
+                NEARER_PARTING,
             )
         } else {
             (",".to_string(), "")
@@ -427,7 +433,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
             press: json!([box3[k], room[0], room[1]].map(r)),
             ok: goes,
             why: format!(
-                "the blocks are {} mm along the sprue and {} x {} mm across it{also} more than the {} mm along the nozzle and {} x {} mm across it that it takes: {first}another gate side, a thinner wall or a shorter runner",
+                "the blocks are {} mm along the sprue and {} x {} mm across it{also} more than the {} mm along the nozzle and {} x {} mm across it that it takes: {first}{SMALLER_BLOCKS}",
                 r(m.size[0]), r(mold[0]), r(mold[1]), r(box3[k]), r(room[0]), r(room[1])
             ),
         });
@@ -497,7 +503,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
                     mold: json!(r(height)),
                     press: json!(r(hi)),
                     ok: within(height, hi),
-                    why: format!("the mold is {} mm high, more than the {} mm the press takes: a thinner wall or base", r(height), r(hi)),
+                    why: format!("the mold is {} mm high, more than the {} mm the press takes: {LOWER_MOLD}", r(height), r(hi)),
                 });
             }
         }

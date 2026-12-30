@@ -472,6 +472,10 @@ pub struct BlankSize {
     pub thick: f64,
 }
 
+/// The least room for a part along the sprue and across it, mm, if the sprue is no wider: our choice. Less, and
+/// the runner that carries on from the sprue would have no part to go to.
+const LEAST_ROOM: f64 = 5.0;
+
 /// Two blocks with no part, laid out: the zero corner at the origin, the bottom one from 0 up.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blank {
@@ -519,8 +523,9 @@ impl Blank {
     /// Room for a part inside the walls, and every hole and slot clear of the others.
     fn works(&self) -> Result<(), String> {
         let (o, z) = (&self.outside, &self.sizes);
-        if self.room().iter().any(|&x| x < 1.0) {
-            return Err(format!("walls of {} mm leave no room for a part", plan::round(z.wall)));
+        let least = z.sprue_cut().max(LEAST_ROOM);
+        if self.room().iter().any(|&x| x + 1e-9 < least) {
+            return Err(format!("walls of {} mm leave less than {} mm for a part, the least here (the sprue is {} mm wide)", plan::round(z.wall), plan::round(least), plan::round(z.sprue_cut())));
         }
         let t = self.middle();
         let sprue = ("the sprue", Rect { s: (0.0, z.wall), t: (t - z.sprue_cut() / 2.0, t + z.sprue_cut() / 2.0) });
@@ -593,6 +598,11 @@ impl Blank {
 /// A blank that goes in the press, with the check's reply and notes; or why none does.
 type Fitted = (Blank, Value, Vec<String>);
 
+/// The press check's note with advice for a blank: the check's own is for blocks round a part.
+fn for_a_blank(note: &str) -> String {
+    note.replace(press::SMALLER_BLOCKS, "a shorter, narrower or thinner blank").replace(press::NEARER_PARTING, "").replace(press::LOWER_MOLD, "thinner blocks")
+}
+
 /// The blank asked for, checked against the press; with no width given, the widest of [`WIDTHS`] that
 /// passes both ways round the nozzle, else the widest that goes in at all.
 fn blank_for(way: Way, b: &BlankSize, z: &Sizes, press: Option<&Press>, pressure: f64) -> Result<Fitted, (&'static str, String)> {
@@ -606,8 +616,7 @@ fn blank_for(way: Way, b: &BlankSize, z: &Sizes, press: Option<&Press>, pressure
         let blank = plan_blank(way, b, width, z)?;
         let m = blank.mold(pressure);
         let (reply, more) = press::check(pr, &m);
-        // The check's advice is for blocks round a part.
-        let more: Vec<String> = more.iter().map(|n| n.replace("another gate side, a thinner wall or a shorter runner", "a shorter, narrower or thinner blank").replace("a parting nearer the middle of the blocks, ", "").replace("a thinner wall or base", "thinner blocks")).collect();
+        let more: Vec<String> = more.iter().map(|n| for_a_blank(n)).collect();
         // An estimate only gives a hint, for a size that was asked for.
         if press::too_big(&reply) && (b.width <= 0.0 || !matches!(pr.source, Source::Estimate(_))) {
             return Err(("press", format!("the blank does not fit, so nothing was made. {}", more.join("; "))));
@@ -951,6 +960,27 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_gets_no_advice_for_blocks_round_a_part() {
+        // The check's own notes for a mold with a part, with the words that a blank can't follow; and the same for a blank.
+        let mold = |size: [f64; 3], bottom: f64| press::Mold { size, in_parting: true, bottom, part_height: 0.0, pins_opening: 0.0, shot_cm3: 1.0, clamp_kn: 1.0 };
+        let typed = press::read(&json!({"press": "typed", "press_max_height": 30})).unwrap().unwrap();
+        let galomb = press::listed("galomb-b-100").unwrap();
+        for (press, m, theirs, ours) in [
+            (&press::listed("lns-150a").unwrap(), mold([140.0, 60.0, 40.0], 20.0), "that it takes: another gate side, a thinner wall or a shorter runner", "that it takes: a shorter, narrower or thinner blank"),
+            (&galomb, mold([49.0, 84.0, 49.0], 12.0), "that it takes: a parting nearer the middle of the blocks, another gate side, a thinner wall or a shorter runner", "that it takes: a shorter, narrower or thinner blank"),
+            (&typed, mold([60.0, 50.0, 40.0], 20.0), "the press takes: a thinner wall or base", "the press takes: thinner blocks"),
+        ] {
+            let (_, notes) = press::check(press, &m);
+            assert!(notes.iter().any(|n| n.ends_with(theirs)), "{}: {notes:?}", press.name);
+            let notes: Vec<String> = notes.iter().map(|n| for_a_blank(n)).collect();
+            assert!(notes.iter().any(|n| n.ends_with(ours)), "{}: {notes:?}", press.name);
+            for part_only in ["gate", "wall", "runner", "parting nearer"] {
+                assert!(!notes.iter().any(|n| n.contains(part_only)), "{part_only}: {notes:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_blank_too_small_for_its_holes_is_refused_with_the_least_that_works() {
         let blank = |length: f64, width: f64, thick: f64, z: &Sizes| plan_blank(X, &BlankSize { length, width, thick }, width, z);
         // Half the 5 mm sprue and 1.5 mm of metal.
@@ -958,6 +988,12 @@ mod tests {
         assert!(field == "blank_thickness" && e.contains("at least 4 mm"), "{e}");
         assert!(blank(50.8, 50.8, 4.0, &sizes()).is_ok());
         assert_eq!(blank(50.8, 50.8, 19.0, &Sizes { wall: 11.0, ..sizes() }).unwrap_err().0, "wall");
+        // The room is never less than the 5 mm sprue is wide: two 15 mm walls and 5 mm.
+        let (field, e) = blank(50.8, 31.0, 19.0, &sizes()).unwrap_err();
+        assert!(field == "blank_width" && e.contains("less than 5 mm for a part") && e.ends_with("make it at least 35 mm wide"), "{e}");
+        assert_eq!(blank(50.8, 35.0, 19.0, &sizes()).unwrap().room()[1], 5.0);
+        // A wider sprue asks for more.
+        assert!(blank(50.8, 37.9, 19.0, &Sizes { sprue: 8.0, ..sizes() }).unwrap_err().1.contains("at least 38 mm wide"));
         // Every least size named works, and a whole millimetre less does not.
         for (length, width) in [(50.8, 20.0), (50.8, 30.9), (20.0, 60.0), (33.0, 127.0), (31.5, 50.8)] {
             let (field, e) = blank(length, width, 19.0, &sizes()).unwrap_err();

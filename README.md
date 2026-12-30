@@ -300,7 +300,8 @@ The mesh can be in a component, turned or moved any way, and that component can 
   no part in the design. Each block comes 2 in along the sprue and 3/4 in thick, as sawn off a bar, and
   5, 4, 3 or 2 in across it, the widest that passes both ways round the press's nozzle (5 in on an LNS
   150A, 2 in on a Galomb B-100), or give your own sizes. A blank too big for the press is refused with
-  both sizes, and one too small for its holes with the least that works. The reply gives the sizes to saw
+  both sizes (for an EMCO 999, whose size is our estimate, one of your own size is made, with a note), and
+  one too small for its holes or for a part with the least that works. The reply gives the sizes to saw
   and drill, the room between the walls, and how much of the press's shot is left for the part. You add
   the runner, the gate and the vent, which depend on the part. Not for a press whose nozzle works along
   the clamp (the Morgans): the clamp would not hold a sprue in the parting shut. Nobody has cut or

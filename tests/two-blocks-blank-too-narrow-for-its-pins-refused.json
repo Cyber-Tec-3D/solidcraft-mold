@@ -8,6 +8,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "make it at least"
+    "message": "make it at least 35 mm wide"
   }
 }
