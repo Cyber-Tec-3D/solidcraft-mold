@@ -1,0 +1,13 @@
+{
+  "entry": "injection-mold",
+  "design": "empty.sc",
+  "params": {
+    "two_blocks": true,
+    "blank": true,
+    "blank_thickness": 3
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "make it at least 4 mm"
+  }
+}

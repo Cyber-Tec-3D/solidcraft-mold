@@ -1,0 +1,63 @@
+{
+  "entry": "injection-mold",
+  "design": "empty.sc",
+  "params": {
+    "two_blocks": true,
+    "blank": true,
+    "press": "galomb-b-100"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "blank": true,
+        "press": {
+          "verdict": "fits"
+        },
+        "block_mm": [
+          50.8,
+          50.8,
+          38.1
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "Top block",
+          "volume_mm3": 46893.862,
+          "closed": true,
+          "bbox": {
+            "min": [
+              0,
+              0,
+              19.05
+            ],
+            "max": [
+              50.8,
+              50.8,
+              38.1
+            ]
+          }
+        },
+        {
+          "name": "Bottom block",
+          "volume_mm3": 46893.862,
+          "closed": true,
+          "bbox": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              50.8,
+              50.8,
+              19.05
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

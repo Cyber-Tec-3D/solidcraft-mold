@@ -48,7 +48,8 @@ No host calls, unit tested natively:
   builds it; `docs/round-mold-plan.md` says why that way). `calls` counts a run's host calls: keep it in
   step. `tools/round_mold_check.py` takes kept molds apart and measures what the pieces run into.
 - `src/two_blocks.rs` (`plan`): two plain blocks for a hand press, laid out with the feed in the
-  parting, and their sizes to saw and drill (`cut` cuts them, `refuse_undercuts` checks the part).
+  parting, and their sizes to saw and drill (`cut` cuts them, `refuse_undercuts` checks the part);
+  `plan_blank` and `blank_for`: the same blocks as a blank with no part, sized to the press (`make_blank`).
 - `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and
   screw places for inserts in a press frame (`make` cuts them).
 - `src/conformal.rs` (`Heights`, `rows`, `rows_round`, `path`): the injection mold's conformal
