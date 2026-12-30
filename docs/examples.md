@@ -10,15 +10,22 @@ stays as it comes.
 | Part | Tool | What it shows |
 |---|---|---|
 | [Checkers piece](#checkers-piece-an-open-mold) | Casting mold | the simplest mold: one open piece |
+| [Eight checkers pieces](#eight-checkers-pieces-in-one-mold) | Casting mold | several pieces from one pour |
 | [Chess pawn](#chess-pawn-a-mold-in-two-halves) | Casting mold | two halves with keys, a spout and vents |
 | [Board game pawn](#board-game-pawn-a-silicone-box) | Silicone box | a box to pour silicone in |
+| [Grooved post](#grooved-post-a-part-that-locks-and-traps-air) | Casting mold, Modular box, Silicone box | what the tools say about a part that locks, and about trapped air |
 | [Acorn](#acorn-a-thin-silicone-layer) | Silicone mold | a thin layer of silicone in a rigid shell |
 | [Sensor housing](#sensor-housing-an-injection-mold-with-a-slide) | Injection mold | core, cavity, and a slide for a side opening |
 | [Keychain tag](#keychain-tag-two-plain-blocks-for-a-hand-press) | Injection mold | two plain blocks for a hand press, and raised letters |
 | [Travel bottle](#travel-bottle-a-blow-mold) | Blow mold | two halves round a hollow bottle |
+| [Float](#float-a-shell-to-turn-while-the-resin-sets) | Shell mold | a hollow part from a measured charge of resin |
+| [Fluted cup](#fluted-cup-a-box-from-a-kit) | Modular box | a silicone box from a snap-together kit |
+| [Checkers piece](#checkers-piece-again-a-plug-for-vacuum-forming) | Vacuum form | a plug with vent holes for a thin plastic tray |
+| [A pawn's silicone](#a-pawns-silicone-a-shell-to-hold-it) | Support shell | two halves that hold a soft mold in shape |
+| [Planter](#planter-a-bolted-mold-for-concrete) | Round mold | a big mold in pieces that fit a printer |
 
-The numbers come from SolidCraft 0.68.0, and tests check the main ones on every change. **Nobody has cast or
-molded a part from these molds yet**, so they show what the tools make, not a proven recipe.
+The numbers are the same with SolidCraft 0.68.0 and 0.77.0, and tests check the main ones on every change.
+**Nobody has cast or molded a part from these molds yet**, so they show what the tools make, not a proven recipe.
 
 ## Checkers piece: an open mold
 
@@ -41,6 +48,48 @@ the open side, so it needs no spout, vents, keys or bolts.
 
 **Expect:** a block of 56 × 56 × 31 mm in two pieces, and no undercuts. *Mold top* is the mold.
 *Mold bottom* is only a flat plate: you can leave it out.
+
+## Eight checkers pieces in one mold
+
+![One open mold with eight hollows for checkers pieces, beside a plain plate](examples/eight-checkers-pieces.png)
+
+Part: [checkers-set.sc](../tests/checkers-set.sc), the piece above eight times, in two rows of four, 40 mm from middle
+to middle. That leaves 8 mm of mold between two pieces.
+
+**Casting mold**, with the settings of the single piece, and one more:
+
+| Setting | Value |
+|---|---|
+| Parts | **pick all eight pieces** |
+| Pour spout | off |
+| Air vents | 0 |
+| Registration keys | off |
+| Clamp bolt holes | off |
+| Lay out for printing | on |
+
+**Why:** a checkers game needs 24 pieces. With this mold you pour three times and not 24 times.
+
+**Expect:**
+
+| What | Value |
+|---|---|
+| Mold | 176 × 96 × 31 mm in two pieces, no undercuts. *Mold bottom* is a plain plate again: leave it out |
+| *Mold top*, the mold itself | 19 mm high, 283.5 cm³ if you print it solid |
+| Resin for 8 pieces | 41.2 cm³ with 10 % extra |
+| Resin for all 24 | 123.7 cm³ with 10 % extra |
+
+The tool does not say how much resin to mix. Run **Color amounts** on one piece for that, with *Pieces* on 8 or 24 and
+*Color* on *None*.
+
+**If you make your own set:**
+
+- **You place the pieces.** The casting mold has no field for a number: draw the copies (a pattern of the body does it), then pick
+  them. It takes 8 at most. With nothing picked, it stops and asks which part you mean.
+- **Silicone box** and **Modular box** take one part only.
+- **Injection mold** does place them. Take the [single piece](../tests/checkers-piece.sc) and set *Cavities* to 8, the
+  most it makes. You get a block of 107.3 × 207.6 × 37 mm with the channels for the plastic, and a shot of 43.04 cm³: 38.05
+  for the pieces and 4.99 for the channels. The plastic has to flow 95 mm to the four outer pieces and 50 mm to the four
+  inner ones, so these do not fill at the same time.
 
 ## Chess pawn: a mold in two halves
 
@@ -78,6 +127,61 @@ little more than that.
 **Watch for:** the head is 10 mm and the neck under it about 6.7 mm, so the silicone must stretch by
 about half to let the head go. The tool does not warn about this. You may have to cut the mold down
 one side.
+
+## Grooved post: a part that locks, and traps air
+
+Part: [grooved-post.sc](../tests/grooved-post.sc), 40 mm across and 30 mm high, 30.94 cm³. A groove 8 mm high runs round
+it, 32 mm across at its bottom. In its foot is a round pocket, 20 mm across and 10 mm deep, closed at the top.
+
+This part shows two problems, so that you know what they look like when your own part has them.
+
+### It locks in a rigid mold
+
+![The casting mold cut open: a ring of the upper half reaches into the groove, and a post of the lower half fills the pocket](examples/grooved-post-locks.png)
+
+**Casting mold**, with the settings as they come. The tool makes the mold, and warns: *the part has undercuts (top half near …): a
+rigid casting would lock in the mold there.* Try the other way too:
+
+| Opens along | Parting plane | What the tool reports | What holds the part |
+|---|---|---|---|
+| Z (top and bottom) | as it comes | an undercut in the top half | the ring in the groove |
+| Y (front and back) | Halfway up the part | an undercut in both halves | the post in the pocket |
+
+**Why:** a mold that opens up and down frees the pocket, but not the groove. One that opens front and back frees the groove, but
+not the pocket. So no rigid mold in two halves works for this part. **Make the mold of silicone**, which can stretch, or change the
+part.
+
+### It traps air when you pour silicone round it
+
+![The modular box cut open: silicone all round the post, and an empty hollow under it](examples/grooved-post-air.png)
+
+**Modular box**, with the settings as they come. The post stands on its pocket, so the air in there can't get out, and the silicone
+never fills it. The tool says so: *about 3.142 ml under the part stays empty: turn the part over, or plug the hollow
+with clay before you pour.*
+
+**Do this instead:** use **Silicone box**, with:
+
+| Setting | Value |
+|---|---|
+| Face down | Top (+Z) |
+
+Now the pocket looks up and the silicone runs into it.
+
+**Expect:**
+
+| What | Modular box, pocket down | Silicone box, pocket up |
+|---|---|---|
+| Inside | 76.2 × 76.2 mm, one layer | 60 × 60 × 40 mm |
+| Silicone | 213.9 ml, without the 3.14 ml in the pocket | 113.1 ml, with the pocket filled |
+
+**Watch for:**
+
+- **Silicone box does not warn about trapped air.** With *Face down* as it comes, Bottom (-Z), the pocket stays empty here too, but the
+  tool gives the same 113.1 ml and no warning. Look under your part yourself.
+- **Casting mold does not warn about it either.** Its vents start at the top of the part. In the mold in the first picture, air can also
+  stay under the ring, and no vent goes there.
+- **No tool says how far the silicone must stretch.** Here the 40 mm foot has to come out through a ring of 32 mm: 25 % more.
+  Look up what your silicone can take, or cut the mold down one side.
 
 ## Acorn: a thin silicone layer
 
@@ -139,8 +243,9 @@ at the parting line. As the mold opens, the angle pin pulls it out sideways.
 
 - **Do not choose *Flat, at the widest section*** for a box that is open underneath. That goes by the most
   material in a cut, which is the solid roof here, and the walls then lock in the core.
-- **A round hole in a sloped wall may not work.** With an 8 mm round hole in place of this slot, the tool
-  stopped with an error.
+- **A round hole in a sloped wall works too**, since version 0.23.0. With an 8 mm round hole in place of this slot
+  ([sensor-housing-round-hole.sc](../tests/sensor-housing-round-hole.sc)), the tool makes one slide and leaves no
+  undercuts.
 
 ## Keychain tag: two plain blocks for a hand press
 
@@ -212,12 +317,144 @@ corners for the plastic to be blown into.
 cooling lines. The bottle holds **90.3 ml** to the top of its neck and takes 17.8 cm³ of plastic. Its
 blow-up ratio is 2.2. The tool gives no limit for that number: check it against your plastic.
 
+## Float: a shell to turn while the resin sets
+
+![The two halves of the shell side by side, with the keys and bolt holes in their flanges](examples/float.png)
+
+Part: [float.sc](../tests/float.sc), a solid 50 mm across and 80 mm high with rounded ends, 138.75 cm³.
+
+**Shell mold**, with:
+
+| Setting | Value |
+|---|---|
+| Finished wall thickness | 3 mm |
+| Lay out for printing | on |
+
+**Why:** you want the float hollow. You pour in a little resin, close the shell and keep turning it until the resin
+has set on the walls. Only the outside is molded, so the part is drawn solid.
+
+**Expect:**
+
+| What | Value |
+|---|---|
+| Shell | two halves, 82 × 82 × 88 mm when closed, 4 mm thick |
+| Flange | 12 mm wide, with 3 keys and 4 bolt holes |
+| Resin to pour in | about **37.5 cm³**, 39.4 g at 1.05 g/cm³. By hand: 138.75 less the hollow of 101.20 is 37.55 |
+| Undercuts | none |
+| Too little draft | 50.2 % of the surface: the straight middle of the float |
+
+**Watch for:**
+
+- The straight middle drags as the halves come off. Use a release agent, or give your own part a slope of 1 to 2°.
+- There is no fill hole. Pour the resin into one half, then close the shell.
+- The amount is for an even wall, and leaves out what stays in the cup. Weigh the first part and correct from there.
+
+## Fluted cup: a box from a kit
+
+![The box cut open: the cup stands on the table, with silicone round it and in it](examples/fluted-cup.png)
+
+Part: [fluted-cup.sc](../tests/fluted-cup.sc), 61 mm across and 70 mm high, with ten grooves down its side, 93.8 cm³.
+
+**Modular box**, with the settings as they come.
+
+**Why:** the cup stands with its mouth up, so the silicone runs into it and makes the core too. The grooves run straight
+up and down, so they do not lock. Later you turn the mold over and pour through the open side, where the cup's base was.
+
+**Expect:**
+
+| What | Value |
+|---|---|
+| Box inside | 101.3 × 101.3 mm, 2 layers, 127 mm high |
+| Pieces | 8 corners and 8 two-inch blocks, from **2 kits** |
+| Silicone | 754.8 ml in the box, up to 82.7 mm. Mix 831 ml, about 914 g |
+
+**Watch for:**
+
+- That is a lot of silicone for one cup. Turn on **Estimate the filler**: about 365 ml of it is in the corners and at the
+  sides, farther from the cup than you asked for.
+- The box has no bottom. Seal it well to a board.
+- To take the air out of the silicone in the box, you need a third layer. The tool says so.
+
+## Checkers piece again: a plug for vacuum forming
+
+![The plug: the checkers piece on a square base, with small vent holes round its foot and in its two hollows](examples/checkers-piece-vacuum-form.png)
+
+Part: [checkers-piece.sc](../tests/checkers-piece.sc), the same piece as [above](#checkers-piece-an-open-mold).
+
+**Vacuum form**, with:
+
+| Setting | Value |
+|---|---|
+| Vent spacing | 6 mm |
+
+**Why:** a warm plastic sheet is pulled down over the plug. That gives a thin tray with the shape of the piece in it. All
+walls slope by 8° or more, so the sheet comes off.
+
+**Expect:** one body of 62 × 62 × 17 mm with **28 vents** of 1 mm: 17 round the foot, 1 to 2 mm from the wall, and
+11 in the two hollows of the top. No walls with too little draft, no undercuts and no places where the sheet may fold.
+
+**Watch for:** the hollows. They are only 1.4 mm deep, but air stays in them. With the vent spacing as it comes, 15 mm,
+the tool makes 6 vents, all round the foot, and does not say that the hollows get none. Look at the vents
+before you print, and choose a smaller spacing if a hollow has none.
+
+## A pawn's silicone: a shell to hold it
+
+Part: [support-shell-pawn.sc](../tests/support-shell-pawn.sc), the finished silicone mold of a small pawn, 38 mm across
+and 51 mm high, 22.75 cm³.
+
+**Support shell**, with the settings as they come.
+
+**Why:** a thin silicone mold sags on the table when you fill it. The shell holds it upright and in shape. *Fit* is on
+*Automatic*: this silicone is narrow in the middle, so it can't drop into a shell in one piece, and the tool makes two halves.
+
+**Expect:**
+
+| What | Value |
+|---|---|
+| Pieces | *Support shell A* and *Support shell B*, which pull apart along X |
+| Room round the silicone | 0.3 mm asked for. The tool works on a grid, and says that it can be up to 1.04 mm |
+| Wall | 3 mm |
+| Height | 54.3 mm |
+| Plastic | 31.4 ml, about 39 g if you print it solid |
+
+**Watch for:** the shell is built of thin layers, so on a round part its walls are stepped. That is normal.
+
+## Planter: a bolted mold for concrete
+
+![The mold cut open and turned over to pour: the plug stands on the plate, the jacket is bolted round it, and the concrete is in between](examples/planter.png)
+
+Part: [round-planter.sc](../tests/round-planter.sc), 180 mm across at the rim and 120 mm high, with a 16 mm drain hole,
+812.4 cm³.
+
+**Round mold**, with the settings as they come. Set the printer's size to your own.
+
+**Why:** the planter is too big for one print. The tool cuts the mold into pieces that fit a bed of 220 × 220 mm, and bolts
+them together. You pour into the foot, so the rim comes out smooth, against the plate.
+
+**Expect:**
+
+| What | Value |
+|---|---|
+| Pieces | 4 for the jacket, 4 for the plate with the plug |
+| Mold | 254 mm across, 132 mm high |
+| Bolts | 16 of M6 × 30 mm, and 8 dowel pins of 6 mm |
+| To fill it | **0.812 liters**. By hand: the outside 2148.85 less the hollow 1333.39 and the drain hole 3.02 is 812.45 cm³ |
+
+**Watch for:**
+
+- The picture shows the mold as you pour. In the design it stands the other way up: turn it over.
+- The bolts stick out under the plate, so stand the mold on blocks.
+- Seal every joint with tape or clay, or a runny mix leaks out.
+- Use a release agent on the plug.
+- It takes a lot of printing: the pieces have a volume of 4.04 liters.
+
 ## More to try
 
 | Part | Tool and settings | What it shows |
 |---|---|---|
 | [knob-on-nut.sc](../tests/knob-on-nut.sc) | Injection mold; *Parts*: Knob, *Insert*: Nut | plastic molded round a metal nut |
 | [Pipe spool set](pipe-spool-set.md) | Sand core and Sand frames | every piece of a sand mold, in one design |
+| [Axe head](axe-head.md) | Sand pattern and Sand frames | a pattern to press into the sand, with a core for the eye |
 | [checkers-piece.sc](../tests/checkers-piece.sc) | Color Amounts; 12 pieces, metal powder, brass | how much resin and powder to weigh |
 
 ## Where the files are
