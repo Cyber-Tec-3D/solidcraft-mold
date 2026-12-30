@@ -238,7 +238,9 @@ drawn for the base of a Buster Beagle MK3.
 | Weight | 1.1 kg at 2.7 g/cm³ |
 
 **If your frame is different:** open the design's parameters and change `row_distance`. The plate and its holes follow,
-with 12 mm of plate outside each row. `bolt_distance` and `thickness` work the same way.
+with 12 mm of plate outside each row. `bolt_distance` works the same way. `thickness` does too, from 12.7 mm up:
+the pocket for the screw's head stays 5.5 mm deep, so what is left under the head is the thickness less 5.5 mm. A
+thinner plate leaves less than the 7.2 mm above, and at 5 mm the design stops with an error.
 
 **Holes for the vise are left out on purpose**, because every vise is different. Put your vise on the plate, under
 the nozzle, and mark its holes from there.
