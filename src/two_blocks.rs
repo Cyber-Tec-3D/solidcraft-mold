@@ -952,6 +952,9 @@ mod tests {
         assert!(no(sized(50.8, 84.0, 40.0), "galomb-b-100").contains("80 x 84 mm across it"));
         // An estimate never refuses a size that was asked for.
         assert!(fitted(&sized(50.8, 200.0, 19.05), &sizes(), "emco-999").unwrap().2.iter().any(|n| n.starts_with("EMCO 999 (estimate): the blocks")));
+        // But only when the width is typed: with it left at 0 none of our widths fits, and README.md says so.
+        assert!(no(sized(70.0, 0.0, 19.05), "emco-999").starts_with("the blank does not fit, so nothing was made. EMCO 999 (estimate): "));
+        assert!(fitted(&sized(70.0, 101.6, 19.05), &sizes(), "emco-999").is_ok());
         // A platen press can't hold a sprue in the parting shut.
         assert!(no(INCHES, "morgan-mrg-c1a").contains("the clamp would not hold it shut"));
         // Sizes typed in count too: 100 mm across takes 50.8 x 76.2.

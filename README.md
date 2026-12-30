@@ -300,12 +300,14 @@ The mesh can be in a component, turned or moved any way, and that component can 
   no part in the design. Each block comes 2 in along the sprue and 3/4 in thick, as sawn off a bar, and
   5, 4, 3 or 2 in across it, the widest that passes both ways round the press's nozzle (5 in on an LNS
   150A, 2 in on a Galomb B-100), or give your own sizes. A blank too big for the press is refused with
-  both sizes (for an EMCO 999, whose size is our estimate, one of your own size is made, with a note), and
-  one too small for its holes or for a part with the least that works. The reply gives the sizes to saw
-  and drill, the room between the walls, and how much of the press's shot is left for the part. You add
-  the runner, the gate and the vent, which depend on the part. Not for a press whose nozzle works along
-  the clamp (the Morgans): the clamp would not hold a sprue in the parting shut. Nobody has cut or
-  molded with one yet.
+  both sizes. For an EMCO 999, whose size is our estimate, a blank of your own size is made all the same,
+  with a note, but only if you type its width (*Blank across the sprue*). With the width left at 0 it is
+  refused too: with *Blank along the sprue* at 70 mm, for example, the reply says that nothing was made. A
+  blank too small for its holes or for a part is refused with the least that works. The reply gives the
+  sizes to saw and drill, the room between the walls, and how much of the press's shot is left for the
+  part. You add the runner, the gate and the vent, which depend on the part. Not for a press whose nozzle
+  works along the clamp (the Morgans): the clamp would not hold a sprue in the parting shut. Nobody has cut
+  or molded with one yet.
 - **Shot and press numbers**: the plastic a shot takes (parts and feed, in cm³ and grams from
   the plastic's density), the area it presses on seen along the opening direction, and the force
   to hold the mold shut at the pressure you give (30 MPa by default) in kN and tonnes. Give your
