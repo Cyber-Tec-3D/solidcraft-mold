@@ -69,6 +69,8 @@ pub struct Press {
     pub source: Source,
     pub shot: Option<f64>,
     pub clamp: Option<f64>,
+    /// The most clamp force the maker allows on the nozzle alone, kN: more needs its upper platen.
+    pub on_nozzle: Option<f64>,
     /// The largest mold, its three sides as the maker gives them (a vise press), any way round.
     pub largest: Option<[f64; 3]>,
     /// Which of the largest mold's sides runs along the nozzle (0 to 2), for a sprue in the parting.
@@ -97,6 +99,7 @@ fn lns_150a() -> Press {
         source: Source::Maker("https://www.techkits.com/products/model-150a"),
         shot: Some(1.0 * IN3),
         clamp: None,
+        on_nozzle: None,
         largest: Some([8.0 * IN, 5.0 * IN, 5.0 * IN]),
         nozzle_side: Some(1),
         backing: None,
@@ -120,6 +123,7 @@ fn galomb_b100() -> Press {
         source: Source::Maker("https://injectionmolder.net/wp-content/uploads/2026/01/Model-B-100-brochure-data-sheet.pdf"),
         shot: Some(16.0),
         clamp: None,
+        on_nozzle: None,
         largest: Some([2.50 * IN, 2.63 * IN, 4.00 * IN]),
         nozzle_side: Some(1),
         backing: Some(1.25 * IN),
@@ -144,10 +148,44 @@ fn morgan(name: &'static str, shot_in3: f64) -> Press {
         source: Source::Maker("https://www.made-rite.biz/"),
         shot: Some(shot_in3 * IN3),
         clamp: Some(20.0 * US_TON),
+        on_nozzle: None,
         largest: None,
         nozzle_side: None,
         backing: None,
         plan: Some([8.0 * IN, 11.0 * IN]),
+        tie_bars: Some([8.75 * IN, 8.75 * IN]),
+        height: [Some(5.0 * IN), Some(7.5 * IN)],
+        stroke: None,
+        feed: Some(Feed::AlongClamp),
+    }
+}
+
+/// Morgan-Press G-100T (Morgan Industries), an air press with a table platen and four posts, and a
+/// nozzle that comes down onto the mold on the table. All from the maker's operating instructions for
+/// this model (warranty page 03/06), page numbers as printed:
+/// <https://medesign.seas.upenn.edu/uploads/Courses/Morgan-Press_Operating_Instructions.pdf>.
+/// - Page 8: the "toggle clamp which exerts up to a maximum of 20 tons of clamp force at 160 psi air
+///   pressure" (12.5 tons at 100 psi, page 6); "when clamping at 10 tons or greater, the upper platen
+///   assembly must be used".
+/// - Pages 3 and 30: the posts, 8 3/4 in apart between them, both ways.
+/// - Page 31: "Mold height: minimum = 5", maximum = 7-1/2"" (page 13: a lower mold gets a spacer).
+/// - Pages 12 and 31: the mold lies on the table with its nozzle seat under the nozzle, so the clamp
+///   closes along the nozzle. The page on nozzles (24) names "parting line molds" too, but nowhere what
+///   holds such a mold shut, since the clamp pushes along its parting: two plain blocks stay refused.
+///
+/// The manual gives no shot and no largest mold. Other people's pages do, but none of the maker's for
+/// this model was found: they are left out, and the check says so.
+fn morgan_g100t() -> Press {
+    Press {
+        name: "Morgan-Press G-100T",
+        source: Source::Maker("https://medesign.seas.upenn.edu/uploads/Courses/Morgan-Press_Operating_Instructions.pdf"),
+        shot: None,
+        clamp: Some(20.0 * US_TON),
+        on_nozzle: Some(10.0 * US_TON),
+        largest: None,
+        nozzle_side: None,
+        backing: None,
+        plan: None,
         tie_bars: Some([8.75 * IN, 8.75 * IN]),
         height: [Some(5.0 * IN), Some(7.5 * IN)],
         stroke: None,
@@ -165,6 +203,7 @@ fn emco_999() -> Press {
         source: Source::Estimate("https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/12#issuecomment-7961486523"),
         shot: None,
         clamp: None,
+        on_nozzle: None,
         largest: Some([4.5 * IN, 1.5 * IN, 2.25 * IN]),
         nozzle_side: Some(2),
         backing: None,
@@ -178,13 +217,14 @@ fn emco_999() -> Press {
 
 /// The dialog's choices, in its order (plugin.json's): a test holds [`listed`] to them.
 #[cfg(test)]
-pub const CHOICES: [&str; 7] = ["none", "lns-150a", "galomb-b-100", "morgan-mrg-c1a", "morgan-mrg-m1a", "emco-999", "typed"];
+pub const CHOICES: [&str; 8] = ["none", "lns-150a", "galomb-b-100", "morgan-g-100t", "morgan-mrg-c1a", "morgan-mrg-m1a", "emco-999", "typed"];
 
 /// A press from the list by its choice.
 pub fn listed(choice: &str) -> Option<Press> {
     match choice {
         "lns-150a" => Some(lns_150a()),
         "galomb-b-100" => Some(galomb_b100()),
+        "morgan-g-100t" => Some(morgan_g100t()),
         "morgan-mrg-c1a" => Some(morgan("Morgan-Press MRG-C1A", 6.0)),
         "morgan-mrg-m1a" => Some(morgan("Morgan-Press MRG-M1A", 7.5)),
         "emco-999" => Some(emco_999()),
@@ -223,6 +263,7 @@ pub fn read(p: &Value) -> Result<Option<Press>, PluginError> {
                 source: Source::Typed,
                 shot: known("press_shot")?,
                 clamp: known("press_clamp")?,
+                on_nozzle: None,
                 largest: None,
                 nozzle_side: None,
                 backing: None,
@@ -301,6 +342,18 @@ impl Press {
             "{}{whose} gives {} x {} mm across the nozzle, but not which of them the vise closes along. The blocks, {} mm closed{with} and {} mm wide, go in only if it closes along the {} mm and is open for {} mm beside it: measure the vise before you saw",
             self.name, r(least), r(most), r(m.size[2]), r(m.size[1]), r(jaws), r(other)
         ))
+    }
+
+    /// What the maker's data leaves out of the two sizes that decide most, the shot and the largest mold.
+    /// None: it has both, or the numbers are not a maker's.
+    fn left_out(&self) -> Option<&'static str> {
+        let Source::Maker(_) = self.source else { return None };
+        match (self.shot.is_none(), self.plan.is_none() && self.largest.is_none()) {
+            (true, true) => Some("the shot or the largest mold"),
+            (true, false) => Some("the shot"),
+            (false, true) => Some("the largest mold"),
+            (false, false) => None,
+        }
     }
 
     /// Whether this is a vise press whose nozzle meets the parting, but no source says how far from
@@ -563,7 +616,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
             mold: json!("the sprue is in the parting"),
             press: json!("the nozzle comes in along the opening"),
             ok: false,
-            why: "its nozzle comes in along the opening, and two plain blocks have the sprue in the parting, from the side, so the press can't fill them: turn off Two plain blocks".into(),
+            why: "its clamp closes along its nozzle, and two plain blocks have the sprue in the parting: under the nozzle, the clamp would not hold them shut. Turn off Two plain blocks".into(),
         }),
         Some(Feed::IntoParting) => checks.push(Check {
             what: "nozzle",
@@ -584,7 +637,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
     // Nothing compared is never a "fits".
     let none = checks.is_empty();
     let (source, url, verdict) = match press.source {
-        Source::Maker(u) => ("maker's data", json!(u), if none { "nothing checked: the maker gives no size" } else if fails { "does not fit" } else if one_way { "may fit: measure which way the vise closes" } else { "fits" }),
+        Source::Maker(u) => ("maker's data", json!(u), if none { "nothing checked: the maker gives no size" } else if fails { "does not fit" } else if one_way { "may fit: measure which way the vise closes" } else if press.left_out().is_some() { "may fit: check what is not known" } else { "fits" }),
         Source::Estimate(u) => (
             "estimate",
             json!(u),
@@ -592,7 +645,7 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
         ),
         Source::Typed => ("typed in", Value::Null, if none { "nothing checked: no size typed in" } else if fails { "does not fit the sizes typed in" } else { "fits the sizes typed in" }),
     };
-    let notes = checks
+    let mut notes: Vec<String> = checks
         .iter()
         .filter(|c| !c.ok && (!unfillable || c.what == "nozzle"))
         .map(|c| match press.source {
@@ -600,6 +653,20 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
             _ => format!("{}: {}", press.name, c.why),
         })
         .collect();
+    if !unfillable {
+        if let Some(what) = press.left_out() {
+            notes.push(format!(
+                "{}: the maker's data does not give {what}, so that is not checked. This mold takes a shot of {} cm³ and is {} x {} mm across: compare them with your press, or choose Sizes I type in",
+                press.name, r(m.shot_cm3), r(across[0]), r(across[1])
+            ));
+        }
+        if let Some(most) = press.on_nozzle.filter(|&x| !within(m.clamp_kn, x) && press.clamp.is_none_or(|c| within(m.clamp_kn, c))) {
+            notes.push(format!(
+                "{}: the mold needs {} kN to stay shut, and the maker allows no more than {} kN against the nozzle alone: use the press's upper platen assembly",
+                press.name, r(m.clamp_kn), r(most)
+            ));
+        }
+    }
     // Neither yes nor no while it hangs on the way the vise closes.
     let ok = |c: &Check| if one_way && c.what == "largest mold" { Value::Null } else { json!(c.ok) };
     let reply = json!({
@@ -659,6 +726,40 @@ mod tests {
     }
 
     #[test]
+    fn a_g100t_never_fits_without_its_shot_and_largest_mold() {
+        let g = listed("morgan-g-100t").unwrap();
+        // 5 to 7.5 in high, 8.75 in between the posts, 20 US tons.
+        assert_eq!((g.height, g.tie_bars), ([Some(127.0), Some(190.5)], Some([222.25, 222.25])));
+        assert!((g.clamp.unwrap() - 177.929).abs() < 0.001 && (g.on_nozzle.unwrap() - 88.964).abs() < 0.001);
+        let (reply, notes) = check(&g, &mold([200.0, 150.0, 140.0], 30.0, 80.0));
+        assert_eq!(verdict(&reply), "may fit: check what is not known");
+        assert_eq!(reply["not_known"], json!(["largest mold", "opening stroke", "shot"]));
+        assert_eq!(notes, ["Morgan-Press G-100T: the maker's data does not give the shot or the largest mold, so that is not checked. This mold takes a shot of 30 cm³ and is 150 x 200 mm across: compare them with your press, or choose Sizes I type in"]);
+        // Every limit that is known refuses, just over it, and only that one.
+        for (size, kn, what) in [
+            ([223.0, 223.0, 140.0], 80.0, "between the tie bars"),
+            ([200.0, 150.0, 126.9], 80.0, "least mold height"),
+            ([200.0, 150.0, 190.6], 80.0, "most mold height"),
+            ([200.0, 150.0, 140.0], 178.0, "clamp force"),
+        ] {
+            let (reply, _) = check(&g, &mold(size, 30.0, kn));
+            assert_eq!(verdict(&reply), "does not fit", "{what}");
+            let fails: Vec<&Value> = reply["checks"].as_array().unwrap().iter().filter(|c| c["ok"] == false).map(|c| &c["check"]).collect();
+            assert_eq!(fails, [what]);
+        }
+        // Between 10 and 20 tons it needs the upper platen; under 10 tons, and over 20, no such note.
+        let platen = |kn: f64| check(&g, &mold([200.0, 150.0, 140.0], 30.0, kn)).1.iter().any(|n| n.contains("upper platen assembly"));
+        assert_eq!([88.9, 89.0, 177.9, 178.0].map(platen), [false, true, true, false]);
+        // Two blocks: only the reason that matters.
+        let (reply, notes) = check(&g, &Mold { in_parting: true, ..mold([100.0, 100.0, 140.0], 5.0, 100.0) });
+        assert!(too_big(&reply) && notes.len() == 1 && notes[0].contains("Turn off Two plain blocks"), "{notes:?}");
+        // The others have both.
+        for c in CHOICES.iter().filter(|c| **c != "morgan-g-100t") {
+            assert_eq!(listed(c).and_then(|p| p.left_out()), None, "{c}");
+        }
+    }
+
+    #[test]
     fn a_vise_press_cannot_feed_a_sprue_along_the_opening() {
         let (reply, notes) = check(&listed("lns-150a").unwrap(), &mold([60.0, 50.0, 40.0], 5.0, 10.0));
         assert_eq!(verdict(&reply), "does not fit");
@@ -682,7 +783,7 @@ mod tests {
         // A platen press has its nozzle along the opening.
         let (reply, notes) = check(&listed("morgan-mrg-c1a").unwrap(), &blocks([100.0, 100.0, 40.0]));
         assert_eq!(verdict(&reply), "does not fit");
-        assert!(notes.len() == 1 && notes[0].contains("turn off Two plain blocks"), "{notes:?}");
+        assert!(notes.len() == 1 && notes[0].contains("Turn off Two plain blocks"), "{notes:?}");
         // An estimate still never fits alone.
         let emco = listed("emco-999").unwrap();
         assert_eq!(verdict(&check(&emco, &blocks([50.0, 35.0, 30.0])).0), "fits by our estimate only: measure the press");
@@ -724,7 +825,7 @@ mod tests {
         let m = Mold { in_parting: true, ..mold([60.0, 50.0, 40.0], 200.0, 500.0) };
         // Too low, too big a shot and too little clamp as well: only the nozzle matters.
         let (_, notes) = check(&listed("morgan-mrg-c1a").unwrap(), &m);
-        assert!(notes.len() == 1 && notes[0].contains("turn off Two plain blocks"), "{notes:?}");
+        assert!(notes.len() == 1 && notes[0].contains("Turn off Two plain blocks"), "{notes:?}");
         let p = read(&json!({"press": "typed", "press_shot": 5, "press_clamp": 5})).unwrap().unwrap();
         let (_, notes) = check(&p, &m);
         assert!(notes.len() == 2 && notes.iter().all(|n| !n.contains("cavities")), "{notes:?}");

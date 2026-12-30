@@ -1583,6 +1583,10 @@
                   "title": "Galomb B-100 (hand press)"
                 },
                 {
+                  "const": "morgan-g-100t",
+                  "title": "Morgan-Press G-100T"
+                },
+                {
                   "const": "morgan-mrg-c1a",
                   "title": "Morgan-Press MRG-C1A"
                 },
