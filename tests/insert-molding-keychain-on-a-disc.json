@@ -23,6 +23,7 @@
           "diameter_mm": 16.0,
           "volume_cm3": 0.451,
           "bare_area_mm2": 184.437,
+          "thin_space_mm": null,
           "ends_bare": [
             true,
             true

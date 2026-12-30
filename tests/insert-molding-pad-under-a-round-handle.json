@@ -1,0 +1,47 @@
+{
+  "entry": "injection-mold",
+  "design": "insert-edges.sc",
+  "params": {
+    "body": [
+      "Pad"
+    ],
+    "insert": [
+      "Handle"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "insert": {
+          "body": "Handle",
+          "thin_space_mm": null
+        },
+        "shot": {
+          "parts_cm3": 3.82
+        },
+        "side_actions": [
+          {
+            "kind": "slide",
+            "pulls": [
+              0.0,
+              -1.0,
+              0.0
+            ]
+          },
+          {
+            "kind": "slide",
+            "pulls": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          }
+        ],
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 8
+    }
+  }
+}

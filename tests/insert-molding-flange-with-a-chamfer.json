@@ -1,0 +1,33 @@
+{
+  "entry": "injection-mold",
+  "design": "insert-edges.sc",
+  "params": {
+    "body": [
+      "Block"
+    ],
+    "insert": [
+      "Stud"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "insert": {
+          "body": "Stud",
+          "ends_bare": [
+            false,
+            true
+          ]
+        },
+        "shot": {
+          "parts_cm3": 8.698
+        },
+        "side_actions": [],
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 6
+    }
+  }
+}

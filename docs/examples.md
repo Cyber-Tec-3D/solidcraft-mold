@@ -232,26 +232,28 @@ each half and needs no slide.
 | Undercuts, slides | none |
 | Too little draft | 3.7 % of the surface: the walls of the hex hole, where the mold touches steel and no plastic |
 
-These numbers come from SolidCraft 0.77.0.
-
-**Watch for:** the plastic is thin round this disc, and it may crack, perhaps only after weeks.
+**Watch for:** the plastic is thin round this disc, and it may crack, perhaps only later.
 
 - Plastic shrinks as it cools and the steel does not, so the ring stays under tension.
 - The tool's rule is a boss of 1.5 times the insert's diameter. This ring just meets it (24 mm round 16 mm), so
   the tool says nothing. It measures where the ring is widest. With the slope, the ring is 23.8 mm across at its faces.
-- That rule is the least that can work. The ring's wall is 4 mm, a quarter of the disc's diameter. A stricter table in
-  [our notes on this](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/24#issuecomment-7984207230) asks for
+- That rule is the least that can work. The ring's wall is 4 mm, a quarter of the disc's diameter. A stricter table (Gordon,
+  *Total Quality Process Control for Injection Molding*, 2nd ed., p. 495, from
+  [our notes on this](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/24#issuecomment-7984207230)) asks for
   a wall as thick as the insert's whole diameter in ABS, nylon and PP: 16 mm here, so a ring 48 mm across.
 - The notches' sharp corners, and the corners of the disc's edge, make a crack more likely. Round them if you can.
 - Nobody has molded this keychain yet. Make a few, turn a bit hard in them, and keep them for some weeks before
   you trust one.
 
-**If you change it:** every size is a parameter. For a wider ring, raise `ring_d`, and `key_x` with it so that the
-key ring's hole stays clear of the disc.
+**If you change it:** every size is a parameter. For a wider ring, raise `ring_d` and `key_x` together. We made the
+mold for `ring_d` 48 mm with `key_x` 28.5 mm, in SolidCraft only: a boss of 48 mm, 10.75 cm³ of plastic, a block of
+99.5 × 78 × 36 mm. With `key_x` left at 16.5 mm, that ring cannot be drawn ("sqrt of a negative number").
 
 - **Measure your disc** and set `disc_t` and `disc_d` to what you measured. The tool refuses a disc that is thicker
-  than its place, or that leaves a thin space over or under it. It only knows the drawing, not your real disc: one that is
-  thicker keeps the mold open, and a thinner one lets plastic in between.
+  than its place. For one that leaves a thin space over or under it, it makes the mold, and a note says how wide the
+  space is and where. Look there before you cut: the mold fills it with a thin edge that can lock under the plastic.
+  The tool only knows the drawing, not your real disc: one that is thicker keeps the mold open, and a thinner one lets
+  plastic in between.
 - **Do not choose the direct gate** for this ring. The tool puts that sprue so near the opening that its foot
   hangs 1.4 mm over the edge, and you would have to trim it there.
 
