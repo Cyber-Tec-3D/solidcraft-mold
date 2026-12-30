@@ -17,10 +17,11 @@ the frames with sand round the pattern, and checks, not from the tool's reply:
 - runner and gates have three times the cross-section of the sprue's foot, cut through the bodies;
 - at least 10 mm of sand lies between the sprue and the pattern;
 - with the core of Sand Core in its prints, the gates are still open over all of their cross-section, measured
-  2 mm off the part's side;
+  2 mm off the part's side, and at least 10 mm of sand lies between the feeder and its prints;
 - the board for frames with pins has the D in its drag side, and not in the other.
 
-Parts whose core would close a gate have to be refused, with the sides that work.
+Parts whose core would close a gate have to be refused, with the sides that work, and so does one where every feeder
+leaves too little sand to a core print.
 
 Prints a line for each case and ends with an error when one is wrong.
 """
@@ -56,7 +57,8 @@ CASES = {
     "in the cope": ("low block", {**ALL, **PINS, "parting": "height", "parting_height": 0, "sand_side": 25, "sand_above": 30, "sand_below": 30}),
     "corners": ("corners 25 rim 4", {**ALL, **MIDDLE, "gate_side": "left", "gates": 2, "sprue_foot": 10, "sprue_top": 16}),
     "feeder beside a neck": ("bottle-flat-solid", {"form": "board", "sprue": True, "feeder": True}),
-    "loose ball": ("ball",{"sprue": True, "feeder": True}),
+    "feeder over a thin boss": ("thin boss", {"form": "board", "sprue": True, "feeder": True}),
+    "loose ball": ("ball", {"sprue": True, "feeder": True}),
     "loose corners": ("corners 15 rim 3", {**MIDDLE, **PINS, "sprue": True, "feeder": True}),
     "pattern only, pins": ("corners 15 rim 3", {**MIDDLE, **PINS, "form": "board"}),
     "runner only": ("pocket-block", {"runner": True, "gate_side": "back"}),
@@ -65,9 +67,10 @@ CASES = {
     "bore along y, left": ("bored 80 50 60 y 30", {**ALL, **MIDDLE, "gate_side": "left"}),
     "bore along x, front": ("bored 80 60 60 x 30", {**ALL, **MIDDLE, **PINS}),
     "bore along x, back": ("bored 80 50 40 x 16", {**ALL, **MIDDLE, "gate_side": "back", "gates": 2}),
+    "feeder off the prints": ("bored 80 20 30 y 16", {**ALL, **MIDDLE, "gate_side": "left", "gate_width": 12}),
     "gate beside the bore": ("bored 160 50 40 y 16", {**ALL, **MIDDLE, "gates": 2}),
 }
-# A gate on these sides would run along a core print; with the sides that the refusal has to name.
+# A gate on these sides would run along a core print, or a feeder too near to one; with what the refusal has to name.
 REFUSED = {
     "bored 80 50 60 y 30, front": ("Left (-X) or Right (+X)", {}),
     "bored 80 50 60 y 30, back": ("Left (-X) or Right (+X)", {"gate_side": "back"}),
@@ -75,7 +78,16 @@ REFUSED = {
     "bored 80 50 50 x 24, right": ("Front (-Y) or Back (+Y)", {"gate_side": "right"}),
     "bored 80 50 40 x 16, right": ("Front (-Y) or Back (+Y)", {"gate_side": "right"}),
     "bored 80 50 40 y 16, front": ("Left (-X) or Right (+X)", {}),
+    "bored 30 24 30 y 14, feeder": ("smaller Feeder diameter", {}),
 }
+
+
+def boss():
+    """The commands for a block with a thin boss on it, which rises inside the feeder's foot (#126)."""
+    return [
+        command("solid.box", length=62, width=62, height=40, corner=[0, 0, 0], body_name="Shape"),
+        command("solid.cylinder", diameter=5, height=11, base=[55, 33.5, 39], axis="Z", operation="join", targets=["Shape"]),
+    ]
 
 
 def bored(name):
@@ -99,7 +111,7 @@ def check_refused(host, name, folder):
     except RuntimeError as e:
         said = str(e)
         return f"{name:28} refused", [] if "core print" in said and sides in said else [f"refused for something else: {said}"]
-    return name, ["a gate that the core closes is not refused"]
+    return name, ["a gate or a feeder at a core print is not refused"]
 
 DRAWS = ThreadPoolExecutor(12)
 
@@ -118,9 +130,9 @@ def check(host, name, folder):
     lift = THICK if params.get("form") == "board" else 0.0
     design, wrong = ROOT / "tests" / (part + ".sc"), []
     stem = name.replace(" ", "-").replace(",", "")
-    if part in SHAPES or part.startswith("bored"):
+    if part in SHAPES or part == "thin boss" or part.startswith("bored"):
         design = folder / (stem + "-part.sc")
-        host.run(shape(part) if part in SHAPES else bored(part), None, design)
+        host.run(shape(part) if part in SHAPES else boss() if part == "thin boss" else bored(part), None, design)
     made = folder / (stem + ".sc")
     r = host.run([host.tool("sand-pattern", params)], design, made)[0]["result"]
     frames = {"body": [{"type": "body", "name": r["frames"]["round"]}], "parting": "height", "parting_height": r["frames"]["height_mm"]}
@@ -279,6 +291,18 @@ def check(host, name, folder):
         areas += f"  open with the core in {left:.0f}"
         if left < 0.98 * sections[1]:
             wrong.append(f"the core leaves {left:.1f} mm2 of the gates' {sections[1]:.1f}")
+        # The core outside the part, at both of its ends. Inside it there is metal over the core, not sand.
+        way, long = max((0, 1), key=lambda i: abs(a[i])), r["core"]["print_length_mm"]
+        print_ends = []
+        for i, start in enumerate((ends["min"][way] - long, ends["max"][way])):
+            base = [c[0], c[1], c[2] + lift]
+            base[way] = start
+            print_ends.append(command("solid.cylinder", diameter=hole["diameter"], height=long, base=base, axis="XY"[way], operation="new", body_name=f"Print {i}"))
+        feeder = next(b for b in loose if b.startswith("Feeder"))
+        near = host.run([*print_ends, command("inspect.clearance", pairs=[[feeder, "Print 0"], [feeder, "Print 1"]], clearance=60)], made)[-1]
+        beside = min((q["distance_mm"] for q in near["near"]), default=math.inf)
+        if near.get("overlaps") or near.get("unchecked_count") or beside < 10 - 0.02:
+            wrong.append(f"less than 10 mm of sand between the feeder and a core print: {near}")
     return f"{name:28} sand beside {room:.1f} below {below:.1f}  most shared on the way {stuck:.4f} mm3{areas}  calls {r['host_calls']}/{f['host_calls']}", wrong
 
 

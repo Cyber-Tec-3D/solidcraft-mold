@@ -71,8 +71,8 @@ const NECK: f64 = 1.0;
 const SLOPE: f64 = 0.3;
 /// So much thinner than the thickest place still counts as one.
 const AS_THICK: f64 = 0.9;
-/// How far apart the circles are that look for the pattern beside a feeder, and how many more places are looked at
-/// when it is in the way at the first.
+/// How far apart the circles are that look for the pattern at a feeder, and how many more places are looked at when
+/// it is in the way at the first.
 const LOOK: f64 = 0.25;
 const MORE_PLACES: usize = 8;
 const COLOUR: &str = "#5b8def";
@@ -269,6 +269,39 @@ impl Print {
         }
         least
     }
+
+    /// How much sand is between it and a feeder of this [`Foot::outline`]. Its middle line lies in the parting.
+    fn sand_to(&self, f: &Foot, outline: &[[f64; 2]; 5]) -> f64 {
+        let parting = f.at[2] - f.above;
+        let way = [self.to[0] - self.from[0], self.to[1] - self.from[1]];
+        let long = way[0].hypot(way[1]);
+        let a = way.map(|w| w / long);
+        let from = [f.at[0] - self.from[0], f.at[1] - self.from[1]];
+        // The feeder is round: along each line of the print's top, the point nearest its middle is the nearest.
+        let along = from[0] * a[0] + from[1] * a[1];
+        let (past, side) = (along - along.clamp(0.0, long), from[1] * a[0] - from[0] * a[1]);
+        let n = (4.0 * self.r).ceil().max(4.0) as usize;
+        (0..=n)
+            .map(|k| {
+                let s = self.r * (2.0 * k as f64 / n as f64 - 1.0);
+                to_outline(outline, [past.hypot(side - s), parting + (self.r * self.r - s * s).max(0.0).sqrt()])
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// How far a point, as (from the middle, height), is outside a feeder's outline: 0 when it is not.
+fn to_outline(outline: &[[f64; 2]; 5], p: [f64; 2]) -> f64 {
+    let mut least = f64::INFINITY;
+    for w in outline.windows(2) {
+        let (a, d) = (w[0], [w[1][0] - w[0][0], w[1][1] - w[0][1]]);
+        if d[1] > 0.0 && (a[1]..=w[1][1]).contains(&p[1]) && p[0] <= a[0] + d[0] * (p[1] - a[1]) / d[1] {
+            return 0.0;
+        }
+        let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-12)).clamp(0.0, 1.0);
+        least = least.min((p[0] - a[0] - t * d[0]).hypot(p[1] - a[1] - t * d[1]));
+    }
+    least
 }
 
 /// Where a feeder stands: the middle of its foot on the pattern.
@@ -289,8 +322,18 @@ pub struct Foot {
     pub peg: bool,
     /// It stands on the cope half, not on the flat back of one in the drag.
     pub on_cope: bool,
-    /// Where the pattern rises into the feeder beside a level foot: the feeder is cut to it.
+    /// Where the pattern rises into the feeder, or nearly, inside its foot or beside it: the feeder is cut to it.
     pub beside: Option<[f64; 2]>,
+}
+
+impl Foot {
+    /// The shape that [`Layout::feeder_body`] gives a feeder up to `top`, as (from the middle, height), upward.
+    fn outline(&self, top: f64, draft: f64) -> [[f64; 2]; 5] {
+        let (touch, full, z) = (self.contact / 2.0, self.diameter / 2.0, self.at[2]);
+        let wide = z + NECK + full - touch;
+        let top = top.max(wide);
+        [[0.0, z], [touch, z], [touch, z + NECK], [full, wide], [full + (top - wide) * draft.tan(), top]]
+    }
 }
 
 /// Where a gate is only partly in front of a wall: beside the wall it goes on to one behind it, and metal fills the
@@ -479,21 +522,23 @@ impl Pattern<'_> {
         }
     }
 
-    /// Where the pattern beside a feeder's foot is as high as the feeder's underside there, in the shape that
-    /// [`Layout::feeder_body`] gives it.
+    /// Where the pattern inside a feeder's foot or beside it is as high as the feeder's underside there, or nearly, in
+    /// the shape that [`Layout::feeder_body`] gives it. Under a foot that is not level the top may rise by [`SLOPE`]:
+    /// that much is no such place, or every ball would have one.
     fn beside(&self, columns: &[Option<Columns>; 2], f: &Foot, draft: f64) -> Option<[f64; 2]> {
         let (touch, full) = (f.contact / 2.0, f.diameter / 2.0);
-        let under = |r: f64| f.at[2] + NECK + r.min(full) - touch + (r - full).max(0.0) / draft.tan();
-        let mut r = touch;
+        let under = |r: f64| if r < touch { f.at[2] } else { f.at[2] + NECK + r.min(full) - touch + (r - full).max(0.0) / draft.tan() };
+        let slope = |r: f64| if f.level { 0.0 } else { SLOPE * r.min(touch) };
+        let mut r = 0.0;
         while under(r) < self.bounds.max[2] {
             // Held against the underside one circle farther in, so that a wall between two circles is not missed.
             let low = under(r);
             // Up its side, which is nearly upright, the steps go by height.
-            r = if r < full { (r + LOOK).min(full) } else { r + 2.0 * LOOK * draft.tan() };
+            r = if r < touch { (r + LOOK).min(touch) } else if r < full { (r + LOOK).min(full) } else { r + 2.0 * LOOK * draft.tan() };
             // About 1 mm apart.
             let n = (TAU * r).ceil().max(24.0) as usize;
             let mut round = (0..n).map(|k| (TAU * k as f64 / n as f64).sin_cos()).map(|(s, c)| [f.at[0] + r * c, f.at[1] + r * s]);
-            if let Some(at) = round.find(|p| self.top(columns, p[0], p[1]).is_some_and(|t| t.1 > low + LEVEL)) {
+            if let Some(at) = round.find(|p| self.top(columns, p[0], p[1]).is_some_and(|t| t.1 > low + slope(r) + LEVEL)) {
                 return Some(at);
             }
         }
@@ -501,8 +546,8 @@ impl Pattern<'_> {
     }
 
     /// The feeder's place: of those as thick as the thickest, where its foot has the most room. `thick` is each
-    /// place's thickness and where it is, the thickest last.
-    fn feeder(&self, o: &Options, draft: f64, thick: &[(f64, V3)], dowels: &[([f64; 2], f64, f64)]) -> Result<Foot, PluginError> {
+    /// place's thickness and where it is, the thickest last. `high` is the cope's height.
+    fn feeder(&self, o: &Options, high: f64, draft: f64, thick: &[(f64, V3)], dowels: &[([f64; 2], f64, f64)]) -> Result<Foot, PluginError> {
         let columns = [self.drag, self.cope].map(|m| m.map(Columns::new));
         let most = thick.last().map_or(0.0, |t| t.0);
         let wanted = o.feeder_diameter.unwrap_or(CONTACT * most);
@@ -536,18 +581,28 @@ impl Pattern<'_> {
         }
         // Of places with the same score the first one stays first.
         all.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let Some((_, mut foot)) = all.first().copied().filter(|b| b.1.contact >= LEAST_CONTACT) else {
+        all.retain(|b| b.1.contact >= LEAST_CONTACT);
+        if all.is_empty() {
             return Err(invalid("feeder", "the thickest place has no top that a feeder can stand on: it is too narrow or too steep there. Turn the part so that this place has a level top, or turn the feeder off"));
+        }
+        // The core has to lie firmly in the sand round its prints.
+        all.retain(|b| {
+            let outline = b.1.outline(self.parting + high, draft);
+            self.prints.iter().all(|p| p.sand_to(&b.1, &outline) >= LEAST_SAND - 1e-6)
+        });
+        let Some(&(_, mut foot)) = all.first() else {
+            return Err(invalid("feeder", format!("wherever the part is thickest, a feeder would leave less than {LEAST_SAND} mm of sand to a core print, and that sand has to hold the core. Try a smaller Feeder diameter, or turn the feeder off")));
         };
-        // A foot that is not level is cut to the pattern, whatever rises beside it. A level one goes to a place that
-        // is free and touches as much, if there is one, and is cut to the pattern too if not.
-        if foot.level {
-            foot.beside = self.beside(&columns, &foot, draft);
-            if foot.beside.is_some() {
-                let mut as_good = all[1..].iter().map(|b| b.1).filter(|f| f.level && f.contact > foot.contact - 1e-6).take(MORE_PLACES);
-                if let Some(free) = as_good.find(|f| self.beside(&columns, f, draft).is_none()) {
-                    foot = free;
-                }
+        // A foot that is not level is cut to the pattern, whatever rises there. A level one goes to a place that is
+        // free and touches as much, if one is found, and is cut to the pattern too if not.
+        foot.beside = self.beside(&columns, &foot, draft);
+        if let (Some(at), true) = (foot.beside, foot.level) {
+            let mut as_good: Vec<Foot> = all[1..].iter().map(|b| b.1).filter(|f| f.level && f.contact > foot.contact - 1e-6).collect();
+            // The places nearest to this one are mostly beside the same thing: the farthest from it come first.
+            let far = |f: &Foot| (f.at[0] - at[0]).hypot(f.at[1] - at[1]);
+            as_good.sort_by(|a, b| far(b).total_cmp(&far(a)));
+            if let Some(free) = as_good.into_iter().take(MORE_PLACES).find(|f| self.beside(&columns, f, draft).is_none()) {
+                foot = free;
             }
         }
         let deep = foot.at[2] - PEG - PEG_SHORT - 2.0;
@@ -559,7 +614,7 @@ impl Pattern<'_> {
     /// Where everything goes. `high` is the cope's height, `draft` is the slope of the outside walls (radians), `dowels` each one's middle,
     /// diameter and top.
     pub fn layout(&self, o: &Options, high: f64, draft: f64, thick: &[(f64, V3)], dowels: &[([f64; 2], f64, f64)]) -> Result<Layout, PluginError> {
-        let foot = if o.feeder { Some(self.feeder(o, draft, thick, dowels)?) } else { None };
+        let foot = if o.feeder { Some(self.feeder(o, high, draft, thick, dowels)?) } else { None };
         let mut out = Layout { runner: None, gates: Vec::new(), recesses: Vec::new(), better: Vec::new(), sprue: None, basin: None, foot, draft };
         if !o.sprue && !o.runner {
             return Ok(out);
@@ -620,6 +675,15 @@ impl Layout {
     /// The feeder's diameter at the top of the cope: it is drawn upward, so it gets wider by the draft.
     fn feeder_top(&self, f: &Foot, high: f64) -> f64 {
         f.diameter + 2.0 * high * self.draft.tan()
+    }
+
+    /// The gates that the feeder runs into: those whose top is over its foot, and reaches under it or beside it.
+    fn gates_in_feeder(&self, o: &Options, f: &Foot, top: f64) -> Vec<usize> {
+        let high = f.at[2] - f.above + o.gate_thick;
+        // It gets wider going up: it is widest at the gate's top.
+        let wide = f.outline(top, self.draft).windows(2).filter(|w| w[0][1] < high).map(|w| w[0][0] + (w[1][0] - w[0][0]) * ((high - w[0][1]) / (w[1][1] - w[0][1])).min(1.0)).fold(f.contact / 2.0, f64::max);
+        let round = Rect::round([f.at[0], f.at[1]], wide);
+        (0..self.gates.len()).filter(|&i| high > f.low && self.gates[i].apart(&round) < 0.0).collect()
     }
 
     /// Checks what depends on the cope's height, `top` being its upper edge: what has no room is refused.
@@ -712,9 +776,9 @@ impl Layout {
         PEG.min(board - PEG_SHORT - 1.0)
     }
 
-    /// The feeder up to `top`, its foot shaped to `under`, the half it stands on. On the flat back of a pattern in
-    /// the drag the `gates` lie too: it goes over them, and they feed it.
-    pub fn feeder_body(&self, top: f64, under: &str, gates: &[String]) -> Result<Option<String>, PluginError> {
+    /// The feeder up to `top`, its foot shaped to `under`, the half it stands on. Beside a low foot, or on the flat
+    /// back of a pattern in the drag, the `gates` can be in its way: it goes over them, and they feed it.
+    pub fn feeder_body(&self, o: &Options, top: f64, under: &str, gates: &[String]) -> Result<Option<String>, PluginError> {
         let Some(f) = self.foot else { return Ok(None) };
         let [x, y, z] = f.at;
         let (touch, full) = (f.contact / 2.0, f.diameter / 2.0);
@@ -731,11 +795,8 @@ impl Layout {
         run("solid.cone", json!({
             "radius": full, "top_radius": full + (top - wide) * self.draft.tan(), "height": top - wide, "base": [x, y, wide], "axis": "Z", "operation": "join", "targets": [body]
         }))?;
-        let round = Rect::round([x, y], self.feeder_top(&f, top - z) / 2.0);
         let mut shaped: Vec<&str> = if cut { vec![under] } else { Vec::new() };
-        if !f.on_cope {
-            shaped.extend(self.gates.iter().zip(gates).filter(|(g, _)| g.apart(&round) < 0.0).map(|(_, b)| b.as_str()));
-        }
+        shaped.extend(self.gates_in_feeder(o, &f, top).into_iter().map(|i| gates[i].as_str()));
         if !shaped.is_empty() {
             run("solid.combine", json!({"target": body, "tools": shaped, "operation": "cut", "keep_tools": true}))?;
         }
@@ -813,7 +874,7 @@ impl Layout {
             ));
             if let Some([x, y]) = f.beside {
                 out.push(format!(
-                    "THE FEEDER GROWS TOGETHER WITH THE PART BESIDE ITS FOOT, near ({}, {}): the part rises there, and the feeder is wider than the room beside it. Its pattern is cut to fit round that and still comes up out of the sand. But you can't saw the feeder off straight: saw it off above what rises there, then cut round that and file it. In the mold, take away the thin edge of sand between the feeder's foot and that place. Feeding comes first, but a feeder on a flat face is much easier to take off (US Navy course Molder 3 & 2, NAVPERS 10584, 1952, page 307): if you can, turn the part so that the thickest place has a wide level top",
+                    "THE FEEDER GROWS TOGETHER WITH THE PART, or nearly, near ({}, {}), where the part rises at its foot. Before you close the mold, look at the sand round the foot there: if it is only a thin edge that would break off, take it away. After casting you can't saw the feeder off straight: saw above what rises there, then cut round it and file. A feeder on a flat face comes off much more easily (NAVPERS 10584, page 307): if you can, turn the part so that its thickest place has a wide level top",
                     r(x.round()), r(y.round())
                 ));
             }
@@ -1006,6 +1067,9 @@ mod tests {
         let (f, said) = lay(9.0, json!({"feeder": true}), &one);
         assert!(f.level && f.at == [-18.0, 0.0, 30.0] && f.beside.is_some_and(|p| p.iter().all(|x| x.abs() <= 6.0)), "{f:?}");
         assert!(said.contains("GROWS TOGETHER") && said.contains("page 307"), "{said}");
+        // True of a near miss too, the sand not always thin, and the step in the mold before the saw.
+        let at = |words: &str| said.find(words).unwrap_or_else(|| panic!("{words}: {said}"));
+        assert!(at("or nearly") < at("Before you close the mold") && at("if it is only a thin edge") < at("After casting"), "{said}");
         // One that stays as wide as its foot goes past the neck, and nothing is said.
         let (f, said) = lay(9.0, json!({"feeder": true, "feeder_diameter": 20}), &one);
         assert!(f.beside.is_none() && !said.contains("GROWS TOGETHER"), "{said}");
@@ -1034,6 +1098,130 @@ mod tests {
             let f = foot(cope);
             assert!(!f.on_cope && f.at[2] == 0.0 && f.beside.is_some() == cope, "{f:?}");
         }
+    }
+
+    /// All of a part in the cope with a feeder on it, and what the notes say.
+    fn alone(cope: &Mesh, prints: Vec<Print>, p: Value, places: &[(f64, V3)]) -> Result<(Foot, String), PluginError> {
+        let (min, max) = cope.bounds();
+        let bounds = Bounds { min, max };
+        let o = read(p).unwrap();
+        let l = Pattern { drag: None, cope: Some(cope), bounds, part: bounds, prints, parting: 0.0 }.layout(&o, 88.9, DRAFT, places, &[])?;
+        Ok((l.foot.unwrap(), l.notes(&o, 88.9).join("\n")))
+    }
+
+    /// A boss 4 mm wide on a level top, 25 mm from the feeder's middle and between two of the 24 ways in which the
+    /// foot's room is looked for: the foot is 60 mm across and goes over it.
+    #[test]
+    fn a_feeder_is_cut_to_what_rises_wholly_inside_its_foot() {
+        let (s, c) = 7.5f64.to_radians().sin_cos();
+        let boss = cuboid([25.0 * c - 2.0, 25.0 * s - 2.0, 40.0], [25.0 * c + 2.0, 25.0 * s + 2.0, 50.0]);
+        let block = cuboid([-60.0, -60.0, 0.0], [60.0, 60.0, 40.0]);
+        let (f, said) = alone(&Mesh::merged(&[block.clone(), boss]), Vec::new(), json!({"feeder": true}), &[(40.0, [0.0; 3])]).unwrap();
+        assert!(f.level && f.contact == 60.0 && f.beside.is_some_and(|p| (p[0] - 25.0 * c).abs() <= 2.0 && (p[1] - 25.0 * s).abs() <= 2.0), "{f:?}");
+        assert!(said.contains("GROWS TOGETHER WITH THE PART, or nearly, near (2"), "{said}");
+        assert!(alone(&block, Vec::new(), json!({"feeder": true}), &[(40.0, [0.0; 3])]).unwrap().0.beside.is_none());
+    }
+
+    /// A block 120 x 40 x 40 with a neck in the middle of its top: the places nearest the middle, nine of them, are all
+    /// beside the neck, and those at x 39.4 are free.
+    #[test]
+    fn a_free_place_is_found_beyond_those_beside_the_same_neck() {
+        let cope = Mesh::merged(&[cuboid([-60.0, -20.0, 0.0], [60.0, 20.0, 40.0]), cuboid([-6.0, -6.0, 40.0], [6.0, 6.0, 70.0])]);
+        let places: Vec<(f64, V3)> = (0..32).flat_map(|i| (0..10).map(move |k| (40.0, [3.75 * i as f64 - 58.125, 3.75 * k as f64 - 16.875, 20.0]))).collect();
+        let (f, said) = alone(&cope, Vec::new(), json!({"feeder": true}), &places).unwrap();
+        assert!(f.at[0].abs() == 39.375 && f.at[1].abs() == 1.875 && f.beside.is_none(), "{f:?}");
+        assert!(!said.contains("GROWS TOGETHER"), "{said}");
+        // Without the free ones it is cut.
+        let near: Vec<(f64, V3)> = places.into_iter().filter(|p| p.1[0].abs() < 39.0).collect();
+        assert!(alone(&cope, Vec::new(), json!({"feeder": true}), &near).unwrap().0.beside.is_some());
+    }
+
+    /// A shoulder that rises 1 mm in 10 toward a neck, and a ball of 60 mm: both feet are not level, and only on the
+    /// shoulder does the feeder grow together with something.
+    #[test]
+    fn a_foot_that_is_not_level_gets_the_note_too_and_a_ball_does_not() {
+        let mut block = cuboid([-40.0, -20.0, 0.0], [6.0, 20.0, 30.0]);
+        block.points.iter_mut().filter(|p| p[2] > 0.0).for_each(|p| p[2] += 0.1 * p[0]);
+        let places = [(30.0, [-18.0, 0.0, 0.0])];
+        let (f, said) = alone(&Mesh::merged(&[block.clone(), cuboid([-6.0, -6.0, 29.0], [6.0, 6.0, 60.0])]), Vec::new(), json!({"feeder": true}), &places).unwrap();
+        assert!(!f.level && f.beside.is_some_and(|p| p[0] >= -6.0) && said.contains("GROWS TOGETHER"), "{f:?} {said}");
+        let (f, said) = alone(&block, Vec::new(), json!({"feeder": true}), &places).unwrap();
+        assert!(!f.level && f.beside.is_none() && !said.contains("GROWS TOGETHER"), "{f:?}");
+
+        // Half of it, as rings of 96 corners 3 degrees apart and its two poles.
+        let at = |i: usize, k: usize| {
+            let ((s, c), (u, v)) = ((TAU * k as f64 / 96.0).sin_cos(), (PI / 60.0 * i as f64).sin_cos());
+            [30.0 * v * c, 30.0 * v * s, 30.0 * u]
+        };
+        let mut ball = Mesh { points: (0..30).flat_map(|i| (0..96).map(move |k| at(i, k))).collect(), triangles: Vec::new(), shift: [0.0; 3] };
+        ball.points.extend([[0.0; 3], [0.0, 0.0, 30.0]]);
+        for k in 0..96 {
+            let j = (k + 1) % 96;
+            ball.triangles.extend([[2880, j, k], [29 * 96 + k, 29 * 96 + j, 2881]]);
+            for i in 0..29 {
+                let (a, b) = (i * 96, (i + 1) * 96);
+                ball.triangles.extend([[a + k, a + j, b + j], [a + k, b + j, b + k]]);
+            }
+        }
+        for x in [0.0, 1.0, 3.3, 5.0, 7.0] {
+            for wide in [0.0, 12.0] {
+                let (f, _) = alone(&ball, Vec::new(), json!({"feeder": true, "feeder_diameter": wide}), &[(40.0, [x, 0.4, 0.0])]).unwrap();
+                assert!(!f.level && f.beside.is_none(), "{x} {f:?}");
+            }
+        }
+    }
+
+    /// A low part, 20 mm high in the cope, at the end of a bore whose print is 30 mm high there, and a high one, 45 mm.
+    #[test]
+    fn a_feeder_leaves_its_sand_to_a_core_print() {
+        let print = Print { from: [40.0, -50.0], to: [40.0, 0.0], r: 30.0 };
+        let half = |high: f64| Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [80.0, 80.0, high]), cuboid([10.0, -50.0, 0.0], [70.0, 0.5, 30.0])]);
+        let lay = |high: f64, y: &[f64]| {
+            let places: Vec<(f64, V3)> = y.iter().map(|&y| (40.0, [40.0, y, 5.0])).collect();
+            alone(&half(high), vec![print], json!({"feeder": true, "feeder_diameter": 20}), &places).map(|r| r.0)
+        };
+        // At y 12 only 2 mm of sand would be left. That is nearest the middle, and the one at y 60 is taken.
+        let f = lay(20.0, &[60.0, 12.0]).unwrap();
+        assert!(f.at[1] == 60.0 && f.beside.is_none(), "{f:?}");
+        let (field, why) = refused(lay(20.0, &[12.0]));
+        assert!(field == "feeder" && why.contains("less than 10 mm of sand to a core print") && why.contains("smaller Feeder diameter"), "{why}");
+        // 15 mm above the print it has its sand, though it is over it.
+        assert_eq!(lay(45.0, &[4.0]).unwrap().at[1], 4.0);
+    }
+
+    #[test]
+    fn the_sand_between_a_feeder_and_a_print_is_measured_in_space() {
+        let print = Print { from: [0.0, 0.0], to: [0.0, 50.0], r: 5.0 };
+        let sand = |at: V3, contact: f64, diameter: f64| {
+            let f = Foot { at, above: at[2], low: at[2], level: true, contact, diameter, thick: 20.0, peg: false, on_cope: true, beside: None };
+            print.sand_to(&f, &f.outline(100.0, 0.0))
+        };
+        // Straight above it, beside it, past its end, and with the slope from 5 to 15 mm over its top edge.
+        assert!((sand([0.0, 25.0, 20.0], 10.0, 20.0) - 15.0).abs() < 1e-9);
+        assert!((sand([30.0, 25.0, 0.0], 20.0, 20.0) - 15.0).abs() < 1e-9);
+        assert!((sand([0.0, 72.0, 0.0], 20.0, 20.0) - 12.0).abs() < 1e-9);
+        let slope = sand([20.0, 25.0, 0.0], 10.0, 30.0);
+        // The line from (15, 1) to (5, 11), and the print's round top: 15 / sqrt 2 + 1 / sqrt 2 - 5.
+        assert!((slope - (16.0 / 2f64.sqrt() - 5.0)).abs() < 0.02, "{slope}");
+        assert_eq!(sand([0.0, 25.0, 0.0], 10.0, 10.0), 0.0);
+    }
+
+    /// A tall wall between two low steps, a gate as wide as the wall, and a feeder on the step beside it.
+    #[test]
+    fn a_feeder_on_a_low_step_goes_over_a_gate_beside_it() {
+        let cope = Mesh::merged(&[cuboid([0.0; 3], [100.0, 60.0, 10.0]), cuboid([30.0, 0.0, 0.0], [70.0, 60.0, 30.0])]);
+        let bounds = Bounds { min: [0.0; 3], max: [100.0, 60.0, 30.0] };
+        let pattern = Pattern { drag: None, cope: Some(&cope), bounds, part: bounds, prints: Vec::new(), parting: 0.0 };
+        let gates = |thick: f64, y: f64| {
+            let o = read(json!({"runner": true, "feeder": true, "feeder_diameter": 60, "gate_width": 38, "gate_thickness": thick})).unwrap();
+            let l = pattern.layout(&o, 88.9, DRAFT, &[(20.0, [85.0, y, 5.0])], &[]).unwrap();
+            let f = l.foot.unwrap();
+            assert!(f.on_cope && f.at[2] == 10.0, "{f:?}");
+            l.gates_in_feeder(&o, &f, 88.9)
+        };
+        assert_eq!(gates(20.0, 15.0), [0]);
+        // One lower than the step is under it, and one far off is clear.
+        assert!(gates(6.0, 15.0).is_empty() && gates(20.0, 40.0).is_empty());
     }
 
     #[test]

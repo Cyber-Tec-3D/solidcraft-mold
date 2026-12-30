@@ -2133,7 +2133,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let peg = (o.form == Form::Board).then(|| pouring::Layout::peg_in(o.board));
         stand.extend(plan.sprue_body(&o.pour, parting, top, peg)?);
         let (runner, gates) = plan.feed(&o.pour, parting)?;
-        stand.extend(plan.feeder_body(top, &under, &gates)?);
+        stand.extend(plan.feeder_body(&o.pour, top, &under, &gates)?);
         extra.extend(runner.map(|b| (b, false)));
         if let (Some(cope), false) = (halves.iter().find(|h| h.cope), gates.is_empty()) {
             // The gates go into its wall, so they are one body with it.
@@ -2572,7 +2572,6 @@ mod tests {
         // On the neck, which is 6.08 mm in radius and has its draft.
         assert!(f.beside.is_some_and(|[x, y]| x.hypot(y) < 6.3), "{f:?}");
     }
-
 
     #[test]
     fn the_shrinkages_are_the_books() {
