@@ -17,6 +17,9 @@ stays as it comes.
 | [Keychain tag](#keychain-tag-two-plain-blocks-for-a-hand-press) | Injection mold | two plain blocks for a hand press, and raised letters |
 | [Travel bottle](#travel-bottle-a-blow-mold) | Blow mold | two halves round a hollow bottle |
 
+There is also [a base plate for a press frame](#base-plate-for-a-press-frame): not a mold, but a plate to make for a
+small press.
+
 The numbers come from SolidCraft 0.68.0, and tests check the main ones on every change. **Nobody has cast or
 molded a part from these molds yet**, so they show what the tools make, not a proven recipe.
 
@@ -212,6 +215,34 @@ corners for the plastic to be blown into.
 cooling lines. The bottle holds **90.3 ml** to the top of its neck and takes 17.8 cm³ of plastic. Its
 blow-up ratio is 2.2. The tool gives no limit for that number: check it against your plastic.
 
+## Base plate for a press frame
+
+![A flat plate with two rows of four bolt holes, one along each long side](examples/base-plate.png)
+
+Plate: [base-plate.sc](../tests/base-plate.sc), 190 × 172 × 12.7 mm, aluminum. No tool is needed: it is drawn ready.
+
+**What it is for:** a small press on a frame of 2020 aluminum extrusion can bend when you pull the handle. This plate
+ties the front and back bars of the frame's base together, and gives you a flat place to bolt a vise down. It was
+drawn for the base of a Buster Beagle MK3.
+
+> **Nobody has made this plate yet, and the distance between its rows comes from drawings. Measure your frame before
+> you cut anything.**
+
+| What | Value |
+|---|---|
+| Bolts | eight M5 cap screws: two rows of four |
+| From bolt to bolt in a row | 50 mm |
+| From row to row | **148 mm: measure yours**, from the middle of the front bar's slot to the middle of the back bar's |
+| Holes | 5.5 mm through, with a pocket of 10 mm across and 5.5 mm deep for the screw's head |
+| Plate left under the head | 7.2 mm, so a screw reaches its length less 7.2 mm into the frame |
+| Weight | 1.1 kg at 2.7 g/cm³ |
+
+**If your frame is different:** open the design's parameters and change `row_distance`. The plate and its holes follow,
+with 12 mm of plate outside each row. `bolt_distance` and `thickness` work the same way.
+
+**Holes for the vise are left out on purpose**, because every vise is different. Put your vise on the plate, under
+the nozzle, and mark its holes from there.
+
 ## More to try
 
 | Part | Tool and settings | What it shows |
@@ -223,4 +254,5 @@ blow-up ratio is 2.2. The tool gives no limit for that number: check it against 
 ## Where the files are
 
 Each part is a short command script in [tools/parts](../tools/parts), and each mold has a test case in
-[tests](../tests) with the same settings and numbers. AGENTS.md says how to run them.
+[tests](../tests) with the same settings and numbers. The base plate's case checks its size and volume. AGENTS.md says
+how to run them.
