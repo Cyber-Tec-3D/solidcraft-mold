@@ -2535,6 +2535,45 @@ mod tests {
         m
     }
 
+    /// An upright body with `n` corners and sloping sides: its corners at the bottom and at the top.
+    fn frustum(low: &[[f64; 2]], high: &[[f64; 2]], z: [f64; 2]) -> Mesh {
+        let n = low.len();
+        let points = low.iter().map(|p| [p[0], p[1], z[0]]).chain(high.iter().map(|p| [p[0], p[1], z[1]])).collect();
+        let sides = (0..n).flat_map(|i| {
+            let j = (i + 1) % n;
+            [[i, j, n + j], [i, n + j, n + i]]
+        });
+        let ends = (1..n - 1).flat_map(|i| [[0, i + 1, i], [n, n + i, n + i + 1]]);
+        Mesh { points, triangles: sides.chain(ends).collect(), shift: [0.0; 3] }
+    }
+
+    /// The bottle of #126, 60 x 25 x 80 with a neck of 12 mm on it, split at its base, as its pattern is made in
+    /// aluminum: all of it is in the cope, and the feeder's foot is on the shoulder beside the neck, not at the board.
+    #[test]
+    fn a_bottles_feeder_is_cut_to_its_neck() {
+        let k = 1.0 + 5.0 / 32.0 / 12.0;
+        let t = O.outside.tan();
+        let rect = |x: f64, y: f64| vec![[-x, -y], [x, -y], [x, y], [-x, y]];
+        let ring = |r: f64| (0..96).map(|i| { let (s, c) = (TAU * i as f64 / 96.0).sin_cos(); [r * c, r * s] }).collect::<Vec<_>>();
+        let part = Mesh::merged(&[frustum(&rect(30.0, 12.5), &rect(30.0, 12.5), [0.0, 80.0]), frustum(&ring(6.0), &ring(6.0), [80.0, 90.0])]);
+        let bounds = Bounds { min: [-30.0, -12.5, 0.0], max: [30.0, 12.5, 90.0] };
+        let thick: Vec<(f64, V3)> = thicknesses(&part, bounds).into_iter().map(|(a, p)| (a * k, p.map(|x| x * k))).collect();
+        let (hs, hn) = (80.0 * k, 90.0 * k);
+        let (bx, by) = (30.0 * k, 12.5 * k);
+        let cope = Mesh::merged(&[
+            frustum(&rect(bx + hs * t, by + hs * t), &rect(bx, by), [0.0, hs]),
+            frustum(&ring(6.0 * k + (hn - hs) * t), &ring(6.0 * k), [hs, hn]),
+        ]);
+        let full = Bounds { min: [-bx - hs * t, -by - hs * t, 0.0], max: [bx + hs * t, by + hs * t, hn] };
+        let p = pouring::Pattern { drag: None, cope: Some(&cope), bounds: full, part: full, prints: Vec::new(), parting: 0.0 };
+        let o = pouring::Options::read(&json!({"feeder": true}), "aluminum", true).unwrap();
+        let f = p.layout(&o, 140.0, O.outside, &thick, &[]).unwrap().foot.unwrap();
+        assert!(f.on_cope && (f.at[2] - hs).abs() < 1e-6 && (f.diameter - 1.5 * 25.0 * k).abs() < 1e-6 && f.contact == 23.0, "{f:?}");
+        // On the neck, which is 6.08 mm in radius and has its draft.
+        assert!(f.beside.is_some_and(|[x, y]| x.hypot(y) < 6.3), "{f:?}");
+    }
+
+
     #[test]
     fn the_shrinkages_are_the_books() {
         let larger = |metal: &str| Options::read(&json!({ "metal": metal })).unwrap().shrink * 12.0;

@@ -8,11 +8,13 @@
 //! - The **sprue** stands in the cope over the runner's near end, thin end down, with the **basin** beside its
 //!   top: a deep pool, a low ridge, and the sprue behind it. One loose piece, drawn up out of the cope.
 //! - The **feeder** stands on the pattern over its thickest place and is open at the top. It gets wider going
-//!   up and is a loose piece too.
+//!   up and is a loose piece too. Where the pattern rises beside its foot, it is cut to the pattern: feeding comes
+//!   first, and a flat place only makes it easier to take off (NAVPERS 10584, page 307).
 //!
 //! Where a number comes from is beside it. "One founder's practice" is one person's public videos with no
 //! second source. NAVSHIPS 250-0334 is the US Navy Foundry Manual (1958),
-//! https://legacy.maritime.org/doc/foundry/part2.php, with the printed page.
+//! https://legacy.maritime.org/doc/foundry/part2.php, with the printed page. NAVPERS 10584 is the US Navy
+//! training course Molder 3 & 2 (1952), https://archive.org/details/us-navy-trade-manuals, with the printed page.
 
 use crate::casting::{flag, num};
 use crate::craft::plugin::types::PluginError;
@@ -69,6 +71,10 @@ const NECK: f64 = 1.0;
 const SLOPE: f64 = 0.3;
 /// So much thinner than the thickest place still counts as one.
 const AS_THICK: f64 = 0.9;
+/// How far apart the circles are that look for the pattern beside a feeder, and how many more places are looked at
+/// when it is in the way at the first.
+const LOOK: f64 = 0.25;
+const MORE_PLACES: usize = 8;
 const COLOUR: &str = "#5b8def";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -283,6 +289,8 @@ pub struct Foot {
     pub peg: bool,
     /// It stands on the cope half, not on the flat back of one in the drag.
     pub on_cope: bool,
+    /// Where the pattern rises into the feeder beside a level foot: the feeder is cut to it.
+    pub beside: Option<[f64; 2]>,
 }
 
 /// Where a gate is only partly in front of a wall: beside the wall it goes on to one behind it, and metal fills the
@@ -471,9 +479,30 @@ impl Pattern<'_> {
         }
     }
 
+    /// Where the pattern beside a feeder's foot is as high as the feeder's underside there, in the shape that
+    /// [`Layout::feeder_body`] gives it.
+    fn beside(&self, columns: &[Option<Columns>; 2], f: &Foot, draft: f64) -> Option<[f64; 2]> {
+        let (touch, full) = (f.contact / 2.0, f.diameter / 2.0);
+        let under = |r: f64| f.at[2] + NECK + r.min(full) - touch + (r - full).max(0.0) / draft.tan();
+        let mut r = touch;
+        while under(r) < self.bounds.max[2] {
+            // Held against the underside one circle farther in, so that a wall between two circles is not missed.
+            let low = under(r);
+            // Up its side, which is nearly upright, the steps go by height.
+            r = if r < full { (r + LOOK).min(full) } else { r + 2.0 * LOOK * draft.tan() };
+            // About 1 mm apart.
+            let n = (TAU * r).ceil().max(24.0) as usize;
+            let mut round = (0..n).map(|k| (TAU * k as f64 / n as f64).sin_cos()).map(|(s, c)| [f.at[0] + r * c, f.at[1] + r * s]);
+            if let Some(at) = round.find(|p| self.top(columns, p[0], p[1]).is_some_and(|t| t.1 > low + LEVEL)) {
+                return Some(at);
+            }
+        }
+        None
+    }
+
     /// The feeder's place: of those as thick as the thickest, where its foot has the most room. `thick` is each
     /// place's thickness and where it is, the thickest last.
-    fn feeder(&self, o: &Options, thick: &[(f64, V3)], dowels: &[([f64; 2], f64, f64)]) -> Result<Foot, PluginError> {
+    fn feeder(&self, o: &Options, draft: f64, thick: &[(f64, V3)], dowels: &[([f64; 2], f64, f64)]) -> Result<Foot, PluginError> {
         let columns = [self.drag, self.cope].map(|m| m.map(Columns::new));
         let most = thick.last().map_or(0.0, |t| t.0);
         let wanted = o.feeder_diameter.unwrap_or(CONTACT * most);
@@ -498,18 +527,29 @@ impl Pattern<'_> {
             }
             Some((r, z, low, high, cope))
         };
-        let mut best: Option<(f64, Foot)> = None;
+        let mut all: Vec<(f64, Foot)> = Vec::new();
         for &(t, [x, y, _]) in thick.iter().filter(|t| t.0 >= AS_THICK * most) {
             let Some((r, z, low, high, on_cope)) = room(x, y) else { continue };
             // Of places with the same room, the one nearest the pattern's middle.
             let score = r - 1e-3 * (x - self.bounds.mid(0)).hypot(y - self.bounds.mid(1));
-            if best.as_ref().is_none_or(|b| score > b.0) {
-                best = Some((score, Foot { at: [x, y, z], above: z - self.parting, low, level: high - low < 1e-6, contact: 2.0 * r, diameter: wanted, thick: t, peg: false, on_cope }));
-            }
+            all.push((score, Foot { at: [x, y, z], above: z - self.parting, low, level: high - low < 1e-6, contact: 2.0 * r, diameter: wanted, thick: t, peg: false, on_cope, beside: None }));
         }
-        let Some((_, mut foot)) = best.filter(|b| b.1.contact >= LEAST_CONTACT) else {
+        // Of places with the same score the first one stays first.
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let Some((_, mut foot)) = all.first().copied().filter(|b| b.1.contact >= LEAST_CONTACT) else {
             return Err(invalid("feeder", "the thickest place has no top that a feeder can stand on: it is too narrow or too steep there. Turn the part so that this place has a level top, or turn the feeder off"));
         };
+        // A foot that is not level is cut to the pattern, whatever rises beside it. A level one goes to a place that
+        // is free and touches as much, if there is one, and is cut to the pattern too if not.
+        if foot.level {
+            foot.beside = self.beside(&columns, &foot, draft);
+            if foot.beside.is_some() {
+                let mut as_good = all[1..].iter().map(|b| b.1).filter(|f| f.level && f.contact > foot.contact - 1e-6).take(MORE_PLACES);
+                if let Some(free) = as_good.find(|f| self.beside(&columns, f, draft).is_none()) {
+                    foot = free;
+                }
+            }
+        }
         let deep = foot.at[2] - PEG - PEG_SHORT - 2.0;
         let under = self.top(&columns, foot.at[0], foot.at[1]).map_or(f64::INFINITY, |r| r.0);
         foot.peg = foot.contact >= 2.0 * PEG && under <= deep && dowels.iter().all(|(at, d, top)| *top < deep || (at[0] - foot.at[0]).hypot(at[1] - foot.at[1]) > (d + PEG) / 2.0 + 2.0);
@@ -519,7 +559,7 @@ impl Pattern<'_> {
     /// Where everything goes. `high` is the cope's height, `draft` is the slope of the outside walls (radians), `dowels` each one's middle,
     /// diameter and top.
     pub fn layout(&self, o: &Options, high: f64, draft: f64, thick: &[(f64, V3)], dowels: &[([f64; 2], f64, f64)]) -> Result<Layout, PluginError> {
-        let foot = if o.feeder { Some(self.feeder(o, thick, dowels)?) } else { None };
+        let foot = if o.feeder { Some(self.feeder(o, draft, thick, dowels)?) } else { None };
         let mut out = Layout { runner: None, gates: Vec::new(), recesses: Vec::new(), better: Vec::new(), sprue: None, basin: None, foot, draft };
         if !o.sprue && !o.runner {
             return Ok(out);
@@ -678,7 +718,10 @@ impl Layout {
         let Some(f) = self.foot else { return Ok(None) };
         let [x, y, z] = f.at;
         let (touch, full) = (f.contact / 2.0, f.diameter / 2.0);
-        let from = if f.level { z } else { f.low - NECK };
+        let cut = !f.level || f.beside.is_some();
+        // A foot that is cut starts inside the half under it, so that no two faces lie on each other. At the parting
+        // the half that it is cut to is only beside it.
+        let from = if cut && f.on_cope { f.low - NECK } else { z };
         let reply = run("solid.cylinder", json!({"diameter": f.contact, "height": z + NECK - from, "base": [x, y, from], "axis": "Z", "body_name": "Feeder pattern"}))?;
         let body = host::created(&reply, "solid.cylinder")?;
         let wide = z + NECK + full - touch;
@@ -689,7 +732,7 @@ impl Layout {
             "radius": full, "top_radius": full + (top - wide) * self.draft.tan(), "height": top - wide, "base": [x, y, wide], "axis": "Z", "operation": "join", "targets": [body]
         }))?;
         let round = Rect::round([x, y], self.feeder_top(&f, top - z) / 2.0);
-        let mut shaped: Vec<&str> = if f.level { Vec::new() } else { vec![under] };
+        let mut shaped: Vec<&str> = if cut { vec![under] } else { Vec::new() };
         if !f.on_cope {
             shaped.extend(self.gates.iter().zip(gates).filter(|(g, _)| g.apart(&round) < 0.0).map(|(_, b)| b.as_str()));
         }
@@ -768,6 +811,12 @@ impl Layout {
                 if high_over(f, high) < TALL * f.diameter - 0.1 { format!(". IT IS LOWER THAN THAT, which asks for {} mm: ask for more sand above, or it can run empty before the place has set", r((TALL * f.diameter * 10.0).round() / 10.0)) } else { String::new() },
                 if f.contact < CONTACT * f.thick - 0.1 { ". IT TOUCHES LESS THAN THAT, because the pattern's top is no wider there or the diameter you typed is smaller: the place can still end up hollow" } else { "" }
             ));
+            if let Some([x, y]) = f.beside {
+                out.push(format!(
+                    "THE FEEDER GROWS TOGETHER WITH THE PART BESIDE ITS FOOT, near ({}, {}): the part rises there, and the feeder is wider than the room beside it. Its pattern is cut to fit round that and still comes up out of the sand. But you can't saw the feeder off straight: saw it off above what rises there, then cut round that and file it. In the mold, take away the thin edge of sand between the feeder's foot and that place. Feeding comes first, but a feeder on a flat face is much easier to take off (US Navy course Molder 3 & 2, NAVPERS 10584, 1952, page 307): if you can, turn the part so that the thickest place has a wide level top",
+                    r(x.round()), r(y.round())
+                ));
+            }
             if !f.peg {
                 out.push("the feeder has no peg, because the pattern has no room for its hole: hold it in place while you ram".into());
             }
@@ -940,6 +989,51 @@ mod tests {
         // On a spike of 3 mm there is no place to stand.
         let spike = [halves[0].clone(), cuboid([48.0, 28.0, 0.0], [51.0, 31.0, 30.0])];
         assert_eq!(refused(on(&spike).layout(&read(json!({"feeder": true})).unwrap(), 88.9, DRAFT, &[(30.0, [49.5, 29.5, 10.0])], &[])).0, "feeder");
+    }
+
+    /// A block with a neck on it: on the level shoulder beside the neck, a feeder gets wider into the neck (#126).
+    #[test]
+    fn a_feeder_is_cut_to_what_rises_beside_it_when_no_place_as_good_is_free() {
+        let lay = |high: f64, p: Value, places: &[(f64, V3)]| {
+            let cope = Mesh::merged(&[cuboid([-40.0, -20.0, 0.0], [40.0, 20.0, 30.0]), cuboid([-6.0, -6.0, 30.0], [6.0, 6.0, 30.0 + high])]);
+            let bounds = Bounds { min: [-40.0, -20.0, 0.0], max: [40.0, 20.0, 30.0 + high] };
+            let pattern = Pattern { drag: None, cope: Some(&cope), bounds, part: bounds, prints: Vec::new(), parting: 0.0 };
+            let o = read(p).unwrap();
+            let l = pattern.layout(&o, 88.9, DRAFT, places, &[]).unwrap();
+            (l.foot.unwrap(), l.notes(&o, 88.9).join("\n"))
+        };
+        let one = [(30.0, [-18.0, 0.0, 0.0])];
+        let (f, said) = lay(9.0, json!({"feeder": true}), &one);
+        assert!(f.level && f.at == [-18.0, 0.0, 30.0] && f.beside.is_some_and(|p| p.iter().all(|x| x.abs() <= 6.0)), "{f:?}");
+        assert!(said.contains("GROWS TOGETHER") && said.contains("page 307"), "{said}");
+        // One that stays as wide as its foot goes past the neck, and nothing is said.
+        let (f, said) = lay(9.0, json!({"feeder": true, "feeder_diameter": 20}), &one);
+        assert!(f.beside.is_none() && !said.contains("GROWS TOGETHER"), "{said}");
+        // 12 mm to the neck, and 11.9 at the foot: its own slope reaches a tall neck, and not a low one.
+        let narrow = json!({"feeder": true, "feeder_diameter": 23.8});
+        assert!(lay(3.0, narrow.clone(), &one).0.beside.is_none());
+        assert!(lay(50.0, narrow.clone(), &one).0.beside.is_some());
+        // A place farther off that touches as much is free, and is taken. One at the edge touches less, and is not.
+        let f = lay(50.0, narrow.clone(), &[(30.0, [-24.0, 0.0, 0.0]), one[0]]).0;
+        assert!(f.at[0] == -24.0 && f.beside.is_none(), "{f:?}");
+        let f = lay(50.0, narrow, &[(30.0, [-32.0, 0.0, 0.0]), one[0]]).0;
+        assert!(f.at[0] == -18.0 && f.beside.is_some(), "{f:?}");
+    }
+
+    /// The thickest place is in the drag at the parting: the feeder stands on the cope's side over it. Where a wall
+    /// of the cope stands beside that place, the feeder is cut to the wall.
+    #[test]
+    fn over_a_thick_place_in_the_drag_the_feeder_stands_at_the_parting() {
+        let halves = [cuboid([-40.0, -20.0, -30.0], [40.0, 20.0, 0.0]), cuboid([0.0, -20.0, 0.0], [10.0, 20.0, 25.0])];
+        let foot = |cope: bool| {
+            let bounds = Bounds { min: [-40.0, -20.0, -30.0], max: [40.0, 20.0, if cope { 25.0 } else { 0.0 }] };
+            let pattern = Pattern { drag: Some(&halves[0]), cope: cope.then_some(&halves[1]), bounds, part: bounds, prints: Vec::new(), parting: 0.0 };
+            pattern.layout(&read(json!({"feeder": true})).unwrap(), 88.9, DRAFT, &[(30.0, [-20.0, 0.0, -15.0])], &[]).unwrap().foot.unwrap()
+        };
+        for cope in [false, true] {
+            let f = foot(cope);
+            assert!(!f.on_cope && f.at[2] == 0.0 && f.beside.is_some() == cope, "{f:?}");
+        }
     }
 
     #[test]
