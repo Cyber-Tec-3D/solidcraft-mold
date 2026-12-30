@@ -127,7 +127,7 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
     `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold), `src/vacuum.rs` (the vacuum form),
     `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
 - `src/silicone_mold/pouring.rs`: the Silicone Mold's pour hole and vents, one stage of its `make`.
-- `src/silicone_mold/backing.rs`: whether the Silicone Mold has mold to cut a backing insert from, and its refusals. Its host calls count towards the run's budget too.
+- `src/silicone_mold/backing.rs`: whether the Silicone Mold has mold to cut a backing insert from, and its refusals. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes the backing insert over a raised face; run it when you change this.
 - `src/silicone_mold/planes.rs`: the Silicone Mold's flat faces: their frames and footprints, the area and inside tests on their outlines, and the slabs that stand on them. Its host calls count towards the run's budget too.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
