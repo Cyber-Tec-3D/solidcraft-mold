@@ -62,6 +62,13 @@ pub enum Source {
     Typed,
 }
 
+/// What an air press's clamp gives: `least` kN at `psi[0]` of air, and all of [`Press::clamp`] only at `psi[1]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Air {
+    pub least: f64,
+    pub psi: [f64; 2],
+}
+
 /// A press. Every size is in mm, the shot in cm³, the clamp in kN; None is unknown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Press {
@@ -69,8 +76,10 @@ pub struct Press {
     pub source: Source,
     pub shot: Option<f64>,
     pub clamp: Option<f64>,
-    /// The most clamp force the maker allows on the nozzle alone, kN: more needs its upper platen.
+    /// The clamp force from which the maker wants the upper platen used, not the nozzle alone, kN.
     pub on_nozzle: Option<f64>,
+    /// An air press whose clamp force hangs on its air.
+    pub air: Option<Air>,
     /// The largest mold, its three sides as the maker gives them (a vise press), any way round.
     pub largest: Option<[f64; 3]>,
     /// Which of the largest mold's sides runs along the nozzle (0 to 2), for a sprue in the parting.
@@ -100,6 +109,7 @@ fn lns_150a() -> Press {
         shot: Some(1.0 * IN3),
         clamp: None,
         on_nozzle: None,
+        air: None,
         largest: Some([8.0 * IN, 5.0 * IN, 5.0 * IN]),
         nozzle_side: Some(1),
         backing: None,
@@ -124,6 +134,7 @@ fn galomb_b100() -> Press {
         shot: Some(16.0),
         clamp: None,
         on_nozzle: None,
+        air: None,
         largest: Some([2.50 * IN, 2.63 * IN, 4.00 * IN]),
         nozzle_side: Some(1),
         backing: Some(1.25 * IN),
@@ -149,6 +160,7 @@ fn morgan(name: &'static str, shot_in3: f64) -> Press {
         shot: Some(shot_in3 * IN3),
         clamp: Some(20.0 * US_TON),
         on_nozzle: None,
+        air: None,
         largest: None,
         nozzle_side: None,
         backing: None,
@@ -182,6 +194,7 @@ fn morgan_g100t() -> Press {
         shot: None,
         clamp: Some(20.0 * US_TON),
         on_nozzle: Some(10.0 * US_TON),
+        air: Some(Air { least: 12.5 * US_TON, psi: [100.0, 160.0] }),
         largest: None,
         nozzle_side: None,
         backing: None,
@@ -204,6 +217,7 @@ fn emco_999() -> Press {
         shot: None,
         clamp: None,
         on_nozzle: None,
+        air: None,
         largest: Some([4.5 * IN, 1.5 * IN, 2.25 * IN]),
         nozzle_side: Some(2),
         backing: None,
@@ -264,6 +278,7 @@ pub fn read(p: &Value) -> Result<Option<Press>, PluginError> {
                 shot: known("press_shot")?,
                 clamp: known("press_clamp")?,
                 on_nozzle: None,
+                air: None,
                 largest: None,
                 nozzle_side: None,
                 backing: None,
@@ -660,10 +675,19 @@ pub fn check(press: &Press, m: &Mold) -> (Value, Vec<String>) {
                 press.name, r(m.shot_cm3), r(across[0]), r(across[1])
             ));
         }
-        if let Some(most) = press.on_nozzle.filter(|&x| !within(m.clamp_kn, x) && press.clamp.is_none_or(|c| within(m.clamp_kn, c))) {
+        // A mold that needs more than the press has fails above, and gets no advice here.
+        let strong = press.clamp.is_none_or(|c| within(m.clamp_kn, c));
+        if let Some(from) = press.on_nozzle.filter(|&x| m.clamp_kn >= x - TOL && strong) {
             notes.push(format!(
-                "{}: the mold needs {} kN to stay shut, and the maker allows no more than {} kN against the nozzle alone: use the press's upper platen assembly",
-                press.name, r(m.clamp_kn), r(most)
+                "{}: the mold needs {} kN to stay shut, and from {} kN up the maker wants the press's upper platen assembly used, not the nozzle alone",
+                press.name, r(m.clamp_kn), r(from)
+            ));
+        }
+        if let (Some(air), Some(full)) = (press.air.filter(|a| !within(m.clamp_kn, a.least) && strong), press.clamp) {
+            let force = |kn: f64| format!("{} kN ({} US tons)", r(kn), (kn / US_TON * 10.0).round() / 10.0);
+            notes.push(format!(
+                "{}: the mold needs {} to stay shut. The press gives only {} at {} psi of air, and its full {} at {} psi: check that your air reaches the press with enough pressure, or it can't hold this mold shut",
+                press.name, force(m.clamp_kn), force(air.least), air.psi[0], force(full), air.psi[1]
             ));
         }
     }
@@ -747,9 +771,13 @@ mod tests {
             let fails: Vec<&Value> = reply["checks"].as_array().unwrap().iter().filter(|c| c["ok"] == false).map(|c| &c["check"]).collect();
             assert_eq!(fails, [what]);
         }
-        // Between 10 and 20 tons it needs the upper platen; under 10 tons, and over 20, no such note.
-        let platen = |kn: f64| check(&g, &mold([200.0, 150.0, 140.0], 30.0, kn)).1.iter().any(|n| n.contains("upper platen assembly"));
-        assert_eq!([88.9, 89.0, 177.9, 178.0].map(platen), [false, true, true, false]);
+        // From 10 US tons (page 8: "10 tons or greater") up to 20 it needs the upper platen; under 10, and over 20, no such note.
+        let says = |kn: f64, what: &str| check(&g, &mold([200.0, 150.0, 140.0], 30.0, kn)).1.iter().any(|n| n.contains(what));
+        assert_eq!([88.9, 10.0 * US_TON, 89.0, 177.9, 178.0].map(|kn| says(kn, "upper platen assembly")), [false, true, true, true, false]);
+        // It has its 20 tons at 160 psi only, and 12.5 (111.206 kN) at 100 psi: over that the air is named.
+        assert_eq!([111.2, 111.3, 177.9, 178.0].map(|kn| says(kn, "160 psi")), [false, true, true, false]);
+        let (_, notes) = check(&g, &mold([200.0, 150.0, 140.0], 30.0, 150.2));
+        assert_eq!(notes[2], "Morgan-Press G-100T: the mold needs 150.2 kN (16.9 US tons) to stay shut. The press gives only 111.206 kN (12.5 US tons) at 100 psi of air, and its full 177.929 kN (20 US tons) at 160 psi: check that your air reaches the press with enough pressure, or it can't hold this mold shut");
         // Two blocks: only the reason that matters.
         let (reply, notes) = check(&g, &Mold { in_parting: true, ..mold([100.0, 100.0, 140.0], 5.0, 100.0) });
         assert!(too_big(&reply) && notes.len() == 1 && notes[0].contains("Turn off Two plain blocks"), "{notes:?}");
