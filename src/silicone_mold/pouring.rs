@@ -4,10 +4,11 @@ use super::holes::{
     away_from, capped_vents_note, clear_of, clear_of_words, holes_that_meet, keys_reached, point_words,
     pour_to_vent, uv_rect,
 };
+use super::moved_faces::{faces_to_move, with_faces_moved};
 use super::{
     DrilledHole, Filled, Options, POUR_GRID, PieceHoles, PouredFrom, SiliconeSplit, SupportGeom, axis_of,
-    capped_hole_start, faces_to_move, hole_start, mold_combine, outward, placed_insert_box, port_box,
-    side_label, split_note_end, support_layer, support_slab_box, unfilled_pieces_note, with_faces_moved,
+    capped_hole_start, hole_start, mold_combine, outward, placed_insert_box, port_box,
+    side_label, split_note_end, support_layer, support_slab_box, unfilled_pieces_note,
 };
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, run, step};
