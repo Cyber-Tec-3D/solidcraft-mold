@@ -1,0 +1,25 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true,
+    "press": "morgan-g-100t",
+    "cavity_pressure": 120
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "verdict": "may fit: check what is not known"
+        },
+        "notes": [
+          "Morgan-Press G-100T: the maker's data does not give the shot or the largest mold, so that is not checked. This mold takes a shot of 6.286 cm³ and is 132.2 x 150.15 mm across: compare them with your press, or choose Sizes I type in",
+          "Morgan-Press G-100T: the mold needs 150.244 kN to stay shut, and from 88.964 kN up the maker wants the press's upper platen assembly used, not the nozzle alone",
+          "Morgan-Press G-100T: the mold needs 150.244 kN (16.9 US tons) to stay shut. The press gives only 111.206 kN (12.5 US tons) at 100 psi of air, and its full 177.929 kN (20 US tons) at 160 psi: check that your air reaches the press with enough pressure, or it can't hold this mold shut",
+          "56.429% of the part's surface has less than 1° of draft along the pull: walls square to the parting drag and stick as the halves part. Taper them (Draft, about 1-2°), or turn on Show draft to see where"
+        ]
+      }
+    }
+  }
+}

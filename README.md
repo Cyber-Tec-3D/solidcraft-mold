@@ -315,11 +315,18 @@ The mesh can be in a component, turned or moved any way, and that component can 
   |---|---|
   | LNS 150A | [maker's page](https://www.techkits.com/products/model-150a) |
   | Galomb B-100 | [maker's data sheet](https://injectionmolder.net/wp-content/uploads/2026/01/Model-B-100-brochure-data-sheet.pdf) |
+  | Morgan-Press G-100T | [maker's manual](https://medesign.seas.upenn.edu/uploads/Courses/Morgan-Press_Operating_Instructions.pdf), pages 3, 6, 8 and 31 |
   | Morgan-Press MRG-C1A, MRG-M1A | [maker's page](https://www.made-rite.biz/) and [manual](https://www.made-rite.biz/general-5) |
   | EMCO 999 | estimate, from [our drawing of it](https://github.com/Cyber-Tec-3D/solidcraft-mold/issues/12#issuecomment-7961486523) |
 
   The LNS, Galomb and EMCO are hand presses whose nozzle meets the parting line from the side, so
-  they can't fill this mold's sprue: the check says so. Turn on **Two plain blocks** for them.
+  they can't fill this mold's sprue: the check says so. Turn on **Two plain blocks** for them. The
+  Morgans' nozzle comes down on top of the mold and their clamp closes the same way, so they take a
+  mold with its sprue along the opening, not two plain blocks. The G-100T's manual gives no shot and no
+  largest mold, so a mold for it only "may fit", and a note gives the two numbers to compare. From 10
+  US tons of clamp force up its maker wants the press's upper platen assembly used: a note says when.
+  It gives its 20 tons at 160 psi of air, and 12.5 at 100 psi: a mold that needs more than 12.5 gets a
+  note with both pressures and its own number.
 
   Known limits: the opening checked is the least the mold needs (the part's height or what the
   angle pins need), with nothing added for the sprue, the runners or taking the part out, so give
@@ -327,8 +334,8 @@ The mesh can be in a component, turned or moved any way, and that component can 
   way, not only the way the vise closes; two plain blocks are only turned round the sprue, which has
   to point at the nozzle, and "fit" only if they pass both ways round. The shot counts the sprue through the holder's back or
   the mold base's top clamp plate as far as the deepest seat; a sprue bushing's own bore is not
-  counted, and the shot can come out a little over the plastic really used. The Morgans' mold plan
-  area is from the maker's general list and their opening stroke is not known. The EMCO numbers
+  counted, and the shot can come out a little over the plastic really used. The MRG Morgans' mold plan
+  area is from the maker's general list and no Morgan's opening stroke is known. The EMCO numbers
   are our estimate. The shot total outside the press check leaves out the sprue through the holder
   or the top clamp plate.
 - **Ejector pin holes** up through the core to each part's underside, only where a level face is

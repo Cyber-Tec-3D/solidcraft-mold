@@ -1,0 +1,25 @@
+{
+  "entry": "injection-mold",
+  "design": "lid.sc",
+  "params": {
+    "walls": "bottom",
+    "mold_base": true,
+    "press": "morgan-g-100t"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "press": {
+          "name": "Morgan-Press G-100T",
+          "source": "maker's data",
+          "verdict": "may fit: check what is not known",
+          "not_known": [
+            "largest mold",
+            "opening stroke",
+            "shot"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "press": "morgan-g-100t"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "the clamp would not hold them shut. Turn off Two plain blocks"
+  }
+}
