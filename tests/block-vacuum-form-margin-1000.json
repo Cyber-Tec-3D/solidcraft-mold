@@ -1,0 +1,18 @@
+{
+  "entry": "vacuum-form",
+  "design": "block.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Block"
+      }
+    ],
+    "margin": 1000
+  },
+  "expect": {
+    "model": {
+      "body_count": 2
+    }
+  }
+}
