@@ -1049,7 +1049,7 @@ fn outline_flattens_support(o: &Options, support_idx: &[usize], by_offset: bool)
 /// its front is one plane, so the backing insert is a clean prism touching the silicone over its
 /// whole face instead of a stair-notched plate that the silicone appears to penetrate. Gives whether there was any
 /// such face. A smooth layer has `before`, as [`layer_combine`] takes it: where SolidCraft refuses, the tools left.
-fn flatten_support_faces(o: &Options, f: Frame, support_geom: &[SupportGeom], wmin: [f64; 3], wmax: [f64; 3], grown: &str, before: Option<&[String]>) -> Result<Result<bool, Vec<String>>, PluginError> {
+fn flatten_support_faces(o: &Options, support_geom: &[SupportGeom], wmin: [f64; 3], wmax: [f64; 3], grown: &str, before: Option<&[String]>) -> Result<Result<bool, Vec<String>>, PluginError> {
     let t = support_layer(o);
     let mut any = false;
     for (k, g) in support_geom.iter().enumerate() {
@@ -1058,11 +1058,11 @@ fn flatten_support_faces(o: &Options, f: Frame, support_geom: &[SupportGeom], wm
             continue;
         }
         let reach = slab_height(fp, t, wmin, wmax);
-        let trim = outline_prism(f, fp, &g.flatten, t, reach, &format!("Support trim {}", k + 1))?;
+        let trim = outline_prism(fp, &g.flatten, t, reach, &format!("Support trim {}", k + 1))?;
         if !layer_combine(grown, &trim, "cut", before)? {
             return Ok(Err(trim));
         }
-        let fill = outline_prism(f, fp, &g.flatten, 0.0, t, &format!("Support fill {}", k + 1))?;
+        let fill = outline_prism(fp, &g.flatten, 0.0, t, &format!("Support fill {}", k + 1))?;
         if !layer_combine(grown, &fill, "join", before)? {
             return Ok(Err(fill));
         }
@@ -1358,10 +1358,10 @@ impl LooseCheck<'_> {
 /// joins to the grown layer or cuts from the mold. It only ever adds silicone,
 /// so the layer over anything that rises inside the rectangle never gets thinner. Where `combine` gives `false`, as
 /// SolidCraft refuses, it stops and gives that prism's bodies, which are left.
-fn support_rectangles(o: &Options, f: Frame, support_geom: &[SupportGeom], mut combine: impl FnMut(&[String]) -> Result<bool, PluginError>) -> Result<Option<Vec<String>>, PluginError> {
+fn support_rectangles(o: &Options, support_geom: &[SupportGeom], mut combine: impl FnMut(&[String]) -> Result<bool, PluginError>) -> Result<Option<Vec<String>>, PluginError> {
     for (k, g) in support_geom.iter().enumerate() {
         let Some(fp) = g.fp.as_ref() else { continue };
-        let prism = outline_prism(f, fp, &[support_rectangle(g)], 0.0, support_layer(o), &format!("Support rectangle {}", k + 1))?;
+        let prism = outline_prism(fp, &[support_rectangle(g)], 0.0, support_layer(o), &format!("Support rectangle {}", k + 1))?;
         if !combine(&prism)? {
             return Ok(Some(prism));
         }
@@ -3912,7 +3912,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let block: f64 = (0..3).map(|i| wmax[i] - wmin[i]).product();
             check_offset_layer(o, named, block - before.mm3 - part_mm3, part_mm3, o.silicone)?;
             rectangle_check.whole = before.shells.is_none_or(|n| n <= normal_silicone_shells(o.exposed.is_some()));
-            support_rectangles(o, f, &support_geom, |prism| {
+            support_rectangles(o, &support_geom, |prism| {
                 loose |= mold_combine(&mold, &mut mold_lumps, json!({"target": mold, "tools": prism, "operation": "cut"}))?;
                 Ok(true)
             })?;
@@ -3971,14 +3971,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 // requested support thickness, so the backing insert is a clean prism in full contact with
                 // the silicone over its footprint instead of a stair-notched piece cut by the slab steps.
                 let flattened = if flattens_support {
-                    match flatten_support_faces(o, f, &support_geom, wmin, wmax, &grown, refusable)? {
+                    match flatten_support_faces(o, &support_geom, wmin, wmax, &grown, refusable)? {
                         Ok(any) => any,
                         Err(tools) => break 'cuts Some([vec![mold.clone(), grown.clone()], tools].concat()),
                     }
                 } else {
                     false
                 };
-                if rectangles && let Some(tools) = support_rectangles(o, f, &support_geom, |prism| layer_combine(&grown, prism, "join", refusable))? {
+                if rectangles && let Some(tools) = support_rectangles(o, &support_geom, |prism| layer_combine(&grown, prism, "join", refusable))? {
                     break 'cuts Some([vec![mold.clone(), grown.clone()], tools].concat());
                 }
                 if drawing.is_some() {
@@ -4325,7 +4325,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 oriented_slab_span(fp, g.lo[0] - margin, g.hi[0] + margin, g.lo[1] - margin, g.hi[1] + margin, start, h)?.0
             } else {
                 // A face's outline is one patch, so one body.
-                outline_prism(f, fp, &footprint, start, h, "Support slab")?.swap_remove(0)
+                outline_prism(fp, &footprint, start, h, "Support slab")?.swap_remove(0)
             };
             let (lo, hi) = slab_bounds_span(fp, fb_lo[0], fb_hi[0], fb_lo[1], fb_hi[1], start, h);
             let piece = cut_piece_with(&mold, &mut mold_lumps, &slab, o.door_gap, kind)?;

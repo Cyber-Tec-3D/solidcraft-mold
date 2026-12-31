@@ -6,7 +6,6 @@ use crate::craft::plugin::types::PluginError;
 use crate::host::{self, run};
 use crate::keepout;
 use crate::mesh::Mesh;
-use crate::plan::Frame;
 use serde_json::json;
 
 /// The boundary loops of the flat face of the part lying in `fp`'s plane, taken from the part's
@@ -163,8 +162,7 @@ pub(super) fn face_outline(mesh: &Mesh, fp: &FacePlane, seed: [f64; 3]) -> Optio
 /// even-odd nesting) gets its own sketch and extrusion, one body each, so its history belongs only
 /// to that body and is removed: a single extrusion of several regions would share its feature
 /// between bodies and the host refuses to remove it. The tool leaves nothing behind in the design.
-pub(super) fn outline_prism(f: Frame, fp: &FacePlane, outline: &[Vec<(f64, f64)>], start: f64, height: f64, name: &str) -> Result<Vec<String>, PluginError> {
-    let _ = f;
+pub(super) fn outline_prism(fp: &FacePlane, outline: &[Vec<(f64, f64)>], start: f64, height: f64, name: &str) -> Result<Vec<String>, PluginError> {
     let regions = keepout::grouped(outline);
     let many = regions.len() > 1;
     let mut bodies = Vec::with_capacity(regions.len());
