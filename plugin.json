@@ -3585,6 +3585,7 @@
               "description": "How far the mold reaches past the part all round.",
               "default": 15,
               "minimum": 0,
+              "maximum": 1000,
               "unit": "mm",
               "x-solidcraft-section": "Mold"
             },
