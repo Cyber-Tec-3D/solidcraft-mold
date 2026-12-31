@@ -3505,6 +3505,8 @@ fn mesh_outward(mesh: &Mesh, point: [f64; 3], kind: CurveKind, tol: f64) -> Opti
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    // The look's calls come before the estimate, which counts the calls already made.
+    host::look_when_curved();
     let f = o.frame;
     plan::check_wall(o.shell, o.keys, None).map_err(|e| invalid("shell_wall", e))?;
     // Calls made already, when Automatic comes here again after a wrong offset.
