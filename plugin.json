@@ -371,6 +371,7 @@
               "description": "How much mold surrounds the part on every side. The keys and bolt holes sit in this wall.",
               "default": 12,
               "minimum": 3,
+              "maximum": 500,
               "unit": "mm",
               "x-solidcraft-section": "Mold"
             },
@@ -679,6 +680,7 @@
               "description": "How much insert surrounds the part on every side. The runner, keys, bolts and cooling sit in it.",
               "default": 15,
               "minimum": 3,
+              "maximum": 500,
               "unit": "mm",
               "x-solidcraft-section": "Mold"
             },
@@ -2482,6 +2484,7 @@
               "description": "The rigid mother mold outside the silicone. The keys sit in it, so it must be thick enough for them.",
               "default": 10,
               "minimum": 3,
+              "maximum": 500,
               "unit": "mm",
               "x-solidcraft-section": "Mold"
             },
@@ -3369,6 +3372,7 @@
               "description": "Mold round the bottle on every side; the keys, bolts and cooling lines sit in it.",
               "default": 15,
               "minimum": 5,
+              "maximum": 500,
               "unit": "mm",
               "x-solidcraft-section": "Mold"
             },
@@ -3378,6 +3382,7 @@
               "description": "For the pinch land and the flash pocket under the bottle.",
               "default": 20,
               "minimum": 4,
+              "maximum": 500,
               "unit": "mm"
             },
             "pinch_land": {
@@ -3580,6 +3585,7 @@
               "description": "How far the mold reaches past the part all round.",
               "default": 15,
               "minimum": 0,
+              "maximum": 1000,
               "unit": "mm",
               "x-solidcraft-section": "Mold"
             },
@@ -4701,6 +4707,7 @@
               "description": "How thick the mold's shell is round the part.",
               "default": 4,
               "minimum": 1,
+              "maximum": 500,
               "unit": "mm",
               "x-solidcraft-section": "Shell"
             },

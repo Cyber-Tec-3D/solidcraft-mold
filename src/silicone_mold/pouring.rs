@@ -214,6 +214,20 @@ pub(super) fn pour_and_vent(input: Pouring<'_>) -> Result<Poured, PluginError> {
                 ),
             ));
         }
+        // A picked vent nearer a picked pour hole than its funnel leaves room for opens into the
+        // funnel's mouth (#93), as an automatic pour hole is kept from doing.
+        let funnel_room = pour_to_vent(o.pour, o.vent_diameter);
+        for (k, &vent) in manual_vents.iter().enumerate() {
+            if let Some(p) = manual_pours.iter().position(|&pour| !away_from(&[pour], vent, funnel_room)) {
+                notes.push(format!(
+                    "the vent point {} opens into the funnel of the pour hole at {}: move it to at least {} mm from the pour point, seen from the {} side",
+                    point_words(picked[manual_pours.len() + k]),
+                    point_words(picked[p]),
+                    plan::round(funnel_room),
+                    dir.label()
+                ));
+            }
+        }
         let off_vents = |at: (f64, f64)| away_from(&manual_vents, at, pour_to_vent(o.pour, o.vent_diameter));
         // An automatic pour hole with no place left but in or beside a picked vent.
         let vents_in_the_way = |place: &str| {
@@ -490,12 +504,12 @@ pub(super) fn pour_and_vent(input: Pouring<'_>) -> Result<Poured, PluginError> {
                     if key_rects.is_empty() {
                         "no pour hole: no high point was found".into()
                     } else {
-                        "no pour hole: every high point is under a key".into()
+                        "no pour hole: every high point is under a key (make the keys or the pour hole smaller, or turn the keys off)".into()
                     }
                 } else if key_rects.is_empty() {
-                    "no pour hole: every high point is under an insert".into()
+                    "no pour hole: every high point is under an insert (make the pour hole smaller)".into()
                 } else {
-                    "no pour hole: every high point is under an insert or a key".into()
+                    "no pour hole: every high point is under an insert or a key (make the keys or the pour hole smaller, or turn the keys off)".into()
                 });
             }
             placed

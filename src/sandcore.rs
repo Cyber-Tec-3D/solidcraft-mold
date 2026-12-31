@@ -72,8 +72,9 @@ type V3 = [f64; 3];
 #[derive(Clone, Debug)]
 pub struct Options {
     pub part: Option<String>,
-    /// The body and point picked on the hole's wall.
-    pub face: Option<(String, V3)>,
+    /// The body picked on the hole's wall, and where: a point on it, or the face's index (as a
+    /// programmatic call may give it).
+    pub face: Option<(String, Spot)>,
     pub taper: f64,
     /// `None`: from the hole's diameter ([`default_print`]).
     pub print: Option<f64>,
@@ -119,11 +120,30 @@ impl Options {
     }
 }
 
-/// The body and point of the face picked in `hole_face`.
-fn picked_wall(p: &Value) -> Result<Option<(String, V3)>, PluginError> {
+/// Where on its body the face picked in `hole_face` is.
+#[derive(Clone, Copy, Debug)]
+pub enum Spot {
+    Point(V3),
+    Index(usize),
+}
+
+/// A point on the picked face: the one picked, or the face's own point from `model.faces`.
+pub fn spot_point(body: &str, spot: Spot) -> Result<V3, PluginError> {
+    match spot {
+        Spot::Point(p) => Ok(p),
+        Spot::Index(i) => {
+            let faces = run("model.faces", json!({"body": body}))?;
+            faces["faces"].get(i).and_then(|f| host::triple(&f["point"])).ok_or_else(|| invalid("hole_face", format!("`{body}` has no face {i}: pick the round wall inside the hole")))
+        }
+    }
+}
+
+/// The body and point (or index) of the face picked in `hole_face`.
+fn picked_wall(p: &Value) -> Result<Option<(String, Spot)>, PluginError> {
     let Some(item) = p.get("hole_face").and_then(|f| f.get(0)) else { return Ok(None) };
-    match (item["body"].as_str(), host::triple(&item["point"])) {
-        (Some(body), Some(point)) => Ok(Some((body.to_string(), point))),
+    let spot = host::triple(&item["point"]).map(Spot::Point).or_else(|| item["index"].as_u64().map(|i| Spot::Index(i as usize)));
+    match (item["body"].as_str(), spot) {
+        (Some(body), Some(spot)) => Ok(Some((body.to_string(), spot))),
         _ => Err(invalid("hole_face", "pick the round wall inside the hole")),
     }
 }
@@ -725,11 +745,12 @@ pub fn seat(p: &Plan, hole: &Hole, at: V3) -> Result<String, PluginError> {
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
     let r = plan::round;
-    let (picked, point) = o.face.as_ref().ok_or_else(|| invalid("hole_face", "pick the round wall inside the hole the core is for"))?;
+    let (picked, spot) = o.face.as_ref().ok_or_else(|| invalid("hole_face", "pick the round wall inside the hole the core is for"))?;
     let part = o.part.as_ref().unwrap_or(picked);
     if part != picked {
         return Err(invalid("hole_face", format!("that face is on `{picked}`, not on the part `{part}`: pick the hole's wall on the part")));
     }
+    let point = &spot_point(part, *spot)?;
 
     step(0.0, "Reading the hole")?;
     let (min, max, _) = host::solid_box(part)?;

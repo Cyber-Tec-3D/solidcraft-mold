@@ -1346,7 +1346,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     if let Some((d, clearance)) = o.keys {
         step(0.8, "Adding the alignment keys")?;
-        features::keys(&cavity, &core, f, &key_at, |u, v| surface.at(u, v), d, clearance)?;
+        let left = features::keys_or_leave_out(&cavity, &core, f, &key_at, |u, v| surface.at(u, v), d, clearance)?;
+        if left > 0 {
+            notes.push(format!("{left} of the {} alignment keys {} left out: SolidCraft can't make a key where the parting surface is curved there", key_at.len(), if left == 1 { "is" } else { "are" }));
+        }
     }
 
     // What locks: worked out from the parting surface the inserts were cut by (each cavity's
@@ -3273,9 +3276,17 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, locks_top: Option<bool>,
         (true, false) => ((m.cavity, shape.clone()), None),
         _ => ((m.core, shape.clone()), None),
     };
-    run("solid.combine", json!({"target": first.1, "tools": [first.0], "operation": "intersect", "keep_tools": true}))?;
-    if let Some((insert, body)) = &second {
-        run("solid.combine", json!({"target": body, "tools": [insert], "operation": "intersect", "keep_tools": true}))?;
+    // SolidCraft can fail to cut a slide out of an insert the parting surface makes awkward
+    // (a pull along X or Y); that is a refusal, not an error.
+    let cant_cut = || invalid("pull", format!("SolidCraft can't cut side action {made} out of the inserts for this part: try another pull, or a flat parting"));
+    let intersect = |target: &str, tool: &str| host::attempt(json!({"type": "combine", "target": target, "tools": [tool], "operation": "intersect", "keep_tools": true}));
+    if intersect(&first.1, first.0)?.is_err() {
+        return Err(cant_cut());
+    }
+    if let Some((insert, body)) = &second
+        && intersect(body, insert)?.is_err()
+    {
+        return Err(cant_cut());
     }
     // Out of both inserts (a cut that takes nothing only warns): a sliver the points missed
     // goes too.
@@ -3286,11 +3297,16 @@ fn slide(o: &Options, m: &Moving, k: usize, b: &Bounds, locks_top: Option<bool>,
         .filter(|n| *n == shape || n.starts_with(&format!("{shape} (")) || n.starts_with("Slider core block"))
         .collect();
     pieces.retain(|n| *n != shape);
-    if !pieces.is_empty() {
-        run("solid.combine", json!({"target": shape, "tools": pieces, "operation": "join", "touching": "one_body"}))?;
-    }
+    // A join SolidCraft can't make leaves the slide in pieces, named after it, with a note.
+    let apart = !pieces.is_empty() && host::attempt(json!({"type": "combine", "target": shape, "tools": pieces, "operation": "join", "touching": "one_body"}))?.is_err();
     // (Coloured with the others, in one step, once all are made.)
     let name = host::rename(&shape, &format!("Side action {made}"))?;
+    if apart {
+        for (k, piece) in pieces.iter().enumerate() {
+            host::rename(piece, &format!("Side action {made} piece {}", k + 2))?;
+        }
+        notes.push(format!("side action {made} is in {} pieces: SolidCraft couldn't join them into one body; join them before you make it", pieces.len() + 1));
+    }
     let mut pin_reply = Value::Null;
     if let Some(n) = &plan.pin_note {
         notes.push(n.clone());

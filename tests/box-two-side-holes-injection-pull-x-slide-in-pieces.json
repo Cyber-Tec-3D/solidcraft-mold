@@ -1,0 +1,18 @@
+{
+  "entry": "injection-mold",
+  "design": "box-two-side-holes.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Box"
+      }
+    ],
+    "pull": "X"
+  },
+  "expect": {
+    "model": {
+      "body_count": 6
+    }
+  }
+}

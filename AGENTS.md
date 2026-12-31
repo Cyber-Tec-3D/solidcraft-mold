@@ -129,7 +129,8 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
     `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
 - `src/silicone_mold/pouring.rs`: the Silicone Mold's pour hole and vents, one stage of its `make`.
 - `src/silicone_mold/backing.rs`: whether the Silicone Mold has mold to cut a backing insert from, and its refusals. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes the backing insert over a raised face; run it when you change this.
-- `src/silicone_mold/planes.rs`: the Silicone Mold's flat faces: their frames and footprints, the area and inside tests on their outlines, and the slabs that stand on them. Its host calls count towards the run's budget too.
+- `src/silicone_mold/planes.rs`: the Silicone Mold's flat faces: their frames and footprints, the area and inside tests on their outlines, and the slabs that stand on them. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes inserts placed with these frames and sizes (not the `oriented_slab_span` body, which only a face with no mesh outline gets); run it when you change this.
+- `src/silicone_mold/outlines.rs`: a flat face's boundary loops from the part's mesh, and the prism that stands on them. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes inserts cut with these outlines and prisms; run it when you change this.
 - `src/silicone_mold/moved_faces.rs`: the Silicone Mold's picked faces: finding them among the part's faces, moving them for another silicone thickness (and which keys that reaches), and whether SolidCraft's offset will take the part. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes keys and holes in designs whose silicone is changed over supported faces; run it when you change this.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
@@ -165,7 +166,7 @@ sweep of combinations in the tests runs close to 256). The silicone mold counts 
 in `silicone_mold.rs` (`estimate_run_calls`, `outline_tail_reserve` and the counts they add up): the
 calls certain to be made, and the most there can be (but for three rare things that `estimate_run_calls`
 names and leaves to the limit below). When you add a call to `make`, to its stage in
-`silicone_mold/pouring.rs`, `silicone_mold/backing.rs`, `silicone_mold/planes.rs` or `silicone_mold/moved_faces.rs`, add it there: to
+`silicone_mold/pouring.rs`, `silicone_mold/backing.rs`, `silicone_mold/planes.rs`, `silicone_mold/outlines.rs` or `silicone_mold/moved_faces.rs`, add it there: to
 both counts, or only to the most if the run may skip it. A run is refused up front only when the certain
 calls pass 256; the stepped outlines pick their slabs to leave room for the most the rest can take; and
 `host::limit_calls` ends a run that turns out not to fit with the plugin's own message. A case that pins
@@ -196,8 +197,8 @@ python3 tools/check_axe_head_set.py                    # the axe head: volumes, 
 ```
 
 `scripts/test.sh` runs `solidcraft-cli plugin test --require-cases` on every case in `tests/`,
-in batches (the CLI takes at most 256 cases from one package); `scripts/test.sh CLI 200 K/5` runs
-only batch K of 5, as CI does in five jobs side by side. It runs them inside SolidCraft's real plugin sandbox, on the test
+in batches (the CLI takes at most 256 cases from one package); `scripts/test.sh CLI 200 K/7` runs
+only batch K of 7, as CI does in seven jobs side by side. It runs them inside SolidCraft's real plugin sandbox, on the test
 parts there, and checks the reply and the resulting bodies. `--out DIR` keeps each result as a
 design; `solidcraft-cli snapshot DIR/<case>.sc --out shot.png --view iso` draws it, and
 `--section y=0 --view back` cuts it open. `tools/slide_check.py` opens a kept injection mold in steps

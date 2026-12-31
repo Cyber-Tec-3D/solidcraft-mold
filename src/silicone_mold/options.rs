@@ -12,6 +12,9 @@ use crate::plan::{self, Frame, Parting};
 use crate::ports::{Direction, End};
 use serde_json::Value;
 
+/// Support plate depth's minimum, as plugin.json gives it.
+pub const SUPPORT_DEPTH_MIN: f64 = 1.5;
+
 #[derive(Clone, Debug)]
 pub struct Options {
     /// The part is a mesh: [`super::make`] sets it, so messages leave out the exact offset.
@@ -166,7 +169,7 @@ impl Options {
             other => return Err(invalid("support_footprint", format!("`{other}` is not tight or plate"))),
         };
         let support_depth = num(p, "support_depth", BACKING_MM);
-        if !(support_depth.is_finite() && (1.5..=5.0).contains(&support_depth)) {
+        if !(support_depth.is_finite() && (SUPPORT_DEPTH_MIN..=5.0).contains(&support_depth)) {
             return Err(invalid("support_depth", "must be between 1.5 and 5 mm"));
         }
         let peg_anchor = match p.get("peg_anchor").and_then(Value::as_str).unwrap_or("clamped") {
@@ -310,6 +313,14 @@ impl Options {
             return Err(invalid("port_margin", "must be at least 0.05 mm"));
         }
         let port_end = match p.get("port_depth").and_then(Value::as_str).unwrap_or("part") {
+            // A hole that stops as far above the part as the silicone reaches stops in the mold,
+            // short of the silicone (#88).
+            "part" if port_margin >= silicone && !(pour_at.is_empty() && vents_at.is_empty()) => {
+                return Err(invalid(
+                    "port_margin",
+                    format!("a {} mm margin stops the picked holes in the mold, short of the {} mm silicone layer: make it less than {} mm", plan::round(port_margin), plan::round(silicone), plan::round(silicone)),
+                ));
+            }
             "part" => End::Part { margin: port_margin },
             "through" => End::Through { extra: 1.0 },
             other => return Err(invalid("port_depth", format!("`{other}` is not part or through"))),

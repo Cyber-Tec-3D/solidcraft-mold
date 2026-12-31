@@ -1,0 +1,17 @@
+{
+  "entry": "injection-mold",
+  "design": "support-shell-pins.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Silicone"
+      }
+    ],
+    "pull": "X"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "can't cut side action 1 out of the inserts"
+  }
+}

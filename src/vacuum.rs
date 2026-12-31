@@ -498,7 +498,9 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.2, "Reading the forming surface")?;
     let cols = Columns::new(&local);
     let runs = |u: f64, v: f64| cols.runs(u, v);
-    let cell = (lb.size(0).max(lb.size(1)) / 120.0).clamp(0.5, 2.0);
+    // Coarser where a wide margin would make the map too big to hold: at most 600 cells along the
+    // block, which only a margin several times the part's size reaches.
+    let cell = (lb.size(0).max(lb.size(1)) / 120.0).clamp(0.5, 2.0).max(blk.size(0).max(blk.size(1)) / 600.0);
     let map = surface(&runs, &blk, cell, o.kind, level);
     let vents = match o.vents {
         Some((d, spacing)) => vent_places(&map, spacing, d / 2.0 + 0.5, MOST_VENTS),

@@ -624,6 +624,7 @@ fn or_meet_elsewhere(e: PluginError) -> PluginError {
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    host::look_when_curved();
     let r = plan::round;
     let parts = host::parts(&o.body, false)?;
     let part = &parts[0];

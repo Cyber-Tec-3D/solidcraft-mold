@@ -40,7 +40,7 @@
           "diameter": 10.0
         },
         "vents": 2,
-        "notes": []
+        "notes": ["the vent point (5, -2.5, 13) opens into the funnel of the pour hole at (15, -2.5, 13): move it to at least 11.5 mm from the pour point, seen from the +Z side", "the vent point (25, -2.5, 13) opens into the funnel of the pour hole at (15, -2.5, 13): move it to at least 11.5 mm from the pour point, seen from the +Z side"]
       }
     },
     "model": {
