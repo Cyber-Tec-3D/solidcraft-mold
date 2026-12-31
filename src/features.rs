@@ -65,6 +65,40 @@ pub fn keys(top: &str, bottom: &str, f: Frame, at: &[(f64, f64)], height: impl F
     Ok(())
 }
 
+/// [`keys`] for a parting surface that need not be flat (Injection Mold's follows the part, and
+/// SolidCraft can fail to join a ball where it is curved): a ball SolidCraft can't make is tried
+/// as a square key at the same spot, and a key neither shape can make is left out. Gives how many
+/// were left out.
+pub fn keys_or_leave_out(top: &str, bottom: &str, f: Frame, at: &[(f64, f64)], height: impl Fn(f64, f64) -> f64, d: f64, clearance: f64) -> Result<usize, PluginError> {
+    let mut left = 0;
+    for (k, &(u, v)) in at.iter().enumerate() {
+        let c = f.world(u, v, height(u, v));
+        let shape = |round: bool, size: f64, operation: &str, body: &str| {
+            if round {
+                json!({"type": "sphere", "center": c, "radius": format!("{} mm", size / 2.0), "operation": operation, "participants": [body]})
+            } else {
+                let s = format!("{size} mm");
+                json!({"type": "box", "corner": c.map(|x| x - size / 2.0), "length": s, "width": s, "height": s, "operation": operation, "participants": [body]})
+            }
+        };
+        // The first key is square; the rest are balls, tried as squares when a ball can't be made.
+        let rounds: &[bool] = if k == 0 { &[false] } else { &[true, false] };
+        let mut made = false;
+        for &round in rounds {
+            let Ok(joined) = crate::host::attempt(shape(round, d, "join", bottom))? else { continue };
+            if crate::host::attempt(shape(round, d + 2.0 * clearance, "cut", top))?.is_ok() {
+                made = true;
+                break;
+            }
+            crate::host::take_back(&[joined.feature])?;
+        }
+        if !made {
+            left += 1;
+        }
+    }
+    Ok(left)
+}
+
 /// Turns the top half and anything cut from it (its doors) over about a line along u at height
 /// `pivot`, so their parting faces are up, and sets them beside the bottom half on the same base.
 pub fn lay_out_bodies(bodies: &[&str], f: Frame, blk: &Bounds, pivot: f64) -> Result<(), PluginError> {

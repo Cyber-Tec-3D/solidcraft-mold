@@ -1346,7 +1346,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     };
     if let Some((d, clearance)) = o.keys {
         step(0.8, "Adding the alignment keys")?;
-        features::keys(&cavity, &core, f, &key_at, |u, v| surface.at(u, v), d, clearance)?;
+        let left = features::keys_or_leave_out(&cavity, &core, f, &key_at, |u, v| surface.at(u, v), d, clearance)?;
+        if left > 0 {
+            notes.push(format!("{left} of the {} alignment keys {} left out: SolidCraft can't make a key where the parting surface is curved there", key_at.len(), if left == 1 { "is" } else { "are" }));
+        }
     }
 
     // What locks: worked out from the parting surface the inserts were cut by (each cavity's
