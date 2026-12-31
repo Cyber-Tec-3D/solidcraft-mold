@@ -139,13 +139,6 @@ pub fn resolve_picks(items: &[Value], field: &str) -> Result<Vec<[f64; 3]>, Plug
     Ok(out)
 }
 
-/// The radius of a pour hole's funnel mouth when the funnel is as deep as the hole is wide, as
-/// [`cut_port`] cuts it wherever there is room: about the hole's own diameter.
-pub fn funnel_mouth(diameter: f64) -> f64 {
-    let r = diameter / 2.0;
-    r + r * (diameter + 1.0) / diameter
-}
-
 /// The one cut used everywhere: a straight hole of `diameter` from `start_w` (its inner end) out
 /// to `top_w + 1` on the pour side, in every target body; with `funnel`, a flare twice as wide at
 /// the outer end, no deeper than 60% of the material it passes through.
