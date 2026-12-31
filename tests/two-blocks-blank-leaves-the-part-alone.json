@@ -1,0 +1,22 @@
+{
+  "entry": "injection-mold",
+  "design": "block.sc",
+  "params": {
+    "two_blocks": true,
+    "blank": true,
+    "press": "lns-150a",
+    "body": [
+      "Block"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "blank": true
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

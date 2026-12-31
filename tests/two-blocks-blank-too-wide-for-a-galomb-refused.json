@@ -1,0 +1,14 @@
+{
+  "entry": "injection-mold",
+  "design": "empty.sc",
+  "params": {
+    "two_blocks": true,
+    "blank": true,
+    "press": "galomb-b-100",
+    "blank_width": 127
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "more than the 66.802 mm along the nozzle and 63.5 x 101.6 mm across it that it takes: a shorter, narrower or thinner blank"
+  }
+}

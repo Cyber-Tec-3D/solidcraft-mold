@@ -1,0 +1,102 @@
+{
+  "entry": "injection-mold",
+  "design": "empty.sc",
+  "params": {
+    "two_blocks": true,
+    "blank": true,
+    "press": "lns-150a"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "blank": true,
+        "press": {
+          "verdict": "fits"
+        },
+        "block_mm": [
+          50.8,
+          127,
+          38.1
+        ],
+        "two_blocks": {
+          "saw_mm": {
+            "top": [
+              50.8,
+              127,
+              19.05
+            ],
+            "bottom": [
+              50.8,
+              127,
+              19.05
+            ]
+          },
+          "drill": {
+            "pin_holes": [
+              {
+                "along": 43.3,
+                "across": 7.5
+              },
+              {
+                "along": 19.8,
+                "across": 119.5
+              }
+            ],
+            "sprue": {
+              "across": 63.5,
+              "diameter": 5,
+              "deep": 15
+            }
+          },
+          "room_for_the_part_mm": [
+            20.8,
+            97
+          ]
+        },
+        "shot": {
+          "feed_cm3": 0.295,
+          "left_cm3": 16.093
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "Top block",
+          "volume_mm3": 120635.65,
+          "closed": true,
+          "bbox": {
+            "min": [
+              0,
+              0,
+              19.05
+            ],
+            "max": [
+              50.8,
+              127,
+              38.1
+            ]
+          }
+        },
+        {
+          "name": "Bottom block",
+          "volume_mm3": 120635.65,
+          "closed": true,
+          "bbox": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              50.8,
+              127,
+              19.05
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

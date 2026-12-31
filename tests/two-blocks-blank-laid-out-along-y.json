@@ -1,0 +1,30 @@
+{
+  "entry": "injection-mold",
+  "design": "empty.sc",
+  "params": {
+    "two_blocks": true,
+    "blank": true,
+    "press": "lns-150a",
+    "pull": "Y",
+    "gate_side": "+X",
+    "lay_out": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "opens_along": "Y",
+        "press": {
+          "verdict": "fits"
+        },
+        "block_mm": [
+          50.8,
+          38.1,
+          127
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "entry": "injection-mold",
+  "design": "empty.sc",
+  "params": {
+    "two_blocks": true,
+    "blank": true,
+    "blank_width": 25
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "make it at least 35 mm wide"
+  }
+}
