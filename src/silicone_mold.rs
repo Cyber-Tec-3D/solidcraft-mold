@@ -846,6 +846,8 @@ fn unfilled_pieces_note(pieces: &[PieceHoles], from: &PouredFrom) -> Option<Stri
             0 => {}
             1 => said.push(format!("the {} piece{place} has {what}", sizes[0])),
             n if sizes.iter().all(|s| s == &sizes[0]) => said.push(format!("the {n} pieces of {} each{place} have {what}", sizes[0])),
+            // A long list (65 pieces on a plate with 64 pockets) is given as its count and range.
+            n if n > 6 => said.push(format!("the {n} pieces of {} to {}{place} have {what}", sizes[n - 1], sizes[0])),
             _ => said.push(format!("the {} pieces{place} have {what}", listed(&sizes))),
         }
     }

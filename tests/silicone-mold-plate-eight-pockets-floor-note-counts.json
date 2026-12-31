@@ -1,0 +1,28 @@
+{
+  "entry": "silicone-mold",
+  "design": "plate-eight-pockets.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "Plate"
+      }
+    ],
+    "floor": true,
+    "floor_face": "+Z",
+    "floor_thickness": 3,
+    "keys": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "notes": [
+          "the silicone was cut into 9 separate pieces (9.3 ml split off): the mold as made cannot be poured or released as one piece; open the enclosed space to the outside or add a core; the 8 pieces of 0.3 ml to 2.3 ml have no pour hole and no vent: to fill every piece, set Exposed face to Top (+Z) and turn Base / floor over the exposed face off"
+        ]
+      }
+    },
+    "model": {
+      "body_count": 4
+    }
+  }
+}
