@@ -458,6 +458,7 @@ fn loose(mold: &str) -> Result<(), PluginError> {
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    host::look_when_curved();
     let names = host::parts(&o.body, false)?;
     let part = &names[0];
     step(0.0, "Reading the part")?;

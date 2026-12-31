@@ -135,6 +135,7 @@ fn local_index(f: Frame, a: usize) -> usize {
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    host::look_when_curved();
     let names = host::parts(&o.body, false)?;
     let part = &names[0];
     let axis_name = ["X", "Y", "Z"][o.axis];

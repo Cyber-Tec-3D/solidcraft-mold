@@ -241,6 +241,7 @@ impl Options {
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    host::look_when_curved();
     let kit = &KITS[0];
     let parts = host::parts(&o.body, false)?;
     let part = &parts[0];

@@ -363,6 +363,7 @@ fn refusal(wall: f64, why: &Refusal) -> String {
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    host::look_when_curved();
     let f = o.frame;
     let r = plan::round;
     plan::check_wall(o.flange, o.keys, o.bolts).map_err(|e| {
