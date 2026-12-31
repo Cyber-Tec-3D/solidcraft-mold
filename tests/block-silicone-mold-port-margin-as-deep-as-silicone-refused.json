@@ -1,0 +1,20 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "keys": false,
+    "doors": false,
+    "pour_at": [
+      [
+        15,
+        10,
+        10
+      ]
+    ],
+    "port_margin": 6
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "a 6 mm margin stops the picked holes in the mold, short of the 5 mm silicone layer: make it less than 5 mm"
+  }
+}

@@ -489,12 +489,12 @@ pub(super) fn pour_and_vent(input: Pouring<'_>) -> Result<Poured, PluginError> {
                     if key_rects.is_empty() {
                         "no pour hole: no high point was found".into()
                     } else {
-                        "no pour hole: every high point is under a key".into()
+                        "no pour hole: every high point is under a key (make the keys or the pour hole smaller, or turn the keys off)".into()
                     }
                 } else if key_rects.is_empty() {
-                    "no pour hole: every high point is under an insert".into()
+                    "no pour hole: every high point is under an insert (make the pour hole smaller)".into()
                 } else {
-                    "no pour hole: every high point is under an insert or a key".into()
+                    "no pour hole: every high point is under an insert or a key (make the keys or the pour hole smaller, or turn the keys off)".into()
                 });
             }
             placed

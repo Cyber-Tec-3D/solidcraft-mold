@@ -313,6 +313,14 @@ impl Options {
             return Err(invalid("port_margin", "must be at least 0.05 mm"));
         }
         let port_end = match p.get("port_depth").and_then(Value::as_str).unwrap_or("part") {
+            // A hole that stops as far above the part as the silicone reaches stops in the mold,
+            // short of the silicone (#88).
+            "part" if port_margin >= silicone && !(pour_at.is_empty() && vents_at.is_empty()) => {
+                return Err(invalid(
+                    "port_margin",
+                    format!("a {} mm margin stops the picked holes in the mold, short of the {} mm silicone layer: make it less than {} mm", plan::round(port_margin), plan::round(silicone), plan::round(silicone)),
+                ));
+            }
             "part" => End::Part { margin: port_margin },
             "through" => End::Through { extra: 1.0 },
             other => return Err(invalid("port_depth", format!("`{other}` is not part or through"))),
