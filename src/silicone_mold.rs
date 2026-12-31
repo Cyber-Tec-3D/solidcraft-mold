@@ -3884,15 +3884,16 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let available = o.shell - o.support_offset.max(0.0);
         if need > available + 1e-9 {
             let most = (available - o.door_gap - 0.5).max(0.0);
+            let wall = o.shell + need - available;
             return Err(invalid(
                 "support_depth",
                 format!(
-                    "a {} mm support plate and its pocket do not fit in the wall behind the supported face (about {} mm left of the {} mm mold wall with a {} mm support offset): set Support plate depth to {} mm or less, or thicken the mold wall",
+                    "a {} mm support plate and its pocket do not fit in the wall behind the supported face (about {} mm left of the {} mm mold wall with a {} mm support offset): {}",
                     plan::round(o.support_depth),
                     plan::round(available.max(0.0)),
                     plan::round(o.shell),
                     plan::round(o.support_offset),
-                    plan::round(most)
+                    plate_advice(most, &format!("thicken the mold wall to {} mm", tenth_up(wall)))
                 ),
             ));
         }
@@ -3948,11 +3949,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 return Err(invalid(
                     "support_depth",
                     format!(
-                        "a {} mm support plate and its pocket need about {} mm of mold behind the supported face, but only {} mm is there: set Support plate depth to {} mm or less, or thicken the mold wall",
+                        "a {} mm support plate and its pocket need about {} mm of mold behind the supported face, but only {} mm is there: {}",
                         plan::round(o.support_depth),
                         plan::round(need),
                         plan::round(far.max(0.0)),
-                        plan::round(most)
+                        plate_advice(most, &format!("thicken the mold wall by about {} mm", tenth_up(need - far.max(0.0))))
                     ),
                 ));
             }
@@ -6947,4 +6948,19 @@ mod tests {
         assert!(read(-0.01, true).is_ok());
         assert!(read(2.0, true).is_ok_and(|o| !adds_rectangles(&o)));
     }
+}
+
+/// The way out of a support plate that does not fit: a thinner plate only when one at least as
+/// thick as Support plate depth's minimum would fit, and otherwise only the thicker wall.
+fn plate_advice(most: f64, thicker: &str) -> String {
+    if most + 1e-9 >= options::SUPPORT_DEPTH_MIN {
+        format!("set Support plate depth to {} mm or less, or {thicker}", plan::round(most))
+    } else {
+        thicker.to_string()
+    }
+}
+
+/// A length rounded up to the next tenth of a millimetre, for advice that must be enough.
+fn tenth_up(x: f64) -> f64 {
+    plan::round((x * 10.0 - 1e-6).ceil() / 10.0)
 }

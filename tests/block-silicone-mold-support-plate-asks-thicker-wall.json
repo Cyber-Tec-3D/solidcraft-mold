@@ -1,0 +1,22 @@
+{
+  "entry": "silicone-mold",
+  "design": "block.sc",
+  "params": {
+    "keys": false,
+    "doors": false,
+    "shell_wall": 3,
+    "door_gap": 2,
+    "support_faces": [
+      {
+        "type": "face",
+        "body": "Block",
+        "index": 4
+      }
+    ],
+    "support_style": "plate"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "(about 3 mm left of the 3 mm mold wall with a 0 mm support offset): thicken the mold wall to 5.5 mm"
+  }
+}
