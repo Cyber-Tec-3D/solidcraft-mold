@@ -1,0 +1,13 @@
+{
+  "entry": "injection-mold",
+  "design": "empty.sc",
+  "params": {
+    "two_blocks": true,
+    "blank": true,
+    "press": "morgan-mrg-c1a"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "the clamp would not hold it shut under the nozzle"
+  }
+}

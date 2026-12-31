@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::f64::consts::PI;
 
-const GRID: usize = 32;
+pub(crate) const GRID: usize = 32;
 /// Rays for a parting surface that follows the outline, at most: one section each, three calls
 /// each (the sketch, its outline, finishing it). Fewer when the host-call budget needs them
 /// elsewhere.
@@ -97,8 +97,8 @@ const MAX_PIN_ANGLE: f64 = 25.0;
 fn tip_grown(height: f64) -> f64 {
     (0.02 * height).max(0.5)
 }
-const CAVITY_COLOUR: &str = "#d9534f";
-const CORE_COLOUR: &str = "#5bc0de";
+pub(crate) const CAVITY_COLOUR: &str = "#d9534f";
+pub(crate) const CORE_COLOUR: &str = "#5bc0de";
 const SLIDER_COLOUR: &str = "#f0ad4e";
 const LIFTER_COLOUR: &str = "#9b59b6";
 const BASE_COLOUR: &str = "#a7b0ba";
@@ -191,6 +191,8 @@ pub struct Options {
     pub overmold: bool,
     /// Two plain blocks for a hand or bench press (#12) instead of inserts.
     pub two_blocks: Option<two_blocks::Choice>,
+    /// The two blocks as a blank, with no part in them (#12).
+    pub blank: Option<two_blocks::BlankSize>,
     /// A changeable core (#43, step 3): its sizes, the region's body and the variants.
     pub core_block: Option<(core_block::Sizes, String, Vec<String>)>,
 }
@@ -219,6 +221,13 @@ fn plain(p: &Value, mut o: Options) -> Result<Options, PluginError> {
         return Err(invalid("block_vent_depth", "between 0 (no vent) and 1 mm"));
     }
     o.two_blocks = Some(two_blocks::Choice { pins: o.keys, vent: (vent > 0.0).then_some(vent) });
+    if flag(p, "blank", false) {
+        let width = num(p, "blank_width", 0.0);
+        if !width.is_finite() || width < 0.0 {
+            return Err(invalid("blank_width", "can't be less than 0"));
+        }
+        o.blank = Some(two_blocks::BlankSize { length: positive(p, "blank_length", 50.8)?, width, thick: positive(p, "blank_thickness", 19.05)? });
+    }
     o.flat = o.flat.or(Some((Parting::Widest, None)));
     (o.ejectors, o.cooling, o.conformal, o.bolts, o.keys, o.side_actions, o.lifters) = (0, None, None, None, None, false, None);
     Ok(o)
@@ -295,6 +304,7 @@ impl Options {
         };
         plain(p, Options {
             two_blocks: None,
+            blank: None,
             body: host::picked_bodies(p, "body")?,
             holder_fits_press: flag(p, "holder", false) && match p.get("holder_size").and_then(Value::as_str).unwrap_or("inserts") {
                 "inserts" => false,
@@ -672,7 +682,19 @@ fn moved(bodies: &[&str], f: Frame, s: &Slot, copy: Option<&str>) -> Result<Opti
     Ok(None)
 }
 
+/// The sizes two plain blocks are laid out from.
+fn block_sizes(o: &Options, choice: two_blocks::Choice) -> two_blocks::Sizes {
+    two_blocks::Sizes { choice, wall: o.wall, sprue: o.sprue, runner: (o.runner, o.runner_length), gate: [o.gate_width, o.gate_thickness, LAND] }
+}
+
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    if let (Some(blank), Some(choice)) = (&o.blank, o.two_blocks) {
+        let mut reply = two_blocks::make_blank(o.frame, o.gate_side, blank, &block_sizes(o, choice), o.press_check.as_ref(), o.pressure, o.lay_out)?;
+        if let (false, Some(notes)) = (o.body.is_empty(), reply["notes"].as_array_mut()) {
+            notes.push(json!("a blank has no part in it: the part picked was left as it is"));
+        }
+        return Ok(reply);
+    }
     host::look_when_curved();
     // Insert molding parts flat: a curved parting surface through a metal insert is not made.
     let flat_for_insert;
@@ -1053,7 +1075,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let feeding = match o.two_blocks {
         None => Feeding::Sprue(plan_feed(o, &parts, &slots, &lay, &cavity_bounds, base_height, &surface)?),
         Some(choice) => {
-            let sizes = two_blocks::Sizes { choice, wall: o.wall, sprue: o.sprue, runner: (o.runner, o.runner_length), gate: [o.gate_width, o.gate_thickness, LAND] };
+            let sizes = block_sizes(o, choice);
             let p = &parts[0];
             let l = two_blocks::plan(&p.local, &p.pb, base_height, o.gate_side, &sizes).map_err(|(field, e)| invalid(field, e))?;
             two_blocks::refuse_undercuts(&cavities[0], f, &p.local, &p.survey, base_height)?;
@@ -1131,9 +1153,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let (volume, area) = l.feed();
             let (su, sv) = l.sprue_at();
             let sprue = l.sprue_cut();
-            if sprue > o.sprue {
-                notes.push(format!("the sprue is {} mm wide, not {} mm: it must be wider than the runner", plan::round(sprue), plan::round(o.sprue)));
-            }
+            notes.extend(two_blocks::wider_sprue(o.sprue, sprue));
             Fed {
                 sprue: (su, sv),
                 volume,

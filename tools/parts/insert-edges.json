@@ -1,0 +1,14 @@
+{"commands":[
+ {"command":"solid.box","params":{"length":30,"width":30,"height":10,"corner":[-15,-15,0],"operation":"new","body_name":"Block"}},
+ {"command":"solid.cylinder","params":{"radius":4,"height":6,"base":[0,0,4],"axis":"Z","operation":"new","body_name":"Stud"}},
+ {"command":"sketch.create","params":{"name":"Under the flange","plane":"XY","offset":10}},
+ {"command":"sketch.circle.center","params":{"center":[0,0],"radius":7.8}},
+ {"command":"sketch.finish"},
+ {"command":"solid.extrude","params":{"sketch":"Under the flange","distance":0.2,"taper":"45 deg","operation":"join","targets":["Stud"]}},
+ {"command":"solid.cylinder","params":{"radius":8,"height":2.8,"base":[0,0,10.2],"axis":"Z","operation":"join","targets":["Stud"]}},
+ {"command":"solid.combine","params":{"target":"Block","tools":["Stud"],"operation":"cut","keep_tools":true}},
+
+ {"command":"solid.box","params":{"length":40,"width":22,"height":5,"corner":[-20,49,-11],"operation":"new","body_name":"Pad"}},
+ {"command":"solid.cylinder","params":{"radius":8,"height":60,"base":[-30,60,0],"axis":"X","operation":"new","body_name":"Handle"}},
+ {"command":"solid.combine","params":{"target":"Pad","tools":["Handle"],"operation":"cut","keep_tools":true}}
+]}

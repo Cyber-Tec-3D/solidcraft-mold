@@ -48,7 +48,8 @@ No host calls, unit tested natively:
   builds it; `docs/round-mold-plan.md` says why that way). `calls` counts a run's host calls: keep it in
   step. `tools/round_mold_check.py` takes kept molds apart and measures what the pieces run into.
 - `src/two_blocks.rs` (`plan`): two plain blocks for a hand press, laid out with the feed in the
-  parting, and their sizes to saw and drill (`cut` cuts them, `refuse_undercuts` checks the part).
+  parting, and their sizes to saw and drill (`cut` cuts them, `refuse_undercuts` checks the part);
+  `plan_blank` and `blank_for`: the same blocks as a blank with no part, sized to the press (`make_blank`).
 - `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and
   screw places for inserts in a press frame (`make` cuts them).
 - `src/conformal.rs` (`Heights`, `rows`, `rows_round`, `path`): the injection mold's conformal
@@ -74,10 +75,9 @@ No host calls, unit tested natively:
 - `src/silicone_mold/choices.rs` and `src/silicone_mold/options.rs`: the Silicone Mold dialog's
   choices, and its settings as read and refused (`Options::read`).
 - `src/silicone_mold/holes.rs`: the Silicone Mold's hole placing: clearances, picked points and their messages.
-- `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
+- `src/silicone_mold.rs` (pure helpers: axes of a face,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
-  `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals; whether a
-  backing insert has mold behind it, which keys are placed, what the notes about separate pieces of
+  `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals; which keys are placed, what the notes about separate pieces of
   silicone say, where the mother mold is looked for in an undercut and on its way out (`way_out_points`,
   `deepest_points`; `mold_in_the_way` asks the host, counted in `door_calls`), and the run's host calls). `tools/pr3a_check.py` probes the designs that a set of its
   cases saves (holes open into silicone, insert thickness, keys, interference), which the cases' own
@@ -128,6 +128,8 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
     `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold), `src/vacuum.rs` (the vacuum form),
     `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
 - `src/silicone_mold/pouring.rs`: the Silicone Mold's pour hole and vents, one stage of its `make`.
+- `src/silicone_mold/backing.rs`: whether the Silicone Mold has mold to cut a backing insert from, and its refusals. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes the backing insert over a raised face; run it when you change this.
+- `src/silicone_mold/planes.rs`: the Silicone Mold's flat faces: their frames and footprints, the area and inside tests on their outlines, and the slabs that stand on them. Its host calls count towards the run's budget too.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
@@ -139,9 +141,10 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
   you change any of the three. Steps that SolidCraft may refuse go through `host::attempt`.
 - `src/pouring.rs`: the sand pattern's sprue, basin, runner, gates and feeder, for small aluminum parts only:
   every number has its source beside it, or says that it is our choice. Places and refusals are pure and unit
-  tested; `sandpattern::make` builds them. `tools/sand_pouring_check.py` measures the finished bodies of 23
+  tested; `sandpattern::make` builds them. `tools/sand_pouring_check.py` measures the finished bodies of 29
   patterns (each piece comes out of the sand, the closed mold is one hollow, the gates stay open with the core
-  in, the pins and the board fit) and 6 refusals: run it when you change this or the frames' pins.
+  in, the feeder touches no print and the notes say where the sand to one is thin, the pins and the board fit) and 6
+  refusals: run it when you change this or the frames' pins.
 
 The dialog hook (`update_fields` in `src/lib.rs`, for entries with `dialog_hook` in the manifest): lists
 choices and hides fields from what is in the other fields. SolidCraft also calls it before a script's run,
@@ -160,8 +163,8 @@ budgets the rays from what else the run needs (keep its estimate honest when you
 sweep of combinations in the tests runs close to 256). The silicone mold counts what it will call
 in `silicone_mold.rs` (`estimate_run_calls`, `outline_tail_reserve` and the counts they add up): the
 calls certain to be made, and the most there can be (but for three rare things that `estimate_run_calls`
-names and leaves to the limit below). When you add a call to `make` or to its stage in
-`silicone_mold/pouring.rs`, add it there: to
+names and leaves to the limit below). When you add a call to `make`, to its stage in
+`silicone_mold/pouring.rs`, `silicone_mold/backing.rs` or `silicone_mold/planes.rs`, add it there: to
 both counts, or only to the most if the run may skip it. A run is refused up front only when the certain
 calls pass 256; the stepped outlines pick their slabs to leave room for the most the rest can take; and
 `host::limit_calls` ends a run that turns out not to fit with the plugin's own message. A case that pins

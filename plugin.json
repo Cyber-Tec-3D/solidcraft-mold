@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "description": "Molds round a part: injection inserts, casting, blow, rotocasting shell and support shell, silicone box/mold, modular box, sand frames, core and pattern, pour/vents.",
   "min_host_version": "0.68.0",
   "updates": {
@@ -1099,6 +1099,52 @@
                 "eq": true
               }
             },
+            "blank": {
+              "type": "boolean",
+              "title": "Blank, without a part",
+              "description": "Only the two blocks with the sprue, the pin holes and the pry slots, in a size the press takes: you cut your part, its runner, gate and vent later. Needs no part in the design; the blocks stand at the origin.",
+              "default": false,
+              "x-solidcraft-visible-when": {
+                "field": "two_blocks",
+                "eq": true
+              }
+            },
+            "blank_length": {
+              "type": "number",
+              "title": "Blank along the sprue",
+              "description": "The width of the bar you saw it from: 50.8 mm is 2 in.",
+              "default": 50.8,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "blank",
+                "eq": true
+              }
+            },
+            "blank_width": {
+              "type": "number",
+              "title": "Blank across the sprue",
+              "description": "0 picks 5, 4, 3 or 2 in, the widest the press takes (5 in with no press).",
+              "default": 0,
+              "minimum": 0,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "blank",
+                "eq": true
+              }
+            },
+            "blank_thickness": {
+              "type": "number",
+              "title": "Each block's thickness",
+              "description": "19.05 mm is 3/4 in.",
+              "default": 19.05,
+              "minimum": 1,
+              "unit": "mm",
+              "x-solidcraft-visible-when": {
+                "field": "blank",
+                "eq": true
+              }
+            },
             "press_frame": {
               "type": "boolean",
               "title": "Fit a press frame",
@@ -1581,6 +1627,10 @@
                 {
                   "const": "galomb-b-100",
                   "title": "Galomb B-100 (hand press)"
+                },
+                {
+                  "const": "morgan-g-100t",
+                  "title": "Morgan-Press G-100T"
                 },
                 {
                   "const": "morgan-mrg-c1a",

@@ -1,0 +1,63 @@
+{
+  "entry": "injection-mold",
+  "design": "empty.sc",
+  "params": {
+    "two_blocks": true,
+    "blank": true,
+    "press": "emco-999"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "blank": true,
+        "press": {
+          "verdict": "may fit, by our estimate: measure the press"
+        },
+        "block_mm": [
+          50.8,
+          101.6,
+          38.1
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "Top block",
+          "volume_mm3": 96055.054,
+          "closed": true,
+          "bbox": {
+            "min": [
+              0,
+              0,
+              19.05
+            ],
+            "max": [
+              50.8,
+              101.6,
+              38.1
+            ]
+          }
+        },
+        {
+          "name": "Bottom block",
+          "volume_mm3": 96055.054,
+          "closed": true,
+          "bbox": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              50.8,
+              101.6,
+              19.05
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

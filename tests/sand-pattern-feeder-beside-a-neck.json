@@ -1,0 +1,35 @@
+{
+  "entry": "sand-pattern",
+  "design": "bottle-flat-solid.sc",
+  "params": {
+    "metal": "aluminum",
+    "form": "board",
+    "sprue": true,
+    "feeder": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "bodies": [
+          "Pattern board",
+          "Sprue and basin pattern",
+          "Feeder pattern"
+        ],
+        "parting_z": 0.0,
+        "pouring": {
+          "feeder": {
+            "at": [
+              -18.044,
+              -0.396,
+              81.042
+            ],
+            "diameter_mm": 37.988,
+            "peg": true,
+            "place_is_thick_mm": 25.326,
+            "touches_mm": 23.0
+          }
+        }
+      }
+    }
+  }
+}

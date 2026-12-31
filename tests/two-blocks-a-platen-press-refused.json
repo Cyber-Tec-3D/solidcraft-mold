@@ -7,6 +7,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "turn off Two plain blocks"
+    "message": "the clamp would not hold them shut. Turn off Two plain blocks"
   }
 }
