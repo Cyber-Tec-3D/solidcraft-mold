@@ -125,6 +125,7 @@ fn loops_bounds(loops: &[Vec<(f64, f64)>]) -> Option<([f64; 2], [f64; 2])> {
 }
 
 pub fn make(o: &Options) -> Result<Value, PluginError> {
+    host::look_when_curved();
     let parts = host::parts(&o.body, false)?;
     let part = &parts[0];
     step(0.0, "Reading the part")?;
