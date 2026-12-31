@@ -1863,7 +1863,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     if o.prints {
         let holes = run("inspect.holes", json!({"body": work}))?;
         others.extend(level_holes(&holes));
-        let near = o.core.face.as_ref().map(|f| grown(f.1));
+        let near = match o.core.face.as_ref() {
+            Some((body, spot)) => Some(grown(sandcore::spot_point(body, *spot)?)),
+            None => None,
+        };
         let at = hole_wall(&holes, near, extra, parting);
         if near.is_some() && at.is_none() {
             return Err(invalid("hole_face", "that face is not the wall of a round hole: pick the round wall inside a straight through hole, or leave this empty"));
