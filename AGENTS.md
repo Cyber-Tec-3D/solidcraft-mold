@@ -74,7 +74,7 @@ No host calls, unit tested natively:
 - `src/silicone_mold/choices.rs` and `src/silicone_mold/options.rs`: the Silicone Mold dialog's
   choices, and its settings as read and refused (`Options::read`).
 - `src/silicone_mold/holes.rs`: the Silicone Mold's hole placing: clearances, picked points and their messages.
-- `src/silicone_mold.rs` (pure helpers: axes of a face, flat-face frame and slab boxes,
+- `src/silicone_mold.rs` (pure helpers: axes of a face,
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals; which keys are placed, what the notes about separate pieces of
   silicone say, where the mother mold is looked for in an undercut and on its way out (`way_out_points`,
@@ -127,7 +127,8 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
     `src/modular.rs`, `src/silicone_mold.rs`, `src/ports.rs` (the `mold-ports` entry), `src/blow.rs` (the blow mold), `src/vacuum.rs` (the vacuum form),
     `src/shell.rs`, `src/support_shell.rs` (the support shell): one entry each.
 - `src/silicone_mold/pouring.rs`: the Silicone Mold's pour hole and vents, one stage of its `make`.
-- `src/silicone_mold/backing.rs`: whether the Silicone Mold has mold to cut a backing insert from, and its refusals. Its host calls count towards the run's budget too.
+- `src/silicone_mold/backing.rs`: whether the Silicone Mold has mold to cut a backing insert from, and its refusals. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes the backing insert over a raised face; run it when you change this.
+- `src/silicone_mold/planes.rs`: the Silicone Mold's flat faces: their frames and footprints, the area and inside tests on their outlines, and the slabs that stand on them. Its host calls count towards the run's budget too.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
@@ -162,7 +163,7 @@ sweep of combinations in the tests runs close to 256). The silicone mold counts 
 in `silicone_mold.rs` (`estimate_run_calls`, `outline_tail_reserve` and the counts they add up): the
 calls certain to be made, and the most there can be (but for three rare things that `estimate_run_calls`
 names and leaves to the limit below). When you add a call to `make`, to its stage in
-`silicone_mold/pouring.rs` or to `silicone_mold/backing.rs`, add it there: to
+`silicone_mold/pouring.rs`, `silicone_mold/backing.rs` or `silicone_mold/planes.rs`, add it there: to
 both counts, or only to the most if the run may skip it. A run is refused up front only when the certain
 calls pass 256; the stepped outlines pick their slabs to leave room for the most the rest can take; and
 `host::limit_calls` ends a run that turns out not to fit with the plugin's own message. A case that pins
