@@ -1,0 +1,19 @@
+{
+  "entry": "color-amounts",
+  "design": "base-plate.sc",
+  "params": {},
+  "expect": {
+    "reply": {"result": {"pieces": 1, "piece_cm3": 410.21}},
+    "model": {
+      "body_count": 1,
+      "bodies": [
+        {
+          "name": "Base plate",
+          "volume_mm3": 410211.77,
+          "bbox": {"min": [-95, -86, 0], "max": [95, 86, 12.7]},
+          "closed": true
+        }
+      ]
+    }
+  }
+}
