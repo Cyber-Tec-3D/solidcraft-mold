@@ -1,0 +1,16 @@
+{
+  "entry": "injection-mold",
+  "design": "keychain-wrong-discs.sc",
+  "params": {
+    "body": [
+      "Keychain"
+    ],
+    "insert": [
+      "Thick disc"
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "solid plastic (18.346 mm³ of it)"
+  }
+}

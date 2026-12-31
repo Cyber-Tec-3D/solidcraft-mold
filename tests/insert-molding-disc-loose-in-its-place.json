@@ -1,0 +1,29 @@
+{
+  "entry": "injection-mold",
+  "design": "keychain-wrong-discs.sc",
+  "params": {
+    "body": [
+      "Keychain"
+    ],
+    "insert": [
+      "Loose disc"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "insert": {
+          "body": "Loose disc",
+          "thin_space_mm": 0.1
+        },
+        "shot": {
+          "parts_cm3": 2.43
+        },
+        "undercuts": []
+      }
+    },
+    "model": {
+      "body_count": 6
+    }
+  }
+}

@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::f64::consts::PI;
 
-const GRID: usize = 32;
+pub(crate) const GRID: usize = 32;
 /// Rays for a parting surface that follows the outline, at most: one section each, three calls
 /// each (the sketch, its outline, finishing it). Fewer when the host-call budget needs them
 /// elsewhere.

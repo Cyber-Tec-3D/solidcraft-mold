@@ -81,11 +81,11 @@ impl Survey {
     }
 
     /// The columns where a half can't pull straight off, against a parting height per column.
-    /// Slivers thinner than 0.3 mm (or 1% of the part's height) are left out: on a surface that
-    /// follows the outline they are where it is read between rays, not real undercuts.
+    /// Slivers thinner than [`sliver`] are left out: on a surface that follows the outline they are
+    /// where it is read between rays, not real undercuts.
     pub fn undercuts(&self, height: impl Fn(f64, f64) -> f64) -> Vec<Undercut> {
         let tol = 1e-3 * self.grid.bounds.size(2).max(1.0);
-        let least = (0.01 * self.grid.bounds.size(2)).max(0.3);
+        let least = sliver(self.grid.bounds.size(2));
         let mut out = Vec::new();
         for (c, runs) in self.runs.iter().enumerate() {
             let (u, v) = self.grid.column(c);
@@ -139,6 +139,11 @@ impl Survey {
             .count();
         (count, grid)
     }
+}
+
+/// The thinnest undercut that [`Survey::undercuts`] counts in a part of this height, mm.
+pub fn sliver(height: f64) -> f64 {
+    (0.01 * height).max(0.3)
 }
 
 /// The heights of a mesh's level faces, lowest first, each once. A triangle is level when its corners
