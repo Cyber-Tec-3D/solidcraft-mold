@@ -8,7 +8,7 @@
     "reply": {
       "result": {
         "shell_method": "outline",
-        "host_calls": 145,
+        "host_calls": 146,
         "outline": {
           "density": "standard",
           "slabs": 20,
