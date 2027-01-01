@@ -52,7 +52,7 @@ makes plates without a part, so they aren't in this table.
 | **Find a round hole** from its wall, and check it is straight and open | Sand Core. Bolts & Base finds all plain holes for rods | A core pin in Casting Mold, an ejector sleeve or core pin in Injection Mold | `sandcore::find_hole`, `check_ends`; `bolts_base::rods` |
 | **Ask Moldability about the part first**, and tell its findings in the notes | Check the Part; Casting, Injection, Silicone and Shell Mold | Blow Mold, Vacuum Form, Silicone Box, Round Mold | `check::Check`, with `check::seen_flat` for a flat parting |
 | **Tell a hollow part from an open one** | Shell Mold | Blow Mold (it needs the neck open), Color Amounts (a closed hollow) | `shell::open_share`, `surfaces` |
-| **Outline of a picked face**, flat or curved | Silicone Mold | Injection Mold (text or a logo as the changeable core's region) | `silicone_mold::outlines::face_outline`, `curved_patch` |
+| **Outline of a picked face**, flat or curved | Silicone Mold | Injection Mold (text or a logo as the changeable core's region) | `silicone_mold::outlines::face_outline`, `silicone_mold::curved::curved_patch` |
 
 ### Where the mold opens
 
@@ -406,7 +406,7 @@ In order of use for the work:
 8. **A rod for the Round Mold's drain hole.**
 
 Related issues: #98 (one tested version of each shared method), #8 (one guided tool, whose job sheet wants the bolt, rod and print lists), #20 (splitting
-`silicone_mold.rs`, begun in 0.22.0; the files so far are `silicone_mold/choices.rs`, `options.rs`, `pouring.rs`, `holes.rs`, `backing.rs`, `planes.rs`, `outlines.rs` and `moved_faces.rs`: put shared code in files of its own), #92 (keep test designs readable by 0.68.0).
+`silicone_mold.rs`, begun in 0.22.0; the files so far are `silicone_mold/choices.rs`, `options.rs`, `pouring.rs`, `holes.rs`, `backing.rs`, `planes.rs`, `outlines.rs`, `moved_faces.rs` and `curved.rs`: put shared code in files of its own), #92 (keep test designs readable by 0.68.0).
 
 ## Keeping this page true
 
