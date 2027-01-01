@@ -1,5 +1,6 @@
 //! The Silicone Mold's supported faces: what is known of each, the footprint of its backing insert,
-//! making the stepped layer flat over it, and the boxes placed against it.
+//! making the stepped layer flat over it, the boxes placed against it, and the axes a face points
+//! along.
 
 use super::choices::{SupportFootprint, SupportStyle};
 use super::options::Options;
