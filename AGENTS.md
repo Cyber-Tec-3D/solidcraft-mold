@@ -75,7 +75,7 @@ No host calls, unit tested natively:
 - `src/silicone_mold/choices.rs` and `src/silicone_mold/options.rs`: the Silicone Mold dialog's
   choices, and its settings as read and refused (`Options::read`).
 - `src/silicone_mold/holes.rs`: the Silicone Mold's hole placing: clearances, picked points and their messages.
-- `src/silicone_mold.rs` (pure helpers: axes of a face,
+- `src/silicone_mold.rs` (pure helpers:
   retention peg grid, boxes in the frame; curved support faces and their conformal inserts use
   `surface.unstitch` and `surface.thicken` on the picked face, with pegs along host normals; which keys are placed, what the notes about separate pieces of
   silicone say, where the mother mold is looked for in an undercut and on its way out (`way_out_points`,
@@ -133,6 +133,7 @@ Host calls (every command used must be in `plugin.json`'s `runtime.commands`):
 - `src/silicone_mold/outlines.rs`: a flat face's boundary loops from the part's mesh, and the prism that stands on them. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes inserts cut with these outlines and prisms; run it when you change this.
 - `src/silicone_mold/moved_faces.rs`: the Silicone Mold's picked faces: finding them among the part's faces, moving them for another silicone thickness (and which keys that reaches), and whether SolidCraft's offset will take the part. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes keys and holes in designs whose silicone is made thicker over supported faces; run it when you change this. It has no design with thinner silicone: the unit tests and the `silicone-mold-chamfered-top-thinner-*` cases in `tests/` cover that side, so run those too.
 - `src/silicone_mold/curved.rs`: the Silicone Mold's curved support faces: the surface each lies on, the mesh patch that lies on it, the way out of the part there, and the peg points taken from it. Its host calls count towards the run's budget too. `tools/pr3a_check.py` reaches only `curve_kind` (on flat faces, when the silicone's thickness over them changes) and `curved_patch` (on flat faces, for the note on a key left out); curved supports are covered by the `*curved*` and `pawn-mixed` cases in `tests/`. Run both when you change this.
+- `src/silicone_mold/support.rs`: the Silicone Mold's supported faces: what is known of each, the footprint of its backing insert, making the stepped layer flat over it, the boxes placed against it, and the axes a face points along. Its host calls count towards the run's budget too. `tools/pr3a_check.py` probes backing inserts and supported faces made flat; it places no insert by hand, so for `placed_insert_box` and `footprint` run the `silicone-mold-pawn-placed-insert` and `silicone-mold-ports-clear-placed-insert` cases in `tests/`; for `support_slab_box`, which only ports kept clear of a backing insert use, run `silicone-mold-block-exposed-support-clear` and `silicone-mold-stepped-ports-clear`. Run them all when you change this.
 - `src/flask.rs`: the sand casting frames, one entry: the sizes, boxes, volumes and cut list are
   pure and unit tested; `make` builds the boxes and reads the bodies back.
 - `src/sandcore.rs`: the sand core, its seat and its core box, one entry: the numbers, volumes and
@@ -167,7 +168,7 @@ sweep of combinations in the tests runs close to 256). The silicone mold counts 
 in `silicone_mold.rs` (`estimate_run_calls`, `outline_tail_reserve` and the counts they add up): the
 calls certain to be made, and the most there can be (but for three rare things that `estimate_run_calls`
 names and leaves to the limit below). When you add a call to `make`, to its stage in
-`silicone_mold/pouring.rs`, `silicone_mold/backing.rs`, `silicone_mold/planes.rs`, `silicone_mold/outlines.rs`, `silicone_mold/moved_faces.rs` or `silicone_mold/curved.rs`, add it there: to
+`silicone_mold/pouring.rs`, `silicone_mold/backing.rs`, `silicone_mold/planes.rs`, `silicone_mold/outlines.rs`, `silicone_mold/moved_faces.rs`, `silicone_mold/curved.rs` or `silicone_mold/support.rs`, add it there: to
 both counts, or only to the most if the run may skip it. A run is refused up front only when the certain
 calls pass 256; the stepped outlines pick their slabs to leave room for the most the rest can take; and
 `host::limit_calls` ends a run that turns out not to fit with the plugin's own message. A case that pins
