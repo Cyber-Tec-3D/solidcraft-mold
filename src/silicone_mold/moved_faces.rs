@@ -3,9 +3,10 @@
 //! part.
 
 use super::choices::Method;
+use super::curved::{CurveKind, curve_kind, curved_patch};
 use super::options::Options;
 use super::planes::{cross, dot, unit};
-use super::{AUTO_OFFSET_MAX_FACES, CurveKind, curve_kind, curved_patch, face_key_constrained};
+use super::{AUTO_OFFSET_MAX_FACES, face_key_constrained};
 use crate::craft::plugin::types::PluginError;
 use crate::host::{self, run};
 use crate::invalid;
